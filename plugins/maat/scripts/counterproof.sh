@@ -1034,28 +1034,35 @@ fi
 # 1.9.2: the node_modules of a module WITHOUT copia (a single-root Node project, for example). The sync excludes it and,
 # before, nothing brought it: `npx vitest` in the mirror found no local vitest and went to the registry (ENOTCACHED
 # offline, a download online). Now <copy>/node_modules is a real folder of the mirror holding ONE symbolic link per
-# top-level entry of <source>/node_modules (.bin and @scopes included), read-only by use: never a link to the whole
-# folder, because the vitest cleanup (fic_mirror_pulisci: rm -rf node_modules/.vite) and the caches vitest writes
-# (node_modules/.vite/vitest) would then land in the source; .vite, .vitest and .cache are never linked, they stay
-# real folders of the mirror. The folder is ours only with the marker .fic-collegato: a node_modules of the copy
-# without it (test-fast.sh's, or one left by hand) is not touched, as before. Links that no longer match an entry of
-# the source are removed (only links). Symbolic links not available (Git Bash without Developer Mode: MSYS would copy
-# instead, so nativestrict) -> BLOCKED with the reason, never npx on the network.
+# top-level entry of <source>/node_modules (@scopes included), read-only by use: never a link to the whole folder,
+# because the vitest cleanup (fic_mirror_pulisci: rm -rf node_modules/.vite) and the caches the tools write there would
+# then land in the source. An entry starting with a dot is NEVER linked (.vite, .vitest, .cache, .vite-temp, where
+# Vite >= 5.1 writes the compiled config, and any other: they stay real folders of the mirror), except the known
+# read-only ones of the package managers: .bin, .pnpm, .modules.yaml, .package-lock.json.
+# The folder is ours only with the marker .fic-collegato: a node_modules of the copy without it (one left by hand, or
+# a symbolic link: never ours either) is not touched, as before. Links that no longer match an entry of the source
+# are removed (only links; with the source's node_modules gone, all of them: no orphan link for npx). Symbolic links
+# not available (Git Bash without Developer Mode: MSYS would copy instead, so nativestrict) -> BLOCKED with the
+# reason, never npx on the network.
+nm_voce_ok() { case "$1" in .bin|.pnpm|.modules.yaml|.package-lock.json) return 0 ;; .*) return 1 ;; esac; }
 nm_collega() { # <source node_modules> <copy node_modules> → 0 · 1 (FIC__NMWHY: why) ; FIC__NMNEW=1 if links were made
   local s=$1 d=$2 e n
   FIC__NMNEW=0; FIC__NMWHY=""
-  if [ -L "$d" ]; then rm -f -- "$d" || { FIC__NMWHY="rm $d"; return 1; }; fi
-  if [ -e "$d" ] && [ ! -f "$d/.fic-collegato" ]; then return 0; fi   # not ours: left as it is
+  if [ -L "$d" ] || { [ -e "$d" ] && [ ! -f "$d/.fic-collegato" ]; }; then return 0; fi   # not ours: left as it is
+  if [ ! -d "$s" ] && [ ! -e "$d" ]; then return 0; fi   # nothing to link, nothing of ours to clean
   mkdir -p "$d" && : > "$d/.fic-collegato" || { FIC__NMWHY="mkdir $d"; return 1; }
   for e in "$d"/* "$d"/.[!.]* "$d"/..?*; do
     [ -L "$e" ] || continue
     n=${e##*/}
-    if [ "$(readlink "$e")" != "$s/$n" ] || [ ! -e "$s/$n" ]; then rm -f -- "$e" || { FIC__NMWHY="rm $e"; return 1; }; fi
+    if ! nm_voce_ok "$n" || [ "$(readlink "$e")" != "$s/$n" ] || [ ! -e "$s/$n" ]; then
+      rm -f -- "$e" || { FIC__NMWHY="rm $e"; return 1; }
+    fi
   done
+  [ -d "$s" ] || return 0
   for e in "$s"/* "$s"/.[!.]* "$s"/..?*; do
     [ -e "$e" ] || [ -L "$e" ] || continue
     n=${e##*/}
-    case "$n" in .vite|.vitest|.cache|.fic-collegato) continue ;; esac
+    nm_voce_ok "$n" || continue
     [ -L "$d/$n" ] && continue
     if [ -e "$d/$n" ]; then rm -rf -- "${d:?}/$n" || { FIC__NMWHY="rm $d/$n"; return 1; }; fi   # a real entry of the mirror
     MSYS=winsymlinks:nativestrict ln -s "$s/$n" "$d/$n" 2>/dev/null && [ -L "$d/$n" ] ||
@@ -1071,7 +1078,7 @@ for m in "${MODS[@]}"; do
   mapfile -t prepg < "$TMPD/mod/$m/preparati"
   fic_mirror_pulisci "$dst" "${M_GRP[$m]}" "${M_RUN[$m]}" ${prepg[@]+"${prepg[@]}"} || blocked "$(msg counterproof.clean_failed pk="$pk")"
   # 1.9.2: node_modules of a module without copia, linked read-only (nm_collega); the module with copia keeps its own
-  if [ "$m" != "$CM" ] && [ "$dst" != "$DSTC" ] && [ -d "$src/node_modules" ]; then
+  if [ "$m" != "$CM" ] && [ "$dst" != "$DSTC" ] && { [ -d "$src/node_modules" ] || [ -f "$dst/node_modules/.fic-collegato" ]; }; then
     nm_collega "$src/node_modules" "$dst/node_modules" ||
       blocked "$(msg counterproof.nm_link pk="${pk:-.}" why="$FIC__NMWHY")"
     [ "$FIC__NMNEW" = 0 ] || echo "counterproof: $(msg counterproof.nm_linked pk="${pk:-.}")"
