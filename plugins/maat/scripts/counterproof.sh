@@ -1080,8 +1080,8 @@ for m in "${MODS[@]}"; do
   # 1.9.2: node_modules of a module without copia, linked read-only (nm_collega); the module with copia keeps its own
   if [ "$m" != "$CM" ] && [ "$dst" != "$DSTC" ] && { [ -d "$src/node_modules" ] || [ -f "$dst/node_modules/.fic-collegato" ]; }; then
     nm_collega "$src/node_modules" "$dst/node_modules" ||
-      blocked "$(msg counterproof.nm_link pk="${pk:-.}" why="$FIC__NMWHY")"
-    [ "$FIC__NMNEW" = 0 ] || echo "counterproof: $(msg counterproof.nm_linked pk="${pk:-.}")"
+      blocked "$(msg counterproof-192.nm_link pk="${pk:-.}" why="$FIC__NMWHY")"
+    [ "$FIC__NMNEW" = 0 ] || echo "counterproof: $(msg counterproof-192.nm_linked pk="${pk:-.}")"
   fi
   # copia_anche: read-only folders that the module's tests read (for example a schema), aligned with
   # --delete, outside the manifest. The mutations stay under the module.
