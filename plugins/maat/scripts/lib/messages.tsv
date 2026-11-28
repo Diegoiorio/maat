@@ -845,6 +845,8 @@ counterproof.private_mkdir	private copies cannot be created in {home}	copie priv
 counterproof.private_failed	private copy {i} not created	copia privata {i} non creata
 counterproof.private_nested	private copy {i}: {nm} not copied	copia privata {i}: {nm} non copiato
 counterproof.private_link	private copy {i}: link to node_modules not created	copia privata {i}: link a node_modules non creato
+counterproof.nm_link	node_modules of {pk}: read-only links not created ({why}); symbolic links are needed (on Windows: Developer Mode, or run in WSL), npx would go to the network	node_modules di {pk}: collegamenti in sola lettura non creati ({why}); servono i link simbolici (su Windows: modalita' sviluppatore, o eseguire in WSL), npx andrebbe in rete
+counterproof.nm_linked	node_modules of {pk} linked read-only from the source (one link for each entry, caches in the copy)	node_modules di {pk} collegato in sola lettura dall'origine (un link per voce, cache nella copia)
 counterproof.private_differs	private copy {i} not identical to the manifest	copia privata {i} non identica al manifest
 counterproof.step2	step 2 — {par} mutations on {n} private copies in parallel (MemAvailable {avail} MB, {mem} MB each run); mirror lock held until the end	gradino 2 — {par} mutazioni su {n} copie private in parallelo (MemAvailable {avail} MB, {mem} MB a run); lock del mirror tenuto fino alla fine
 counterproof.wt_changed	WARNING: {pkg} changed in the working tree DURING the counterproofs (not by this script): the results apply to the initial state	ATTENZIONE: {pkg} e' cambiato nel working tree DURANTE le controprove (non da questo script): i risultati valgono per lo stato iniziale

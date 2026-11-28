@@ -2,6 +2,27 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.9.2 — the counterproof mirror of a single-root Node project gets its node_modules (read-only)
+
+A patch: one counterproof ended `BLOCKED` on a development benchmark round of 1.9.1, in a sandbox without network
+(npm only-if-cached), on a single-root Node project with the vitest runner: `the runner produced no readable JSON
+report`, the output `npm error code ENOTCACHED … request to https://registry.npmjs.org/vitest failed`. The cycle closed
+`NEEDS_VERIFICATION` with correct code. No default changes and no check that guards against a false `IMPLEMENTED` is
+relaxed.
+
+- **The copy of a module without `copia` gets the module's `node_modules`.** The sync of the copy excludes
+  `node_modules` and, for a module without `copia`, nothing brought it back: `npx vitest` in the copy found no local
+  vitest and went to the registry (offline: no report, `bloccato`; online: a download of whatever version). Now, when
+  the source folder of the module has a `node_modules`, the copy's `node_modules` is a real folder with one symbolic
+  link per top-level entry of the source's (`.bin` and the `@scopes` included), marked `.fic-collegato`. Never one link
+  to the whole folder: the vitest cleanup (`rm -rf node_modules/.vite`) and the caches vitest writes
+  (`node_modules/.vite/vitest`) would land in the source; `.vite`, `.vitest` and `.cache` stay real folders of the
+  copy. A `node_modules` of the copy without the marker (the one of a module with `copia`, prepared by `test-fast.sh`)
+  is not touched. The mutations still touch only the copy's files of the manifest.
+- **Without symbolic links, `BLOCKED` with the reason.** On Git Bash without Developer Mode the link is not created
+  (`MSYS=winsymlinks:nativestrict`, so MSYS does not copy instead): `node_modules di <cartella>: collegamenti in sola
+  lettura non creati …`, exit 3, the runner is not started (never `npx` on the network).
+
 ## 1.9.1 — test-red judges a deviation on the right inputs, the guard reads its scope from the repository
 
 A patch: three STOPs of test-red that no person needed to decide, seen on a development benchmark round of 1.9.0

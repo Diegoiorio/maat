@@ -1232,5 +1232,70 @@ check "nessun input di mj coincide, ignorando le maiuscole, con l <id>.json di u
 mj zz.json '[{"id": "IN-ZZ"}]' > /dev/null
 check "controprova: in-zz.json con l id IN-ZZ -> registrato fra le collisioni" 'grep -qx "in-zz.json = IN-ZZ.json" "$T/mj-collisioni"'
 
+# 1.9.2: a single-root Node project (one module at the root, without copia, vitest runner) with its node_modules in the
+# source. Before, the sync excluded node_modules and nothing brought it: npx found no local vitest and went to the
+# registry (ENOTCACHED offline -> no JSON report -> bloccato). Here npx is a fake like the real one: node_modules/.bin
+# of the cwd, otherwise «npm error code ENOTCACHED», exit 1. The local vitest is a fake that reads node_modules
+# through the link and writes its cache under node_modules/.vite/vitest, as the real one does.
+#   - covered -> rosso_asserzione PASS; the source (files and node_modules) unchanged; the cache in the mirror's real
+#     .vite, not in the source; the mirror's node_modules is a folder of links (never one link to the whole folder)
+#   - links impossible (a fake ln that fails, as Git Bash without Developer Mode) -> BLOCKED with the reason, no npx
+#   Counterproof: without the linking (copy of the plugin) -> the same case bloccato again
+NR=$T/nmrepo; NH=$T/home-nm; NB=$T/bin-nm; NO=$NR/run/counterproof
+mkdir -p "$NR/src" "$NR/test/unit" "$NR/node_modules/vitest" "$NR/node_modules/.bin" "$NR/node_modules/@scope/dep" "$NO" "$NH" "$NB"
+echo 'export const uno = 1' > "$NR/src/event.ts"
+echo 'import { uno } from "../../src/event"' > "$NR/test/unit/event.test.ts"
+echo '{"name":"h"}' > "$NR/package.json"; echo '{"name":"vitest","version":"9.9.9"}' > "$NR/node_modules/vitest/package.json"
+echo dep > "$NR/node_modules/@scope/dep/index.js"
+cat > "$NR/node_modules/vitest/cli.sh" <<'EOF'
+#!/usr/bin/env bash
+[ -f node_modules/vitest/package.json ] && [ -f node_modules/@scope/dep/index.js ] || { echo "vitest finto: dipendenze non viste"; exit 1; }
+echo "vitest-locale cwd=$PWD" >> "$FAKE_LOG.all"
+mkdir -p node_modules/.vite/vitest && echo '{}' > node_modules/.vite/vitest/results.json
+out=""; for a in "$@"; do case "$a" in --outputFile.json=*) out=${a#--outputFile.json=} ;; esac; done
+st=passed; msg='[]'
+grep -q ROSSO src/event.ts && { st=failed; msg='["AssertionError: expected 2 to be 1"]'; }
+printf '{"numTotalTests":1,"testResults":[{"name":"%s","status":"%s","message":"","assertionResults":[{"ancestorTitles":["evento"],"fullName":"evento vale uno","title":"vale uno","status":"%s","failureMessages":%s}]}]}\n' \
+  "$PWD/test/unit/event.test.ts" "$st" "$st" "$msg" > "$out"
+[ "$st" = passed ]
+EOF
+chmod +x "$NR/node_modules/vitest/cli.sh"; ln -s ../vitest/cli.sh "$NR/node_modules/.bin/vitest"
+cat > "$NB/npx" <<'EOF'
+#!/usr/bin/env bash
+[ -x "node_modules/.bin/$1" ] && exec "node_modules/.bin/$@"
+echo "npx-rete $*" >> "$FAKE_LOG.all"
+echo "npm error code ENOTCACHED"; echo "npm error request to https://registry.npmjs.org/$1 failed"; exit 1
+EOF
+chmod +x "$NB/npx"
+printf 'node_modules\nrun/\n' > "$NR/.gitignore"
+(cd "$NR" && git init -q . && git config user.email t@t && git config user.name t && git add -A && git commit -qm init)
+echo '{"versione_schema": 1, "cartelle": {"lavoro": "run"}, "moduli": [{"nome": "h", "radice": ".", "controprova": {"runner": "vitest", "comando": "CI=true npx vitest run {test} -t {nome} --reporter=default --reporter=json --outputFile.json={report}"}}]}' > "$T/nm.json"
+printf '[%s]\n' "$(entry NM1 src/event.ts 'uno = 1' 'uno = 1 // ROSSO' test/unit/event.test.ts 'evento vale uno')" > "$NO/in-nm.json"
+nm_tree() { (cd "$NR" && find . -path ./.git -prune -o -path ./run -prune -o -printf '%y %p %l\n' | LC_ALL=C sort
+  find . -path ./.git -prune -o -path ./run -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -c1-64; }
+cpnm() { # [script] [extra PATH dir]: the single-root case
+  rm -f "$FAKE_LOG.all" "$NO/NM1.json"
+  limitato "$T/out" env HOME="$NH" PATH="${2:+$2:}$NB:$PATH" MAAT_CONFIG="$T/nm.json" PROJECT_ROOT="$NR" bash "${1:-$CP}" "$NO/in-nm.json"
+}
+nmfield() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$NO/NM1.json" "$1" 2>/dev/null; }
+NT0=$(nm_tree)
+cpnm
+check "1.9.2 progetto Node a radice unica con node_modules: la controprova gira nel mirror col vitest locale, PASS" '[ "$(rc)" = 0 ] && [ "$(nmfield esito)" = rosso_asserzione ] && [ "$(nmfield controprova)" = PASS ] && grep -q "^vitest-locale cwd=$NH/fic-mirror$" "$FAKE_LOG.all" && ! grep -q npx-rete "$FAKE_LOG.all" || { sed "s/^/    out: /" "$T/out" | tail -8; false; }'
+check "  sorgente e node_modules dell origine invariati, nessuna cache nell origine" '[ "$(nm_tree)" = "$NT0" ] && [ ! -e "$NR/node_modules/.vite" ] && grep -qx "export const uno = 1" "$NR/src/event.ts"'
+check "  node_modules del mirror: cartella vera di link per voce, cache vera nel mirror" '[ -d "$NH/fic-mirror/node_modules" ] && [ ! -L "$NH/fic-mirror/node_modules" ] && [ "$(readlink "$NH/fic-mirror/node_modules/vitest")" = "$NR/node_modules/vitest" ] && [ -L "$NH/fic-mirror/node_modules/@scope" ] && [ -L "$NH/fic-mirror/node_modules/.bin" ] && [ -f "$NH/fic-mirror/node_modules/.vite/vitest/results.json" ] && [ ! -L "$NH/fic-mirror/node_modules/.vite" ]'
+cpnm
+check "  secondo giro sul mirror gia collegato: stesso esito, origine invariata" '[ "$(rc)" = 0 ] && [ "$(nmfield controprova)" = PASS ] && [ "$(nm_tree)" = "$NT0" ]'
+rm -rf "$NH/fic-mirror"; mkdir -p "$T/bin-noln"; printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin-noln/ln"; chmod +x "$T/bin-noln/ln"
+cpnm "" "$T/bin-noln"
+check "  link simbolici non disponibili -> BLOCKED col motivo, npx mai lanciato" '[ "$(rc)" = 3 ] && grep -q "collegamenti in sola lettura non creati" "$T/out" && [ ! -f "$FAKE_LOG.all" ] && [ "$(nm_tree)" = "$NT0" ]'
+rm -rf "$NH/fic-mirror" "$T/pl-nm"; mkplug "$T/pl-nm"
+sed -i 's|\[ "\$m" != "\$CM" \] && \[ "\$dst" != "\$DSTC" \] && \[ -d "\$src/node_modules" \]|false|' "$T/pl-nm/scripts/counterproof.sh"
+if ! grep -q 'nm_collega "\$src/node_modules"' "$T/pl-nm/scripts/counterproof.sh" || grep -q '\[ -d "\$src/node_modules" \]' "$T/pl-nm/scripts/counterproof.sh"; then
+  echo "FAIL [controprova 1.9.2: la copia alterata di counterproof.sh non è stata scritta]"; fail=$((fail+1)); n=$((n+1))
+else
+  cpnm "$T/pl-nm/scripts/counterproof.sh"
+  check "  controprova: senza il collegamento -> npx in rete, ENOTCACHED, bloccato (come nel benchmark)" '[ "$(nmfield esito)" = bloccato ] && grep -q npx-rete "$FAKE_LOG.all"'
+fi
+
 echo "counterproof.test.sh: $((n - fail))/$n ok"
 [ $fail -eq 0 ]
