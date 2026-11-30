@@ -492,6 +492,11 @@ driver-190.c_dev_impl	implement deviation not accepted: {d}	deviazione d'impleme
 cycle-report-190.accepted	Accepted deviations: test-data {td} · defective test {dt}	Deviazioni accettate: test-data {td} · test difettoso {dt}
 cycle-report-190.default_on	1.9 correction of defective tests with proof: on by default	correzione con prova dei test difettosi 1.9: accesa per default
 
+# --- counterproof-192 (1.9.2, written by hand): the node_modules of a module without copia, linked read-only into
+# the counterproof mirror (one link for each top-level entry of the source)
+counterproof-192.nm_link	node_modules of {pk}: read-only links not created ({why}); symbolic links are needed (on Windows: Developer Mode, or run in WSL), npx would go to the network	node_modules di {pk}: collegamenti in sola lettura non creati ({why}); servono i link simbolici (su Windows: modalita' sviluppatore, o eseguire in WSL), npx andrebbe in rete
+counterproof-192.nm_linked	node_modules of {pk} linked read-only from the source (one link for each entry, caches in the copy)	node_modules di {pk} collegato in sola lettura dall'origine (un link per voce, cache nella copia)
+
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
 run-phase.hfp_nc	harness fingerprint not computable	impronta del harness non calcolabile

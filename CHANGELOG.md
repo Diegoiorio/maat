@@ -2,6 +2,36 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.9.2 — the counterproof mirror of a single-root Node project gets its node_modules (read-only)
+
+A patch: one counterproof ended `BLOCKED` on a development benchmark round of 1.9.1, in a sandbox without network
+(npm only-if-cached), on a single-root Node project with the vitest runner: `the runner produced no readable JSON
+report`, the output `npm error code ENOTCACHED … request to https://registry.npmjs.org/vitest failed`. The cycle closed
+`NEEDS_VERIFICATION` with correct code. No default changes and no check that guards against a false `IMPLEMENTED` is
+relaxed.
+
+- **The copy of a module without `copia` gets the module's `node_modules`.** The sync of the copy excludes
+  `node_modules` and, for a module without `copia`, nothing brought it back: `npx vitest` in the copy found no local
+  vitest and went to the registry (offline: no report, `bloccato`; online: a download of whatever version). Now, when
+  the source folder of the module has a `node_modules`, the copy's `node_modules` is a real folder with one symbolic
+  link per top-level entry of the source's (the `@scopes` included), marked `.fic-collegato`. Never one link to the
+  whole folder: the vitest cleanup (`rm -rf node_modules/.vite`) and the caches the tools write there would land in
+  the source. An entry starting with a dot is never linked (`.vite`, `.vitest`, `.cache`, `.vite-temp`, where Vite 5.1
+  and later writes the compiled config, and any other: they stay real folders of the copy), except the read-only ones
+  of the package managers: `.bin`, `.pnpm`, `.modules.yaml`, `.package-lock.json`. Links that no longer match the
+  source are removed, all of them when the source has no `node_modules` any more. The `node_modules` of the module with
+  `copia` is never linked (that module, and any module in its folder, is left out of this step); a `node_modules` of
+  the copy without the marker, or one that is a symbolic link, is not touched. The mutations still touch only the
+  copy's files of the manifest.
+- **Limit: a monorepo without `copia`.** An entry of the source's `node_modules` that is a workspace link to a folder
+  outside `node_modules` (`node_modules/@app/x -> ../../packages/x`) is linked to the SOURCE package, not the copy's:
+  a mutation of that package is not seen by the runner. The outcome is a false negative (the mutation stays green,
+  the counterproof `FAIL`), never a false `IMPLEMENTED`; such a monorepo wants `copia`, as before. Nested
+  `node_modules` of a module without `copia` are not linked either.
+- **Without symbolic links, `BLOCKED` with the reason.** On Git Bash without Developer Mode the link is not created
+  (`MSYS=winsymlinks:nativestrict`, so MSYS does not copy instead): `node_modules di <cartella>: collegamenti in sola
+  lettura non creati …`, exit 3, the runner is not started (never `npx` on the network).
+
 ## 1.9.1 — test-red judges a deviation on the right inputs, the guard reads its scope from the repository
 
 A patch: three STOPs of test-red that no person needed to decide, seen on a development benchmark round of 1.9.0
