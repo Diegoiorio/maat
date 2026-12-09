@@ -498,7 +498,8 @@ counterproof-192.nm_link	node_modules of {pk}: read-only links not created ({why
 counterproof-192.nm_linked	node_modules of {pk} linked read-only from the source (one link for each entry, caches in the copy)	node_modules di {pk} collegato in sola lettura dall'origine (un link per voce, cache nella copia)
 
 # --- plan-check-193 (1.9.3, written by hand): the reds of vitest (N2: twins of a describe matrix, the code frame), a
-# backslash-escaped backtick inside a code span of the plan (N2-c), the matcher source in a vitest red if (S2)
+# backslash-escaped backtick inside a code span of the plan (N2-c), the matcher source in a vitest red if (S2), the cited
+# files of the plan of ring k recorded at approval (S9)
 plan-check-193.code_escape	line {n}: a backslash-escaped backtick inside a code span is read as a literal backtick: «{c}»; the markdown form is a double-backtick span	riga {n}: un backtick preceduto dalla barra rovescia dentro uno span di codice è letto come backtick letterale: «{c}»; la forma markdown è uno span con due backtick
 plan-check-193.str_escape	line {n}: a backslash-escaped backtick inside a code span of Strings and data-test («{v}»): write a double-backtick span	riga {n}: backtick preceduto dalla barra rovescia dentro uno span di codice di Stringhe e data-test («{v}»): scrivi uno span con due backtick
 plan-check-193.text_escape	line {n}: {id}: a backtick escaped with a backslash inside a code span of the assertion or mutation cell: write a double-backtick span	riga {n}: {id}: backtick preceduto dalla barra rovescia dentro uno span di codice della cella asserzione o mutazione: scrivi uno span con due backtick
@@ -511,6 +512,24 @@ plan-check-193.matcher_src_all	line {n}: {id}: every text of the assertion is ma
 plan-check-193.matcher_src_assert	line {n}: {id}: texts of the assertion that are matcher source ({texts}): vitest does not print them in the error, only the other texts can prove the red	riga {n}: {id}: testi dell'asserzione che sono sorgente di un matcher ({texts}): vitest non li stampa nell'errore, solo gli altri testi possono dimostrare il rosso
 plan-check-193.matcher_use	write the text vitest prints, for example «{f}»	scrivi il testo che vitest stampa, per esempio «{f}»
 plan-check-193.matcher_generic	copy a fragment of the error line vitest prints for this red (the line after FAIL, not the code frame)	copia un frammento della riga dell'errore che vitest stampa per questo rosso (la riga dopo FAIL, non la cornice di codice)
+# S9: basis --citati-inizio / --write-citati, the cited files of the plan of ring k recorded at approval (L6)
+plan-check-193.citati_no_tree	the tree of the working tree cannot be computed	tree del working tree non calcolato
+plan-check-193.citati_no_basis	no Approved basis line (plan not approved)	nessuna riga Approved basis (piano non approvato)
+plan-check-193.citati_not_approved	plan not APPROVED	piano non APPROVED
+plan-check-193.citati_stale	approval STALE ({what}): not recorded	approvazione STALE ({what}): non si registra
+plan-check-193.citati_not_written	Approved basis line not written	riga Approved basis non scritta
+plan-check-193.citati_no_chain	spec outside a chain, or first ring	spec fuori da una catena, o primo anello
+plan-check-193.citati_prev_closed	the previous ring is already closed (its interface counts)	l'anello precedente e' gia' chiuso (vale la sua interfaccia)
+plan-check-193.citati_no_label	no plan label in {run}	nessuna label di piano in {run}
+plan-check-193.citati_no_start	the label {label} has no start file ({label}.citati-pre: the previous ring was not reviewed APPROVED when that launch started)	la label {label} non ha il file d'inizio ({label}.citati-pre: l'anello precedente non era revisionato APPROVED all'inizio di quel lancio)
+plan-check-193.citati_bad_start	the start file of the label {label} cannot be read	il file d'inizio della label {label} non si legge
+plan-check-193.citati_snap_launches	snapshot of the previous ring different between the launches of the plan phase	snapshot dell'anello precedente diverso fra i lanci della fase di piano
+plan-check-193.citati_prev_not_approved	the previous ring is not reviewed APPROVED	l'anello precedente non e' revisionato APPROVED
+plan-check-193.citati_snap_changed	snapshot of the previous ring changed during the plan phase	snapshot dell'anello precedente cambiato durante la fase di piano
+plan-check-193.citati_unreadable	the cited paths cannot be read (a backslash-escaped backtick inside a code span)	i percorsi citati non si leggono (un backtick preceduto dalla barra rovescia dentro uno span di codice)
+plan-check-193.citati_unmeasurable	a cited path cannot be measured in the working tree (a folder, or a broken link)	un percorso citato non si misura nel working tree (una cartella, o un collegamento rotto)
+plan-check-193.citati_p_changed	the cited files changed during the plan phase	i file citati sono cambiati durante la fase di piano
+plan-check-193.citati_removed	the citati recorded by an earlier launch removed	tolto il citati registrato da un lancio precedente
 
 # --- test-fast-193, counterproof-193, maat-config-193 (1.9.3, S11, written by hand): the copia_anche folders of a module in
 # every copy (test-fast.sh and the private copies of counterproof.sh), and a copia_anche that contains the module refused
@@ -524,6 +543,11 @@ maat-config-193.anche_contains	{name}: moduli.{i}.copia_anche: {a} contains the 
 # inside a cycle worktree (crea on resume: STOP; stato: warning; rimuovi: the remedy next to the leftover link)
 worktree-cycle-193.retired_link	{p}: the link to the main tree's dependencies was renamed to {l} and a real folder took its place (an install inside the worktree). Remove the real folder {p} and rename {l} back to {p}, or remove the worktree and create it again	{p}: il collegamento alle dipendenze del tree principale e' stato rinominato in {l} e al suo posto c'e' una cartella vera (un'installazione dentro il worktree). Togli la cartella vera {p} e rinomina {l} in {p}, oppure togli il worktree e crealo di nuovo
 worktree-cycle-193.retired_warn	WARNING — {t}	AVVISO — {t}
+
+# --- run-phase-193 (1.9.3, S9, written by hand): the cited files of the plan of ring k, at the start and at the end of a
+# plan phase (plan-check.sh basis --citati-inizio / --write-citati); a failure leaves the L6 rule of 1.9.2
+run-phase-193.citati_pre_failed	{label}: the state of the previous ring at the start of the plan was not recorded: the citati will not be recorded, the L6 rule of 1.9.2 applies	{label}: lo stato dell'anello precedente all'inizio del piano non e' registrato: il citati non sara' registrato, vale la regola L6 della 1.9.2
+run-phase-193.citati_failed	{label}: citati not recorded in the Approved basis (plan-check.sh basis --write-citati exit {rc}): the L6 rule of 1.9.2 applies	{label}: citati non registrato in Approved basis (plan-check.sh basis --write-citati exit {rc}): vale la regola L6 della 1.9.2
 
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]

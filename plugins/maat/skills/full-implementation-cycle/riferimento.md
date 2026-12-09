@@ -265,7 +265,18 @@ review and `finalize.sh` — no ring closes without its `Finalize: IMPLEMENTED`.
 - **Basis of a ring**: `madre`, `prec` and, once ring k−1 is closed, `interfaccia` join `spec` and `plan`
   (`plan-check.sh basis`). The ring's plan becomes `STALE` — row 6, re-open it with a delta round — when the
   mother changes, ring k−1's plan is re-opened, its real interface differs, or any file the plan cites is in
-  ring k−1's `touched.txt` while the plan was approved before k−1 closed.
+  ring k−1's `touched.txt` while the plan was approved before k−1 closed, **unless** the plan recorded `citati`
+  (approved after k−1's code was reviewed) and the cited and interface files have the same content in k−1's last
+  `.post-tree` (1.9.3). `citati` is written by code, never by the plan author: at the start of every plan phase
+  `run-phase.sh` records ring k−1's state (`plan-check.sh basis --citati-inizio`, `log/<label>.citati-pre`, only
+  with k−1 open and its review already `APPROVED`); at the end of an OK plan phase `plan-check.sh basis
+  --write-citati` appends ` · citati <fp>` to the `Approved basis:` line — the content of every file the plan cites
+  plus k−1's `Interfaccia per:` files — only if every plan label has its start file, k−1 has the same `Reviewed
+  snapshot` at every start and now, and those files did not change during the phase. Otherwise nothing is written
+  (a `citati` of an earlier launch is removed) and the rule above applies. At k−1's closing the content is compared
+  with its last `.post-tree`: different → `STALE (citati: <first cited file in its touched.txt>)`, or `STALE
+  (citati)` when none is in its `touched.txt` or the `.post-tree` is missing. The benefit needs the plan phase of k to start after k−1
+  is reviewed `APPROVED`; a plan written while k−1 is still implementing keeps the rule above.
 
 ## The size of the cycle (1.7.0)
 

@@ -18,6 +18,7 @@
 #   plan-check.sh split        <madre> [<figlia>…]         partition of the requirements among the children of a chain
 #   plan-check.sh closed       <spec>                      is the ring closed? (fresh Finalize: IMPLEMENTED) · exit 0|1
 #   plan-check.sh basis        <spec> --write-tests        (format 2) records "tests <fp>" in the Approved basis
+#   plan-check.sh basis        <spec> --citati-inizio --out <f> · --write-citati [--run-dir <d>]   1.9.3 (S9): L6, below
 #   plan-check.sh accept|tests|stubs|rossi|l2 <spec> …     test-red phase and L2 (harness-pt11, below: cmd_f2x)
 #   plan-check.sh attesi <spec> <Tn> · toccati <spec>      1.9.3 (N2-c.4): the expected texts of a Tn (one per line, spaces
 #                                                          compressed; exit 1 no such Tn) and the paths of File toccati, as
@@ -90,7 +91,20 @@
 #          recorded fields has changed; STALE (madre|prec) if the current Basis has the field and the recorded one does not;
 #          with k-1 closed and no "interfaccia" recorded (plan approved while k-1 was implementing: L6), STALE
 #          (touched: <file>) if ANY file cited by the plan (in backticks, :line and ::name stripped) is in
-#          the touched.txt of k-1: a delta round is done with k-1 closed. A spec outside a chain: Basis unchanged.
+#          the touched.txt of k-1: a delta round is done with k-1 closed, UNLESS the plan recorded "citati" (approved
+#          after k-1's code was reviewed: 1.9.3, S9) and the cited and interface files have the same content in k-1's
+#          last .post-tree; different → STALE (citati: <first cited file in k-1's touched.txt>) or STALE (citati)
+#          (none, or no .post-tree). "citati" is not in the Basis: line (State unchanged). A spec outside a chain:
+#          Basis unchanged.
+#   basis --citati-inizio <spec> --out <file> (1.9.3, S9; run-phase.sh at the start of a plan phase): ring k >= 2, k-1
+#          not closed and already reviewed APPROVED → snapshot=<fingerprint of its Reviewed snapshot>, tree=<the
+#          working tree, review-surface.sh tree>, ora=<UTC>; otherwise no file (exit 0).
+#   basis --write-citati <spec> [--run-dir <dir>] (1.9.3, S9; run-phase.sh at the end of an OK plan phase): appends
+#          " · citati <fp>" to the Approved basis (the files cited by the plan of k ∪ the "Interfaccia per:" files of
+#          k-1: path + blob in the working tree, or ABSENT) only if EVERY plan label of <dir> has its start file, k-1
+#          is not closed and has now and at every start the same APPROVED Reviewed snapshot, and the cited files have
+#          the same content in every start tree and now; otherwise "Citati: non registrati — <why>", exit 0 (a citati
+#          of an earlier launch is removed: fail-closed). Approval missing or STALE: exit 1, as --write-tests.
 # Repository root: PLAN_CHECK_ROOT, otherwise git of the spec folder, otherwise the current folder.
 #
 # Invariants (see SKILL.md and the memory on the traps of markdown gates):
@@ -636,6 +650,102 @@ iface_fp() {
   done <<< "$l"
   printf '%s' "$out" | sha256sum | cut -c1-12
 }
+# ─── 1.9.3 (S9): the cited files of the plan of ring k, recorded at approval ("citati", L6)
+# rev_snap <spec>: the fingerprint of the "Reviewed snapshot:" of its implementation review (as closed_why and finalize
+# compute it), only with Review status APPROVED and a non-empty snapshot; nothing otherwise.
+rev_snap() {
+  local sec rs snap
+  sec=$(tr -d '\r' < "$1" | awk '{ isf = ($0 ~ /^[ \t]*(```|~~~)/) } isf { inf = !inf; next } inf { next }
+    !r && /^## (Review implementazione|Implementation review)/ { r = 1; next } r { print }')
+  rs=$(printf '%s\n' "$sec" | sed -n 's/^Review status:[[:space:]]*//p' | head -1)
+  snap=$(printf '%s\n' "$sec" | sed -n 's/^Reviewed snapshot:[[:space:]]*//p' | head -1)
+  case "$rs" in APPROVED*) ;; *) return 0 ;; esac
+  [ -n "$snap" ] || return 0
+  printf '%s' "$snap" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//' | tr -d '\n' | sha256sum | cut -c1-12
+}
+# cited_set <spec k> <spec k-1>: the set P, sorted and unique: the paths of the plan zone of k (fences skipped, as the L6
+# rule reads them) ∪ the paths of the "Interfaccia per:" line of k-1. Exit 1 if code_paths refuses a line.
+cited_set() {
+  local a b
+  a=$(annotate "$1" | awk -F'\t' '$2 == "plan" && $3 == 0' | full_line | code_paths) || return 1
+  b=$(head_val "$2" "Interfaccia per:" "Interface for:" | code_paths) || return 1
+  printf '%s\n%s\n' "$a" "$b" | grep -v '^$' | LC_ALL=C sort -u
+  return 0
+}
+# cited_fp_tree <tree> <root> (P on stdin): fingerprint of the lines "<p> <object in the tree, or ABSENT>"; exit 1 if
+# the tree is not an object of the repository (never a fingerprint of "everything ABSENT").
+cited_fp_tree() {
+  local p out=""
+  [ -n "$1" ] && git -C "$2" cat-file -e "$1^{tree}" 2>/dev/null || return 1
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    out="$out$p $(git -C "$2" rev-parse -q --verify "$1:$p" 2>/dev/null || echo ABSENT)
+"
+  done
+  printf '%s' "$out" | sha256sum | cut -c1-12
+}
+# cited_fp_wt <root> (P on stdin): the same lines on the working tree, the blob by git hash-object (the filters of git
+# add: the blob the .post-tree would have), ABSENT if the path does not exist; exit 1 for a path that is not a regular
+# file (a folder, a broken link).
+cited_fp_wt() {
+  local p b out=""
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ ! -e "$1/$p" ] && [ ! -L "$1/$p" ]; then b=ABSENT
+    elif [ -f "$1/$p" ]; then b=$(git -C "$1" hash-object -- "$p" 2>/dev/null) && [ -n "$b" ] || return 1
+    else return 1; fi
+    out="$out$p $b
+"
+  done
+  printf '%s' "$out" | sha256sum | cut -c1-12
+}
+# citati_inizio <spec> <out>: basis --citati-inizio (see the header): ring k >= 2, k-1 not closed and reviewed APPROVED →
+# <out> with snapshot=, tree=, ora=; otherwise no file (any previous one is removed), exit 0.
+citati_inizio() {
+  local ch madre k nk prev s root rsx t
+  rm -f "$2"
+  ch=$(madre_of "$1"); [ -n "$ch" ] || return 0
+  IFS=$'\t' read -r madre k nk prev <<< "$ch"
+  [ "$prev" != - ] && [ -f "$prev" ] || return 0
+  closed_of "$prev" && return 0
+  s=$(rev_snap "$prev"); [ -n "$s" ] || return 0
+  root=$(repo_root "$1")
+  rsx=${PLAN_CHECK_RS:-$PC_HERE/review-surface.sh}; [ -f "$rsx" ] || rsx=$MAAT_SCRIPTS/review-surface.sh
+  t=$(cd "$root" && bash "$rsx" tree 2>/dev/null | tr -d '\r')
+  [ -n "$t" ] || { echo "basis --citati-inizio: $(msg plan-check-193.citati_no_tree)"; return 1; }
+  printf 'snapshot=%s\ntree=%s\nora=%s\n' "$s" "$t" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$2.tmp" && mv -f "$2.tmp" "$2" ||
+    { rm -f "$2.tmp"; echo "basis --citati-inizio: $(msg plan-check-193.citati_no_tree)"; return 1; }
+}
+# citati_calc <spec k> <spec k-1> <run dir of k>: the fingerprint of P to record (stdout, exit 0), or the reason why not
+# (stdout, exit 1). Every plan label of the run dir (log/<n>-*plan*.jsonl or .esito, all of them: the restart of a phase
+# from scratch cannot be told by code; safe side) needs its start file; one snapshot of k-1 at every start, the same as
+# now; P with the same content in every start tree and in the working tree now.
+citati_calc() {
+  local labels l f s="" t snaps="" trees="" snow pset root fend ft
+  labels=$(ls "$3/log" 2>/dev/null | sed -n 's/^\([0-9][0-9]*-[^.]*plan[^.]*\)\.\(jsonl\|esito\)$/\1/p' | LC_ALL=C sort -u)   # CITATI-TUTTE-LE-LABEL
+  [ -n "$labels" ] || { msg plan-check-193.citati_no_label run="$3"; return 1; }
+  for l in $labels; do
+    f="$3/log/$l.citati-pre"
+    [ -f "$f" ] || { msg plan-check-193.citati_no_start label="$l"; return 1; }
+    s=$(tr -d '\r' < "$f" | sed -n 's/^snapshot=//p' | head -1); t=$(tr -d '\r' < "$f" | sed -n 's/^tree=//p' | head -1)
+    [ -n "$s" ] && [ -n "$t" ] || { msg plan-check-193.citati_bad_start label="$l"; return 1; }
+    snaps="$snaps$s
+" trees="$trees$t
+"
+  done
+  [ "$(printf '%s' "$snaps" | LC_ALL=C sort -u | grep -c .)" -eq 1 ] || { msg plan-check-193.citati_snap_launches; return 1; }   # CITATI-INIZIO-FINE
+  snow=$(rev_snap "$2")
+  [ -n "$snow" ] || { msg plan-check-193.citati_prev_not_approved; return 1; }
+  [ "$snow" = "$s" ] || { msg plan-check-193.citati_snap_changed; return 1; }   # CITATI-INIZIO-FINE
+  pset=$(cited_set "$1" "$2") || { msg plan-check-193.citati_unreadable; return 1; }
+  root=$(repo_root "$1")
+  fend=$(printf '%s\n' "$pset" | cited_fp_wt "$root") || { msg plan-check-193.citati_unmeasurable; return 1; }
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    ft=$(printf '%s\n' "$pset" | cited_fp_tree "$t" "$root") && [ "$ft" = "$fend" ] || { msg plan-check-193.citati_p_changed; return 1; }   # CITATI-INIZIO-FINE
+  done <<< "$trees"
+  printf '%s\n' "$fend"
+}
 
 # TESTS (harness-pt11, format 2 only): the test-red phase, closed OK, appends " · tests <fp>" to the line
 # (basis --write-tests): <fp> = sha256 (12) of the lines "<sha256 without CR>  <path>" of the acceptance test
@@ -643,15 +753,23 @@ iface_fp() {
 # "Status: STALE (tests)" (an acceptance test changed after test-red is a deviation). In format 2 also
 # "Tests: <current fp>" and "Tests status: FRESH | STALE | ASSENTE". Format 1: output unchanged, byte for byte.
 cmd_basis() {
-  local spec="" wt=0
+  local spec="" wt=0 wc=0 ci=0 out="" run=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --write-tests) wt=1; shift ;;
+      --write-citati) wc=1; shift ;;     # 1.9.3 (S9)
+      --citati-inizio) ci=1; shift ;;    # 1.9.3 (S9)
+      --out) [ $# -ge 2 ] || die_usage; out="$2"; shift 2 ;;
+      --run-dir) [ $# -ge 2 ] || die_usage; run="$2"; shift 2 ;;
       -*) die_usage ;;
       *) [ -z "$spec" ] || die_usage; spec="$1"; shift ;;
     esac
   done
   [ -n "$spec" ] && [ -f "$spec" ] || die_usage
+  [ $((wt + wc + ci)) -le 1 ] || die_usage
+  if [ $ci -eq 1 ]; then [ -n "$out" ] && [ -z "$run" ] || die_usage; citati_inizio "$spec" "$out"; return; fi
+  [ -z "$out" ] && { [ -z "$run" ] || [ $wc -eq 1 ]; } || die_usage
+  [ -n "$run" ] || run="${spec%.md}.run"
   set -- "$spec"
   local ann cur rec rs rp cs cp what="" f2 tl tcur="" trec="" tst="" nr
   ann=$(annotate "$1")
@@ -700,6 +818,37 @@ cmd_basis() {
     echo "Tests: $tcur registrata in Approved basis"
     return 0
   fi
+  if [ $wc -eq 1 ]; then   # 1.9.3 (S9): end of an OK plan phase, records " · citati <fp>" (see the header)
+    local ps stale="" fld r c cfp
+    if [ -z "$ch" ] || [ "$prev" = - ] || [ ! -f "$prev" ]; then echo "Citati: non registrati — $(msg plan-check-193.citati_no_chain)"; return 0; fi
+    [ -n "$rec" ] || { echo "basis --write-citati: $(msg plan-check-193.citati_no_basis)"; return 1; }
+    ps=$(printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0 && index($4, "Plan status:") == 1 { sub(/^Plan status:[ \t]*/, "", $4); print $4; exit }')
+    case "$ps" in APPROVED*) ;; *) echo "basis --write-citati: $(msg plan-check-193.citati_not_approved)"; return 1 ;; esac
+    # the approval must be FRESH on spec and plan (as --write-tests) and, stricter, on madre and prec
+    [ "$rs" = "$cs" ] || stale="spec"
+    [ "$rp" = "$cp" ] || stale="${stale:+$stale, }plan"
+    for fld in madre prec; do
+      r=$(printf '%s\n' "$rec" | sed -n "s/.*$fld[[:space:]]\{1,\}\([0-9a-f]\{12\}\).*/\1/p")
+      c=$(printf '%s\n' "$cur" | sed -n "s/.*$fld \([0-9a-f]*\).*/\1/p")
+      [ "$r" = "$c" ] || stale="${stale:+$stale, }$fld"
+    done
+    [ -z "$stale" ] || { echo "basis --write-citati: $(msg plan-check-193.citati_stale what="$stale")"; return 1; }
+    need_py || return 2
+    nr=$(printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0 && index($4, "Approved basis:") == 1 { print $1; exit }')
+    if [ $pclosed -eq 0 ] && cfp=$(citati_calc "$1" "$prev" "$run"); then
+      "$FIC_PY" "$TMPD/plan_check_f2.py" wbasis "$1" "$nr" "$cfp" citati || { echo "basis --write-citati: $(msg plan-check-193.citati_not_written)"; return 1; }
+      echo "Citati: $cfp registrata in Approved basis"
+      return 0
+    fi
+    [ $pclosed -eq 0 ] || cfp=$(msg plan-check-193.citati_prev_closed)
+    # fail-closed: a citati recorded by an earlier launch that this one cannot confirm is removed (the L6 rule of 1.9.2)
+    if printf '%s\n' "$rec" | grep -q 'citati[[:space:]]\{1,\}[0-9a-f]'; then
+      "$FIC_PY" "$TMPD/plan_check_f2.py" wbasis "$1" "$nr" - citati || { echo "basis --write-citati: $(msg plan-check-193.citati_not_written)"; return 1; }
+      cfp="$cfp · $(msg plan-check-193.citati_removed)"
+    fi
+    echo "Citati: non registrati — $cfp"
+    return 0
+  fi
   echo "Basis: $cur"
   echo "Recorded: ${rec:-assente}"
   if [ -z "$rec" ]; then
@@ -721,14 +870,27 @@ cmd_basis() {
   # L6: plan approved while the previous ring was implementing (no "interfaccia" recorded), now closed:
   # ANY file cited by the plan and touched by the previous ring → STALE, delta round with k-1 closed.
   if [ $pclosed -eq 1 ] && [ -z "$(printf '%s\n' "$rec" | sed -n 's/.*interfaccia[[:space:]]\{1,\}\([0-9a-f]\{12\}\).*/\1/p')" ]; then
-    # 1.9.3 (N2-c.5): the lines of the fences are skipped as in the other readers of the plan; a plan that code_paths
-    # cannot read is STALE (touched), never fewer cited paths
+    # 1.9.3 (S9): with "citati" recorded (approved after k-1's code was reviewed) the cited set P is compared with k-1's
+    # last .post-tree: equal = no STALE from L6; different, P unreadable or no .post-tree = STALE (citati[: <file>])
+    local crec cnow
+    crec=$(printf '%s\n' "$rec" | sed -n 's/.*citati[[:space:]]\{1,\}\([0-9a-f]\{12\}\).*/\1/p')
     hit=""
-    if ! cited=$(printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0' | full_line | code_paths); then
-      cited=""; what="${what:+$what, }touched"
+    if [ -n "$crec" ]; then   # CITATI-L6
+      if ! cited=$(cited_set "$1" "$prev") || ! cnow=$(printf '%s\n' "$cited" | cited_fp_tree "$ptree" "$(repo_root "$1")"); then
+        what="${what:+$what, }citati"
+      elif [ "$cnow" != "$crec" ]; then   # CONFRONTO-CITATI
+        hit=$([ -f "${prev%.md}.run/touched.txt" ] && printf '%s\n' "$cited" | grep -xF -f <(tr -d '\r' < "${prev%.md}.run/touched.txt") | head -1)
+        what="${what:+$what, }citati${hit:+: $hit}"
+      fi
+    else
+      # 1.9.3 (N2-c.5): the lines of the fences are skipped as in the other readers of the plan; a plan that code_paths
+      # cannot read is STALE (touched), never fewer cited paths
+      if ! cited=$(printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0' | full_line | code_paths); then
+        cited=""; what="${what:+$what, }touched"
+      fi
+      [ -n "$cited" ] && hit=$([ -f "${prev%.md}.run/touched.txt" ] && tr -d '\r' < "${prev%.md}.run/touched.txt" | grep -xF -f <(printf '%s\n' "$cited") | head -1)   # CONTROLLO-L6-TOUCHED
+      [ -n "$hit" ] && what="${what:+$what, }touched: $hit"
     fi
-    [ -n "$cited" ] && hit=$([ -f "${prev%.md}.run/touched.txt" ] && tr -d '\r' < "${prev%.md}.run/touched.txt" | grep -xF -f <(printf '%s\n' "$cited") | head -1)   # CONTROLLO-L6-TOUCHED
-    [ -n "$hit" ] && what="${what:+$what, }touched: $hit"
   fi
   [ "$tst" = STALE ] && what="${what:+$what, }tests"   # CONFRONTO-TESTS
   if [ -z "$what" ]; then echo "Status: FRESH"; else echo "Status: STALE ($what)"; fi
@@ -4329,8 +4491,11 @@ def cmd_corretto(M, tid, cl_in, vp, np_, run):
     return fine(0)
 
 
-def cmd_wbasis(spec, nr, fp):
-    """scrive (o sostituisce) \u00b7 tests <fp> in coda alla riga Approved basis (riga nr), fine riga conservata"""
+def cmd_wbasis(spec, nr, fp, campo="tests"):
+    """scrive (o sostituisce) \u00b7 <campo> <fp> in coda alla riga Approved basis (riga nr), fine riga conservata;
+    1.9.3 (S9): the field is tests (default) or citati; fp "-" removes the field"""
+    if campo not in ("tests", "citati"):
+        return 1
     with open(spec, encoding="utf-8", newline="") as fh:
         lines = fh.read().splitlines(keepends=True)
     i = int(nr) - 1
@@ -4340,11 +4505,11 @@ def cmd_wbasis(spec, nr, fp):
     eol = lines[i][len(body):]
     if not body.startswith("Approved basis:"):
         return 1
-    body = re.sub(r"[ \t]*\u00b7[ \t]*tests[ \t]+[0-9a-f]+", "", body).rstrip()
-    lines[i] = body + " \u00b7 tests " + fp + eol
-    with open(spec + ".tests.tmp", "w", encoding="utf-8", newline="") as fh:
+    body = re.sub(r"[ \t]*\u00b7[ \t]*" + campo + r"[ \t]+[0-9a-f]+", "", body).rstrip()
+    lines[i] = body + ("" if fp == "-" else " \u00b7 " + campo + " " + fp) + eol
+    with open(spec + "." + campo + ".tmp", "w", encoding="utf-8", newline="") as fh:
         fh.write("".join(lines))
-    os.replace(spec + ".tests.tmp", spec)
+    os.replace(spec + "." + campo + ".tmp", spec)
     return 0
 
 
@@ -4372,7 +4537,7 @@ def cmd_code_paths():
 
 cmd = sys.argv[1]
 if cmd == "wbasis":
-    sys.exit(cmd_wbasis(*sys.argv[2:5]))
+    sys.exit(cmd_wbasis(*sys.argv[2:6]))
 if cmd == "code_paths":
     sys.exit(cmd_code_paths())
 _CONF["root"] = sys.argv[2]   # the repository root: maat.json by default, read at the first question (conf)

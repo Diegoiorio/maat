@@ -300,6 +300,14 @@ out_has "$KB" "file dell'anello precedente: stessa catena, non altri flussi" "^A
 out_has "$KB" "base dell'anello = .post-tree dell'anello 1" "^Base anello: $(cat "$RA/log/02-implement.post-tree")$"
 printf 'src/a.py\nsrc/b.py\n' > "$RA/touched.txt"
 expect "L6: file citato da 2 nel touched.txt di 1 (approvato mentre 1 implementava) → STALE, giro delta" "^STOP — spec o piano cambiati .*STALE \(touched: src/b.py\)"
+# 1.9.3 (S9): plan of 2 approved after the code of 1 was reviewed, with "citati" (the cited files as it read them, the
+# format of plan-check.sh basis --write-citati): the same content in the .post-tree of 1 → IMPLEMENT instead of the STOP
+C9=$(printf 'src/b.py %s\n' "$(git rev-parse -q --verify "$(cat "$RA/log/02-implement.post-tree"):src/b.py")" | sha256sum | cut -c1-12)
+sed -i "s/^Approved basis: .*/& · citati $C9/" "$KB"
+expect "S9: citati uguale al .post-tree di 1 → IMPLEMENT invece dello STOP (touched)" "^IMPLEMENT"
+sed -i "s/ · citati $C9\$/ · citati 000000000000/" "$KB"
+expect "  S9 controprova: citati diverso dal .post-tree di 1 → STOP (citati: src/b.py)" "^STOP — spec o piano cambiati .*STALE \(citati: src/b.py\)"
+sed -i "s/ · citati 000000000000\$//" "$KB"
 printf 'src/a.py\n' > "$RA/touched.txt"
 printf 'mano umana\n' > src/b.py
 expect "anello 2 all'avvio con il tree diverso dal .post-tree di 1 → STOP" "^STOP — catena: il working tree .* non e' il .post-tree dell'anello 1"

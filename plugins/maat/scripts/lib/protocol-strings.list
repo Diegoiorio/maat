@@ -15,6 +15,7 @@
 scripts/plan-check.sh	nessuna sezione '## Piano di implementazione' \(fuori dai blocchi di codice\)	1: stdout di basis e contract (basis entra in State, cycle-state.sh:235)
 scripts/plan-check.sh	basis --write-tests: .*	1: stdout di basis --write-tests (stesso comando di basis, letto da run-phase dopo test-red)
 scripts/plan-check.sh	registrata in Approved basis	1: stdout di basis --write-tests
+scripts/plan-check.sh	Citati: non registrati — 	1.9.3 S9: prefisso dello stdout di basis --write-citati (stesso comando di basis, letto dalle suite); la coda segue la lingua
 scripts/plan-check.sh	Catena: anello \$k/\$nk di .*|precedente %s \(%s\)|echo (chiuso|aperto)	1+3: riga Catena: di basis (entra in State)
 scripts/plan-check.sh	\$\{rec:-assente\}	1: Recorded: assente di basis (entra in State)
 scripts/plan-check.sh	Plan status: \(assente\)|Test level: legacy \((assente|duplicata: \$n)\)|Superfici a rischio: |Pavimento: \$s \(riga \$pl\)|Obbligo: \$s — né pavimento né ⚠️|Statica sufficiente: \$s — \$why \(riga \$wn\)|Obbligo: \$s — ⚠️ senza deroga \(riga \$wn\)|Rischio: riga |Piano di test: \$\{r:-assente\}|Tracciabilità requisiti: \$\{r:-assente\}	1: chiavi e valori di contract, lette da implementation-review-cycle/SKILL.md:83-86, prompt-revisore.md:69

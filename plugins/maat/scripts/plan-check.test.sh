@@ -911,6 +911,128 @@ IFF=$(grep -rl '^Interfaccia per:' "$G/wf"); sed -i 's/^Interfaccia per:/Interfa
 IF2=$(bash "$PC" basis "$B2" 2>/dev/null | grep -o 'interfaccia [0-9a-f]\{12\}')
 sed -i 's/^Interface for:/Interfaccia per:/' $IFF
 [ -n "$IFF" ] && [ -n "$IF1" ] && [ "$IF1" = "$IF2" ] && pass=$((pass+1)) || { echo "FAIL [L6: Interface for: = stessa impronta di Interfaccia per: ('$(printf '%s' "$IF1" | paste -sd'|' -)' / '$(printf '%s' "$IF2" | paste -sd'|' -)', file: $(printf '%s' "$IFF" | paste -sd' ' -))]"; fail=$((fail+1)); }
+# ── 1.9.3 (S9): L6 with "citati" — the plan of ring 2 approved after ring 1's code was reviewed (APPROVED, still open).
+# Same repo catrepo, a chain of its own (wf9). The cited set P = the paths of the plan of ring 2 (src/x.py) ∪ the
+# "Interfaccia per:" of ring 1 (src/y.py). Counterproofs on mutants of plan-check.sh (mutpc).
+S9="$G/wf9"; mkdir -p "$S9"
+S9A="$S9/spec-s-1-a.md" S9B="$S9/spec-s-2-b.md" S9R1="$S9/spec-s-1-a.run" S9R2="$S9/spec-s-2-b.run"
+s9ok() { local d=$1; shift; if "$@"; then pass=$((pass+1)); else echo "FAIL [$d]"; fail=$((fail+1)); fi; }
+s9init() { # [$1 = step line of the plan of ring 2]: ring 1 reviewed APPROVED, NEEDS_VERIFICATION (open); ring 2 approved
+  printf 'x1\n' > "$G/src/x.py"; printf 'y1\n' > "$G/src/y.py"; rm -rf "$S9R1" "$S9R2"; mkdir -p "$S9R1/log" "$S9R2/log"
+  printf '%s\n' "# Madre" "Figlie: spec-s-1-a, spec-s-2-b" "## Requisiti funzionali" "### RF1 — uno" "### RF2 — due" > "$S9/spec-s.md"
+  printf '%s\n' "# Figlia" "Dipende da: nessuno" 'Interfaccia per: `src/y.py` — api' "## Requisiti funzionali" "1. RF1 — testo" \
+    "## Piano di implementazione" "Plan status: APPROVED" '1. Cambia `src/x.py` e `src/y.py`.' \
+    "## Review implementazione" "Review status: APPROVED" "Feature status: NEEDS_VERIFICATION" "Reviewed snapshot: base s1 · tree t1" > "$S9A"
+  printf '%s\n' "# Figlia" "Dipende da: spec-s-1-a" "Interfaccia per: nessuna" "## Requisiti funzionali" "1. RF2 — testo" \
+    "## Piano di implementazione" "Plan status: APPROVED" "Superfici a rischio: nessuna" "${1:-1. Usa \`src/x.py:1\`.}" > "$S9B"
+  approve "$S9B"
+}
+s9pre() { bash "$PC" basis --citati-inizio "$S9B" --out "$S9R2/log/$1.citati-pre" >/dev/null 2>&1; : > "$S9R2/log/$1.jsonl"; }
+s9snap() { sed -i "s/^Reviewed snapshot: .*/Reviewed snapshot: $1/" "$S9A"; }
+s9close() { # ring 1 closes on the current working tree (Finalize on its Reviewed snapshot, .post-tree); touched.txt = the arguments
+  local sn; sn=$(sed -n 's/^Reviewed snapshot: //p' "$S9A")
+  sed -i 's/^Feature status: .*/Feature status: IMPLEMENTED/' "$S9A"
+  printf '%s\n' "Finalize: IMPLEMENTED — snapshot $(printf '%s' "$sn" | sha256sum | cut -c1-12) — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$S9A"
+  (cd "$G" && bash "$HERE/review-surface.sh" tree) > "$S9R1/log/09-fix.post-tree"; printf '%s\n' "$@" > "$S9R1/touched.txt"
+}
+s9pm() { env MAAT_ROOT="$PLUGIN_DIR" bash "$@"; }   # a mutant of plan-check.sh, the plugin from MAAT_ROOT
+s9has() { grep -Eq '^Approved basis: .* · citati [0-9a-f]{12}$' "$S9B"; }
+s9not() { ! grep -q 'citati' "$S9B"; }
+# --citati-inizio: nothing with ring 1 not yet reviewed APPROVED; snapshot=, tree=, ora= once it is
+s9init; sed -i 's/^Review status: APPROVED$/Review status: NEEDS_CHANGES/' "$S9A"; s9pre 02-plan
+s9ok "S9 --citati-inizio: anello 1 senza review APPROVED = nessun file" [ ! -f "$S9R2/log/02-plan.citati-pre" ]
+sed -i 's/^Review status: NEEDS_CHANGES$/Review status: APPROVED/' "$S9A"; s9pre 02-plan
+expect 0 "^snapshot=$(printf '%s' 'base s1 · tree t1' | sha256sum | cut -c1-12)$" "S9 --citati-inizio: anello 1 APPROVED = snapshot= (impronta del Reviewed snapshot)" -- cat "$S9R2/log/02-plan.citati-pre"
+expect 0 "^tree=[0-9a-f]{40}$" "S9 --citati-inizio: tree= del working tree" -- cat "$S9R2/log/02-plan.citati-pre"
+expect 0 "^ora=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$" "S9 --citati-inizio: ora= UTC" -- cat "$S9R2/log/02-plan.citati-pre"
+# --write-citati: recorded at the end of the plan phase; Basis: without citati, the plan stays FRESH
+expect 0 "^Citati: [0-9a-f]{12} registrata in Approved basis$" "S9 --write-citati: anello 1 APPROVED e aperto, inizio = fine = citati registrato" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9 --write-citati: · citati <12 hex> in coda alla riga Approved basis" s9has
+expect 0 "^Status: FRESH$" "S9: con citati registrato e anello 1 aperto = FRESH" -- bash "$PC" basis "$S9B"
+refute "^Basis: .*citati" "S9: la Basis non stampa citati (lo State non cambia)" -- bash "$PC" basis "$S9B"
+# ring 1 closes with src/x.py (cited) in its touched.txt and the same content as at approval: FRESH (1.9.2: STALE (touched))
+s9close src/x.py
+expect 0 "^Status: FRESH$" "S9 L6: src/x.py nel touched.txt di 1 ma uguale nel .post-tree = FRESH" -- bash "$PC" basis "$S9B"
+if mutpc s9ramo 's/^    if \[ -n "\$crec" \]; then   # CITATI-L6$/    if false; then/'; then
+  expect 0 "^Status: STALE \(touched: src/x.py\)$" "controprova S9: senza il ramo citati il caso uguale torna STALE (touched) (rosso)" -- s9pm "$T/pcm-s9ramo/plan-check.sh" basis "$S9B"
+else echo "FAIL [controprova S9 ramo citati: la mutazione non si applica]"; fail=$((fail+1)); fi
+# src/x.py different in the .post-tree: STALE (citati: src/x.py)
+s9init; s9pre 02-plan; bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2" >/dev/null; printf 'x2\n' > "$G/src/x.py"; s9close src/x.py src/y.py
+expect 0 "^Status: STALE \(citati: src/x.py\)$" "S9 L6: src/x.py diverso nel .post-tree = STALE (citati: src/x.py)" -- bash "$PC" basis "$S9B"
+if mutpc s9ugu 's/^      elif \[ "\$cnow" != "\$crec" \]; then   # CONFRONTO-CITATI$/      elif false; then/'; then
+  expect 0 "^Status: FRESH$" "controprova S9: forzando «uguale» il caso src/x.py diverso da' FRESH (rosso)" -- s9pm "$T/pcm-s9ugu/plan-check.sh" basis "$S9B"
+else echo "FAIL [controprova S9 confronto: la mutazione non si applica]"; fail=$((fail+1)); fi
+mv "$S9R1/log/09-fix.post-tree" "$T/s9pt"
+expect 0 "^Status: STALE \(citati\)$" "S9 L6: .post-tree dell'anello 1 assente con citati = STALE (citati)" -- bash "$PC" basis "$S9B"
+mv "$T/s9pt" "$S9R1/log/09-fix.post-tree"
+# an interface file of ring 1 NOT cited by plan 2, changed between approval and .post-tree, not in touched: STALE (citati)
+s9init; s9pre 02-plan; bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2" >/dev/null; printf 'y2\n' > "$G/src/y.py"; s9close src/w.py
+expect 0 "^Status: STALE \(citati\)$" "S9 L6: file d'interfaccia di 1 cambiato, non citato e non nel touched = STALE (citati)" -- bash "$PC" basis "$S9B"
+# ring 1 changed during the plan phase (FIX + new review, still APPROVED): nothing recorded, L6 of today at closing
+s9init; s9pre 02-plan; printf 'x2\n' > "$G/src/x.py"; s9snap "base s2 · tree t2"
+expect 0 "^Citati: non registrati — snapshot dell'anello precedente cambiato durante la fase di piano" "S9 --write-citati: snapshot di k-1 cambiato = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9: snapshot di k-1 cambiato, spec senza citati" s9not
+s9close src/x.py
+expect 0 "^Status: STALE \(touched: src/x.py\)$" "S9: snapshot di k-1 cambiato, a anello 1 chiuso = STALE (touched) come oggi" -- bash "$PC" basis "$S9B"
+if mutpc s9ini 's/ || { msg plan-check-193\.citati_[a-z_]*; return 1; }   # CITATI-INIZIO-FINE$/ || :/'; then
+  s9init; s9pre 02-plan; printf 'x2\n' > "$G/src/x.py"; s9snap "base s2 · tree t2"
+  s9pm "$T/pcm-s9ini/plan-check.sh" basis --write-citati "$S9B" --run-dir "$S9R2" >/dev/null; s9close src/x.py
+  expect 0 "^Status: FRESH$" "controprova S9: senza il confronto inizio/fine il caso k-1 cambiato scrive citati e da' FRESH (rosso)" -- s9pm "$T/pcm-s9ini/plan-check.sh" basis "$S9B"
+else echo "FAIL [controprova S9 inizio/fine: la mutazione non si applica]"; fail=$((fail+1)); fi
+# same snapshot, src/x.py changed between start and end of the phase
+s9init; s9pre 02-plan; printf 'x2\n' > "$G/src/x.py"
+expect 0 "^Citati: non registrati — i file citati sono cambiati durante la fase di piano" "S9 --write-citati: P cambiato durante la fase = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9close src/x.py
+expect 0 "^Status: STALE \(touched: src/x.py\)$" "S9: P cambiato durante la fase, a anello 1 chiuso = STALE (touched)" -- bash "$PC" basis "$S9B"
+# no start file; ring 1 not APPROVED at the start and APPROVED at the end
+s9init; : > "$S9R2/log/02-plan.jsonl"
+expect 0 "^Citati: non registrati — la label 02-plan non ha il file d'inizio" "S9 --write-citati: senza file d'inizio = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9: senza file d'inizio, spec senza citati" s9not
+s9init; sed -i 's/^Review status: APPROVED$/Review status: NEEDS_CHANGES/' "$S9A"; s9pre 02-plan; sed -i 's/^Review status: NEEDS_CHANGES$/Review status: APPROVED/' "$S9A"
+expect 0 "^Citati: non registrati — la label 02-plan non ha il file d'inizio" "S9 --write-citati: anello 1 APPROVED solo alla fine = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9close src/x.py
+expect 0 "^Status: STALE \(touched: src/x.py\)$" "S9: anello 1 APPROVED solo alla fine, a anello 1 chiuso = STALE (touched)" -- bash "$PC" basis "$S9B"
+# two plan labels: 02-plan on snapshot s1, a FIX of ring 1 between the launches, 04-plan on snapshot s2 (start = end)
+s9init; s9pre 02-plan; printf 'x2\n' > "$G/src/x.py"; s9snap "base s2 · tree t2"; s9pre 04-plan
+expect 0 "^Citati: non registrati — snapshot dell'anello precedente diverso fra i lanci della fase di piano" "S9 --write-citati: due label con snapshot diversi = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9close src/x.py
+expect 0 "^Status: STALE \(touched: src/x.py\)$" "S9: due label con snapshot diversi, a anello 1 chiuso = STALE (touched)" -- bash "$PC" basis "$S9B"
+if mutpc s9lab 's/ | LC_ALL=C sort -u)   # CITATI-TUTTE-LE-LABEL$/ | LC_ALL=C sort -u | tail -1)/'; then
+  s9init; s9pre 02-plan; printf 'x2\n' > "$G/src/x.py"; s9snap "base s2 · tree t2"; s9pre 04-plan
+  s9pm "$T/pcm-s9lab/plan-check.sh" basis --write-citati "$S9B" --run-dir "$S9R2" >/dev/null; s9close src/x.py
+  expect 0 "^Status: FRESH$" "controprova S9: controllando solo l'ultima label il caso due label scrive citati e da' FRESH (rosso)" -- s9pm "$T/pcm-s9lab/plan-check.sh" basis "$S9B"
+else echo "FAIL [controprova S9 label: la mutazione non si applica]"; fail=$((fail+1)); fi
+# two labels, one of them without a start file
+s9init; s9pre 02-plan; : > "$S9R2/log/04-plan.esito"
+expect 0 "^Citati: non registrati — la label 04-plan non ha il file d'inizio" "S9 --write-citati: due label, una senza inizio = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9: una label senza inizio, spec senza citati" s9not
+# code_paths exits 1 on the plan: nothing recorded, STALE at closing
+s9init '1. Usa `src/x.py:1` e `a \` b`.'; s9pre 02-plan
+expect 0 "^Citati: non registrati — i percorsi citati non si leggono" "S9 --write-citati: code_paths esce 1 sul piano = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9close src/x.py
+expect 0 "^Status: STALE \(touched" "S9: code_paths illeggibile, a anello 1 chiuso = STALE (touched)" -- bash "$PC" basis "$S9B"
+# --write-citati: ring 1 not APPROVED = no write (identical spec), exit 0; Approved basis STALE = exit 1; outside a chain = no write
+s9init; s9pre 02-plan; sed -i 's/^Review status: APPROVED$/Review status: NEEDS_CHANGES/' "$S9A"; cp "$S9B" "$T/s9b.md"
+expect 0 "^Citati: non registrati — l'anello precedente non e' revisionato APPROVED" "S9 --write-citati: anello 1 senza review APPROVED alla fine = nulla, uscita 0" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9 --write-citati: anello 1 non APPROVED, spec identica" cmp -s "$S9B" "$T/s9b.md"
+s9init; s9pre 02-plan; sed -i 's/^1\. Usa .*/1. Usa `src\/x.py:2`./' "$S9B"
+expect 1 "^basis --write-citati: approvazione STALE \(plan\)" "S9 --write-citati: Approved basis STALE = uscita 1" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9 --write-citati: approvazione STALE, spec senza citati" s9not
+cp "$T/base.md" "$T/s9-fuori.md"
+expect 0 "^Citati: non registrati — spec fuori da una catena" "S9 --write-citati: spec fuori catena = nulla" -- bash "$PC" basis --write-citati "$T/s9-fuori.md"
+s9ok "S9 --write-citati: spec fuori catena identica" cmp -s "$T/s9-fuori.md" "$T/base.md"
+# fail-closed: a citati recorded by an earlier launch is dropped when a later launch cannot confirm it
+s9init; s9pre 02-plan; bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2" >/dev/null; s9ok "S9: citati del primo lancio" s9has
+s9snap "base s2 · tree t2"; s9pre 04-plan
+expect 0 "^Citati: non registrati — .* · tolto il citati registrato da un lancio precedente$" "S9 --write-citati: un lancio successivo che non conferma toglie il citati precedente" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9: citati precedente tolto" s9not
+expect 0 "^Status: FRESH$" "S9: citati tolto, anello 1 aperto = FRESH (riga Approved basis fuori dall'impronta)" -- bash "$PC" basis "$S9B"
+# CRLF spec: the rewritten line keeps its CRLF
+s9init; sed -i 's/$/\r/' "$S9B"; s9pre 02-plan
+expect 0 "^Citati: [0-9a-f]{12} registrata in Approved basis$" "S9 --write-citati: spec CRLF registrata" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9 --write-citati: spec CRLF, nessuna riga senza CR" [ "$(tr -cd '\r' < "$S9B" | wc -c)" -eq "$(tr -cd '\n' < "$S9B" | wc -c)" ]
+s9crlf() { tr '\r' '#' < "$S9B" | grep -Eq '^Approved basis: .* · citati [0-9a-f]{12}#$'; }   # grep of Git Bash drops the CR
+s9ok "S9 --write-citati: spec CRLF, citati in coda alla riga (CR conservato)" s9crlf
 export PLAN_CHECK_ROOT="$R"
 # ── test-red phase (harness-pt11): scope, test fingerprint in the basis, verification of the reds, stubs and L2 ──────────
 # Counterproofs by mutation (run by hand with PC=<variant>): without CLASSIFICAZIONE-IMPORT the import case becomes

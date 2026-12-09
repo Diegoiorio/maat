@@ -37,6 +37,13 @@ frame of vitest, a matcher source in a vitest `red if`). The harness fingerprint
 - **Never install inside a cycle worktree.** Documented in the reference and in `ciclo-worktree.sh`; a dependency link
   renamed by an install inside the worktree (`.<name>-*`) is a STOP on resume, a warning in `stato` and named by
   `rimuovi`; the session guard gives an install in a cycle worktree its own reason (the decision does not change).
+- **L6: the plan of ring k goes STALE at k−1's closing only if the code it cites changed.** A plan approved while
+  ring k−1 was reviewed `APPROVED` but still open went STALE (`touched`) when k−1 closed, even with its files
+  unchanged. Now the plan phase records, by code, the content of every file the plan cites plus k−1's interface files
+  (` · citati <fp>` in the `Approved basis:`), only if k−1 had the same reviewed snapshot at the start of every plan
+  launch and at the end and those files did not change during the phase; at k−1's closing the same files are compared
+  in its last `.post-tree`: equal → no STALE, different → `STALE (citati…)` (stricter than before for a cited file
+  changed by someone else). Without `citati` the rule is the one of 1.9.2.
 
 ## 1.9.2 — the counterproof mirror of a single-root Node project gets its node_modules (read-only)
 

@@ -718,6 +718,39 @@ FAKE_RESULT='{"type":"result","result":"ESITO FASE chiusura: STOP — e2e rosso"
 check "  e2e non riusciti → NEEDS_VERIFICATION" 'grep -q "^Chiusura: NEEDS_VERIFICATION — e2e non riusciti" "$CD/spec-m.run/chiusura.txt"'
 rm -f "$CD/spec-m-1-a.run/base.txt"; crun spec-m 77-chiusura
 check "base del primo anello assente → NEEDS_VERIFICATION, nessun gate" 'grep -q "^Chiusura: NEEDS_VERIFICATION — base del primo anello assente" "$CD/spec-m.run/chiusura.txt" && [ ! -f "$T/c77-chiusura.gates-args" ]'
+# 9b. 1.9.3 (S9): plan phase of ring 2 with ring 1 reviewed APPROVED and still open, in a repo of its own: the start file
+#     log/<label>.citati-pre is written BEFORE the subsession (plan-check.sh basis --citati-inizio), the OK phase records
+#     " · citati <fp>" in the Approved basis (--write-citati) and the state= of .esito is the State read AFTER the write
+R9="$T/repo9"; W9="$R9/wf"; mkdir -p "$R9/src" "$W9"
+(cd "$R9" && git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false \
+  && printf 'x1\n' > src/x.py && git add -A && git commit -qm init)
+printf '%s\n' "# M" "Figlie: spec-q-1-a, spec-q-2-b" "## Requisiti funzionali" "1. RF1 — a" "2. RF2 — b" > "$W9/spec-q.md"
+printf '%s\n' "# A" "Dipende da: nessuno" "Interfaccia per: nessuna" "## Piano di implementazione" "Plan status: APPROVED" "Test level: std" \
+  "### Passi" "1. \`src/x.py\`" "## Review implementazione" "Review status: APPROVED" "Feature status: NEEDS_VERIFICATION" \
+  "Reviewed snapshot: base q1 · tree q1" > "$W9/spec-q-1-a.md"
+q9spec() { printf '%s\n' "# B" "Dipende da: spec-q-1-a" "Interfaccia per: nessuna" "## Piano di implementazione" "Plan status: APPROVED" \
+    "Test level: std" "Superfici a rischio: nessuna" "### Passi" "1. Usa \`src/x.py\`." > "$W9/spec-q-2-b.md"
+  local b; b=$(PLAN_CHECK_ROOT="$R9" bash "$HERE/plan-check.sh" basis "$W9/spec-q-2-b.md" | sed -n 's/^Basis: //p')
+  sed -i "s/^Superfici a rischio: .*/&\nApproved basis: $b/" "$W9/spec-q-2-b.md"; rm -rf "$W9/spec-q-2-b.run"; }
+q9state() { FIC_REPO="$R9" PLAN_CHECK_ROOT="$R9" bash "$HERE/cycle-state.sh" "$W9/spec-q-2-b.md" 2>/dev/null | sed -n 's/^State: //p'; }
+q9run() { # $1 run-phase.sh, $2 label
+  FIC_REPO="$R9" PLAN_CHECK_ROOT="$R9" FAKE_OUT="$T/q$2" FAKE_ALTRO="cp '$W9/spec-q-2-b.run/log/$2.citati-pre' '$T/q$2.visto' 2>/dev/null; :" \
+    bash "$1" "$W9/spec-q-2-b.run" "$2" "$T/prompt.md" 2>"$T/q$2.err" </dev/null; }
+q9spec; Q9S0=$(q9state)
+q9run "$RP" 90-plan; rc=$?
+check "S9: fase plan dell'anello 2 → il file d'inizio c'e' gia' quando parte la sotto-sessione" '[ $rc -eq 0 ] && grep -Eq "^snapshot=[0-9a-f]{12}$" "$T/q90-plan.visto" && grep -Eq "^tree=[0-9a-f]{40}$" "$T/q90-plan.visto"'
+check "  fase plan OK → citati registrato in Approved basis" 'grep -Eq "^Approved basis: .* · citati [0-9a-f]{12}$" "$W9/spec-q-2-b.md"'
+check "  state= del .esito = State ricalcolato dopo la scrittura (diverso da quello di prima)" 's=$(sed -n "s/^state=//p" "$W9/spec-q-2-b.run/log/90-plan.esito"); [ -n "$s" ] && [ "$s" = "$(q9state)" ] && [ "$s" != "$Q9S0" ]'
+HC9="$T/hc9"; mkdir -p "$HC9"; cp -r "$HERE" "$HC9/scripts"; cp -r "$HERE/../schemas" "$HERE/../.claude-plugin" "$HC9/"
+sed 's/^      if \[ -f "\$sp_md" \] && \[ "\$(cksum < "\$sp_md" 2>\/dev\/null)" != "\$sp_sum" \]; then cycle_state_read "\$sp_md" || cs_stop; fi   # CITATI-STATO$/      :   # MUTANTE: niente rilettura/' "$RP" > "$HC9/scripts/run-phase.sh"
+if cmp -s "$RP" "$HC9/scripts/run-phase.sh"; then fail=$((fail + 1)); n=$((n + 1)); echo "FAIL: controprova S9 (state=): la mutazione non si applica"
+else
+  q9spec; q9run "$HC9/scripts/run-phase.sh" 91-plan
+  check "controprova S9: senza la rilettura dopo la scrittura state= resta quello di prima (il caso sopra sarebbe rosso)" 'grep -Eq "· citati [0-9a-f]{12}$" "$W9/spec-q-2-b.md" && [ "$(sed -n "s/^state=//p" "$W9/spec-q-2-b.run/log/91-plan.esito")" = "$Q9S0" ]'
+fi
+sed -i 's/^Review status: APPROVED$/Review status: NEEDS_CHANGES/' "$W9/spec-q-1-a.md"; q9spec
+q9run "$RP" 92-plan; rc=$?
+check "S9: anello 1 senza review APPROVED → nessun file d'inizio, nessun citati, la fase esce 0" '[ $rc -eq 0 ] && [ ! -f "$T/q92-plan.visto" ] && [ ! -f "$W9/spec-q-2-b.run/log/92-plan.citati-pre" ] && ! grep -q citati "$W9/spec-q-2-b.md"'
 # 10. test-red phase (harness-pt11): lock, guard scope, driver verification (targeted gates.sh + plan-check.sh
 #    red), closing (stub, test fingerprint in the basis, gen); S3 (test-stage, staging); comparison of the acceptance
 #    tests after implement. Counterproof by mutation (run by hand with RP=<variant>): without

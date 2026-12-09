@@ -204,6 +204,11 @@
 # <run-dir>/staging/, <run-dir>/staging.fp = plan fingerprint at launch. A test-red that finds the staging with
 # the current plan fingerprint -> copies the scope files into the tree (staging -> staging.copiato), no
 # subsession, and the verification; different fingerprint -> staging discarded, the subsession writes the tests.
+# PLAN PHASE OF A RING k >= 2 (1.9.3, S9; L6): before the subsession `plan-check.sh basis --citati-inizio` writes
+# log/<label>.citati-pre (k-1 open and already reviewed APPROVED: its snapshot and the working tree now); at the end of
+# an OK plan phase `plan-check.sh basis --write-citati` appends " · citati <fp>" to the Approved basis when every plan
+# label of the run dir confirms it, and the State is read again if the spec changed. A failure is an AVVISO: no citati
+# = the L6 rule of 1.9.2 (safe side).
 #
 # To update THIS file while a cycle is running: write a copy and `mv` it over the original.
 # Rewriting it in place is dangerous: bash rereads the script from disk while executing it.
@@ -693,7 +698,8 @@ rm -f "$ex" "$dir/log/$label.esito" "$log.result" "$log.pos" "$log.pending" "$di
   "$dir/log/$label.result.json" "$dir/log/$label.finalize" "$dir/log/$label.parallelo" "$dir/log/$label.counterproof" \
   "$dir/log/$label.spec-pre" "$dir/log/$label.gates.scartato" "$dir/log/$label.counterproof.scartato" \
   "$dir/log/$label.corsie" "$dir/log/$label.cambiati" "$dir/log/$label.posteriori" "$dir/log/$label".corsia-* \
-  "$dir/log/$label.cambiati-fase" "$dir/log/$label.altri-flussi" "$dir/log/$label.avvisi" "$dir/log/$label.touched-pre"
+  "$dir/log/$label.cambiati-fase" "$dir/log/$label.altri-flussi" "$dir/log/$label.avvisi" "$dir/log/$label.touched-pre" \
+  "$dir/log/$label.citati-pre"
 : > "$log"
 printf '%s' "${notes:+$notes
 }" > "$err"
@@ -708,6 +714,11 @@ TR="$dir/test-red"
 if [ "$phase" = test-red ] || [ "$phase" = test-stage ]; then   # harness-pt11: format 2 only
   { [ -f "$SPEC_F" ] && bash "$PC" contract "$SPEC_F" 2>/dev/null | tr -d '\r' | grep -qx 'Plan format: 2'; } ||
     { echo "$(msg run-phase.format2_only phase="$phase" spec="$SPEC_F")" | tee -a "$err" >&2; finish 2; }
+fi
+# 1.9.3 (S9): the state of ring k-1 at the start of a plan phase, BEFORE the subsession (see PLAN PHASE OF A RING)
+if [ "$phase" = plan ] && [ -f "$SPEC_F" ]; then
+  bash "$PC" basis --citati-inizio "$SPEC_F" --out "$dir/log/$label.citati-pre" >> "$err" 2>&1 ||
+    echo "AVVISO: $(msg run-phase-193.citati_pre_failed label="$label")" >> "$err"
 fi
 
 # --- harness fingerprint: recorded at the first launch, checked at every later phase ---
@@ -2583,6 +2594,13 @@ originale=$orig}"; }
       sp_sum=$(cksum < "$sp_md" 2>/dev/null)
       difensive
       if [ -f "$sp_md" ] && [ "$(cksum < "$sp_md" 2>/dev/null)" != "$sp_sum" ]; then cycle_state_read "$sp_md" || cs_stop; fi
+    fi ;;
+  plan)   # 1.9.3 (S9): " · citati <fp>" recorded on an OK plan phase of a ring (before the state); a failure = AVVISO
+    if [ $cs_ok -eq 1 ] && [ -f "$sp_md" ] && printf '%s\n' "$esito" | sed -n 1p | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: OK'; then
+      sp_sum=$(cksum < "$sp_md" 2>/dev/null)
+      bash "$PC" basis --write-citati "$sp_md" --run-dir "$dir" >> "$err" 2>&1 ||
+        { ct_rc=$?; avviso "AVVISO: $(msg run-phase-193.citati_failed label="$label" rc="$ct_rc")"; }
+      if [ -f "$sp_md" ] && [ "$(cksum < "$sp_md" 2>/dev/null)" != "$sp_sum" ]; then cycle_state_read "$sp_md" || cs_stop; fi   # CITATI-STATO
     fi ;;
   esac
   if [ -n "$esito" ]; then
