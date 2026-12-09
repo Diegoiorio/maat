@@ -3257,6 +3257,44 @@ if mutpc n2d 's/^        msg = senza_cornice(raw) if cornice else nrm(raw)  # CO
   expect 0 "^rosso T1: dimostrato " "controprova N2-d: con nrm del corpo intero il testo della cornice torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2d/plan-check.sh" rossi "$T/n2d-src.md" --evidence "$T/ev93-fr" --run-dir "$T/n2d.run"
 else echo "FAIL [controprova N2-d: la mutazione non si applica]"; fail=$((fail+1)); fi
 
+# ── 1.9.3 (S2): lint2 refuses a vitest red if written as the source of the matcher ─────────────────────────────────
+s2m93() { # <file> <red if of the mutation>: T1 with a vitest counterproof
+  spec93 "$F93" 'rosso se: la somma' "\`modules/app/apps/admin/utils/somma.ts\` · \`somma\` · \`return 0\` → \`return 1\` · rosso se: \`$2\`" > "$1"
+}
+s2m93 "$T/s2-a.md" 'toBeDefined()'
+expect 1 "^VIOLAZIONE: riga [0-9]+: T1: il rosso se toBeDefined\(\) è il sorgente di un matcher di vitest: .*per esempio «expected undefined not to be undefined»" "S2: rosso se toBeDefined() = VIOLAZIONE matcher_src con il suggerimento" -- bash "$PC" lint2 "$T/s2-a.md"
+s2m93 "$T/s2-b.md" 'toHaveBeenCalledTimes(1)'
+expect 1 "^VIOLAZIONE: .*il rosso se toHaveBeenCalledTimes\(1\) è il sorgente .*«to be called 1 times»" "S2: rosso se toHaveBeenCalledTimes(1) = VIOLAZIONE" -- bash "$PC" lint2 "$T/s2-b.md"
+s2m93 "$T/s2-c.md" ".not.toContain('X')"
+expect 1 "^VIOLAZIONE: .*il rosso se \.not\.toContain\('X'\) è il sorgente .*«to include 'X' / to contain 'X'»" "S2: rosso se .not.toContain('X') = VIOLAZIONE" -- bash "$PC" lint2 "$T/s2-c.md"
+s2m93 "$T/s2-d.md" 'expect(x).toBe(false)'
+expect 1 "^VIOLAZIONE: .*il rosso se expect\(x\)\.toBe\(false\) è il sorgente .*«to be false»" "S2: rosso se expect(x).toBe(false) = VIOLAZIONE" -- bash "$PC" lint2 "$T/s2-d.md"
+for x in 'expected undefined not to be undefined' 'to be called 1 times' 'x.toString is not a function' 'd.toISOString(…) returned'; do
+  s2m93 "$T/s2-ok.md" "$x"
+  expect 0 "^lint2: OK" "S2: rosso se «$x» = nessuna VIOLAZIONE (elenco chiuso dei prefissi)" -- bash "$PC" lint2 "$T/s2-ok.md"
+done
+spec93 '`modules/api/tests/test_calc.py::test_somma`' 'rosso se: la somma' '`modules/api/app/services/calc.py` · `somma` · `return 0` → `return 1` · rosso se: `assert x.toBe(1)`' > "$T/s2-py.md"
+refute "matcher" "S2: runner pytest, rosso se «assert x.toBe(1)» = nessun controllo dei matcher" -- bash "$PC" lint2 "$T/s2-py.md"
+s2m93 "$T/s2-h.md" 'expect(element).toBeInTheDocument()'
+expect 0 "^AVVISO: riga [0-9]+: T1: expect\(element\)\.toBeInTheDocument\(\) è stampato solo dai matcher costruiti su matcherHint" "S2: forma matcherHint = AVVISO matcher_hint" -- bash "$PC" lint2 "$T/s2-h.md"
+refute "^VIOLAZIONE" "S2: forma matcherHint = nessuna VIOLAZIONE" -- bash "$PC" lint2 "$T/s2-h.md"
+s2m93 "$T/s2-hx.md" 'expect(x).toBeInTheDocument()'
+expect 1 "^VIOLAZIONE: .*il rosso se expect\(x\)\.toBeInTheDocument\(\) è il sorgente .*copia un frammento della riga dell'errore" "S2: expect(x).toBeInTheDocument() = VIOLAZIONE matcher_src (suggerimento generico)" -- bash "$PC" lint2 "$T/s2-hx.md"
+spec93 "$F93" 'rosso se: `toBe(2)` e `expect(x).toEqual([])`' '—' > "$T/s2-all.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: T1: ogni testo dell'asserzione è sorgente di un matcher \(toBe\(2\) \| expect\(x\)\.toEqual\(\[\]\)\)" "S2: colonna asserzione tutta sorgente = VIOLAZIONE matcher_src_all" -- bash "$PC" lint2 "$T/s2-all.md"
+spec93 "$F93" 'rosso se: `expected 1 to be 2` e `toBe(2)`' '—' > "$T/s2-mix.md"
+expect 0 "^AVVISO: riga [0-9]+: T1: testi dell'asserzione che sono sorgente di un matcher \(toBe\(2\)\)" "S2: colonna asserzione mista = AVVISO matcher_src_assert" -- bash "$PC" lint2 "$T/s2-mix.md"
+refute "^VIOLAZIONE" "S2: colonna asserzione mista = nessuna VIOLAZIONE" -- bash "$PC" lint2 "$T/s2-mix.md"
+refute "matcher" "S2: nessun testo sorgente = nessuna riga" -- bash "$PC" lint2 "$T/n2b.md"
+if mutpc s2src 's/^MATCHER_SRC = re.compile(.*$/MATCHER_SRC = re.compile(r"(?!)")/'; then
+  expect 0 "^lint2: OK" "controprova S2: con MATCHER_SRC che non combacia mai toBeDefined() passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s2src/plan-check.sh" lint2 "$T/s2-a.md"
+else echo "FAIL [controprova S2 MATCHER_SRC: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s2all 's/^            if src and len(src) == len(T\["texts"\]):  # MATCHER-SRC-ALL$/            if False:/'; then
+  expect 0 "^AVVISO: .*testi dell'asserzione che sono sorgente" "controprova S2: senza il ramo matcher_src_all la riga tutta sorgente passa col solo AVVISO (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s2all/plan-check.sh" lint2 "$T/s2-all.md"
+else echo "FAIL [controprova S2 matcher_src_all: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s2hint 's/^MATCHER_HINT = re.compile(.*$/MATCHER_HINT = re.compile(r"")/'; then
+  expect 0 "^AVVISO: .*expect\(x\)\.toBeInTheDocument\(\) è stampato solo" "controprova S2: con MATCHER_HINT che combacia sempre expect(x).toBeInTheDocument() passa con l'AVVISO (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s2hint/plan-check.sh" lint2 "$T/s2-hx.md"
+else echo "FAIL [controprova S2 MATCHER_HINT: la mutazione non si applica]"; fail=$((fail+1)); fi
 
 # ── usage ────────────────────────────────────────────────────────────────────────────────────────
 expect 2 "uso:" "argomenti sbagliati = uscita 2" -- bash "$PC" boh

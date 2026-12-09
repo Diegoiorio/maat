@@ -1519,10 +1519,55 @@ def sonde(M, run, root=None):
     return ok, E, W
 
 
+# 1.9.3 (S2): the source of a vitest matcher (closed list of prefixes: toString( or toISOString( may be in a real
+# message) and the form printed by the matchers built on matcherHint (jest-dom, expect.extend)
+MATCHER_SRC = re.compile(r"(?<![\w$])(?:expect\s*\(|(?:not\s*\.\s*)?to(?:Be|Have|Equal|StrictEqual|Contain|Match|Throw|Satisfy|Return)\w*\s*\()")
+MATCHER_HINT = re.compile(r"expect\((?:received|element|actual|value)\)\.(?:not\.)?\w+\(")
+# the text vitest prints for the most common native matchers: shown in the message, never used in a comparison
+MATCHER_STAMPA = (("toBeDefined", "expected undefined not to be undefined"), ("toBeUndefined", "to be undefined"),
+                  ("toBeNull", "to be null"), ("toBe", "to be {x}"), ("toEqual", "to deeply equal {x}"),
+                  ("toHaveBeenCalledTimes", "to be called {x} times"), ("toContain", "to include {x} / to contain {x}"))
+
+
+def sorgente_matcher(t):
+    """1.9.3 (S2): t is certainly the source of a vitest matcher (not the matcherHint form)"""
+    return bool(MATCHER_SRC.search(t)) and not MATCHER_HINT.search(t)
+
+
+def suggerimento_matcher(t):
+    """1.9.3 (S2): the hint of a red if written as matcher source: the text vitest prints for it, when known"""
+    m = re.search(r"\.?(to[A-Za-z]+)\s*\(([^()]*)\)", t)
+    if m:
+        for nome, forma in MATCHER_STAMPA:
+            if m.group(1) == nome:
+                return _msg.T("plan-check-193.matcher_use", f=forma.replace("{x}", m.group(2).strip() or "x"))
+    return _msg.T("plan-check-193.matcher_generic")
+
+
 def lint2(M, root, run=None):
     E, W = M["E"], M["W"]
     tests, steps = M["tests"], M["steps"]
     E.extend(M["G"])
+    # 1.9.3 (S2): vitest does not print the matcher source in the error (the counterproof reads failureMessages of the
+    # JSON report: message and stack). A red if of a vitest counterproof that is matcher source is refused; the texts of
+    # the assertion column of a report: vitest module all matcher source too (N2-d: they could never prove the red)
+    for tid in M["order"]:
+        T = tests[tid]
+        mt, _k = modulo(T["path"]) if T["path"] else (None, None)
+        if mt is None:
+            continue
+        if T["mut"] and (mt.get("controprova") or {}).get("runner") == "vitest":
+            a = T["mut"]["asserzione"]
+            if sorgente_matcher(a):  # MATCHER-SRC
+                E.append(_msg.T("plan-check-193.matcher_src", n=T["n"], id=tid, t=a, hint=suggerimento_matcher(a)))
+            elif MATCHER_HINT.search(a):
+                W.append(_msg.T("plan-check-193.matcher_hint", n=T["n"], id=tid, t=a))
+        if mt.get("report") == "vitest" and T["texts"]:
+            src = [x for x in T["texts"] if sorgente_matcher(x)]
+            if src and len(src) == len(T["texts"]):  # MATCHER-SRC-ALL
+                E.append(_msg.T("plan-check-193.matcher_src_all", n=T["n"], id=tid, texts=" | ".join(src)))
+            elif src:
+                W.append(_msg.T("plan-check-193.matcher_src_assert", n=T["n"], id=tid, texts=" | ".join(src)))
     # 1.9.3 (N2-c): a backslash-escaped backtick inside a single-backtick span is read as a literal backtick (names and
     # paths): the reviewer of the plan sees the reading (each cell of a table row, otherwise the whole line)
     for name in ("Piano di test", "File toccati", "Passi"):

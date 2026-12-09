@@ -323,6 +323,8 @@ test`, `azione | tipo | valore` (`aggiunge` / `toglie`, `stringa` / `data-test`,
   with its `red if:`.
 - **mutation** = the counterproof, in `counterproof.sh`'s form, or `—`:
   `` `file` · `symbol` · `search` → `replace` · red if: `text of the error message` ``.
+  For vitest, the text **printed** by the runner (`expected undefined not to be undefined`), never the matcher
+  source (`toBeDefined()`): the counterproof reads the JSON report, where the source does not appear; `lint2` refuses it.
   `(empty)` in place of the replacement removes `search`; `search` must occur **once** in the file
   *after* the implementation; a `|` is written `\|`. A backtick inside a code span: a double-backtick span
   (``` `` a `b` `` ```); `` \` `` is read as a literal backtick too, with a warning; never in Strings and data-test, the
