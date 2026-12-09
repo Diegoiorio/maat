@@ -865,6 +865,7 @@ expect 0 "^split: OK" "split: le figlie dalla riga Figlie: della madre" -- bash 
 G="$T/catrepo"; mkdir -p "$G/src" "$G/wf"
 (cd "$G" && git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false \
   && printf 'x1\n' > src/x.py && printf 'y1\n' > src/y.py && git add -A && git commit -qm init)
+printf '*\n' > "$G/wf/.gitignore"   # 1.9.3 (S4): the specs and run dirs outside the code (closed checks the code)
 export PLAN_CHECK_ROOT="$G"
 cp "$C/spec-m.md" "$G/wf/spec-m.md"
 { cat "$C/spec-m-1-a.md"; printf '%s\n' "## Piano di implementazione" "Plan status: APPROVED" "1. Cambia \`src/x.py\`."; } > "$G/wf/spec-m-1-a.md"
@@ -887,14 +888,31 @@ expect 0 "^Status: FRESH$" "basis: controprova, piano precedente ripristinato = 
 R1="$G/wf/spec-m-1-a.run"; mkdir -p "$R1/log"
 printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: IMPLEMENTED" >> "$G/wf/spec-m-1-a.md"
 expect 1 "^Anello: APERTO — nessuna riga Finalize: IMPLEMENTED$" "closed: APPROVED+IMPLEMENTED senza Finalize = aperto (nessun ripiego legacy)" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
-printf '%s\n' "Reviewed snapshot: base aaa · tree bbb" "Finalize: IMPLEMENTED — snapshot 000000000000 — altro · $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$G/wf/spec-m-1-a.md"
+printf '%s\n' "Reviewed snapshot: base aaa · tree bbb" "Finalize: IMPLEMENTED — snapshot 000000000000 — altro · $(date -u +%Y-%m-%dT%H:%M:%SZ)" "" "Scope:" "src/x.py" >> "$G/wf/spec-m-1-a.md"
 expect 1 "^Anello: APERTO — Finalize su un altro snapshot" "closed: Finalize su un altro snapshot = aperto" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
 SFP1=$(printf '%s' "base aaa · tree bbb" | sha256sum | cut -c1-12)
 sed -i "s/snapshot 000000000000 — altro · .*/snapshot $SFP1 — firmato · 2001-01-01T00:00:00Z/" "$G/wf/spec-m-1-a.md"
 mkdir -p "$R1/log"; : > "$R1/log/07-review.jsonl"
 expect 1 "^Anello: APERTO — Finalize piu' vecchia dell'ultima review lanciata \(07-review\)" "closed: Finalize piu' vecchia dell'ultima review = aperto" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
 sed -i "s/firmato · 2001-01-01T00:00:00Z/firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$G/wf/spec-m-1-a.md"; touch -d '2000-01-01' "$R1/log/07-review.jsonl"
+# 1.9.3 (S4): closed also checks the code (driver.py codice): a snapshot that names no real tree is UNKNOWN, so open
+expect 1 "^Anello: APERTO — codice dell'anello UNKNOWN dopo la firma" "closed (S4): Finalize fresca ma snapshot illeggibile = aperto" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
+sign1() { # ring 1's review signed on the current working tree (Reviewed snapshot and the fingerprint of its Finalize:)
+  local sn; sn="base $(git -C "$G" rev-parse HEAD) · tree $(cd "$G" && bash "$HERE/review-surface.sh" tree)"
+  sed -i "s/^Reviewed snapshot: .*/Reviewed snapshot: $sn/; s/^Finalize: IMPLEMENTED — snapshot [0-9a-f]* — /Finalize: IMPLEMENTED — snapshot $(printf '%s' "$sn" | sha256sum | cut -c1-12) — /" "$G/wf/spec-m-1-a.md"; }
+printf 'x2\n' > "$G/src/x.py"; sign1
 expect 0 "^Anello: CHIUSO$" "closed: Finalize IMPLEMENTED fresca sullo snapshot attuale = chiuso" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
+printf 'y-dopo\n' > "$G/src/y.py"
+expect 1 "^Anello: APERTO — codice dell'anello STALE dopo la firma \(src/y.py\)" "closed (S4): un file cambiato dopo la firma (NEW-SURFACE) = aperto" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
+printf 'y1\n' > "$G/src/y.py"
+printf 'import sys\nsys.exit(1)\n' > "$T/drv-rotto.py"
+expect 1 "^Anello: APERTO — codice dell'anello non verificabile \(driver.py codice: exit 1" "closed (S4): driver che fallisce = aperto" -- env FIC_DRIVER_PY="$(cygpath -m "$T/drv-rotto.py" 2>/dev/null || printf '%s' "$T/drv-rotto.py")" bash "$PC" closed "$G/wf/spec-m-1-a.md"
+# no recursion: a driver that records its calls (then runs the real one) is called once, with codice, nothing nested
+DRV_REAL=$(cygpath -m "$HERE/driver.py" 2>/dev/null || printf '%s' "$HERE/driver.py")
+printf 'import os, runpy, sys\nwith open(os.environ["S4_SPIA"], "a") as f:\n    f.write(" ".join(sys.argv[1:2]) + "\\n")\nsys.argv[0] = %s\nrunpy.run_path(%s, run_name="__main__")\n' "'$DRV_REAL'" "'$DRV_REAL'" > "$T/drv-spia.py"
+: > "$T/spia.log"
+expect 0 "^Anello: CHIUSO$" "closed (S4): col driver spia la risposta non cambia" -- env S4_SPIA="$(cygpath -m "$T/spia.log" 2>/dev/null || printf '%s' "$T/spia.log")" FIC_DRIVER_PY="$(cygpath -m "$T/drv-spia.py" 2>/dev/null || printf '%s' "$T/drv-spia.py")" bash "$PC" closed "$G/wf/spec-m-1-a.md"
+if [ "$(tr -d '\r' < "$T/spia.log")" = codice ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [closed (S4): nessuna ricorsione, una sola chiamata codice] chiamate: $(tr '\n' ' ' < "$T/spia.log")"; fi
 printf 'x2\n' > "$G/src/x.py"; (cd "$G" && git add -A && git write-tree) > "$R1/log/02-implement.post-tree"
 printf 'src/y.py\n' > "$R1/touched.txt"
 expect 0 "^Status: FRESH$" "L6: anello precedente chiuso, nessun file citato nel suo touched.txt = FRESH" -- bash "$PC" basis "$B2"
@@ -903,7 +921,7 @@ expect 0 "^Status: STALE \(touched: src/x.py\)$" "L6: file citato da k+1 (con :r
 expect 0 "^Basis: .* · interfaccia [0-9a-f]{12}$" "L6: a k chiuso la Basis include l'interfaccia reale" -- bash "$PC" basis "$B2"
 approve "$B2"
 expect 0 "^Status: FRESH$" "L6: riapprovata dopo il giro delta (interfaccia registrata) = FRESH" -- bash "$PC" basis "$B2"
-printf 'x3\n' > "$G/src/x.py"; (cd "$G" && git add -A && git write-tree) > "$R1/log/05-fix.post-tree"
+printf 'x3\n' > "$G/src/x.py"; (cd "$G" && git add -A && git write-tree) > "$R1/log/05-fix.post-tree"; sign1   # S4: the fix is signed again
 expect 0 "^Status: STALE \(interfaccia\)$" "L6: interfaccia reale diversa da quella registrata = STALE" -- bash "$PC" basis "$B2"
 # the same chain with "Interface for:" in place of "Interfaccia per:" gives the same interface fingerprint
 IF1=$(bash "$PC" basis "$B2" 2>/dev/null | grep -o 'interfaccia [0-9a-f]\{12\}')

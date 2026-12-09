@@ -138,7 +138,7 @@ the scope (`min`/`std`/`legacy`: tests of the touched modules; `full`: plus lint
 - An `APPROVED` with `Blocked on:` or uncovered files is not an approval: re-run the reviewer on the uncovered
   part, free once per range; a second partial costs an iteration, a third → `NEEDS HUMAN DECISION`.
 - Before writing: `review-surface.sh check` on the snapshot just reviewed (its base, tree, scope and excluded
-  lists) and `plan-check.sh basis` again. Not `FRESH`, or a different `Basis:` → at most `NEEDS_VERIFICATION`,
+  lists; for a ring k > 1 also `--surface-base <rb> --prev-file <file>`, as in `freschezza.md`) and `plan-check.sh basis` again. Not `FRESH`, or a different `Basis:` → at most `NEEDS_VERIFICATION`,
   approval stale (`Reviewed contract:` keeps the Step 1 values).
 
 | Reviewer | Required gates | Review status | Feature status | Verification |

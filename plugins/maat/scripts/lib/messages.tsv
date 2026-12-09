@@ -497,6 +497,19 @@ cycle-report-190.default_on	1.9 correction of defective tests with proof: on by 
 counterproof-192.nm_link	node_modules of {pk}: read-only links not created ({why}); symbolic links are needed (on Windows: Developer Mode, or run in WSL), npx would go to the network	node_modules di {pk}: collegamenti in sola lettura non creati ({why}); servono i link simbolici (su Windows: modalita' sviluppatore, o eseguire in WSL), npx andrebbe in rete
 counterproof-192.nm_linked	node_modules of {pk} linked read-only from the source (one link for each entry, caches in the copy)	node_modules di {pk} collegato in sola lettura dall'origine (un link per voce, cache nella copia)
 
+# --- review-surface-193, cycle-state-193, plan-check-193, run-phase-193, driver-193 (1.9.3, S4, written by hand): the
+# freshness of the code of a ring computed from the code, with the ring's base (review-surface.sh check --surface-base,
+# --current-tree, --prev-file; driver.py codice, the single function of closed, cycle-state and the driver)
+review-surface-193.surface_base_absent	--surface-base {t} does not resolve to a tree	--surface-base {t} non risolve a un tree
+review-surface-193.current_tree_absent	--current-tree {t} does not resolve to a tree	--current-tree {t} non risolve a un tree
+cycle-state-193.ring_base_moved	ring {prev} was signed again after the review of ring {k}: its last .post-tree is not the base this review saw	l'anello {prev} e' stato firmato di nuovo dopo la review dell'anello {k}: il suo ultimo .post-tree non e' la base che questa review ha visto
+cycle-state-193.ring_prev_changed	files of previous rings changed after their closing ({files}): no review of ring {k} would see them, its diff covers only its own touched.txt. Remedy: bring each file back to the .post-tree of the ring that wrote it; or, to keep the change, add it to {touched} and relaunch (it then enters the ring's diff, and it cannot be excluded)	file di anelli precedenti cambiati dopo la loro chiusura ({files}): nessuna review dell'anello {k} li vedrebbe, il suo diff copre solo il suo touched.txt. Rimedio: riporta ogni file al .post-tree dell'anello che lo ha scritto; oppure, per tenere la modifica, aggiungilo a {touched} e rilancia (entra allora nel diff dell'anello, e non si puo' escludere)
+plan-check-193.closed_code	code of the ring {code} after the signature ({p})	codice dell'anello {code} dopo la firma ({p})
+plan-check-193.closed_no_driver	code of the ring not verifiable ({why})	codice dell'anello non verificabile ({why})
+run-phase-193.ring_prompt_check	pass --surface-base {rb} --prev-file {prev} to every review-surface.sh check of this review; the previous rings' files ({files}) are not this ring's surface: a change to one of them is a STOP, not a finding	passa --surface-base {rb} --prev-file {prev} a ogni review-surface.sh check di questa review; i file degli anelli precedenti ({files}) non sono la superficie di questo anello: una loro modifica e' uno STOP, non un rilievo
+driver-193.usage_codice	usage: driver.py codice <spec-<name>.md>	uso: driver.py codice <spec-<name>.md>
+
+
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
 run-phase.hfp_nc	harness fingerprint not computable	impronta del harness non calcolabile

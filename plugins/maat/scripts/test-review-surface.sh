@@ -295,6 +295,57 @@ rs diff --from "$N0" --to "$N1" --paths-file "$WORK/dnew" --out "$WORK/n.diff" >
 if grep -q '^diff --git a/newdir/x.py b/newdir/x.py$' "$WORK/n.diff" && grep -q '^+x = 1$' "$WORK/n.diff" && ! grep -q 'newdir/y.py' "$WORK/n.diff"; then ok "diff: il file nuovo nominato, con le sue righe"; else ko "diff del file nuovo" "$(cat "$WORK/n.diff")"; fi
 rm -rf newdir
 
+echo "1.9.3 (S4). check --surface-base, --current-tree, --prev-file: la base dell'anello, il tree finale, i file degli anelli precedenti"
+# Repo of its own: base B (commit), P = B + a.py changed (the «post-tree» of the previous ring), T = P + b.py changed
+R5=$(mktemp -d) || exit 2; trap 'rm -rf "$WORK" "$PF" "${XFILE:-}" "$R5"' EXIT
+cd "$R5" || exit 2
+git init -q .; git config user.email t@t; git config user.name t; git config core.autocrlf false
+printf 'a\n' > a.py; printf 'b\n' > b.py; git add -A; git commit -qm init; B5=$(git rev-parse HEAD)
+printf 'a-anello1\n' > a.py; P5=$(rs tree)
+printf 'b-anello2\n' > b.py; T5=$(rs tree)
+printf 'b.py\n' > "$R5/.git/scope-b"; printf 'a.py\n' > "$R5/.git/scope-a"; printf 'a.py\nb.py\n' > "$R5/.git/scope-ab"
+printf 'a.py\n' > "$R5/.git/prev-a"
+out=$(rs check --base "$B5" --tree "$T5" --paths-file "$R5/.git/scope-b")
+if has "$out" '^Status: STALE$' && has "$out" $'^  NEW-SURFACE\ta.py$'; then ok "senza opzioni: a.py (anello precedente) e' NEW-SURFACE, come oggi"; else ko "senza opzioni: atteso STALE con NEW-SURFACE a.py" "$out"; fi
+out=$(rs check --base "$B5" --tree "$T5" --paths-file "$R5/.git/scope-b" --surface-base "$P5")
+if has "$out" '^Status: FRESH$'; then ok "--surface-base P: la superficie parte dalla base dell'anello, FRESH"; else ko "--surface-base: atteso FRESH" "$out"; fi
+printf 'a-dopo\n' > a.py
+out=$(rs check --base "$B5" --tree "$T5" --paths-file "$R5/.git/scope-b" --surface-base "$P5")
+if has "$out" '^Status: STALE$' && has "$out" $'^  NEW-SURFACE\ta.py$'; then ok "  controprova: a.py cambiato dopo la base dell'anello → STALE, NEW-SURFACE a.py"; else ko "--surface-base: a.py cambiato dopo P non visto" "$out"; fi
+out=$(rs check --base "$B5" --tree "$P5" --paths-file "$R5/.git/scope-a" --current-tree "$P5")
+if has "$out" '^Status: FRESH$' && has "$out" "^Current tree: $P5\$"; then ok "--current-tree P: il working tree (a.py cambiato) non conta, FRESH"; else ko "--current-tree: atteso FRESH sul tree dato" "$out"; fi
+out=$(rs check --base "$B5" --tree "$P5" --paths-file "$R5/.git/scope-a")
+if has "$out" '^Status: STALE$'; then ok "  controprova: senza --current-tree lo stesso check e' STALE"; else ko "senza --current-tree: atteso STALE" "$out"; fi
+printf 'b-anello2\n' > b.py; printf 'a-anello1\n' > a.py
+out=$(rs check --base "$B5" --tree "$T5" --paths-file "$R5/.git/scope-b" --surface-base 0123456789abcdef0123456789abcdef01234567); rc=$?
+if [ $rc -eq 3 ] && has "$out" '^Status: UNKNOWN \(.+\)$'; then ok "--surface-base inesistente: UNKNOWN, exit 3"; else ko "--surface-base inesistente: atteso UNKNOWN exit 3 (rc=$rc)" "$out"; fi
+out=$(rs check --base "$B5" --tree "$T5" --paths-file "$R5/.git/scope-b" --current-tree 0123456789abcdef0123456789abcdef01234567); rc=$?
+if [ $rc -eq 3 ] && has "$out" '^Status: UNKNOWN \(.+\)$'; then ok "--current-tree inesistente: UNKNOWN, exit 3"; else ko "--current-tree inesistente: atteso UNKNOWN exit 3 (rc=$rc)" "$out"; fi
+# --prev-file: T6 = P + a.py changed again + b.py; snapshot (B, T6) with Scope a.py b.py
+printf 'a-anello2\n' > a.py; T6=$(rs tree)
+out=$(rs check --base "$B5" --tree "$T6" --paths-file "$R5/.git/scope-ab" --surface-base "$P5" --prev-file "$R5/.git/prev-a")
+if has "$out" '^Status: STALE$' && has "$out" $'^  NEW-SURFACE\ta.py$'; then ok "--prev-file a.py: file di un anello precedente in Scope e cambiato dopo la base → NEW-SURFACE"; else ko "--prev-file: atteso STALE con NEW-SURFACE a.py" "$out"; fi
+out=$(rs check --base "$B5" --tree "$T6" --paths-file "$R5/.git/scope-ab" --surface-base "$P5")
+if has "$out" '^Status: FRESH$'; then ok "  controprova: senza --prev-file lo Scope lo nasconde (FRESH)"; else ko "senza --prev-file: atteso FRESH" "$out"; fi
+rs check --base "$B5" --tree "$T6" --paths-file "$R5/.git/scope-ab" --prev-file "$R5/.git/prev-a" >/dev/null 2>&1; rc=$?
+if [ $rc -eq 2 ]; then ok "--prev-file senza --surface-base: uso, exit 2"; else ko "--prev-file senza --surface-base: atteso exit 2, avuto $rc"; fi
+# without the new options the output is byte for byte that of 1.9.2 (the script of the tag, when the history is readable)
+OLD5=$(mktemp -d) || exit 2; trap 'rm -rf "$WORK" "$PF" "${XFILE:-}" "$R5" "$OLD5"' EXIT
+if git -C "$HERE" show v1.9.2:plugins/maat/scripts/review-surface.sh > "$OLD5/review-surface.sh" 2>/dev/null && [ -s "$OLD5/review-surface.sh" ]; then
+  cp -r "$HERE/lib" "$OLD5/lib"; diffs=""
+  for args in "--tree $T5 --paths-file $R5/.git/scope-b" "--tree $P5 --paths-file $R5/.git/scope-a" \
+              "--tree $T6 --paths-file $R5/.git/scope-ab" "--tree $T6 --paths-file $R5/.git/scope-b --exclude-file $R5/.git/scope-a" \
+              "--tree 0123456789abcdef0123456789abcdef01234567 --paths-file $R5/.git/scope-b --fingerprint 000000000000"; do
+    set -- $args
+    n=$(bash "$SCRIPT" check --base "$B5" "$@" 2>&1; echo "rc=$?"); o=$(bash "$OLD5/review-surface.sh" check --base "$B5" "$@" 2>&1; echo "rc=$?")
+    [ "$n" = "$o" ] || diffs="$diffs"$'\n'"$args"$'\n'"$(diff <(printf '%s\n' "$o") <(printf '%s\n' "$n"))"
+  done
+  if [ -z "$diffs" ]; then ok "senza le opzioni nuove: output e uscita identici a v1.9.2"; else ko "senza le opzioni nuove l'output cambia rispetto a v1.9.2" "$diffs"; fi
+else
+  echo "  SKIPPED confronto con v1.9.2: storia del repository non leggibile qui"
+fi
+cd "$WORK" || exit 2
+
 echo
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

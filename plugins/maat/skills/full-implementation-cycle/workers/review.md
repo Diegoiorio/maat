@@ -11,11 +11,10 @@
    counterproof results with their observed output, and **as is** the prompt's lines
    `EVIDENZE DEI GATE (driver, run-phase.sh): <dir>`, `VERIFY IN PARALLELO (driver, run-phase.sh): …`,
    `DEVIAZIONI DIFENSIVE (driver, run-phase.sh): <file>` with the lines under it, `TAGLIA (driver): piccola — …` (1.7.0: one review round; give the reviewer as focus the plan changelog's `taglia piccola` note, the corrections taken without a second round), and, for
-   ring k>1 of a chain, `DIFF DELL'ANELLO (driver, run-phase.sh): <file> …` with its index (the ring's review
-   surface, built by the driver: the reviewer reads it, never a diff against HEAD), plus the `Anelli
-   precedenti:` files as exclusion candidates, written in `Excluded:` as `<path> — same chain, previous ring (<spec>)` (Italian: `stessa catena, anello
+   ring k>1 of a chain, `DIFF DELL'ANELLO (driver, run-phase.sh): <file> …` with its index (the ring's review surface, built by the driver: the reviewer reads it, never a diff against HEAD), its `base anello <rb>` as the ring's base and the line after the index (1.9.3: `--surface-base <rb> --prev-file <file>` for every `review-surface.sh check`),
+   plus the `Anelli precedenti:` files as exclusion candidates, written in `Excluded:` as `<path> — same chain, previous ring (<spec>)` (Italian: `stessa catena, anello
    precedente`; only the path counts) — a path also in this
-   ring's `touched.txt` is never excluded.
+   ring's `touched.txt` is never excluded. Freshness no longer depends on that list (the driver checks the ring from its base; a previous ring's file changed after its closing is a STOP, not a finding).
    With `VERIFY IN PARALLELO` do not run nor wait for the level's suites and do not cite their results; with
    gates run by the model (you, the declared remote verification (`verifica_remota` in `.claude/maat.json`), a sub-agent) a static review in parallel is **forbidden**.
 4. `PHASE RESULT review: OK — Review status <…> · Feature status <…> · Verification <…> · Review rounds <n>/3`

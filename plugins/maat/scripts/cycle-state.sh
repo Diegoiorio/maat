@@ -103,7 +103,8 @@
 # CHAINS (harness-pt12). A MOTHER has the line "Figlie: spec-<nome>-1-…, -2-…" above the plan; a RING is a
 # spec listed by a mother in the same folder. A spec outside a chain sees none of this.
 #   C1 mother: first child missing → STOP; the first one not closed (plan-check.sh closed: APPROVED + IMPLEMENTED
-#      and a fresh Finalize: IMPLEMENTED on the current Reviewed snapshot, no legacy fallback) → WAIT
+#      and a fresh Finalize: IMPLEMENTED on the current Reviewed snapshot, no legacy fallback; 1.9.3: and the code
+#      of the ring FRESH or LEGACY, driver.py codice) → WAIT
 #   C2 mother, all rings closed: <mother's run-dir>/chiusura.txt missing → CHIUSURA (code phase of
 #      run-phase.sh, label NN-chiusura: full gates on the final tree against the base of the first ring, e2e
 #      via /dev-verify if the children have [e2e-locator:); "Chiusura: IMPLEMENTED — base <b> · tree <t> …" and

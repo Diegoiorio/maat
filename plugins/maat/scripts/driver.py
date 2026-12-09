@@ -16,6 +16,9 @@
     driver.py righe [<cap>]                    instruction lines loaded per phase; exit 1 if the BASE load of one
                                                exceeds the cap (default 300); separately, with no cap, the conditional files,
                                                the load with plan writing (autore.md) and that of the sub-agents
+    driver.py codice <spec.md>                 (1.9.3, S4) «Code: <FRESH|STALE|UNKNOWN|LEGACY|n/a>» and the lines of the
+                                               check: the code of the spec (IMPLEMENTED, NEEDS_VERIFICATION, DEV_PENDING),
+                                               with the ring's base for a ring of a chain; plan-check.sh closed, finalize.sh
 
 CHAINS in `run`: a WAIT naming a ring makes the driver go on with that spec; the DONE of a ring brings it
 back to the mother (which names the next ring or the closing). Same budget, same anti-loop; a hand-over
@@ -365,6 +368,185 @@ class _Next(Exception):
         self.msg = msg
 
 
+# ─────────────────────────────────────────────────────────────── the code of a spec (1.9.3, S4)
+# The Feature status for which the code is checked: `next` (row 13; DEV_PENDING for row 12d of S8, which never occurs
+# before S8) and `driver.py codice` (closed of plan-check.sh, the promotion of finalize.sh: NEEDS_VERIFICATION too).
+CODICE_NEXT = ("IMPLEMENTED", "DEV_PENDING")
+CODICE_CMD = ("IMPLEMENTED", "NEEDS_VERIFICATION", "DEV_PENDING")
+
+
+def _rev_line(review, key):
+    rx = re.compile("^" + key + r":[ \t\n\r\f\v]*")
+    for l in review:
+        mm = rx.match(l)
+        if mm:
+            return l[mm.end():]
+    return ""
+
+
+def _rev_list(review, h):
+    res, on = [], False
+    for l in review:
+        if l == h + ":":
+            on = True
+            continue
+        if on and (re.match(r"^[ \t]*$", l) or l.startswith("Excluded:") or l.startswith("Scope:")
+                   or l.startswith("</details>")):
+            break
+        if on:
+            res.append(l)
+    return res
+
+
+def _catena(spec_fs):
+    """The chain of a ring (a spec listed by a mother of the same folder, the first mother that lists it):
+    {madre, k, n, prev, prev_fs, before, after_fs}; None for a mother or a spec outside a chain. It reads files only."""
+    if _cfiglie(spec_fs):
+        return None
+    SPEC = shown(spec_fs)
+    CDIR_fs, CDIR = os.path.dirname(spec_fs), posixpath.dirname(SPEC)
+    CNAME = posixpath.basename(SPEC)
+    CNAME = CNAME[:-3] if CNAME.endswith(".md") and CNAME != ".md" else CNAME
+    try:
+        cand = sorted(os.listdir(CDIR_fs))
+    except OSError:
+        cand = []
+    for n in cand:
+        p = os.path.join(CDIR_fs, n)
+        if not fnmatch.fnmatchcase(n, "spec-*.md") or not os.path.isfile(p):
+            continue
+        try:
+            with open(p, "rb") as fh:
+                if not re.search(rb"(?:^|\n)(?:Figlie|Children):", fh.read()):
+                    continue
+        except OSError:
+            continue
+        if n[:-3] == CNAME:
+            continue
+        l = _cfiglie(p)
+        if CNAME not in l:
+            continue
+        k = l.index(CNAME) + 1
+        res = {"madre": CDIR + "/" + n, "k": k, "n": len(l), "before": l[:k - 1], "prev": "", "prev_fs": "",
+               "after_fs": os.path.join(CDIR_fs, l[k] + ".md") if k < len(l) else ""}
+        if k > 1:
+            res["prev"], res["prev_fs"] = CDIR + "/" + l[k - 2] + ".md", os.path.join(CDIR_fs, l[k - 2] + ".md")
+        return res
+    return None
+
+
+def _touched(run_fs):
+    return {l for l in _records((_read(os.path.join(run_fs, "touched.txt")) or "").replace("\r", "")) if l}
+
+
+def _prev_files(spec_fs, cat):
+    """PREV: the files of the touched.txt of the rings before this one that are not in its own touched.txt."""
+    if not cat:
+        return []
+    cdir = os.path.dirname(spec_fs)
+    prima = set()
+    for c in cat["before"]:
+        prima |= _touched(os.path.join(cdir, c + ".run"))
+    return sorted(prima - _touched(spec_fs[:-3] + ".run" if spec_fs.endswith(".md") else spec_fs + ".run"))
+
+
+def _solo_prev(code_out, prev):
+    """The NEW-SURFACE paths when every path of the delta on the manifest and every NEW-SURFACE (at least one) is in
+    prev; otherwise []. Only the check with the delta listed (not the fallback on the fingerprint)."""
+    righe = code_out.split("\n")
+    if not any(l.strip() == "Status: STALE" for l in righe):
+        return []
+    delta, nuove, on = [], [], False
+    for l in righe:
+        s = l.strip()
+        if s.startswith("Delta ("):
+            on = True
+            continue
+        if not on:
+            continue
+        if not l.startswith("    ") or "\t" not in s:
+            if s.startswith("Test signals") or s.startswith("Gate-only"):
+                break
+            continue
+        w, _, p = s.partition("\t")
+        if w == "NEW-SURFACE":
+            nuove.append(p)
+        elif w != "EXCLUDED-CHANGED":
+            delta.extend(p.split("\t"))
+    ps = set(prev)
+    if nuove and all(p in ps for p in nuove + delta):
+        return nuove
+    return []
+
+
+def _codice(spec_fs, tmp, stati):
+    """(code, code_out) of the review section of the spec: FRESH | STALE | UNKNOWN | LEGACY, or n/a when the Feature
+    status is not one of stati. For a ring k >= 2 of a chain the surface starts at the ring's base (the last .post-tree
+    of ring k-1) and the files of the previous rings are never known (PREV); for a ring whose successor started the
+    current tree is its own last .post-tree; a ring base moved after the review of k is STALE (RING-BASE-MOVED). NO
+    RECURSION: it reads files and runs review-surface.sh and git only, never plan-check.sh closed/basis nor next."""
+    review = _review_lines(_read(spec_fs) or "")
+    fstatus, snap = _rev_line(review, "Feature status"), _rev_line(review, "Reviewed snapshot")
+    if not fstatus.startswith(tuple(stati)):
+        return "n/a", ""
+    if not snap:
+        return "LEGACY", ""
+    scope, excl = _rev_list(review, "Scope"), [re.sub(r" — .*", "", l) for l in _rev_list(review, "Excluded")]
+    scope_f, excl_f = os.path.join(tmp, "scope"), os.path.join(tmp, "excl")
+    for f, ls in ((scope_f, scope), (excl_f, excl)):
+        with open(f, "wb") as fh:
+            fh.write(_enc("".join(l + "\n" for l in ls)))
+    mb = re.match(r".*base ([0-9a-f]{7,})", snap)
+    mt = re.match(r".*tree ([0-9a-f]{7,})", snap)
+    mf = re.match(r".*fingerprint ([0-9a-f]{7,})", snap)
+    b, t, f = (mb.group(1) if mb else ""), (mt.group(1) if mt else ""), (mf.group(1) if mf else "")
+    if not b or not t or not scope:
+        return "UNKNOWN", "  " + T("cycle-state.code_unreadable")
+    args = [BASH, _fw(RS), "check", "--base", b, "--tree", t, "--paths-file", _fw(scope_f),
+            "--exclude-file", _fw(excl_f)] + (["--fingerprint", f] if f else [])
+    cat = _catena(spec_fs)
+    run_fs = (spec_fs[:-3] if spec_fs.endswith(".md") else spec_fs) + ".run"
+    if cat and cat["prev_fs"]:
+        rb = _cpost(cat["prev_fs"][:-3] + ".run")
+        if rb:
+            rl = _labels(run_fs, "review")
+            an = _read(os.path.join(run_fs, "log", rl[-1] + ".anello")) if rl else None
+            if an is not None:
+                vb = [x[5:].strip() for x in _records(an.replace("\r", "")) if x.startswith("base=")]
+                if (vb[0] if vb else "") != rb:   # RING-BASE-MOVED
+                    mo = T("cycle-state-193.ring_base_moved", prev=cat["k"] - 1, k=cat["k"])
+                    return "STALE", "  RING-BASE-MOVED\t%s → %s — %s" % (vb[0] if vb else "-", rb, mo)
+            pf = os.path.join(tmp, "prev")
+            with open(pf, "wb") as fh:
+                fh.write(_enc("".join(l + "\n" for l in _prev_files(spec_fs, cat))))
+            args += ["--surface-base", rb]  # S4-SURFACE-BASE
+            if "--surface-base" in args:
+                args += ["--prev-file", _fw(pf)]  # S4-PREV-FILE
+    if cat and cat["after_fs"] and any(n.endswith(".pre-tree") for n in _names(cat["after_fs"][:-3] + ".run")):
+        post = _cpost(run_fs)
+        if post:
+            args += ["--current-tree", post]  # S4-CURRENT-TREE
+    co = _subst(_run(args, cwd=os.path.dirname(spec_fs), merge=True)[1])
+    sts = [l[8:] for l in co.split("\n") if l.startswith("Status: ")]
+    s0 = sts[0] if sts else ""
+    code = "FRESH" if s0.startswith("FRESH") else "STALE" if s0.startswith("STALE") else "UNKNOWN"
+    return code, _subst("\n".join("  " + l for l in co.split("\n") if not l.startswith("Current tree:")))
+
+
+def cmd_codice(argv):
+    """driver.py codice <spec>: «Code: <FRESH|STALE|UNKNOWN|LEGACY|n/a>» and the lines of the check (1.9.3, S4)."""
+    if len(argv) != 1 or not os.path.isfile(argv[0]):
+        print(T("driver-193.usage_codice"), file=sys.stderr)
+        return 2
+    tmp = tempfile.mkdtemp(prefix="fic-driver-")
+    try:
+        code, out = _codice(os.path.abspath(argv[0]), tmp, CODICE_CMD)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    sys.stdout.write("Code: " + code + "\n" + (out + "\n" if out else ""))
+    return 0
+
+
 # ─────────────────────────────────────────────────────────────── next (cycle-state.sh table)
 def cycle_state(spec_arg):
     """The lines cycle-state.sh <spec> prints, the last one is "Next: …". Same table, same scripts."""
@@ -456,31 +638,10 @@ def _cycle_state(spec_fs, tmp):
     ring_k = ring_n = 0
     ring_madre = ring_prev = ring_prev_fs = ring_base = ring_now = ""
     ring_before = []
-    if not figlie:
-        try:
-            cand = sorted(os.listdir(CDIR_fs))
-        except OSError:
-            cand = []
-        for n in cand:
-            p = os.path.join(CDIR_fs, n)
-            if not fnmatch.fnmatchcase(n, "spec-*.md") or not os.path.isfile(p):
-                continue
-            try:
-                with open(p, "rb") as fh:
-                    if not re.search(rb"(?:^|\n)(?:Figlie|Children):", fh.read()):
-                        continue
-            except OSError:
-                continue
-            if n[:-3] == CNAME:
-                continue
-            l = _cfiglie(p)
-            if CNAME not in l:
-                continue
-            k = l.index(CNAME) + 1
-            ring_madre, ring_k, ring_n, ring_before = CDIR + "/" + n, k, len(l), l[:k - 1]
-            if k > 1:
-                ring_prev, ring_prev_fs = CDIR + "/" + l[k - 2] + ".md", os.path.join(CDIR_fs, l[k - 2] + ".md")
-            break
+    catena = None if figlie else _catena(spec_fs)   # 1.9.3 (S4): the discovery, shared with _codice
+    if catena:
+        ring_madre, ring_k, ring_n, ring_before = catena["madre"], catena["k"], catena["n"], catena["before"]
+        ring_prev, ring_prev_fs = catena["prev"], catena["prev_fs"]
     if ring_prev:
         ring_base = _cpost(ring_prev_fs[:-3] + ".run")
         ring_now = _subst(_run([BASH, _fw(RS), "tree"], cwd=cwd)[1])
@@ -539,26 +700,9 @@ def _cycle_state(spec_fs, tmp):
         tl = _labels(run_fs, "test-red")
         tr_label = tl[-1] if tl else ""
 
-    # --- code (only for IMPLEMENTED) ---
-    code, code_out = "n/a", ""
-    if fstatus.startswith("IMPLEMENTED"):
-        if not snap:
-            code = "LEGACY"
-        else:
-            mb = re.match(r".*base ([0-9a-f]{7,})", snap)
-            mt = re.match(r".*tree ([0-9a-f]{7,})", snap)
-            mf = re.match(r".*fingerprint ([0-9a-f]{7,})", snap)
-            b, t, f = (mb.group(1) if mb else ""), (mt.group(1) if mt else ""), (mf.group(1) if mf else "")
-            if not b or not t or not scope:
-                code, code_out = "UNKNOWN", "  " + T("cycle-state.code_unreadable")
-            else:
-                args = [BASH, _fw(RS), "check", "--base", b, "--tree", t, "--paths-file", _fw(scope_f),
-                        "--exclude-file", _fw(excl_f)] + (["--fingerprint", f] if f else [])
-                co = _subst(_run(args, cwd=cwd, merge=True)[1])
-                sts = [l[8:] for l in co.split("\n") if l.startswith("Status: ")]
-                s0 = sts[0] if sts else ""
-                code = "FRESH" if s0.startswith("FRESH") else "STALE" if s0.startswith("STALE") else "UNKNOWN"
-                code_out = _subst("\n".join("  " + l for l in co.split("\n") if not l.startswith("Current tree:")))
+    # --- code (IMPLEMENTED, and DEV_PENDING for row 12d of S8): 1.9.3 (S4) the single function _codice, also
+    # `driver.py codice` (closed, finalize) ---
+    code, code_out = _codice(spec_fs, tmp, CODICE_NEXT)
 
     out = ["Plan status: " + (plan_raw or "(assente)"), "Plan basis: " + basis]
     if figlie:
@@ -877,6 +1021,11 @@ def _cycle_state(spec_fs, tmp):
                 nxt("DONE — " + T("cycle-state.done_fresh"))
             if code == "LEGACY":
                 nxt("DONE — " + T("cycle-state.done_legacy"))
+            if code == "STALE" and ring_k >= 2 and ring_base:   # RING-PREV-CHANGED (1.9.3, S4 point 4)
+                cambiati = _solo_prev(code_out, _prev_files(spec_fs, catena))
+                if cambiati:
+                    nxt("STOP — catena: " + T("cycle-state-193.ring_prev_changed", files=" ".join(cambiati), k=ring_k,
+                                              touched=RUN + "/touched.txt"))
             nxt("REVIEW — " + T("cycle-state.code_changed", code=code))
         nxt("STOP — " + T("cycle-state.unknown", rs=rstatus, fs=fstatus))
     except _Next as e:
@@ -2897,6 +3046,8 @@ def main(argv):
         return cmd_valida(*rest)
     if cmd == "impronta":
         return cmd_impronta(rest)
+    if cmd == "codice":
+        return cmd_codice(rest)
     if cmd == "righe":
         return cmd_righe(rest)
     return _uso()

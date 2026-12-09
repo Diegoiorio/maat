@@ -21,6 +21,7 @@
 #   fingerprint --tree <tree> --paths-file <f>
 #       sha256 (12 chars) of the content of the listed paths in the tree: path + blob, or ABSENT.
 #   check --base <sha> --tree <old-tree> --paths-file <f> [--fingerprint <fp>] [--exclude-file <f>]
+#         [--surface-base <tree-ish> [--prev-file <f>]] [--current-tree <tree-ish>]
 #       --paths-file = approved SCOPE; --exclude-file = paths excluded from the scope (another flow).
 #       Recomputes the snapshot on the RECORDED base (never HEAD: a commit after the approval is not
 #       a change) and reports FRESH | STALE | UNKNOWN, the delta, and whether the delta is "tests only,
@@ -29,6 +30,15 @@
 #       no — <reason>).
 #       An excluded file that changes does NOT make it stale, but is reported as EXCLUDED-CHANGED:
 #       the orchestrator must look at it (a mixed file can carry feature code).
+#       1.9.3 (S4), for a ring of a chain (driver.py _codice); without these options the output is unchanged:
+#       --surface-base <t>  NEW-SURFACE = paths changed from <t> (the ring's base, the last .post-tree of the
+#                           previous ring) instead of from --base, which stays the recorded base of the snapshot;
+#       --current-tree <t>  the "current" tree is <t> (the final .post-tree of a ring whose successor started),
+#                           not the working tree;
+#       --prev-file <f>     paths (files of the previous rings) taken out of the known ones (--paths-file and
+#                           --exclude-file) before NEW-SURFACE: changed after the ring's base they are always
+#                           NEW-SURFACE. Only with --surface-base (otherwise usage, exit 2).
+#       --surface-base or --current-tree that does not resolve to a tree → Status: UNKNOWN, exit 3.
 #   test-signals --from <tree-ish> --to <tree-ish> [--paths-file <f>]
 #       Weakened-test signals between two tree-ishes, optionally limited to the paths in the file.
 #   tree
@@ -160,7 +170,7 @@ signals() { # $1 from, $2 to, [$3 paths-file]
 }
 
 cmd=${1:-}; shift || true
-BASE="" TREE="" FROM="" TO="" PF="" FP="" XF="" OUT=""
+BASE="" TREE="" FROM="" TO="" PF="" FP="" XF="" OUT="" SB="" CT="" PRV=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) BASE=${2:-}; shift 2 ;;
@@ -171,6 +181,9 @@ while [ $# -gt 0 ]; do
     --fingerprint) FP=${2:-}; shift 2 ;;
     --exclude-file) XF=${2:-}; shift 2 ;;
     --out) OUT=${2:-}; shift 2 ;;
+    --surface-base) SB=${2:-}; shift 2 ;;
+    --current-tree) CT=${2:-}; shift 2 ;;
+    --prev-file) PRV=${2:-}; shift 2 ;;
     *) die "$(msg review-surface.unknown_arg arg="$1")" ;;
   esac
 done
@@ -196,11 +209,23 @@ case "$cmd" in
   check)
     [ -n "$BASE" ] && [ -n "$TREE" ] && [ -n "$PF" ] || die "$(msg review-surface.usage_check)"
     g rev-parse --verify -q "$BASE^{commit}" >/dev/null || die "$(msg review-surface.base_absent base="$BASE")"
-    new=$(snapshot_tree) || exit 2
+    # 1.9.3 (S4): --prev-file only with --surface-base; an option that does not resolve to a tree is UNKNOWN (fail-closed)
+    [ -z "$PRV" ] || [ -n "$SB" ] || die "$(msg review-surface.usage_check)"
+    [ -z "$PRV" ] || [ -f "$PRV" ] || die "$(msg review-surface.paths_missing f="$PRV")"
+    if [ -n "$SB" ] && ! g cat-file -e "$SB^{tree}" 2>/dev/null; then
+      echo "Status: UNKNOWN ($(msg review-surface-193.surface_base_absent t="$SB"))"; exit 3
+    fi
+    if [ -n "$CT" ] && ! g cat-file -e "$CT^{tree}" 2>/dev/null; then
+      echo "Status: UNKNOWN ($(msg review-surface-193.current_tree_absent t="$CT"))"; exit 3
+    fi
+    if [ -n "$CT" ]; then new=$(g rev-parse "$CT^{tree}") || exit 2
+    else new=$(snapshot_tree) || exit 2; fi
     echo "Current tree: $new"
-    # New paths relative to the RECORDED base that were not in the approved manifest.
+    # New paths relative to the RECORDED base (1.9.3: to the ring's base, --surface-base) that were not in the
+    # approved manifest; the files of the previous rings (--prev-file) are never known.
     known=$( { read_paths "$PF"; [ -n "$XF" ] && read_paths "$XF"; } | LC_ALL=C sort -u)
-    added=$(comm -13 <(printf '%s\n' "$known") <(g diff --name-only --no-renames "$BASE" "$new" | LC_ALL=C sort -u) | grep -v '^$')
+    [ -n "$PRV" ] && known=$(comm -23 <(printf '%s\n' "$known") <(read_paths "$PRV") | grep -v '^$')
+    added=$(comm -13 <(printf '%s\n' "$known") <(g diff --name-only --no-renames "${SB:-$BASE}" "$new" | LC_ALL=C sort -u) | grep -v '^$')
     if g cat-file -e "$TREE^{tree}" 2>/dev/null; then
       pathspecs "$PF"
       delta=""

@@ -693,7 +693,8 @@ rm -f "$ex" "$dir/log/$label.esito" "$log.result" "$log.pos" "$log.pending" "$di
   "$dir/log/$label.result.json" "$dir/log/$label.finalize" "$dir/log/$label.parallelo" "$dir/log/$label.counterproof" \
   "$dir/log/$label.spec-pre" "$dir/log/$label.gates.scartato" "$dir/log/$label.counterproof.scartato" \
   "$dir/log/$label.corsie" "$dir/log/$label.cambiati" "$dir/log/$label.posteriori" "$dir/log/$label".corsia-* \
-  "$dir/log/$label.cambiati-fase" "$dir/log/$label.altri-flussi" "$dir/log/$label.avvisi" "$dir/log/$label.touched-pre"
+  "$dir/log/$label.cambiati-fase" "$dir/log/$label.altri-flussi" "$dir/log/$label.avvisi" "$dir/log/$label.touched-pre" \
+  "$dir/log/$label.anello" "$dir/log/$label.anello.prev"
 : > "$log"
 printf '%s' "${notes:+$notes
 }" > "$err"
@@ -2336,7 +2337,13 @@ ring_prompt() {
   { [ -f "$dir/touched.txt" ] && tr -d '\r' < "$dir/touched.txt"; } | grep . > "$dir/log/$label.anello.paths"
   if [ -s "$dir/log/$label.anello.paths" ] && rt=$(tree_now) && [ -n "$rt" ] \
      && ridx=$(cd "$FIC_REPO" && bash "$RS" diff --from "$rb" --to "$rt" --paths-file "$dir/log/$label.anello.paths" --out "$rd" 2>>"$err"); then
-    { cat "$prompt0"; printf '\n%s\n%s\n' "DIFF DELL'ANELLO (driver, run-phase.sh): $rd — $(msg run-phase.ring_prompt rb="$rb" rt="$rt")" "$ridx"; } > "$dir/log/$label.prompt-anello"
+    # 1.9.3 (S4): the ring's base this review sees (driver.py _codice: RING-BASE-MOVED) and PREV, the files of the
+    # previous rings outside this ring's touched.txt (the --prev-file of the driver's check, here for the reviewer's)
+    printf 'base=%s\ntree=%s\n' "$rb" "$rt" > "$dir/log/$label.anello"
+    printf '%s\n' "$cso" | sed -n 's/^Anelli precedenti: //p' | head -1 | sed 's/ — .*//; s/^(.*)$//' | tr ' ' '\n' | grep . \
+      | LC_ALL=C sort -u | comm -23 - <(LC_ALL=C sort -u "$dir/log/$label.anello.paths") > "$dir/log/$label.anello.prev"
+    { cat "$prompt0"; printf '\n%s\n%s\n%s\n' "DIFF DELL'ANELLO (driver, run-phase.sh): $rd — $(msg run-phase.ring_prompt rb="$rb" rt="$rt")" "$ridx" \
+        "$(msg run-phase-193.ring_prompt_check rb="$rb" prev="$dir/log/$label.anello.prev" files="$(tr '\n' ' ' < "$dir/log/$label.anello.prev" | sed 's/ $//')")"; } > "$dir/log/$label.prompt-anello"
     prompt="$dir/log/$label.prompt-anello" stdin_file="$dir/log/$label.prompt-anello"
   else
     ring_stop "STOP — catena: $(msg run-phase.ring_no_diff rb="$rb" dir="${dir}")"
