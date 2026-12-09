@@ -3226,6 +3226,7 @@ if mutpc n2b 's/^                if len(cand) == 1:  # GEMELLO-ADOTTATO$/       
   expect 1 "^conflitto: tests/a.test.ts > somma > due > vale due \(due\) — " "controprova N2-b: senza l'adozione del gemello torna il conflitto (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2b/plan-check.sh" rossi "$T/n2b.md" --evidence "$T/ev93-tw" --run-dir "$T/n2b.run"
 else echo "FAIL [controprova N2-b: la mutazione non si applica]"; fail=$((fail+1)); fi
 
+
 # ── usage ────────────────────────────────────────────────────────────────────────────────────────
 expect 2 "uso:" "argomenti sbagliati = uscita 2" -- bash "$PC" boh
 

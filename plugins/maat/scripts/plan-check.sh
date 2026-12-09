@@ -2738,6 +2738,38 @@ def riga_py(message, text):
 
 
 STACK_JS = re.compile(r"^\s*(?:at\s|❯\s)")
+# 1.9.3 (N2-d): the code frame the default reporter of vitest prints after the error ("  7|   expect(f()).toBe(1)" and the
+# cursor line "   |   ^"): source, never the text of the error
+CORNICE_VT = re.compile(r"^\s*(?:[0-9]+\s*)?\|")
+
+
+def senza_cornice(raw):
+    """1.9.3 (N2-d): nrm of the lines of a FAIL block of vitest without the lines of its code frame: the text the
+    declared texts are compared with (verdict, ramo vitest; the twin of N2-b). The position and the frames
+    (cornici) read the whole body"""
+    return nrm("\n".join(l for l in ANSI.sub("", raw or "").split("\n") if not CORNICE_VT.match(l)))
+
+
+def cornici(raw, trel):
+    """1.9.3 (N2-b): the lines <trel>:<n> of a FAIL body, in order (the same form as posizione): the sequence of the
+    positions of the failure in the test file"""
+    return [int(m.group(1)) for m in re.finditer(re.escape(trel) + r":([0-9]+)", (raw or "").replace("\\", "/"))]
+
+
+def gemello(st, sb):
+    """1.9.3 (N2-b): sb is the twin of st (segments of two test names) when they have the same length (2 or more),
+    the first different index k is a describe (not the leaf), both non-empty there, and every other different index is
+    the same substitution st[k] -> sb[k] as a whole word"""
+    if len(st) != len(sb) or len(st) < 2:
+        return False
+    diff = [i for i in range(len(st)) if st[i] != sb[i]]
+    if not diff:
+        return False
+    k = diff[0]
+    if k >= len(st) - 1 or not st[k] or not sb[k]:
+        return False
+    pat = re.compile(r"(?<![\w])" + re.escape(st[k]) + r"(?![\w])")
+    return all(sb[i] == pat.sub(lambda _m: sb[k], st[i]) for i in diff[1:])
 
 
 def riga_vt(body):
@@ -3172,6 +3204,34 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
                 cid = "%s::%s" % (c["cn"] or ("(" + _msg.T("plan-check.red_collection_case") + ")"), c["nm"])
                 suite_c(cid, "%s \u2014 %s%s <-> %s" % (cid, (_msg.T("plan-check-181.red_not_run_n", n=n) + " ") if n else "",
                                                        nrm("\n".join(c["bad"]))[:200], related(*fs)))
+    # 1.9.3 (N2-b): the twin of a proven Tn (a describe matrix of the test file: the same code run twice) is not a
+    # conflict: the only Tn proven in the same file whose name differs by one substitution on a describe, red on a
+    # declared text of Tn in the error (not in the code frame), with the same sequence of positions as a block that
+    # Tn claims as target. Zero or more than one candidate: a conflict as before.
+    gemelli, righe_gem = {}, []
+    def padri(g, b, blocks):
+        raw = "\n".join(b["body"])
+        sc = senza_cornice(raw)
+        if not raw.strip() or IMPORT_JS.search(sc):
+            return []
+        cand = []
+        for tid in M["order"]:
+            T = tests[tid]
+            if out.get(tid, ("",))[0] != "dimostrato" or not T["path"] or " > " not in T["name"]:
+                continue
+            mt, kt = modulo(T["path"])
+            if mt is None or kt != "radice" or "tests-" + mt["nome"] != g:
+                continue
+            trel = rel_radice(mt, T["path"])
+            if trel != b["file"] or not gemello([x.strip() for x in T["name"].split(" > ")], b["segs"]):
+                continue
+            if not any(nrm(x) in sc for x in testi_attesi(T)):
+                continue
+            cb = cornici(raw, trel)
+            if cb and any(o["own"] == tid and vt_claim(T, o, trel) == "target"
+                          and cornici("\n".join(o["body"]), trel) == cb for o in blocks):
+                cand.append((tid, cb))
+        return cand
     for g in [x for x in gates if fmt[x] == "vitest"]:
         fe = rep.get(g)
         if fe:  # the vitest summary and the blocks read must add up: otherwise the parser has lost some reds
@@ -3180,6 +3240,15 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
             if nsum and nsum[-1] != nblk:
                 confl.append(_msg.T("plan-check.red_vitest_sum", n=nsum[-1], k=nblk))
         for b in (fe[0] if fe else []):
+            if b["own"] is None and b["segs"] is not None:
+                cand = padri(g, b, fe[0])
+                if len(cand) == 1:  # GEMELLO-ADOTTATO
+                    tid, cb = cand[0]
+                    b["own"] = tid
+                    cid = "%s > %s" % (b["file"], " > ".join(b["segs"]))
+                    gemelli.setdefault(tid, []).append(cid)
+                    righe_gem.append("%s — %s" % (cid, _msg.T("plan-check-193.red_twin", tid=tid, pos=", ".join(str(x) for x in cb))))
+                    continue
             if b["own"] is None:
                 cid = "%s%s" % (b["file"], " > " + " > ".join(b["segs"]) if b["segs"] else " (file)")
                 suite_c(cid, "%s \u2014 %s <-> %s" % (cid, nrm("\n".join(b["body"]))[:200], related(sotto_rad(g, b["file"]))))
@@ -3226,6 +3295,8 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
     for tid in M["order"]:
         es, why, msg, pos = out.get(tid, ("bloccato", _msg.T("plan-check.red_gate_unusable"), "", None))
         print("rosso %s: %s%s \u2014 %s%s" % (tid, es, (" " + pos) if pos else "", why, (" \u2014 " + msg[:200]) if msg else ""))
+    for x in righe_gem:
+        print("gemello: " + x)
     for c in confl:
         print("conflitto: " + c)
     for x in instabili:
@@ -3246,7 +3317,7 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
     # «sonda» (B11): the valid probe of a row, {decisione, affermazione, atteso, riga}: the review prompt shows the claim
     jsave(os.path.join(run, "test-red", "rossi.json"), {
         "esito": esito, "riassunto": riass, "evidence": ev, "conflitti": confl,
-        "conflitti_suite": csuite, "instabili": instabili,
+        "conflitti_suite": csuite, "instabili": instabili, "gemelli": gemelli,
         "test": {t: dict({"esito": v[0], "motivo": v[1], "messaggio": v[2][:4000], "posizione": v[3],
                           "file": tests[t]["path"], "nome": tests[t]["name"]}, **({"sonda": sv[t]} if t in sv else {}),
                          **({"simbolo": simboli[t]} if t in simboli and v[0] == "rosso_simbolo" else {}))
