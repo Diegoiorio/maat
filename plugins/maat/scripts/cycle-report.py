@@ -573,7 +573,8 @@ def unverified_of(arg):
 # 1.9.0 (K4): deviations accepted by script and judge, per family, from the files run-phase.sh writes after the judge
 # (log/<label>.deviazioni-test of test-red, log/<label>.deviazioni-impl of implement/fix: «<text>\t<verdict>\t<sha>»);
 # the same verdict rule as driver.py _accettate. Never a STOP: they are counted apart from the stops.
-FAMIGLIE_DEV = (("test-data", ("test-data: ", "dati-test: ")), ("test-difettoso", ("test-difettoso: ", "defective-test: ")))
+FAMIGLIE_DEV = (("test-data", ("test-data: ", "dati-test: ")), ("test-difettoso", ("test-difettoso: ", "defective-test: ")),
+                ("rilievo-test", ("rilievo-test: ", "finding-test: ")))   # 1.9.3 (S5): the third family
 ACCEPT_RX = re.compile(r"ACCEPT\b(?!\s*\|)")
 DEV_ACCETTATA_RIGA = " Deviazione accettata: "   # driver.py (1.9.0, K4): a token, every language
 
@@ -641,7 +642,7 @@ def default_on_of(arg):
     no ciclo.correzione_test in its maat.json, and a "harness" that admits 1.8 (absent, or ">=X.Y" with X.Y <= 1.8)"""
     if not os.path.isdir(arg):
         return False
-    pref = dict(FAMIGLIE_DEV)["test-difettoso"]
+    pref = dict(FAMIGLIE_DEV)["test-difettoso"] + dict(FAMIGLIE_DEV)["rilievo-test"]   # 1.9.3 (S5): the same switch
     entrata = bool(glob.glob(os.path.join(arg, "log", "*.deviazioni-impl")))
     for f in glob.glob(os.path.join(arg, "log", "*-implement.result.json")) + \
             glob.glob(os.path.join(arg, "log", "*-fix.result.json")):
@@ -789,7 +790,11 @@ def print_cycle(c):
         print("   " + T("cycle-report-180.unverified", fase=u["fase"], t=u["testo"][:200]))
     da = c.get("deviazioni_accettate")
     if da:   # 1.9.0 (K4): per family, never among the STOPs
-        print("   " + T("cycle-report-190.accepted", td=da.get("test-data", 0), dt=da.get("test-difettoso", 0)))
+        if da.get("rilievo-test"):   # 1.9.3 (S5): the line of the three families, that of 1.9.0 otherwise
+            print("   " + T("cycle-report-193.accepted", td=da.get("test-data", 0), dt=da.get("test-difettoso", 0),
+                            rt=da.get("rilievo-test", 0)))
+        else:
+            print("   " + T("cycle-report-190.accepted", td=da.get("test-data", 0), dt=da.get("test-difettoso", 0)))
     if c.get("correzione_test_default"):   # 1.9.0 (K4, K0.1): the project took the new default without choosing it
         print("   " + T("cycle-report-190.default_on"))
     if c["B_s"] is None and c["B_missing_sessions"]:

@@ -1009,7 +1009,9 @@ import importlib.util, json, os, re, sys
 sys.dont_write_bytecode = True
 one = lambda s: " ".join(str(s).split())
 if sys.argv[1] in ("ammesse", "ammesse-impl"):
-    fam = ("test-data: ", "dati-test: ") if sys.argv[1] == "ammesse" else ("test-difettoso: ", "defective-test: ")
+    # 1.9.3 (S5): ammesse-impl admits the union of the two implement families (defective-test, finding-test)
+    fam = ("test-data: ", "dati-test: ") if sys.argv[1] == "ammesse" else \
+        ("test-difettoso: ", "defective-test: ", "rilievo-test: ", "finding-test: ")
     d = json.load(open(sys.argv[2], encoding="utf-8"))
     dev = [one(x) for x in d.get("deviazioni") or [] if str(x).strip()]
     td = [x for x in dev if x.startswith(fam)]
@@ -1040,12 +1042,16 @@ leggi = lambda f: open(f, encoding="utf-8", errors="replace").read().replace("\r
 if tutti:   # A = jsonl, out prefix, run dir, root, n, then n groups «k diff input…»
     G, a = [], A[5:]
     for _g in range(int(A[4])):
+        if a[0] == "j":   # 1.9.3 (S5): «j <Tn> <diff> <blocks> <deviation text>», a deviation judged by its judge file
+            G.append((open(a[2], "rb").read(), None, (a[1], open(a[3], "rb").read(), leggi(a[4]))))
+            a = a[5:]
+            continue
         k = int(a[0])
-        G.append((open(a[1], "rb").read(), [leggi(f) for f in a[2:2 + k]]))
+        G.append((open(a[1], "rb").read(), [leggi(f) for f in a[2:2 + k]], None))
         a = a[2 + k:]
     RUND, ROOT = A[2], A[3]
 else:
-    G = [(open(A[2], "rb").read(), [leggi(f) for f in A[5:]])]
+    G = [(open(A[2], "rb").read(), [leggi(f) for f in A[5:]], None)]
     RUND, ROOT = A[3], A[4]
 calls = [c for c in tr.chiamate(rr) if c["name"] in tr.AGENT_TOOLS and c["input"].get("subagent_type") == "maat:spec-plan-reviewer-light"]
 if not calls:
@@ -1106,48 +1112,6 @@ def pulito(p, ms):   # 1.9.1 (C2) PROMPT-PULITO: beside the one «judge file:» 
     if re.sub(r"\s", "", q.replace(FRASE, "", 1)):
         return "extra"
     return None
-if tutti:
-    ACC = re.compile(r"^[ \t>*_`-]*Deviation verdict:[ \t*_`]*(.*?)[ \t*_`]*$", re.M)
-    compl, incompl, esito = [], [], ""
-    for c in calls:
-        p = tr.testo(c["input"].get("prompt")).replace("\r", "")
-        ms = list(JF.finditer(p))
-        if ms:   # 1.9.1 (C2): the same PROMPT-PULITO here; a clean judge file is not an input of this branch (fail-closed)
-            print(pulito(p, ms) or "incompleto giudizio:ramo"); sys.exit(0)
-        best = None
-        for g, (dd, ii) in enumerate(G):
-            miss, fl = mancano(c, p, dd, ii)
-            if not miss:
-                q = p
-                for x in ii + ([fl] if fl else []):
-                    q = q.replace(x, "", 1)
-                compl.append((c, g, re.sub(r"\s", "", q) != ""))   # EXTRA-NEL-PROMPT
-                best = None
-                break
-            if best is None or len(miss) < len(best):
-                best = miss
-        else:
-            incompl.append(best)
-    res = {}
-    if not compl:
-        print("incompleto " + ",".join(incompl[0])); sys.exit(0)
-    if incompl:   # TUTTE-LE-CHIAMATE: a call of the judge in the phase that is not complete
-        print("rifiutato"); sys.exit(0)
-    for c, g, extra in compl:
-        ok = [t for _n, t, err, asin in c["results"] if not asin and not err]
-        v = ACC.findall(ok[-1]) if ok else []
-        if not v or not re.match(r"ACCEPT\b(?!\s*\|)", v[-1]):   # OGNI-CHIAMATA-ACCEPT
-            print("rifiutato"); sys.exit(0)
-        if extra:
-            esito = esito or "extra"
-        res[g] = ok[-1]
-    if esito:
-        print(esito); sys.exit(0)
-    if len(res) != len(G):   # a deviation without a complete call of its own
-        print("mai"); sys.exit(0)
-    for g, t in res.items():
-        open("%s%d.result" % (A[1], g + 1), "w", encoding="utf-8").write(t)
-    print("ok"); sys.exit(0)
 def giudizio(c, p, dd):   # 1.9.1 (C2): the judge file of plan-check.sh giudizio; None without a «judge file:» line
     ms = list(JF.finditer(p))
     if not ms:
@@ -1155,10 +1119,12 @@ def giudizio(c, p, dd):   # 1.9.1 (C2): the judge file of plan-check.sh giudizio
     e = pulito(p, ms)
     if e:
         return e, None
-    m = ms[0]
+    return verifica_file(c, ms[0], os.environ.get("DEV_TN", ""), open(os.environ["DEV_BLOCCHI"], "rb").read(), dd,
+                         r"^(test-data|dati-test): *")
+def verifica_file(c, m, tn, blocchi, dd, pref):   # 1.9.3 (S5): the checks of a clean judge file for <tn>, shared
     # GIUDIZIO-PERCORSO: the path the driver computes for the Tn of THIS deviation, never the one of the prompt;
     # its 16 hex = the head of the sha256 of the line
-    tn, sha = os.environ.get("DEV_TN", ""), m.group(2)
+    sha = m.group(2)
     mm = re.match(r"^giudizio-(.+)-([0-9a-f]{16})\.md$", posixpath.basename(m.group(1).replace("\\", "/")))
     if not tn or not mm or mm.group(1) != tn or mm.group(2) != sha[:16]:
         return "incompleto giudizio:percorso", None
@@ -1182,10 +1148,9 @@ def giudizio(c, p, dd):   # 1.9.1 (C2): the judge file of plan-check.sh giudizio
     riga = dl[0][len("deviation: "):]
     # GIUDIZIO-RICOMPOSTO: the whole file again from the blocks computed NOW, the one line and the recomputed diff,
     # byte for byte (never a containment check)
-    blocchi = open(os.environ["DEV_BLOCCHI"], "rb").read()
     if blocchi + ("deviation: %s\n" % riga).encode("utf-8") + dd != b:
         return "incompleto giudizio:contenuto", None
-    if not re.match(re.escape(tn) + r"[ \t]*\u2014", re.sub(r"^(test-data|dati-test): *", "", riga)):
+    if not re.match(re.escape(tn) + r"[ \t]*\u2014", re.sub(pref, "", riga)):
         return "incompleto giudizio:tn", None
     rl = t.split("\n")
     if rl and rl[-1] == "":
@@ -1200,7 +1165,66 @@ def giudizio(c, p, dd):   # 1.9.1 (C2): the judge file of plan-check.sh giudizio
                 and any(not err for _n, _t, err, _a in f["results"]):
             return "ok", riga
     return "incompleto giudizio:read", None
-dd, ii = G[0]
+if tutti:
+    ACC = re.compile(r"^[ \t>*_`-]*Deviation verdict:[ \t*_`]*(.*?)[ \t*_`]*$", re.M)
+    compl, incompl, esito = [], [], ""
+    for c in calls:
+        p = tr.testo(c["input"].get("prompt")).replace("\r", "")
+        ms = list(JF.finditer(p))
+        js = [g for g, x in enumerate(G) if x[2] is not None]
+        if ms and not js:   # 1.9.1 (C2): the same PROMPT-PULITO here; a clean judge file is not an input of this branch (fail-closed)
+            print(pulito(p, ms) or "incompleto giudizio:ramo"); sys.exit(0)
+        if ms:   # 1.9.3 (S5): the judge file of a «j» group, with ITS Tn, blocks and diff, and the declared text
+            e = pulito(p, ms)
+            if e:
+                print(e); sys.exit(0)
+            why = None
+            for g in js:
+                st, riga = verifica_file(c, ms[0], G[g][2][0], G[g][2][1], G[g][0], r"^(rilievo-test|finding-test): *")
+                if st == "ok" and " ".join(riga.split()) == " ".join(G[g][2][2].split()):   # TESTO-DICHIARATO
+                    compl.append((c, g, False))
+                    break
+                why = why or (st if st != "ok" else "incompleto giudizio:testo")
+            else:
+                incompl.append([why[len("incompleto "):]])
+            continue
+        best = None
+        for g, (dd, ii, J) in enumerate(G):
+            if J is not None:
+                continue
+            miss, fl = mancano(c, p, dd, ii)
+            if not miss:
+                q = p
+                for x in ii + ([fl] if fl else []):
+                    q = q.replace(x, "", 1)
+                compl.append((c, g, re.sub(r"\s", "", q) != ""))   # EXTRA-NEL-PROMPT
+                best = None
+                break
+            if best is None or len(miss) < len(best):
+                best = miss
+        else:
+            incompl.append(best if best is not None else ["giudizio:file"])   # S5: only judge-file groups, no file
+    res = {}
+    if not compl:
+        print("incompleto " + ",".join(incompl[0])); sys.exit(0)
+    if incompl:   # TUTTE-LE-CHIAMATE: a call of the judge in the phase that is not complete
+        print("rifiutato"); sys.exit(0)
+    for c, g, extra in compl:
+        ok = [t for _n, t, err, asin in c["results"] if not asin and not err]
+        v = ACC.findall(ok[-1]) if ok else []
+        if not v or not re.match(r"ACCEPT\b(?!\s*\|)", v[-1]):   # OGNI-CHIAMATA-ACCEPT
+            print("rifiutato"); sys.exit(0)
+        if extra:
+            esito = esito or "extra"
+        res[g] = ok[-1]
+    if esito:
+        print(esito); sys.exit(0)
+    if len(res) != len(G):   # a deviation without a complete call of its own
+        print("mai"); sys.exit(0)
+    for g, t in res.items():
+        open("%s%d.result" % (A[1], g + 1), "w", encoding="utf-8").write(t)
+    print("ok"); sys.exit(0)
+dd, ii, _J = G[0]
 esito = "asincrono"
 for c in calls:
     p = tr.testo(c["input"].get("prompt")).replace("\r", "")
@@ -1626,8 +1650,32 @@ for p in [x.strip() for x in open(cambiati, encoding="utf-8") if x.strip()]:
         nv(T("run-phase.tg_not_found") + ", ".join(nonvisti))
     else:
         print("ok\t%s\t%s\t%s" % (p, bl, ", ".join(ns)))'
+# 1.9.3 (S5): a fix that changed acceptance test files without declaring them, each linked to a finding of the last
+# review (plan-check.sh rilievi-test on the .pre-tree of the first fix after it): prints the cause run-phase-193.
+# tg_undeclared and writes log/<label>.rt-non-dichiarato («<file>\t<key>\t<Tn>», read by the driver for the next fix);
+# exit 1 (nothing) otherwise, or with the family switched off. The STOP stays: only its cause changes.
+tg_rilievo() { # $1 = the changed acceptance files, one per line
+  local on rv alb out f l ks="" mk="$dir/log/$label.rt-non-dichiarato"
+  [ "$phase" = fix ] && [ -n "$1" ] || return 1
+  on=$(PROJECT_ROOT=$FIC_REPO "$FIC_PY" "$MAAT_SCRIPTS/maat-config.py" opzione correzione_test 2>>"$err" | tr -d '\r')
+  [ "$on" = 1 ] || return 1
+  rv=$(rt_review); [ -n "$rv" ] && alb=$(rt_albero "$rv") && [ -n "$alb" ] || return 1
+  out=$(bash "$PC" rilievi-test "$SPEC_F" --run-dir "$dir" --review "$rv" --albero "$alb" 2>>"$err" | tr -d '\r') || return 1
+  : > "$mk.tmp"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    l=$(printf '%s\n' "$out" | awk -F'\t' -v f="$f" '$3 == f { print; exit }')
+    [ -n "$l" ] || { rm -f "$mk.tmp"; return 1; }
+    printf '%s\t%s\t%s\n' "$f" "${l%%	*}" "$(printf '%s\n' "$l" | cut -f2)" >> "$mk.tmp"
+    ks="$ks${ks:+,}${l%%	*}"
+  done <<< "$1"
+  [ -s "$mk.tmp" ] || { rm -f "$mk.tmp"; return 1; }
+  mv -f "$mk.tmp" "$mk"
+  msg run-phase-193.tg_undeclared k="$ks" files="$(printf '%s\n' "$1" | grep . | paste -sd, -)"
+}
 tests_guard() { # $1 = outcome; prints the outcome, STOP if an acceptance test file changed (PRESCRIBED CHANGE above)
-  local e1 now ch t="$dir/log/.gen-tests.$$" out fuori camb trees=() f bt
+  local e1 now ch t="$dir/log/.gen-tests.$$" out fuori camb trees=() f bt x
+  rm -f "$dir/log/$label.rt-non-dichiarato"
   [ -f "$TR/tests.txt" ] && [ -f "$SPEC_F" ] || { printf '%s\n' "$1"; return 0; }
   now=$(bash "$PC" tests "$SPEC_F" 2>/dev/null | tr -d '\r')
   [ "$now" = "$(tr -d '\r' < "$TR/tests.txt")" ] && { printf '%s\n' "$1"; return 0; }   # CONFRONTO-TEST-ACCETTAZIONE
@@ -1659,6 +1707,10 @@ tests_guard() { # $1 = outcome; prints the outcome, STOP if an acceptance test f
         printf '%s\n' "$1"; return 0
       fi
       printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$(msg run-phase.tg_not_recorded files="$(printf '%s\n' "$ch" | paste -sd, -)" label="$label")" "$e1"
+      return 0
+    fi
+    if x=$(tg_rilievo "$ch"); then   # 1.9.3 (S5): asked by a finding but not declared: the same STOP, another cause
+      printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$x" "$e1"
       return 0
     fi
     if [ -n "$camb" ]; then
@@ -1726,10 +1778,11 @@ registro_impl() { # $1 = file of the lines «text\tverdict\tsha»
 # <Tn> · sha=…» of driver.log (written by the driver, K4) and those of deviazioni-accettate.txt whose text is of the
 # family for <Tn> (deleting the file does not lower the count). Prints the label of the first one, nothing if none.
 gia_corretto() { # $1 = Tn
-  { tr -d '\r' < "$dir/driver.log" 2>/dev/null | sed -n 's/.*Deviazione accettata: \([^ ]*\) · \(test-difettoso\|defective-test\) · '"$1"' · .*/\1/p'
+  # 1.9.3 (S5): a Tn is corrected at most once per cycle, whatever the family (rilievo-test / finding-test too)
+  { tr -d '\r' < "$dir/driver.log" 2>/dev/null | sed -n 's/.*Deviazione accettata: \([^ ]*\) · \(test-difettoso\|defective-test\|rilievo-test\|finding-test\) · '"$1"' · .*/\1/p'
     tr -d '\r' < "$dir/log/deviazioni-accettate.txt" 2>/dev/null |
-      awk -F'\t' -v t="$1" '{ d = $2; sub(/^(test-difettoso|defective-test): (corsia [0-9]+: |lane [0-9]+: )?/, "", d) }
-        $2 ~ /^(test-difettoso|defective-test): / && index(d, t " ") == 1 { print $1 }'; } | head -1
+      awk -F'\t' -v t="$1" '{ d = $2; sub(/^(test-difettoso|defective-test|rilievo-test|finding-test): (corsia [0-9]+: |lane [0-9]+: )?/, "", d) }
+        $2 ~ /^(test-difettoso|defective-test|rilievo-test|finding-test): / && index(d, t " ") == 1 { print $1 }'; } | head -1
 }
 # 1.9.0 (K6b, S2 D1-D8): the helper of the proofs (S2_PY, the run dir files as input, prints one answer):
 #   forma <deviation>                → «<Tn>\t<class>» (prefix, «corsia k: » / «lane k: » removed); exit 1 not in its form or
@@ -1757,7 +1810,8 @@ def jl(p):
         return None
 if a[0] == "forma":
     d = " ".join(a[1].split())
-    m = re.match(r"^(?:test-difettoso|defective-test): (?:(?:corsia|lane) [0-9]+: )?([A-Za-z0-9._-]+) — (\S+) — (.+)$", d)
+    m = re.match(r"^(?:test-difettoso|defective-test): (?:(?:corsia|lane) [0-9]+: )?([A-Za-z0-9._-]+) — (\S+) — (.+)$", d) or \
+        re.match(r"^(?:rilievo-test|finding-test): ([A-Za-z0-9._-]+) — ([0-9a-f]{8}) — (.+)$", d)   # 1.9.3 (S5): Tn, key
     if not m or len(m.group(3)) > 200:   # FORMA-PERCHE
         sys.exit(1)
     print("%s\t%s" % (m.group(1), m.group(2)))
@@ -1847,6 +1901,22 @@ s2_cp() { # $1 = name, $2 = PROJECT_ROOT, $3 = file, $4 = test_id ("" = the whol
   PROJECT_ROOT=$2 bash "$CP_SH" --senza-mutazione "$c/mutations.json" > "$c.out" 2>&1
   case $? in 0|2) printf '%s\n' "$c/$1.json" ;; *) return 1 ;; esac   # 3 environment, 5 copy not restored, 64 usage
 }
+s2_file() { # $1 = class or family (messages), $2 = Tn → prints the cause of a STOP and exits 1; nothing when it holds
+  # D1: the acceptance files changed are files of the declared T only; no other file beyond the plan; never a shared one
+  local cl=$1 tn=$2 tf pf fuori rc x
+  tf=$(cat "$dir/log/$label.dif-files" 2>/dev/null)
+  pf=$(bash "$PC" toccati "$SPEC_F" 2>>"$err"); rc=$?   # 1.9.3 (N2-c.4): the paths of File toccati as the plan parser reads them
+  [ $rc -eq 0 ] || { msg run-phase-190.d_proof c="$cl" tn="$tn" why="plan-check toccati exit $rc"; return 1; }   # TOCCATI-EXIT
+  pf=$(printf '%s\n' "$pf" | tr -d '\r')
+  fuori=$(printf '%s\n' "$(cat "$dir/log/$label.dif-changed")" | grep -v '^$' | while IFS= read -r x; do
+      case "${x##*/}" in conftest.py|setup*|vitest.setup*|*fixture*) echo "$x"; continue ;; esac
+      case "/$x/" in */fixtures/*|*/__fixtures__/*) echo "$x"; continue ;; esac
+      if printf '%s\n' "$(cat "$dir/log/$label.dif-acc")" | grep -qxF -- "$x"; then
+        printf '%s\n' "$tf" | grep -qxF -- "$x" || echo "$x"
+      else printf '%s\n' "$pf" | grep -qxF -- "$x" || echo "$x"; fi
+    done | head -5 | paste -sd, -)
+  [ -z "$fuori" ] || { msg run-phase-190.d_files files="$fuori"; return 1; }   # FILE-DELLA-FASE
+}
 s2_una() { # $1 = Tn, $2 = class, $3 = deviation, $4 = evidence of the phase, $5 = file of the judge inputs (one path per line)
   local tn=$1 cl=$2 d=$3 ev=$4 inl=$5 path nome rn oldf pt cur out rc k tr why w x e1 e2 r1 a1 a2 tnid v vs vcp p1 p2
   local pd="$dir/log/$label.dif-$tn" attesi
@@ -1869,20 +1939,7 @@ s2_una() { # $1 = Tn, $2 = class, $3 = deviation, $4 = evidence of the phase, $5
   attesi=$(bash "$PC" attesi "$SPEC_F" "$tn" 2>>"$err"); rc=$?
   [ $rc -eq 0 ] || { msg run-phase-190.d_proof c="$cl" tn="$tn" why="plan-check attesi exit $rc"; return; }   # ATTESI-EXIT
   attesi=$(printf '%s\n' "$attesi" | tr -d '\r')
-  # D1: the acceptance files changed are files of the declared T only; no other file beyond the plan; never a shared one
-  local tf pf ch fuori
-  tf=$(cat "$dir/log/$label.dif-files" 2>/dev/null)
-  pf=$(bash "$PC" toccati "$SPEC_F" 2>>"$err"); rc=$?   # 1.9.3 (N2-c.4): the paths of File toccati as the plan parser reads them
-  [ $rc -eq 0 ] || { msg run-phase-190.d_proof c="$cl" tn="$tn" why="plan-check toccati exit $rc"; return; }   # TOCCATI-EXIT
-  pf=$(printf '%s\n' "$pf" | tr -d '\r')
-  fuori=$(printf '%s\n' "$(cat "$dir/log/$label.dif-changed")" | grep -v '^$' | while IFS= read -r x; do
-      case "${x##*/}" in conftest.py|setup*|vitest.setup*|*fixture*) echo "$x"; continue ;; esac
-      case "/$x/" in */fixtures/*|*/__fixtures__/*) echo "$x"; continue ;; esac
-      if printf '%s\n' "$(cat "$dir/log/$label.dif-acc")" | grep -qxF -- "$x"; then
-        printf '%s\n' "$tf" | grep -qxF -- "$x" || echo "$x"
-      else printf '%s\n' "$pf" | grep -qxF -- "$x" || echo "$x"; fi
-    done | head -5 | paste -sd, -)
-  [ -z "$fuori" ] || { msg run-phase-190.d_files files="$fuori"; return; }   # FILE-DELLA-FASE
+  x=$(s2_file "$cl" "$tn") || { printf '%s\n' "$x"; return; }   # D1 (1.9.3, S5: shared with R2 of s2_rilievo)
   # D1, D2, D8: plan-check.sh corretto between the version of test-red (its .post-tree) and the current file
   pt=$(ls "$dir"/log/*-test-red.post-tree 2>/dev/null | LC_ALL=C sort | tail -1); pt=$([ -n "$pt" ] && tr -d '\r\n' < "$pt")
   oldf="$pd.old"
@@ -1995,6 +2052,108 @@ json.dump({"test": a[1], "file": a[2], "classe": a[3], "sha256_vecchio": h(a[4])
     "$pd.prova-b.esiti.json" "$vic" "$tr" "$pd.correzione.json" "$va1" "$va2" "$valone" "$vnew1" "$vnew2" \
     "$tnsolo" "$p1" "$p2" 2>>"$err"
 }
+# --- 1.9.3 (S5): an acceptance test changed by the fix because a finding of the review asks for it ---
+# «rilievo-test: <Tn> — <key> — <why>» (finding-test: ), fix phase only, the same switch ciclo.correzione_test. The
+# finding is data of the driver (log/<review>.result.json, its key as driver.py chiavi_rilievi), Tn mapped on the tree
+# the review saw by plan-check.sh rilievi-test; the proofs R1-R6 in s2_rilievo, the judge with its judge file.
+rt_review() { # the label of the last review before this phase with a result.json; nothing without one
+  local n=$((10#${label%%-*})) l best=""
+  for l in $(ls "$dir/log" 2>/dev/null | sed -n 's/^\([0-9][0-9]*-review[^.]*\)\.result\.json$/\1/p' | sort -n); do
+    [ $((10#${l%%-*})) -lt "$n" ] && best=$l
+  done
+  printf '%s' "$best"
+}
+rt_albero() { # $1 = review label → the .pre-tree of the first fix after it (the tree that review saw); exit 1 without one
+  local r=$((10#${1%%-*})) l
+  for l in $(ls "$dir/log" 2>/dev/null | sed -n 's/^\([0-9][0-9]*-fix[^.]*\)\.pre-tree$/\1/p' | sort -n); do
+    [ $((10#${l%%-*})) -gt "$r" ] && { tr -d '\r\n' < "$dir/log/$l.pre-tree"; return 0; }
+  done
+  return 1
+}
+s2_rilievo() { # $1 = Tn, $2 = key of the finding, $3 = deviation, $4 = evidence of the phase, $5 = file of the judge inputs
+  # (written here: the blocks and the declared text). R1-R6 in this order; the first that fails prints the STOP cause
+  local tn=$1 k=$2 d=$3 ev=$4 inl=$5 path nome rn rv alb oldf pt out rc x tr w p1 p2 tnid tnsolo
+  local pd="$dir/log/$label.dif-$tn"
+  IFS=$'\t' read -r path nome < <(s2py info "$TR/rossi.json" "$tn") || true
+  [ -n "${path:-}" ] && [ -n "${nome:-}" ] || { msg run-phase-190.d_proof c=rilievo-test tn="$tn" why="rossi.json"; return; }
+  rn=$(s2py runner "$path")
+  case "$rn:$path" in   # CLASSE-LINGUAGGIO, as s2_una
+    pytest:*.py|vitest:*.js|vitest:*.jsx|vitest:*.mjs|vitest:*.cjs|vitest:*.ts|vitest:*.tsx|vitest:*.mts|vitest:*.cts) ;;
+    *) msg run-phase-190.d_class c="rilievo-test ($rn, $path)"; return ;;
+  esac
+  # R1: the link recomputed NOW from the result.json of the review (the last before this fix) on the .pre-tree of the
+  # first fix after it: the declared key and Tn are one of its lines
+  rv=$(rt_review); alb=""; [ -n "$rv" ] && alb=$(rt_albero "$rv")
+  { [ -n "$alb" ] && bash "$PC" rilievi-test "$SPEC_F" --run-dir "$dir" --review "$rv" --albero "$alb" 2>>"$err" | tr -d '\r' | cut -f1,2 | grep -qxF "$k	$tn"; } || { msg run-phase-193.rt_link k="$k" tn="$tn"; return; }   # R1-COLLEGAMENTO
+  # R2: the acceptance files changed after test-red are files of the declared Tn only, never a shared one (D1)
+  x=$(s2_file rilievo-test "$tn") || { printf '%s\n' "$x"; return; }
+  # R3: plan-check.sh corretto --classe rilievo between the version of test-red (its .post-tree) and the current file
+  pt=$(ls "$dir"/log/*-test-red.post-tree 2>/dev/null | LC_ALL=C sort | tail -1); pt=$([ -n "$pt" ] && tr -d '\r\n' < "$pt")
+  oldf="$pd.old"
+  [ -n "$pt" ] && git -C "$FIC_REPO" cat-file blob "$pt:$path" > "$oldf" 2>>"$err" && [ -f "$FIC_REPO/$path" ] ||
+    { msg run-phase-190.d_transform tn="$tn" why="test-red post-tree"; return; }
+  bash "$PC" corretto "$SPEC_F" "$tn" --classe rilievo --vecchio "$oldf" --nuovo "$FIC_REPO/$path" --run-dir "$dir" > "$pd.corretto" 2>&1; rc=$?
+  case $rc in
+    0) tr=$(tr -d '\r' < "$pd.corretto" | grep '^trasformazione: ' | head -1) ;;
+    1) x=$(tr -d '\r' < "$pd.corretto" | sed -n 's/^violazione \([a-z_]*\): \(.*\)$/\1\t\2/p' | head -1)
+       case ${x%%	*} in
+         d_outside) msg run-phase-190.d_outside f="$path" tn="$tn" ;;
+         d_skip) msg run-phase-190.d_skip m="${x#*	}" ;;
+         d_assert) msg run-phase-190.d_assert tn="$tn" t="${x#*	}" ;;
+         *) msg run-phase-190.d_transform tn="$tn" why="${x#*	}" ;;
+       esac; return ;;
+    *) msg run-phase-190.d_transform tn="$tn" why="plan-check.sh corretto exit $rc"; return ;;
+  esac
+  [ -n "$tr" ] || { msg run-phase-190.d_transform tn="$tn" why="-"; return; }
+  # R4: tree B = the post-tree of the last test-red with the file of Tn in the new version: Tn red on its assertion
+  w=$(s2_albero b "$pt" "$path" "$FIC_REPO/$path") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_wt n=B)"; return; }   # R4
+  s2_gate .prova-b "$w" "$path" "$pd" || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_gates n=B)"; return; }   # R4
+  x=$(s2py esito "$pd.prova-b.esiti.json" "$tn")   # R4
+  [ "${x%%	*}" = dimostrato ] || { msg run-phase-190.d_stub tn="$tn" e="${x%%	*}"; return; }   # R4 ROSSO-SULLO-STUB
+  # R5: green on the gates of the phase and on a second round (VERDE-DUE-GIRI), and alone (TN-DA-SOLO)
+  rm -f "$pd.fase.esiti.json"
+  bash "$PC" esiti "$SPEC_F" --evidence "$ev" --out "$pd.fase.esiti.json" --run-dir "$dir" > "$pd.fase.esiti" 2>>"$err" ||
+    { msg run-phase-190.not_green tn="$tn" e="plan-check esiti exit $?"; return; }
+  s2_gate .verde2 "$FIC_REPO" "$path" "$pd" || { msg run-phase-190.not_green tn="$tn" e="$(msg run-phase-190.why_gates n=verde2)"; return; }
+  p1=$(s2py esito "$pd.fase.esiti.json" "$tn"); p2=$(s2py esito "$pd.verde2.esiti.json" "$tn")
+  [ "${p1%%	*}" = verde ] && [ "${p2%%	*}" = verde ] || { msg run-phase-190.not_green tn="$tn" e="${p1%%	*}, ${p2%%	*}"; return; }
+  tnid=$nome; [ "$rn" = pytest ] && tnid="$path::$nome"
+  x=$(s2_cp tn "$FIC_REPO" "$path" "$tnid" "$rn") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_cp v="$tn")"; return; }
+  tnsolo=$(s2py cp "$x")
+  [ "$tnsolo" = verde ] || { msg run-phase-190.not_green tn="$tn" e="$tnsolo"; return; }
+  # R6: the inputs of the judge recomputed here — the blocks of plan-check deviazione (with the finding of THIS review and
+  # the trasformazione: line of R3), the declared text, the diff from the post-tree — for its judge file (DEV_PY «j»)
+  out=$(bash "$PC" deviazione - "$SPEC_F" "$tn" --famiglia rilievo-test --rilievo "$k" --run-dir "$dir" --review "$rv" 2>>"$err" | tr -d '\r'); rc=$?
+  if [ $rc -ne 0 ]; then
+    x=$(printf '%s\n' "$out" | sed -n 's/^Deviazione: STOP — //p' | head -1)
+    printf '%s\n' "${x:-$(msg run-phase-190.d_proof c=rilievo-test tn="$tn" why="plan-check deviazione exit $rc")}"; return
+  fi
+  printf '%s\n' "$out" | grep -qxF -- "$tr" || { msg run-phase-190.d_transform tn="$tn" why="$tr"; return; }
+  printf '%s\n' "$out" > "$pd.blocchi"; printf '%s' "$d" > "$pd.devtext"
+  bash "$PC" diff-test "$SPEC_F" "$path" --run-dir "$dir" --dal-post > "$pd.diff" 2>>"$err" && [ -s "$pd.diff" ] ||
+    { msg run-phase-190.d_transform tn="$tn" why="diff-test --dal-post"; return; }
+  printf '%s\n' "$pd.blocchi" "$pd.devtext" > "$inl"
+  # what correzioni.json records for this T (written on acceptance): the finding, the outcomes as measured above
+  "$FIC_PY" -c 'import hashlib, json, sys
+h = lambda p: hashlib.sha256(open(p, "rb").read().replace(b"\r", b"")).hexdigest()
+def jl(p):
+    try:
+        return json.load(open(p, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+t = lambda p, k: (jl(p).get("test") or {}).get(k) or {}
+a = sys.argv
+f = next((x for x in jl(a[6]).get("finding") or [] if hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:8] == a[3]), {})
+e = lambda x: x.split("\t")[0]
+json.dump({"test": a[1], "file": a[2], "famiglia": "rilievo-test",
+           "rilievo": {"chiave": a[3], "review": a[13], "severita": f.get("severita"), "file": f.get("file"), "riga": f.get("riga"), "testo": f.get("testo")},
+           "sha256_vecchio": h(a[4]), "sha256_nuovo": h(a[5]),
+           "B": {k: t(a[7], a[1]).get(k) for k in ("esito", "messaggio", "posizione")},
+           "tn_nuovo": {"da_solo": a[9], "nel_file": [e(a[10]), e(a[11])]}, "trasformazione": a[12]},
+          open(a[8], "w", encoding="utf-8"), ensure_ascii=False, indent=1)' \
+    "$tn" "$path" "$k" "$oldf" "$FIC_REPO/$path" "$dir/log/$rv.result.json" "$pd.prova-b.esiti.json" "$pd.correzione.json" \
+    "$tnsolo" "$p1" "$p2" "$tr" "$rv" 2>>"$err"
+}
 s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = evidence of the gates of the phase
   local f=$1 ev=$2 d tn cl x why g=0 tmp="$dir/log/$label.deviazioni-impl.tmp" args=() visti=" " vd sha st
   local inl l2 t0
@@ -2013,9 +2172,14 @@ s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = ev
   : > "$dir/log/$label.dif-files"; : > "$tmp"
   local devs=(); mapfile -t devs < <(grep -v '^$' "$f")   # read once: the proofs below must not consume it
   for d in ${devs[@]+"${devs[@]}"}; do   # FORMA, CLASSE, UNA-VOLTA: before any proof
-    x=$(s2py forma "$d") || { msg run-phase-190.form fam=test-difettoso d="$d"; return; }
+    case "$d" in rilievo-test:*|finding-test:*) x=rilievo-test ;; *) x=test-difettoso ;; esac
+    x=$(s2py forma "$d") || { msg run-phase-190.form fam="$x" d="$d"; return; }
     tn=${x%%	*}; cl=${x#*	}
-    case " stato-condiviso shared-state patch-non-ripristinata unrestored-patch " in *" $cl "*) ;; *) msg run-phase-190.d_class c="$cl"; return ;; esac
+    case "$d" in
+      rilievo-test:*|finding-test:*)   # 1.9.3 (S5): a finding exists only for the fix (implement: STOP); cl = its key
+        [ "$phase" = fix ] || { msg run-phase-193.rt_phase phase="$phase"; return; } ;;
+      *) case " stato-condiviso shared-state patch-non-ripristinata unrestored-patch " in *" $cl "*) ;; *) msg run-phase-190.d_class c="$cl"; return ;; esac ;;
+    esac
     case "$visti" in *" $tn "*) msg run-phase-190.d_once tn="$tn" label="$label"; return ;; esac
     visti="$visti$tn "
     x=$(gia_corretto "$tn"); [ -z "$x" ] || { msg run-phase-190.d_once tn="$tn" label="$x"; return; }   # D6
@@ -2026,12 +2190,18 @@ s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = ev
     x=$(s2py forma "$d"); tn=${x%%	*}; cl=${x#*	}; g=$((g + 1))
     pd="$dir/log/$label.dif-$tn"; inl="$pd.ingressi"
     rm -f "$inl" "$pd".*   # nothing of a previous round (or written by the session) stands for a proof of this one
-    why=$(s2_una "$tn" "$cl" "$d" "$ev" "$inl"); rc=$?
+    case "$d" in
+      rilievo-test:*|finding-test:*) why=$(s2_rilievo "$tn" "$cl" "$d" "$ev" "$inl"); rc=$? ;;   # 1.9.3 (S5): R1-R6
+      *) why=$(s2_una "$tn" "$cl" "$d" "$ev" "$inl"); rc=$? ;;
+    esac
     [ -z "$why" ] || { s2_pulisci; printf '%s\n' "$why"; return; }
     # CONFERMA-POSITIVA: accepted only when s2_una ran to its end: exit 0 and the correzione.json it has just written
     [ $rc -eq 0 ] && [ -s "$pd.correzione.json" ] && [ -s "$inl" ] ||
       { s2_pulisci; msg run-phase-190.d_proof c="$cl" tn="$tn" why="correzione.json"; return; }
     cj+=("$pd.correzione.json")
+    case "$d" in   # 1.9.3 (S5): a finding-test deviation is judged by its judge file (group «j» of giudice --tutti)
+      rilievo-test:*|finding-test:*) args+=(j "$tn" "$pd.diff" "$pd.blocchi" "$pd.devtext"); continue ;;
+    esac
     args+=("$(grep -c . "$inl")" "$pd.diff")
     while IFS= read -r l2; do args+=("$l2"); done < "$inl"
   done
@@ -2044,13 +2214,19 @@ s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = ev
   g=0
   for d in "${devs[@]}"; do
     x=$(s2py forma "$d"); tn=${x%%	*}; cl=${x#*	}; g=$((g + 1))
+    local fam=test-difettoso; case "$d" in rilievo-test:*|finding-test:*) fam=rilievo-test ;; esac
     case $st in
       ok) ;;
       extra) msg run-phase-190.judge_extra; return ;;
-      incompleto*) msg run-phase-190.judge fam=test-difettoso tn="$tn" st="$st" which="${st#incompleto }"; return ;;
-      *) msg run-phase-190.judge fam=test-difettoso tn="$tn" st="$st" which="-"; return ;;
+      incompleto*) msg run-phase-190.judge fam="$fam" tn="$tn" st="$st" which="${st#incompleto }"; return ;;
+      *) msg run-phase-190.judge fam="$fam" tn="$tn" st="$st" which="-"; return ;;
     esac
+    if [ "$fam" = rilievo-test ]; then   # 1.9.3 (S5): ACCEPT, the requirements of Tn, «Finding:» the declared key
+      x=$(bash "$PC" deviazione "$dir/log/$label.dif$g.result" "$SPEC_F" "$tn" --famiglia rilievo-test --rilievo "$cl" \
+          --run-dir "$dir" --review "$(rt_review)" 2>>"$err" | tr -d '\r'); rc=$?
+    else
     x=$(bash "$PC" deviazione "$dir/log/$label.dif$g.result" "$SPEC_F" "$tn" --famiglia test-difettoso --classe "$cl" 2>>"$err" | tr -d '\r'); rc=$?
+    fi
     if [ $rc -ne 0 ] || ! printf '%s\n' "$x" | grep -qx 'Deviazione: ACCETTATA'; then   # GIUDICE-ACCETTA
       printf '%s\n' "$x" | grep -qx 'controllo: d_class' && { msg run-phase-190.d_class c="$cl"; return; }
       why=$(printf '%s\n' "$x" | sed -n 's/^Deviazione: STOP — //p' | head -1)
@@ -2059,8 +2235,12 @@ s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = ev
     fi
     vd=$(tr -d '\r' < "$dir/log/$label.dif$g.result" | sed -n 's/^[ \t>*_`-]*Deviation verdict:[ \t*_`]*//p' | tail -1 | sed 's/[ \t*_`]*$//')
     pd="$dir/log/$label.dif-$tn"   # the sha of the proofs of THIS deviation (its files, s2_gate)
+    if [ "$fam" = rilievo-test ]; then   # 1.9.3 (S5): its proofs (no tree A, no victim)
+      sha=$(cat "$pd.corretto" "$pd.diff" "$pd.prova-b.esiti.json" "$pd.verde2.esiti.json" 2>>"$err" | sha256sum | cut -c1-64)
+    else
     sha=$(cat "$pd.corretto" "$pd.diff" "$pd.prova-a.esiti.json" "$pd.prova-a2.esiti.json" "$pd.prova-b.esiti.json" \
           "$pd.verde2.esiti.json" 2>>"$err" | sha256sum | cut -c1-64)
+    fi
     printf '%s\t%s\t%s\n' "$d" "$vd" "$sha" >> "$tmp"
   done
   # K6b point 5: the fingerprint re-recorded by the script (the commands of test-red); then tests_guard sees it equal
@@ -2082,7 +2262,11 @@ open(sys.argv[1] + ".tmp", "w", encoding="utf-8").write(json.dumps(c, ensure_asc
     "$TR/correzioni.json" "${cj[@]}" 2>>"$err" && mv -f "$TR/correzioni.json.tmp" "$TR/correzioni.json"
   registro_impl "$tmp"
   while IFS=$'\t' read -r d vd sha; do
-    x=$(s2py forma "$d"); avviso "AVVISO: $(msg run-phase-190.ok_corrected tn="${x%%	*}" d="$d")"
+    x=$(s2py forma "$d")
+    case "$d" in   # 1.9.3 (S5): the notice of a test corrected on a finding names its key
+      rilievo-test:*|finding-test:*) avviso "AVVISO: $(msg run-phase-193.ok_finding tn="${x%%	*}" k="${x#*	}" d="$d")" ;;
+      *) avviso "AVVISO: $(msg run-phase-190.ok_corrected tn="${x%%	*}" d="$d")" ;;
+    esac
   done < "$dir/log/$label.deviazioni-impl"
 }
 
@@ -2324,6 +2508,7 @@ fi
 if [ "$phase" = review ] && [ -s "$dir/log/deviazioni-accettate.txt" ]; then
   # 1.9.0 (K6a): the text of the two families when a defective-test deviation is in the list, that of 1.8.0 otherwise
   acp=$(msg run-phase-180.accepted_prompt); grep -Eq '	(test-difettoso|defective-test): ' "$dir/log/deviazioni-accettate.txt" && acp=$(msg run-phase-190.accepted_prompt)
+  grep -Eq '	(rilievo-test|finding-test): ' "$dir/log/deviazioni-accettate.txt" && acp=$(msg run-phase-193.accepted_prompt)   # 1.9.3 (S5)
   { cat "$prompt"; printf '\n%s\n' "DEVIAZIONI DI TEST ACCETTATE (driver, run-phase.sh): $dir/log/deviazioni-accettate.txt — $acp"; tr -d '\r' < "$dir/log/deviazioni-accettate.txt"; } > "$dir/log/$label.prompt-deviazioni"  # PROMPT-DEVIAZIONI
   prompt="$dir/log/$label.prompt-deviazioni" stdin_file="$dir/log/$label.prompt-deviazioni"
 fi
@@ -2481,7 +2666,7 @@ one = lambda s: " ".join(str(s).split())
 if sys.argv[1] == "estrai":
     dev = [one(x) for x in json.load(open(sys.argv[2], encoding="utf-8")).get("deviazioni") or [] if str(x).strip()]
     # 1.9.0 (K6a): next to defective-test deviations (accepted: this runs only on an OK outcome) the defensive ones
-    if dev and all(x.startswith(("difensiva: ", "defensive: ", "test-difettoso: ", "defective-test: ")) for x in dev):
+    if dev and all(x.startswith(("difensiva: ", "defensive: ", "test-difettoso: ", "defective-test: ", "rilievo-test: ", "finding-test: ")) for x in dev):
         dif = [x for x in dev if x.startswith(("difensiva: ", "defensive: "))]
         if dif:
             print("\n".join(dif))
@@ -2505,7 +2690,9 @@ for i, l in enumerate(righe):
         ultima = i
 if ultima < 0:
     sys.exit(3)
-note = [(T("run-phase-190.note_corrected", label=label, text=one(t)) if corretto else T("run-phase.def_note", label=label, text=one(t))) for t in open(elenco, encoding="utf-8").read().splitlines() if t.strip()]
+RT = ("rilievo-test: ", "finding-test: ")   # 1.9.3 (S5): the note of a test corrected on a finding of the review
+note = [(T("run-phase-193.note_finding", label=label, text=one(t)) if corretto and one(t).startswith(RT) else
+         T("run-phase-190.note_corrected", label=label, text=one(t)) if corretto else T("run-phase.def_note", label=label, text=one(t))) for t in open(elenco, encoding="utf-8").read().splitlines() if t.strip()]
 note = [n for n in note if n not in righe]
 if note:
     righe[ultima + 1:ultima + 1] = note

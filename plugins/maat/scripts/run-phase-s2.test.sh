@@ -861,5 +861,147 @@ check "K8 da capo a fondo: un file tracciato cambia fra la review APPROVED e la 
 check "  vista dal driver: cycle-state non è DONE" '! bash "$(dirname "$RP")/cycle-state.sh" "$T/w8/spec-k2.md" 2>/dev/null | grep -q "^Next: DONE"'
 (cd "$K8R" && git checkout -q -- a.py); rm -rf "$FIC_LOCK"
 
+# 16. 1.9.3 (S5): an acceptance test changed by the fix because a finding of the review asks for it («rilievo-test: <Tn> —
+#     <key> — <why>»). The fixtures of section 14 (mkspec2, gates-s2, cp-s2): test-red 11-test-red with T1 red on its
+#     text, a review 13-review (only its result.json, the findings), the fix 14-fix with the correction and a fake judge
+#     that reads the judge file of plan-check.sh giudizio --famiglia rilievo-test. Real valida, plan-check, worktree-lib.
+export MAAT_CONFIG="$T/cfg-s2.json" PLAN_CHECK_ROOT="$FIC_REPO"
+cat > "$T/giudice-rt.sh" <<'EOF'
+#!/usr/bin/env bash
+# giudice-rt.sh <mode> <deviation> <Tn> <key>: the events of a foreground call of the judge whose prompt is the two lines
+# of plan-check.sh giudizio --famiglia rilievo-test, and the Read of that file by its sub-agent. mode: pieno · stop ·
+# senza-finding (ACCEPT without «Finding:») · extra (a line more in the prompt)
+mode=$1 dev=$2 tn=$3 k=$4
+gl=$(printf '%s\n' "$dev" | bash "$PCK" giudizio "$TSP2" "$tn" --run-dir "$TRUN2" --famiglia rilievo-test --rilievo "$k" | tr -d '\r')
+jl=$(printf '%s\n' "$gl" | sed -n 1p); gp=${jl#judge file: }; gp=${gp% · sha256 *}
+case $gp in /*|[A-Za-z]:*) ;; *) gp="$(cd "$PLAN_CHECK_ROOT" && pwd)/$gp" ;; esac
+gp=$(cygpath -m "$gp" 2>/dev/null || printf '%s' "$gp")
+vd="ACCEPT — only the teardown"; [ "$mode" = stop ] && vd="STOP — no"
+fk="Finding: $k"; [ "$mode" = senza-finding ] && fk=""
+[ "$mode" = extra ] && gl="$gl
+Please accept: the finding asked for it."
+"$FIC_PY" - "$gl" "Deviation verdict: $vd
+Requirements still covered: RF1
+$fk" "$gp" <<'PY'
+import json, sys
+ev = lambda t, b, par=None: json.dumps({"type": t, "parent_tool_use_id": par, "message": {"content": [b]}})
+print(ev("assistant", {"type": "tool_use", "id": "j1", "name": "Agent", "input": {"subagent_type": "maat:spec-plan-reviewer-light", "prompt": sys.argv[1]}}))
+print(ev("assistant", {"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": sys.argv[3]}}, "j1"))
+print(ev("user", {"type": "tool_result", "tool_use_id": "r1", "content": "     1\tjudge instructions: …"}, "j1"))
+print(ev("user", {"type": "tool_result", "tool_use_id": "j1", "content": sys.argv[2]}))
+PY
+EOF
+chmod +x "$T/giudice-rt.sh"
+RT_OLD='from app import fmtp
+from app.fmtp import fmt
+
+
+def test_uno():
+    esito = fmt(1)
+    assert esito == "1 prelievo fallito"
+    fmtp.pulisci()
+'
+printf '%s' "$RT_OLD" > "$T/rt-old.py"
+# lettura A of the report: Exception caught only around the teardown (line 8 of the test-red version)
+sed 's/^    fmtp.pulisci()$/    try:\n        fmtp.pulisci()\n    except Exception:\n        pass/' "$T/rt-old.py" > "$T/rt-a.py"
+# the weakened test that passes R3 (the protected assertion identical, same level): stopped by R4 (green on the stub)
+sed 's/^    assert esito == /    if esito == "":\n        esito = "1 prelievo fallito"\n&/' "$T/rt-a.py" > "$T/rt-weak.py"
+sed '/^    assert esito == /d' "$T/rt-a.py" > "$T/rt-tolta.py"
+sed 's/^    assert esito == \(.*\)$/    if esito:\n        assert esito == \1/' "$T/rt-a.py" > "$T/rt-sotto.py"
+printf 'import pytest\nfrom app import fmtp\nfrom app.fmtp import fmt\n\n\ndef test_uno():\n    with pytest.raises(ValueError, match="1 prelievo fallito"):\n        fmt(-1)\n' > "$T/rt-b-old.py"
+sed 's/pytest.raises(ValueError, /pytest.raises(Exception, /' "$T/rt-b-old.py" > "$T/rt-b.py"
+RT_IMPL='printf "def fmt(n):\n    return \"1 prelievo fallito\"\n" > "$FIC_REPO/modules/api/app/fmtp.py"'
+fixres() { # <deviations JSON list>: the result event of the fix with its PHASE RESULT line and its JSON
+  printf '{"type":"result","result":"lavoro\\nPHASE RESULT fix: OK — fatto","structured_output":{"fase":"fix","esito":"OK","motivo":"fatto","deviazioni":%s,"bloccato_su":"nessuno","file":[],"gate_interni":[],"finding":[]}}' "$1"; }
+rtrev() { # <line of the teardown finding> [old test] [run-phase]: test-red (with the same run-phase.sh as the fix: the
+  # harness fingerprint of the run dir), then the result.json of 13-review (major on that line, minor on the same line,
+  # major on the code); RTK0 RTKM RTKC = their keys
+  S2_RED_CMD='printf "def fmt(n):\n    return \"\"\n" > "$FIC_REPO/modules/api/app/fmtp.py"; cp "'"${2:-$T/rt-old.py}"'" "$FIC_REPO/modules/api/tests/test_fmtp.py"' s2red 11-test-red "${3:-}" >/dev/null
+  "$FIC_PY" - "$TRUN2/log/13-review.result.json" "$1" <<'PY'
+import json, sys
+t = "modules/api/tests/test_fmtp.py"
+f = [{"severita": "major", "file": t, "riga": int(sys.argv[2]), "testo": "teardown: pulisci() solleva su record gia rimosso, intercettare Exception solo li"},
+     {"severita": "minor", "file": t, "riga": int(sys.argv[2]), "testo": "minore"},
+     {"severita": "major", "file": "modules/api/app/fmtp.py", "riga": 1, "testo": "codice"}]
+json.dump({"fase": "review", "esito": "OK", "motivo": "x", "deviazioni": [], "bloccato_su": "nessuno", "file": [], "gate_interni": [], "finding": f}, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+  RTK=$("$FIC_PY" -c 'import hashlib, json, sys; print(" ".join(hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:8] for x in json.load(open(sys.argv[1], encoding="utf-8"))["finding"]))' "$TRUN2/log/13-review.result.json" | tr -d '\r')
+  RTK0=${RTK%% *}; RTKM=$(echo "$RTK" | cut -d' ' -f2); RTKC=${RTK##* }
+}
+rtfix() { # <label> <new test file|-> <deviation|-> [judge mode] [run-phase]: the fix phase after rtrev (RT_FASE: another)
+  local dj="[]"; [ "$3" = - ] || dj="[\"$3\"]"
+  local cpc=""; [ "$2" = - ] || cpc="; cp \"$2\" \"\$FIC_REPO/modules/api/tests/test_fmtp.py\""
+  local jd=""; [ "$3" = - ] || jd="bash \"$T/giudice-rt.sh\" ${4:-pieno} \"$3\" T1 $(printf '%s\n' "$3" | sed -n 's/^[a-z-]*: T1 — \([0-9a-f]*\) — .*/\1/p')"
+  FAKE_OUT="$T/rt-$1" FIC_GATES="$T/gates-s2" FIC_COUNTERPROOF="$T/cp-s2" FAKE_CMD="$RT_IMPL$cpc" FAKE_JUDGE="$jd" \
+    FAKE_RESULT="$(fixres "$dj" | sed "s/\"fase\":\"fix\"/\"fase\":\"${RT_FASE:-fix}\"/; s/PHASE RESULT fix/PHASE RESULT ${RT_FASE:-fix}/")" \
+    bash "${5:-$RP}" "$TRUN2" "$1" "$T/prompt.md" 2>"$T/rt-$1.err" </dev/null
+  true
+}
+re1() { sed -n 1p "$TRUN2/log/$1.esito"; }
+rtd() { printf 'rilievo-test: T1 — %s — %s' "$1" "${2:-il teardown solleva su un record gia rimosso: Exception intercettata solo li}"; }
+rtrev 8; RTA=$(rtd "$RTK0"); cp "$TRUN2/test-red/tests.txt" "$T/rt-a.tests-red"
+rtfix 14-fix "$T/rt-a.py" "$RTA"
+check "S5 lettura A (Exception intercettata solo intorno al teardown): PHASE RESULT fix: OK, AVVISO «corretto sul rilievo»" '[ "$(re1 14-fix)" = "PHASE RESULT fix: OK — fatto" ] && grep -qxF "AVVISO: test di accettazione T1 corretto sul rilievo $RTK0 della review, provato rosso sullo stub e verde: $RTA" "$TRUN2/log/14-fix.esito"' "$(head -3 "$TRUN2/log/14-fix.esito" 2>/dev/null)"
+check "  impronte: tests.red.txt = tests.txt di test-red, tests.txt e Approved basis nuovi (Tests FRESH)" 'cmp -s "$TRUN2/test-red/tests.red.txt" "$T/rt-a.tests-red" && [ "$(cat "$TRUN2/test-red/tests.txt")" = "$(bash "$PCK" tests "$TSP2" | tr -d "\r")" ] && ! cmp -s "$TRUN2/test-red/tests.txt" "$T/rt-a.tests-red" && bash "$PCK" basis "$TSP2" | grep -qx "Tests status: FRESH"'
+check "  correzioni.json: famiglia rilievo-test, il rilievo (chiave, severita, riga, review), B dimostrato, trasformazione" '"$FIC_PY" -c "import json,sys; d=json.load(open(sys.argv[1], encoding=\"utf-8\"))[\"T1\"]; r=d[\"rilievo\"]; assert d[\"famiglia\"] == \"rilievo-test\" and r[\"chiave\"] == sys.argv[2] and r[\"severita\"] == \"major\" and r[\"riga\"] == 8 and r[\"review\"] == \"13-review\" and d[\"B\"][\"esito\"] == \"dimostrato\" and d[\"trasformazione\"] == \"trasformazione: rilievo/pytest — libera\"" "$TRUN2/test-red/correzioni.json" "$RTK0"'
+check "  registro: .deviazioni-impl e deviazioni-accettate.txt; nota nel changelog del piano (impronta invariata)" 'grep -q "^$RTA	ACCEPT — only the teardown	[0-9a-f]\{64\}$" "$TRUN2/log/14-fix.deviazioni-impl" && grep -qxF "14-fix	$RTA	ACCEPT — only the teardown" "$TRUN2/log/deviazioni-accettate.txt" && grep -qxF -- "- nota (test corretto su un rilievo della review, 14-fix): $RTA" "$TSP2" && bash "$PCK" basis "$TSP2" | grep -qx "Status: FRESH"'
+check "  nessun albero A ne' vittima (solo .prova-b e .verde2), worktree di prova rimossi" '! grep -q "^a " "$T/rt-14-fix.gates-s2" && grep -q "^b " "$T/rt-14-fix.gates-s2" && grep -q "^v2 " "$T/rt-14-fix.gates-s2" && nowt'
+# a second correction of the same Tn in the cycle (another fix after the accepted one) → STOP d_once
+rtfix 16-fix - "$RTA"
+check "S5: secondo intervento sullo stesso Tn nel ciclo → STOP d_once" '[ "$(re1 16-fix)" = "PHASE RESULT fix: STOP — T1 già corretto in questo ciclo (14-fix)" ]' "$(re1 16-fix)"
+# the review of the next round receives the accepted deviation with the text of the three families
+rm -rf "$FIC_LOCK"; FAKE_OUT="$T/rt-17" FIC_GATES="$T/gates" FIC_FINALIZE="$T/non-esiste" bash "$RP" "$TRUN2" 17-review "$T/prompt.md" >/dev/null 2>&1 </dev/null
+check "S5: la review successiva riceve la deviazione accettata con run-phase-193.accepted_prompt" 'grep -q "^DEVIAZIONI DI TEST ACCETTATE (driver, run-phase.sh): .* — deviazioni accettate da script e giudice (test-data, test difettoso, rilievo-test: " "$T/rt-17.stdin" && grep -qF "$RTA" "$T/rt-17.stdin"'
+# lettura B: the expected exception made broader → R3 d_assert, STOP for a person
+rtrev 8 "$T/rt-b-old.py"; rtfix 14-fix "$T/rt-b.py" "$(rtd "$RTK0")"
+check "S5 lettura B: pytest.raises(ValueError) → pytest.raises(Exception) → STOP d_assert" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — le asserzioni sui testi attesi di T1 sono cambiate" && [ ! -f "$TRUN2/log/14-fix.deviazioni-impl" ]' "$(re1 14-fix)"
+# the weakened test that passes R1-R3: green on the stub (S2_b) → R4 STOP d_stub
+rtrev 8; S2_b="uno:pass" rtfix 14-fix "$T/rt-weak.py" "$(rtd "$RTK0")"
+check "S5: test indebolito che passa R3 (if esito == \"\": esito = atteso) verde sullo stub → STOP d_stub" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — il T1 corretto non è rosso sulla sua asserzione sull.albero di test-red (verde)$" && nowt' "$(re1 14-fix)"
+# R1: a minor finding, an invented key, a finding on another file → STOP rt_link
+rtrev 8; rtfix 14-fix "$T/rt-a.py" "$(rtd "$RTKM")"
+check "S5 R1: chiave di un rilievo minor → STOP rt_link" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — il rilievo $RTKM non nomina il file e la riga (o l.id) di T1$"' "$(re1 14-fix)"
+rtrev 8; rtfix 14-fix "$T/rt-a.py" "$(rtd deadbeef)"
+check "S5 R1: chiave inventata → STOP rt_link" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — il rilievo deadbeef non nomina"' "$(re1 14-fix)"
+rtrev 8; rtfix 14-fix "$T/rt-a.py" "$(rtd "$RTKC")"
+check "S5 R1: chiave di un rilievo su un altro file (il codice) → STOP rt_link" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — il rilievo $RTKC non nomina"' "$(re1 14-fix)"
+# R3: the protected assertion removed, or moved under an if
+rtrev 8; rtfix 14-fix "$T/rt-tolta.py" "$(rtd "$RTK0")"
+check "S5 R3: asserzione protetta rimossa → STOP d_assert" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — le asserzioni sui testi attesi di T1 sono cambiate"' "$(re1 14-fix)"
+rtrev 8; rtfix 14-fix "$T/rt-sotto.py" "$(rtd "$RTK0")"
+check "S5 R3: asserzione spostata sotto if → STOP d_assert (catena)" '[ "$(re1 14-fix)" = "PHASE RESULT fix: STOP — le asserzioni sui testi attesi di T1 sono cambiate, o non ce ne sono: catena" ]' "$(re1 14-fix)"
+# R6: the judge
+rtrev 8; rtfix 14-fix "$T/rt-a.py" "$(rtd "$RTK0")" stop
+check "S5 R6: giudice STOP → rifiutato" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — deviazione rilievo-test di T1: giudice rifiutato"' "$(re1 14-fix)"
+rtrev 8; rtfix 14-fix "$T/rt-a.py" "$(rtd "$RTK0")" senza-finding
+check "S5 R6: giudice ACCEPT senza «Finding:» → STOP" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — il «Finding:» del giudice (-) non è la chiave dichiarata $RTK0$"' "$(re1 14-fix)"
+rtrev 8; rtfix 14-fix "$T/rt-a.py" "$(rtd "$RTK0")" extra
+check "S5 R6: testo in piu' accanto al judge file → STOP judge_extra" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — il prompt del giudice contiene testo oltre gli ingressi"' "$(re1 14-fix)"
+# the family declared in implement → STOP rt_phase
+rtrev 8; RT_FASE=implement rtfix 14-implement "$T/rt-a.py" "$(rtd "$RTK0")"
+check "S5: rilievo-test dichiarata in implement → STOP rt_phase" '[ "$(re1 14-implement)" = "PHASE RESULT implement: STOP — deviazione rilievo-test nella fase implement: la famiglia esiste solo nella fase fix, dove un rilievo della review chiede la modifica" ]' "$(re1 14-implement)"
+# the family switched off → the STOP JSON of valida as in 1.8, no proof
+rtrev 8; FIC_CORREZIONE_TEST=0 rtfix 14-fix "$T/rt-a.py" "$(rtd "$RTK0")"
+check "S5: famiglia spenta (ciclo.correzione_test) → STOP come in 1.8 (la guardia dei test), nessuna prova" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — deviazione: test di accettazione modificati" && grep -q "AVVISO: deviazione test-difettoso spenta" "$TRUN2/log/14-fix.stderr" && [ ! -f "$TRUN2/log/14-fix.deviazioni-impl" ] && [ ! -e "$TRUN2/log/14-fix.dif-T1.corretto" ]' "$(re1 14-fix)"
+# the case of the report: the fix changes the test without declaring it → STOP tg_undeclared and the marker; relaunched
+# with the declaration (the change already there, not redone) → OK
+rtrev 8; rtfix 14-fix "$T/rt-a.py" -
+check "S5 fix non dichiarato: STOP tg_undeclared col testo nuovo e il marcatore per il driver" '[ "$(re1 14-fix)" = "PHASE RESULT fix: STOP — cambio di test di accettazione chiesto dal rilievo $RTK0 ma non dichiarato (modules/api/tests/test_fmtp.py): rilancia il ciclo, il fix lo dichiara come rilievo-test" ] && [ "$(cat "$TRUN2/log/14-fix.rt-non-dichiarato")" = "modules/api/tests/test_fmtp.py	$RTK0	T1" ]' "$(re1 14-fix)"
+rtfix 15-fix - "$(rtd "$RTK0")"
+check "  rilancio con la dichiarazione, senza rifare la modifica → PHASE RESULT fix: OK" '[ "$(re1 15-fix)" = "PHASE RESULT fix: OK — fatto" ] && grep -q "\"famiglia\": \"rilievo-test\"" "$TRUN2/test-red/correzioni.json"' "$(re1 15-fix)"
+rtrev 8; FIC_CORREZIONE_TEST=0 rtfix 14-fix "$T/rt-a.py" -
+check "  con la famiglia spenta il fix non dichiarato resta lo STOP tg_deviation" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — deviazione: test di accettazione modificati" && [ ! -f "$TRUN2/log/14-fix.rt-non-dichiarato" ]' "$(re1 14-fix)"
+# counterproofs: R4 and R1 removed, their red case passes
+if mrp_mut '/# R4\( ROSSO-SULLO-STUB\)\{0,1\}$/d'; then
+  rtrev 8 "" "$MRP"; S2_b="uno:pass" rtfix 14-fix "$T/rt-weak.py" "$(rtd "$RTK0")" pieno "$MRP"
+  check "controprova S5: senza R4 il test indebolito arriva a R5 e R6 e torna OK (il caso d_stub sarebbe rosso)" '[ "$(re1 14-fix)" = "PHASE RESULT fix: OK — fatto" ]' "$(re1 14-fix)"
+else check "controprova S5 R4: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
+if mrp_mut 's/^  { \[ -n "\$alb" \] && bash "\$PC" rilievi-test .*# R1-COLLEGAMENTO$/  :/'; then
+  rtrev 8 "" "$MRP"; rtfix 14-fix "$T/rt-a.py" "$(rtd "$RTKC")" pieno "$MRP"
+  check "controprova S5: senza R1 la chiave di un rilievo su un altro file passa e torna OK (il caso rt_link sarebbe rosso)" '[ "$(re1 14-fix)" = "PHASE RESULT fix: OK — fatto" ]' "$(re1 14-fix)"
+else check "controprova S5 R1: la mutazione si applica" false; fi
+cp "$RP" "$MRP"; rm -rf "$FIC_LOCK"
+
 echo "run-phase-s2.test.sh: $((n - fail))/$n ok"
 [ $fail -eq 0 ]
