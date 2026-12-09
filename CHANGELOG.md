@@ -2,6 +2,42 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.9.3 — the reds of vitest read as vitest prints them, and the data folders in every copy (in progress)
+
+A patch, still in progress on its branch: the parts below are done; more items of 1.9.3 follow before the release. Three
+defects of test-red seen on a development benchmark round of 1.9.2 (a STOP on correct reds), plus reports from the user
+of a sibling harness. No check that guards against a false `IMPLEMENTED` is relaxed: two checks are tightened (the code
+frame of vitest, a matcher source in a vitest `red if`). The harness fingerprint changes: update between cycles.
+
+- **Grouped FAIL headers of vitest share their body.** vitest prints the headers of the tests that fail with the same
+  error one after the other, then one body: the first headers had an empty body and were `rosso_diverso`. Now the
+  consecutive headers without a body share the body that follows; a separator closes the group.
+- **The twin of a proven test in a describe matrix is not a conflict.** A file that runs the same `it` under several
+  `describe` (one per target, the name with a suffix) has red twins that no plan row names. A red block is adopted by
+  the only proven Tn of the same file whose name differs by one consistent substitution on a describe, red on a
+  declared text of Tn in the error, with the same sequence of positions in the test file as a block Tn claims; zero or
+  several candidates stay a conflict. `rossi` prints a `gemello:` line and `rossi.json` has the key `gemelli`.
+- **A backslash-escaped backtick inside a code span of the plan.** Inside a span opened by one backtick, `` \` `` is
+  read as a literal backtick for test names and paths (where a wrong reading fails closed), with a warning; in the
+  assertion and mutation cells and in Strings and data-test the two readings must agree, otherwise a VIOLATION (the
+  double-backtick span is the markdown form). `run-phase.sh` reads the expected texts and the touched files through the
+  new `plan-check.sh attesi` and `toccati` instead of its own regex parsers; the paths of `Interface for:` and of the L6
+  check are read the same way, fenced lines skipped, and a line that cannot be read makes the basis STALE.
+- **The code frame of vitest does not prove a declared text.** The source lines vitest prints around a failure
+  (`NN|` and the cursor line) no longer count as the text of the error: a declared text found only there is
+  `rosso_diverso` with its own reason. The position is still read on the whole body; JUnit (pytest) is unchanged.
+- **A vitest `red if` written as matcher source is refused.** `toBeDefined()`, `toHaveBeenCalledTimes(1)`,
+  `expect(x).toBe(false)` never appear in the report a counterproof reads: `lint2` refuses them, with the text vitest
+  prints when it is known; the matcherHint form (jest-dom, `expect.extend`) is a warning. An assertion cell of a vitest
+  module whose texts are all matcher source is refused too. The comparison of the counterproofs is unchanged.
+- **`copia_anche` in every copy.** The folders a module's tests read as data outside the module are now copied, with
+  `--delete --checksum`, into the copy of `test-fast.sh` and into every private copy of the counterproofs (a copy,
+  not a link: parallel copies never see each other's writes). A `copia_anche` that contains the module's
+  `radice_pacchetti` is refused (`BLOCKED`, and by `maat-config.py valida`).
+- **Never install inside a cycle worktree.** Documented in the reference and in `ciclo-worktree.sh`; a dependency link
+  renamed by an install inside the worktree (`.<name>-*`) is a STOP on resume, a warning in `stato` and named by
+  `rimuovi`; the session guard gives an install in a cycle worktree its own reason (the decision does not change).
+
 ## 1.9.2 — the counterproof mirror of a single-root Node project gets its node_modules (read-only)
 
 A patch: one counterproof ended `BLOCKED` on a development benchmark round of 1.9.1, in a sandbox without network
