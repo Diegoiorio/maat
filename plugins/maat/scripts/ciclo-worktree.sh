@@ -531,8 +531,8 @@ if [ "$CMD" = stato ]; then
   if [ -f "$WT/$SPEC_REL" ]; then
     if cmp -s "$WT/$SPEC_REL" "$MAINC/$SPEC_REL"; then r=si; else r=no; fi
     echo "$(msg worktree-cycle.st_spec wt="$(canon "$WT")" rel="$SPEC_REL" r="$r")"
-    CS=$MAAT_SCRIPTS/cycle-state.sh   # the session's plugin, not the harness of the worktree's commit
-    echo "$(msg worktree-cycle.st_cycle c="$( (cd "$WT" && bash "$CS" "$SPEC_REL" 2>&1) | tr -d '\r' | grep -E '^(State|Next):' | tr '\n' ' ')")"
+    CS=$MAAT_SCRIPTS/cycle-state.sh   # the session's plugin, not the harness of the worktree's commit; the worktree is always --no-dev (1.9.3, S8)
+    echo "$(msg worktree-cycle.st_cycle c="$( (cd "$WT" && bash "$CS" "$SPEC_REL" --no-dev 2>&1) | tr -d '\r' | grep -E '^(State|Next):' | tr '\n' ' ')")"
     carica_figlie "$WT/$SPEC_REL"   # the chain's rings (1.6.1), same line each
     for c in ${FIGLIE[@]+"${FIGLIE[@]}"}; do
       crel=$AIW/spec-$c.md

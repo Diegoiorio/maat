@@ -21,9 +21,9 @@ scripts/plan-check.sh	\$\{rec:-assente\}	1: Recorded: assente di basis (entra in
 scripts/plan-check.sh	Plan status: \(assente\)|Test level: legacy \((assente|duplicata: \$n)\)|Superfici a rischio: |Pavimento: \$s \(riga \$pl\)|Obbligo: \$s — né pavimento né ⚠️|Statica sufficiente: \$s — \$why \(riga \$wn\)|Obbligo: \$s — ⚠️ senza deroga \(riga \$wn\)|Rischio: riga |Piano di test: \$\{r:-assente\}|Tracciabilità requisiti: \$\{r:-assente\}	1: chiavi e valori di contract, lette da implementation-review-cycle/SKILL.md:83-86, prompt-revisore.md:69
 
 # --- 2. chain_state and the closing line
-scripts/driver.py	" (assente|chiuso|aperto);"	2: chain_state, gemello Python (driver.py:457-461)
-scripts/run-phase.sh	Chiusura: (IMPLEMENTED|NEEDS_VERIFICATION) — 	2: prima riga di chiusura.txt, letta da cycle-state.sh:464 e driver.py:653
-scripts/driver.py	"Chiusura: (IMPLEMENTED|)"	2: lettura del prefisso di chiusura.txt (gemello)
+scripts/driver.py	" (assente|chiuso|aperto|dev-pendente);"	2: chain_state, gemello Python (driver.py:457-461); dev-pendente dalla 1.9.3 (S8, closed exit 5)
+scripts/run-phase.sh	Chiusura: (IMPLEMENTED|NEEDS_VERIFICATION|DEV_PENDING) — 	2: prima riga di chiusura.txt, letta da cycle-state.sh:464 e driver.py:653; DEV_PENDING dalla 1.9.3 (S8)
+scripts/driver.py	"Chiusura: (IMPLEMENTED|DEV_PENDING|)"	2: lettura del prefisso di chiusura.txt (gemello); DEV_PENDING dalla 1.9.3 (S8)
 
 # --- 3. cycle-state lines read by others; first word of Next
 scripts/driver.py	Catena: madre di %d anelli · |Catena: anello %d/%d di %s|Catena: anello \[0-9\]\+/\[0-9\]\+ di |"Catena: anello "|Anelli precedenti: |Base anello: |Diff anello: 	3: gemello Python e lettura del WAIT (driver.py:1339-1343)
@@ -206,3 +206,6 @@ scripts/cycle-report.py	\.deviazioni-(test|impl)| Deviazione accettata: |^"(devi
 scripts/driver.py	\.anello"	1.9.3 S4: log/<label>.anello, scritto da run-phase.sh (ring_prompt) e letto da driver.py _codice (RING-BASE-MOVED): nome di file, uguale in ogni lingua
 scripts/run-phase.sh	\.anello(\.prev)?\b|Anelli precedenti: 	1.9.3 S4: log/<label>.anello e .anello.prev (letti da driver.py e dal revisore) e la riga Anelli precedenti: di cycle-state (3, letta)
 scripts/finalize.sh	^"altro"$	1.9.3 S7: classe di classifica_righe (driver, dev:<token>, obbligo, altro), condivisa con S8: token, uguale in ogni lingua
+
+# --- 1.9.3 (S8): DEV_PENDING, the first line of chiusura.txt read by the report
+scripts/cycle-report.py	chiusura\.txt|Chiusura: DEV_PENDING	1.9.3 S8: nome di file del run dir della madre e prefisso della sua prima riga (scritta da run-phase.sh, 2), letti per il campo dev_pendente: uguali in ogni lingua

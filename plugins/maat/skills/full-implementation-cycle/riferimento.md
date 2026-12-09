@@ -147,7 +147,8 @@ outside the project). It holds:
   the reviewer and do not change), and when the key cannot be computed;
 - `chiusura.txt` — on a chain's **mother** only: the outcome of the closure phase, written by `run-phase.sh`
   (`Chiusura: IMPLEMENTED — base <b> · tree <t> · gates PASS · e2e <…> · <UTC>` or `NEEDS_VERIFICATION —
-  <reason>`); to relaunch a failed closure, rename it `chiusura.txt.visto` (see "Chains");
+  <reason>`; 1.9.3, with `--no-dev`: `DEV_PENDING — … · e2e NOT RUN (--no-dev): <spec…> · dev: <ring>:<tokens>; … ·
+  <UTC>`, never DONE); to relaunch a failed closure, rename it `chiusura.txt.visto` (see "Chains");
 - `counterproof/` — `mutations.json` and one `<id>.json` result per counterproof, written by
   `${CLAUDE_PLUGIN_ROOT}/scripts/counterproof.sh` (see "Counterproofs"). The `cp-run.sh` files and sidecars left in older
   run directories are history: no new cycle uses them;
@@ -209,7 +210,8 @@ The cycle runs the worktree's `driver.py` and `run-phase.sh` with cwd in the wor
 worktree's git dir (`.git/worktrees/<id>/`) and the WSL copy is the worktree's (`~/fic-mirror-<hash>`), so only the
 **local** work of two cycles in two worktrees runs side by side. **The DEV stays shared** (code sync, e2e context): a
 second cycle, or an e2e of the declared remote verification (`verifica_remota` in `.claude/maat.json`) from the main tree, could sync different code onto it and give a false PASS.
-So `--worktree` forces `--no-dev` (the cycle ends at best `NEEDS_VERIFICATION`) and refuses `--with-e2e`; the DEV
+So `--worktree` forces `--no-dev` (the cycle ends at best `NEEDS_VERIFICATION`, or `DEV_PENDING` when only the plan's
+DEV items are missing: not IMPLEMENTED) and refuses `--with-e2e`; the DEV
 verification is done afterwards, from the main tree, on the integrated code. `driver.py` and `run-phase.sh` do not
 change. Integration is the user's: commit in the worktree and merge `fic/<name>`, or `git -C <wt> diff | git apply` in
 the main tree.
@@ -248,7 +250,12 @@ review and `finalize.sh` — no ring closes without its `Finalize: IMPLEMENTED`.
   <mother>`. `run-phase.sh` does it under the code lock: `touched.txt` = union of the rings', `base.txt` = the
   first ring's, gates at level `full` on the final tree; a sub-session only if the rings have
   `[e2e-locator:` lines. It writes `<run-dir>/chiusura.txt`; the mother is `DONE` only with `Chiusura:
-  IMPLEMENTED` on the current code.
+  IMPLEMENTED` on the current code and every ring IMPLEMENTED.
+- **`DEV_PENDING` in a chain (1.9.3, `--no-dev` only).** A ring signed `DEV_PENDING` by `finalize.sh` is closed for
+  the chain (`plan-check.sh closed --dev-pendente` exit 5): ring k+1 starts, and the closing writes `Chiusura:
+  DEV_PENDING` (no e2e sub-session) → `Next: DEV-PENDING`, `Driver result: DEV_PENDING` (exit 5). Without `--no-dev`
+  the same ring is open (`WAIT`): the cycle promotes it first, with the DEV verification. A `Chiusura: IMPLEMENTED`
+  counts only if every ring is IMPLEMENTED.
 - **On ring k>1**: `PLAN` becomes `WAIT` until ring k−1's plan is `APPROVED` (L6: plans run ahead of the
   code); `IMPLEMENT` becomes `WAIT` until ring k−1 is closed. At the start of the ring (no code phase yet) the
   working tree must be ring k−1's last `.post-tree`: otherwise `STOP` (human edits the ring would take as its
@@ -351,7 +358,8 @@ No counter of this skill's own: the review's counters (rounds, post-approval bud
 written in its section and bound the loop across invocations. STOP also on a deviation from the
 plan (not on purely defensive ones, `defensive: `: recorded, judged by the review), a migration to apply, `NEEDS HUMAN DECISION` from either skill, and a `NEEDS_VERIFICATION`
 obtained in this invocation, whatever its cause (a later invocation makes one promotion attempt:
-`cycle-state.sh` row 12) — a `BLOCKED` environment gate (tunnel, WSL timeout), `NOT RUN (--no-dev)`,
+`cycle-state.sh` row 12; 1.9.3: `DEV_PENDING` is not a STOP but its own end, exit 5, and a later invocation without
+`--no-dev` makes the promotion attempt with the DEV verification, row 12d) — a `BLOCKED` environment gate (tunnel, WSL timeout), `NOT RUN (--no-dev)`,
 `NOT RUN (file misto)`, an approval made stale by the freshness check, gate artefacts the user must
 accept. Code is not "fixed" for an environment problem: report the cause and the command. Since 1.9.3
 `finalize.sh` promotes it **in the same phase** when the only open rows of the evidence table are gates of the
@@ -396,6 +404,7 @@ uses it (`workers/<fase>.md`, `autore.md`, `revisori.md`, `formato-1.md`, `fresc
 | `PHASE RESULT … STOP` (or `ESITO FASE … STOP`) → STOP; run-phase exits 4/5/6/7 as STOP/WAIT (FIC step 5) | `driver.py run` | `driver.test.sh` §4 |
 | 1.8.0: the class of a STOP (`classifica`: TECNICO as before, UMANO final with its proof, RIPRENDIBILE → `.ripresa` and the relaunch of the same phase); limits per cycle (`ciclo.riprese` per phase type, 3 in all), progress required, the anti-loop key `(word, State, resumes)`; `next` rows R1–R4 (a second invocation after the limit, or after a plan `OK` on `DRAFT`, stops) | `driver.py run`, `cycle-state.sh` rows R1–R4, `maat-config.py valida` (S12) | `driver-esiti.test.sh` §14–15, `cycle-state.test.sh`, `maat-config.test.sh` |
 | `NEEDS_VERIFICATION` obtained in this invocation → STOP (FIC «Resumption», «Termination») | `driver.py run` | `driver.test.sh` §4 |
+| 1.9.3 (S8): `DEV_PENDING` (only with `--no-dev`, signed by `finalize.sh`) → `Driver result: DEV_PENDING`, exit 5, never DONE; a ring's `DEV-PENDING` back to the mother | `driver.py run`, `cycle-state.sh` rows 12d and C2-dev, `finalize.sh --no-dev`, `plan-check.sh closed --dev-pendente` | `driver.test.sh` §17, `finalize.test.sh` §6g, `plan-check.test.sh` |
 | Phase still running (`.running` without `.exit`) → no launch (FIC step 2) | `driver.py run` (exit 4) | `driver.test.sh` §4 |
 | Numbered labels, `--worker=<fase>` phase prompt, forwarded flags (FIC step 4) | `driver.py run` | `driver.test.sh` §4 |
 | Context pack before each phase (FIC step 4.0) | `driver.py run` → `context-pack.sh` | `driver.test.sh` §4, `context-pack.test.sh` |

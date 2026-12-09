@@ -16,7 +16,8 @@
 #   plan-check.sh s2           <spec> --delta <f> --gate <f> [--respinti <n>]   S2: delta and fresh eyes clean?
 #   plan-check.sh skeleton     <spec>                      skeleton (steps, files, surfaces, lines) below or above the cap
 #   plan-check.sh split        <madre> [<figlia>…]         partition of the requirements among the children of a chain
-#   plan-check.sh closed       <spec>                      is the ring closed? (fresh Finalize: IMPLEMENTED) · exit 0|1
+#   plan-check.sh closed       <spec> [--dev-pendente]     is the ring closed? (fresh Finalize: IMPLEMENTED) · exit 0|1;
+#                                                          1.9.3 (S8): with the option a fresh DEV_PENDING ring = exit 5
 #   plan-check.sh dev          <spec>                      1.9.3: the DEV items of the plan, «dev: <token> — <line>» (read-only)
 #   plan-check.sh basis        <spec> --write-tests        (format 2) records "tests <fp>" in the Approved basis
 #   plan-check.sh basis        <spec> --citati-inizio --out <f> · --write-citati [--run-dir <d>]   1.9.3 (S9): L6, below
@@ -218,6 +219,8 @@ pav_toks() {
 # An [e2e-locator: <spec>] line is the targeted e2e that the plan prescribes AT EVERY LEVEL when an e2e
 # spec changes or a string/class/attribute used by its locators changes: outside the caps like the floor.
 E2E_RE='^[ \t]*([-*]|[0-9]+\.)[ \t]+\[e2e-locator:'
+# 1.9.3 (S8): a [dev: <ID>] item (Italian [su-dev: <ID>]) of the test plan, a DEV check: outside the cap like it
+DEV_RE='^[ \t]*([-*]|[0-9]+\.)[ \t]+\[(dev|su-dev):'
 
 # warn_line <token>: "NR<TAB>testo" of the first "⚠️ Superficie <token>" line of the plan, outside the
 # fences (annotate on stdin). The token must follow "⚠️ Superficie" (markdown `, * and _ tolerated):
@@ -423,6 +426,19 @@ cmd_lint() {
   # targeted e2e by locator: at most 2 (beyond that, a ⚠️ line and the regression-watch).
   local ne2e; ne2e=$(printf '%s\n' "$tz" | cut -f2- | grep -cE "$E2E_RE" || true)
   [ "${ne2e:-0}" -le 2 ] || warn "$(msg plan-check.e2e_cap n="$ne2e")"
+  # 1.9.3 (S8): the [dev: <ID>] items (Italian [su-dev: <ID>]) of the test plan, DEV checks of the remote verification:
+  # at most 3, each with red if:/rosso se: and an <ID> that is a requirement of the spec or a test (Tn) of the plan
+  local dvl dvn dvid dvt dvids
+  dvl=$(printf '%s\n' "$tz" | DVR="$DEV_RE" awk '{ t = $0; sub(/^[^\t]*\t/, "", t); if (t ~ ENVIRON["DVR"]) print }')
+  if [ -n "$dvl" ]; then
+    dvids=" $(req_ids "$spec" | tr '\n' ' ') $(printf '%s\n' "$tz" | cut -f2- | sed -nE 's/^[[:space:]]*\|[[:space:]]*[*_`]*(T[0-9]+)[*_`]*[[:space:]]*\|.*/\1/p' | tr '\n' ' ') "
+    [ "$(printf '%s\n' "$dvl" | grep -c .)" -le 3 ] || viol "$(msg plan-check-193.dev_lint_cap n="$(printf '%s\n' "$dvl" | grep -c .)")"
+    while IFS=$'\t' read -r dvn dvt; do
+      dvid=$(printf '%s\n' "$dvt" | sed -nE 's/^[[:space:]]*([-*]|[0-9]+\.)[[:space:]]+\[(dev|su-dev):[[:space:]]*([^]]*[^][:space:]])[[:space:]]*\].*/\3/p')
+      case "$dvids" in *" $dvid "*) ;; *) viol "$(msg plan-check-193.dev_lint_id n="$dvn" id="$dvid")" ;; esac
+      printf '%s\n' "$dvt" | grep -Eq '(red if|rosso se):' || viol "$(msg plan-check-193.dev_lint_red n="$dvn" id="$dvid")"
+    done <<< "$dvl"
+  fi
 
   # Length of "### Piano di test" relative to the level (AVVISO: L3 judges it, here it is measured).
   # Not counted: blank lines, floor lines, [e2e-locator: lines and ⚠️ lines: outside the cap.
@@ -430,7 +446,7 @@ cmd_lint() {
   if printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0 && $4 ~ /^###[ \t]+([0-9]+\.[ \t]*)?(Piano di test|Test plan)/ { f = 1 } END { exit !f }'; then
     # Format 2: header and separator of the test table and the "⚠️ Rischio aperto" lines do not count.
     local f2; f2=$(printf '%s\n' "$ann" | fmt2_of)
-    local tlen; tlen=$(printf '%s\n' "$tz" | cut -f2- | grep -vE "$PAV_RE" | grep -vE "$E2E_RE" | grep -vE '⚠️ (Superficie|Surface)' \
+    local tlen; tlen=$(printf '%s\n' "$tz" | cut -f2- | grep -vE "$PAV_RE" | grep -vE "$E2E_RE" | grep -vE "$DEV_RE" | grep -vE '⚠️ (Superficie|Surface)' \
       | { if [ "$f2" = 1 ]; then grep -vE '^[[:space:]]*\|[[:space:]]*(ID[[:space:]]*\||:?-)' | grep -vE '⚠️ (Rischio aperto|Open risk)'; else cat; fi; } \
       | grep -c '[^[:space:]]' || true)
     case "$lvl" in
@@ -609,8 +625,10 @@ closed_why() {
   fz=$(printf '%s\n' "$sec" | sed -n 's/^Finalize:[[:space:]]*//p' | head -1)
   snap=$(printf '%s\n' "$sec" | sed -n 's/^Reviewed snapshot:[[:space:]]*//p' | head -1)
   case "$rs" in APPROVED*) ;; *) echo "Review status ${rs:-(assente)}"; return ;; esac
-  case "$fs" in IMPLEMENTED*) ;; *) echo "Feature status ${fs:-(assente)}"; return ;; esac
-  case "$fz" in IMPLEMENTED*) ;; "") echo "$(msg plan-check.closed_no_finalize)"; return ;; *) echo "Finalize: $fz"; return ;; esac
+  local want=IMPLEMENTED   # 1.9.3 (S8): with closed --dev-pendente ($2 = dev) a DEV_PENDING ring too, its own rules below
+  case "$fs" in IMPLEMENTED*) ;; DEV_PENDING*) if [ "${2:-}" = dev ]; then want=DEV_PENDING; else echo "Feature status $fs"; return; fi ;;
+    *) echo "Feature status ${fs:-(assente)}"; return ;; esac
+  case "$fz" in "$want"*) ;; "") echo "$(msg plan-check.closed_no_finalize)"; return ;; *) echo "Finalize: $fz"; return ;; esac
   fs12=$(printf '%s\n' "$fz" | sed -n 's/.*snapshot \([0-9a-f]\{12\}\).*/\1/p' | head -1)
   now=$(printf '%s' "$snap" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//' | tr -d '\n' | sha256sum | cut -c1-12)
   [ -n "$fs12" ] && [ "$fs12" = "$now" ] || { echo "$(msg plan-check.closed_other_snap fs="${fs12:-$(msg plan-check.closed_no_fp)}")"; return; }
@@ -621,6 +639,13 @@ closed_why() {
   if [ -n "$rl" ]; then
     rt=$(date -r "$run/log/$rl.jsonl" +%s 2>/dev/null)
     [ -n "$rt" ] && [ "$ts" -ge "$rt" ] || { echo "$(msg plan-check.closed_older rl="$rl")"; return; }
+  fi
+  if [ "$want" = DEV_PENDING ]; then   # S8 D0 at the call: the contract of the review = the current Basis, code FRESH
+    local rc12 cur12
+    rc12=$(printf '%s\n' "$sec" | sed -n 's/^Reviewed contract:[[:space:]]*//p' | head -1 | grep -o 'spec [0-9a-f]\{12\}\|plan [0-9a-f]\{12\}')
+    cur12=$(basis_of "$(annotate "$1")" | grep -o 'spec [0-9a-f]\{12\}\|plan [0-9a-f]\{12\}')
+    [ "$(printf '%s\n' "$rc12" | grep -c .)" = 2 ] && [ "$rc12" = "$cur12" ] || { echo "$(msg plan-check-193.closed_dev_contract)"; return; }
+    closed_code "$1" fresh; return
   fi
   closed_code "$1"
 }
@@ -636,7 +661,8 @@ closed_code() {
   out=${out//$'\r'/}
   c=$(printf '%s\n' "$out" | sed -n 's/^Code: //p' | head -1)
   case "$rc/$c" in
-    0/FRESH|0/LEGACY) return 0 ;;
+    0/FRESH) return 0 ;;
+    0/LEGACY) [ "${2:-}" = fresh ] || return 0; echo "$(msg plan-check-193.closed_code code="$c" p=-)" ;;   # S8: FRESH only
     0/STALE|0/UNKNOWN|0/n/a)
       p=$(printf '%s\n' "$out" | grep -m1 $'\t' | cut -f2-)
       echo "$(msg plan-check-193.closed_code code="$c" p="${p:--}")" ;;
@@ -645,8 +671,17 @@ closed_code() {
 }
 closed_of() { [ -z "$(closed_why "$1")" ]; }
 cmd_closed() {
-  [ $# -eq 1 ] && [ -f "$1" ] || die_usage
-  local w; w=$(closed_why "$1")
+  local sp="" dv=""   # 1.9.3 (S8): --dev-pendente, a fresh DEV_PENDING ring = exit 5 (closed with DEV pending)
+  while [ $# -gt 0 ]; do
+    case "$1" in --dev-pendente) dv=dev ;; -*) die_usage ;; *) [ -z "$sp" ] || die_usage; sp=$1 ;; esac; shift
+  done
+  [ -n "$sp" ] && [ -f "$sp" ] || die_usage
+  set -- "$sp"
+  local w; w=$(closed_why "$1" "$dv")
+  if [ -z "$w" ] && [ -n "$dv" ] && tr -d '\r' < "$1" | awk '{ isf = ($0 ~ /^[ \t]*(```|~~~)/) } isf { inf = !inf; next } inf { next }
+    !r && /^## (Review implementazione|Implementation review)/ { r = 1; next } r' | grep -m1 '^Feature status:' | grep -q 'DEV_PENDING'; then
+    echo "$(msg plan-check-193.closed_dev)"; return 5
+  fi
   if [ -z "$w" ]; then echo "$(msg plan-check.closed_yes)"; return 0; fi
   echo "$(msg plan-check.closed_no w="$w")"; return 1
 }

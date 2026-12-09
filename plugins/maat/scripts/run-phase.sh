@@ -46,8 +46,10 @@
 # appended to the prompt ("DEVIAZIONI DIFENSIVE (driver, run-phase.sh): …" line): one that is not purely defensive is a major.
 # FINALIZE (harness-pt08): after a review that exited 0, script/fic/finalize.sh signs the final state (confirms
 # IMPLEMENTED only with the evidence at the current key, otherwise NEEDS_VERIFICATION): outcome in .finalize.
-# Fail-closed: finalize missing or exited with a code other than 0/1/3/4 -> .esito = "PHASE RESULT review: STOP —
+# Fail-closed: finalize missing or exited with a code other than 0/1/3/4/5 -> .esito = "PHASE RESULT review: STOP —
 # finalize non eseguito|fallito"; and cycle-state.sh does not give DONE without a recent Finalize: IMPLEMENTED line.
+# 1.9.3 (S8): finalize gets --no-dev only with FIC_NO_DEV=1, which the driver always sets (1 with its --no-dev, empty
+# otherwise); its exit 5 is DEV_PENDING written (NOT IMPLEMENTED).
 # Finalize runs after result.json is written and receives --copertura log/<label>.result.json (harness-pt09).
 # REVIEW IN PARALLEL WITH VERIFICATION (harness-pt09). Review phase: the tree key is computed (review-surface.sh
 # tree; with driver counterproofs also the sha256 of counterproof/mutations.json) and they start TOGETHER, in
@@ -114,6 +116,9 @@
 #   the phase is not in the outcome schema). Writes <run-dir>/chiusura.txt: "Chiusura: IMPLEMENTED — base <b> ·
 #   tree <t> · gates PASS · e2e <…> · <ora UTC>" or "Chiusura: NEEDS_VERIFICATION — <motivo> · <ora UTC>", and
 #   log/<label>.esito. The mother is DONE (cycle-state.sh) only with the former, on the current code.
+#   1.9.3 (S8): with FIC_NO_DEV=1 and a cause (driver.py causa-dev: a ring DEV_PENDING, or the e2e list not empty) the
+#   e2e sub-session does not start; green gates → "Chiusura: DEV_PENDING — base <b> · tree <t> · gates PASS (<ev>) · e2e
+#   NOT RUN (--no-dev): <spec…> · dev: <ring>:<tokens>; … · <UTC>" and an OK outcome (never DONE for the mother).
 #
 # HARNESS FINGERPRINT (pt03; incident ux-1..4: harness modified by another session under a running cycle).
 # At the first launch of a cycle (run dir with no phases run: no .running, no .exit other than
@@ -2359,8 +2364,19 @@ fi
 code=0 skip_cl=0 chz_ev="" esito=""
 if [ "$phase" = chiusura ]; then   # full gates on the final tree; the subsession only for the children's e2e
   chiusura_prep
+  # 1.9.3 (S8): with the driver's --no-dev (FIC_NO_DEV=1) the cause of a DEV_PENDING closing, causa_dev of driver.py (the
+  # same function mother_next reads): a ring DEV_PENDING or this e2e list → no e2e sub-session, Chiusura: DEV_PENDING
+  chz_cdev="" chz_ce2e=""
+  if [ -z "$chz_fail" ] && [ "${FIC_NO_DEV:-}" = 1 ]; then
+    chz_cz=$("$FIC_PY" "$DRV" causa-dev "$(maat_cygm "${dir%.run}.md" 2>/dev/null || printf '%s' "${dir%.run}.md")" $chz_e2e 2>>"$err")
+    chz_crc=$?; chz_cz=${chz_cz//$'\r'/}
+    if [ $chz_crc -ne 0 ]; then chz_fail="$(msg run-phase-193.chz_dev_fail rc="$chz_crc")"
+    else
+      chz_cdev=$(printf '%s\n' "$chz_cz" | sed -n 's/^dev\t//p'); chz_ce2e=$(printf '%s\n' "$chz_cz" | sed -n 's/^e2e\t//p')
+    fi
+  fi
   [ -z "$chz_fail" ] && chz_ev=$(run_gates)
-  if [ -z "$chz_fail" ] && [ -n "$chz_e2e" ] && grep -q '^exit=0 ' "$dir/log/$label.gates" 2>/dev/null; then
+  if [ -z "$chz_fail" ] && [ -n "$chz_e2e" ] && [ -z "$chz_cdev$chz_ce2e" ] && grep -q '^exit=0 ' "$dir/log/$label.gates" 2>/dev/null; then
     stdin_file="$dir/log/$label.prompt"
     { cat "$prompt"; printf '\n%s\n' "E2E DELLA CATENA: $chz_e2e"; } > "$stdin_file"
   else
@@ -2540,7 +2556,7 @@ if [ $code -eq 0 ] && [ "$phase" != chiusura ]; then
 fi
 # Finalize (harness-pt08): after a finished review, the final state is signed by the script, before .esito
 # records the end-of-phase State; AFTER result.json, because it merges its coverage (harness-pt09).
-# Fail-closed: finalize missing, or exited with a code other than 0/1/3/4 -> .esito = STOP (below).
+# Fail-closed: finalize missing, or exited with a code other than 0/1/3/4/5 -> .esito = STOP (below).
 FINALIZE=${FIC_FINALIZE:-$MAAT_SCRIPTS/finalize.sh}
 fin_fail=""
 if [ "$phase" = review ] && [ $code -eq 0 ] && [ -f "${dir%.run}.md" ]; then
@@ -2548,10 +2564,11 @@ if [ "$phase" = review ] && [ $code -eq 0 ] && [ -f "${dir%.run}.md" ]; then
     fin_fail="finalize non eseguito ($(msg run-phase.fin_missing fin="$FINALIZE"))"; echo "$fin_fail" > "$dir/log/$label.finalize"
   else
     cop_args=(); [ -f "$dir/log/$label.result.json" ] && cop_args=(--copertura "$dir/log/$label.result.json")
+    [ "${FIC_NO_DEV:-}" = 1 ] && cop_args+=(--no-dev)   # 1.9.3 (S8): only the driver's --no-dev (it always sets FIC_NO_DEV)
     FIC_GATES="$GATES" FIC_GATES_ROOT="$FIC_REPO" bash "$FINALIZE" --level "$(gates_level)" ${cop_args[@]+"${cop_args[@]}"} "$dir" > "$dir/log/$label.finalize" 2>&1
     frc=$?
     echo "exit=$frc" >> "$dir/log/$label.finalize"
-    case $frc in 0|1|3|4) ;; *) fin_fail="finalize fallito ($(msg run-phase.fin_failed rc="$frc" label="$label"))" ;; esac
+    case $frc in 0|1|3|4|5) ;; *)   # 5 = DEV_PENDING written (1.9.3, S8) fin_fail="finalize fallito ($(msg run-phase.fin_failed rc="$frc" label="$label"))" ;; esac
   fi
 fi
 # driver counterproofs with the mirror not restored (counterproof.sh exit 5): we stop, as in the worker
@@ -2624,7 +2641,7 @@ if [ "$phase" = chiusura ]; then
       || chz_why="$(msg run-phase.chz_gates g="$(sed -n 's/^gates: esito=\([A-Z]*\).*/\1/p' "$dir/log/$label.gates" 2>/dev/null | tail -1)" label="$label")"
   fi
   chz_e2e_st="$(msg run-phase.chz_e2e_none)"
-  if [ -z "$chz_why" ] && [ -n "$chz_e2e" ]; then
+  if [ -z "$chz_why" ] && [ -n "$chz_e2e" ] && [ -z "$chz_cdev$chz_ce2e" ]; then
     chz_res=$(grep '"type":"result"' "$log" 2>/dev/null | tail -1)
     if [ $code -eq 0 ] && printf '%s' "$chz_res" | grep -Eq '(PHASE RESULT|ESITO FASE) chiusura: OK' && ! printf '%s' "$chz_res" | grep -q '"is_error":true'; then
       chz_e2e_st="OK ($chz_e2e)"
@@ -2632,7 +2649,10 @@ if [ "$phase" = chiusura ]; then
   fi
   chz_now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   chz_tree=""; [ -z "$chz_why" ] && { chz_tree=$(tree_now) || chz_tree=""; [ -n "$chz_tree" ] || chz_why="$(msg run-phase.chz_no_tree)"; }
-  if [ -z "$chz_why" ]; then
+  if [ -z "$chz_why" ] && [ -n "$chz_cdev$chz_ce2e" ]; then   # 1.9.3 (S8): gates green, only the DEV part missing
+    printf 'Chiusura: DEV_PENDING — base %s · tree %s · gates PASS (%s) · e2e NOT RUN (--no-dev): %s · dev: %s · %s\n' "$(cat "$dir/base.txt")" "$chz_tree" "${chz_ev:--}" "${chz_ce2e:--}" "${chz_cdev:--}" "$chz_now" > "$dir/chiusura.txt"
+    chz_esito="PHASE RESULT chiusura: OK — $(msg run-phase-193.chz_dev e2e="${chz_ce2e:--}" dev="${chz_cdev:--}")"
+  elif [ -z "$chz_why" ]; then
     printf 'Chiusura: IMPLEMENTED — base %s · tree %s · gates PASS (%s) · e2e %s · %s\n' "$(cat "$dir/base.txt")" "$chz_tree" "${chz_ev:--}" "$chz_e2e_st" "$chz_now" > "$dir/chiusura.txt"
     chz_esito="PHASE RESULT chiusura: OK — $(msg run-phase.chz_ok e2e="$chz_e2e_st")"
   else

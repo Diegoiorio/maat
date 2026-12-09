@@ -187,6 +187,7 @@ hours.
 |---|---|---|
 | `IMPLEMENTED` | Code written, reviewed and verified. | Look at the changes and commit. |
 | `NEEDS_VERIFICATION` | The review is approved, but a required check was not run, for example because the module has no tests. The message says which one. | Run that check yourself, then commit. |
+| `DEV_PENDING` | Since 1.9.3, with `--no-dev` (so with `--worktree`): every local check passed, only the DEV items of the plan are missing (its `[e2e-locator:` and `[dev: <ID>]` lines). **Not** `IMPLEMENTED`: the DEV verification is missing. The message lists the items. | Integrate the code, then run the cycle again from the main tree without `--no-dev`: the DEV verification promotes it, or brings it back to a fix. |
 | `STOP` | Maat stopped because a person is needed, or a technical block. The message says why and what to decide. | Decide, then run the same command again: it resumes from there. Since 1.8.0 a STOP that a script judges resumable does not reach you: see below. |
 
 ### The size of the cycle (since 1.7.0)

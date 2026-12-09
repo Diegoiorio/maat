@@ -427,6 +427,92 @@ if cmp -s "$FZ" "$M7"; then ko "S7 controprova 1.7: la mutazione non si applica"
 build7; finding7 '{"severita":"minor","file":"a.py","riga":1,"testo":"un nome"},{"severita":"nit","file":"a.py","riga":2,"testo":"spazio"}'
 fin7; chk "S7 1.7: solo minor e nit → promozione (exit 0)" '[ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]' "$out"
 build7; COP7= no7 "S7 1.7: senza --copertura → nessuna promozione" "result.json della review assente"
+
+# --- 6g. 1.9.3 (S8): --no-dev, APPROVED + NEEDS_VERIFICATION whose only open rows are the driver's gates and one row
+#     «dev: <token>» NOT RUN for each DEV item of the plan → DEV_PENDING (exit 5); every missing condition leaves the
+#     NV of the review as today (exit 4, spec identical byte for byte). Same fixture as 6f.
+DL="- [dev: RF1] la riga e' nel DB dopo il salvataggio rosso se: la riga manca"
+DR="| dev: dev:RF1 | yes | psql select … tests-be … | NOT RUN (--no-dev) | — |"
+fin8() { out=$(bash "${1:-$FZ}" --level std --no-dev ${COP7---copertura "$W/r7.json"} "$R7" 2>&1); rc=$?; }
+no8() { # $1 description, [$2 script], [$3 regex of the «DEV_PENDING: no — » reason]
+  fin8 "${2:-}"
+  if [ $rc -eq 4 ] && cmp -s "$S7" "$W/s7-prima" && { [ -z "${3:-}" ] || printf '%s\n' "$out" | grep -Eq "^DEV_PENDING: no — $3"; }; then ok
+  else ko "$1: atteso exit 4, spec identica${3:+, «DEV_PENDING: no — /$3/»} (rc=$rc)" "$out"; fi
+}
+si8() { # $1 description, [$2 script]: the counterproof is red — the mutant signs DEV_PENDING
+  fin8 "${2:-}"; if [ $rc -eq 5 ] && [ "$(f7)" = DEV_PENDING ]; then ok; else ko "$1 (rc=$rc)" "$out"; fi
+}
+mut8() { # $1 file of the mutant, $2 sed expression: the mutant, or a red line if the mutation does not apply
+  sed "$2" "$FZ" > "$1"; if cmp -s "$FZ" "$1"; then ko "S8 controprova: la mutazione $2 non si applica"; return 1; fi
+}
+build7 "$DL" "$DR"; SN8=$(tr -d '\r' < "$S7" | sed -n 's/^Reviewed snapshot: //p'); sed -i 's/$/\r/' "$S7"; cp "$S7" "$W/s7-prima"
+fin8
+chk "S8: --no-dev, righe del driver (NOT RUN/VERIFY) e una riga dev: dev:RF1 NOT RUN per la voce [dev: RF1] → DEV_PENDING (exit 5)" '[ $rc -eq 5 ] && [ "$(f7)" = DEV_PENDING ] && printf "%s\n" "$out" | tail -1 | grep -q "^finalize: esito=DEV_PENDING — "' "$out"
+chk "  Finalize: DEV_PENDING — snapshot <fp> — <dettaglio> · dev: dev:RF1 · <UTC>" 'tr -d "\r" < "$S7" | grep -Eq "^Finalize: DEV_PENDING — snapshot $(printf "%s" "$SN8" | sha256sum | cut -c1-12) — gate .* · dev: dev:RF1 · [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"' "$(cat "$S7")"
+chk "  Verification: PARTIAL (finalize.sh: <dettaglio> — DEV pendente: dev:RF1), CRLF conservati" 'tr -d "\r" < "$S7" | grep -q "^Verification: PARTIAL (finalize.sh: gate .* — DEV pendente: dev:RF1)$" && [ "$(grep -c $'"'"'\r$'"'"' "$S7")" = "$(wc -l < "$S7")" ]' "$(cat "$S7")"
+chk "  Review status resta APPROVED, la tabella delle evidenze del revisore resta com e" 'tr -d "\r" < "$S7" | grep -q "^Review status: APPROVED$" && grep -qF "$DR" "$S7"'
+cp "$S7" "$W/s8-firmata"; fin8
+chk "S8: una spec DEV_PENDING non si rifirma (exit 4, spec intatta): DEV_PENDING non e' IMPLEMENTED*" '[ $rc -eq 4 ] && cmp -s "$S7" "$W/s8-firmata"' "$out"
+fin7
+chk "S8: senza --no-dev la spec DEV_PENDING non diventa IMPLEMENTED (exit 4, spec intatta)" '[ $rc -eq 4 ] && cmp -s "$S7" "$W/s8-firmata"' "$out"
+sed -i 's/^Feature status: DEV_PENDING/Feature status: IMPLEMENTED_DEV_PENDING/' "$S7"; fin7
+chk "controprova di protocollo (S8): col nome IMPLEMENTED_DEV_PENDING finalize.sh la rifirmerebbe (per questo DEV_PENDING)" '[ $rc -ne 4 ] && grep -q "^Finalize: IMPLEMENTED — " "$S7"' "$out"
+build7 "- [e2e-locator: e2e-6-goals.spec.ts] la pagina degli obiettivi" "| dev: e2e:e2e-6-goals.spec.ts | yes | playwright e2e-6-goals.spec.ts | NOT RUN (--no-dev) | — |"
+fin8; chk "S8: voce [e2e-locator:] con la sua riga dev: e2e:<spec> NOT RUN → DEV_PENDING (exit 5)" '[ $rc -eq 5 ] && [ "$(f7)" = DEV_PENDING ] && tr -d "\r" < "$S7" | grep -q "· dev: e2e:e2e-6-goals.spec.ts · "' "$out"
+build7 "$DL" "$DR"
+no7 "S8: senza --no-dev il ramo DEV_PENDING non esiste (exit 4, nessuna promozione)" "il piano ha voci DEV \(dev:RF1\)"
+chk "  e nessuna riga DEV_PENDING: no" '! printf "%s\n" "$out" | grep -q "^DEV_PENDING"' "$out"
+build7; fin8
+chk "S8 ordine: nessuna voce DEV, solo righe del driver, --no-dev → promozione S7 a IMPLEMENTED (exit 0), mai DEV_PENDING" '[ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ] && ! grep -q DEV_PENDING "$S7"' "$out"
+# D1: the criteria of IMPLEMENTED
+setev8() { # $1 esito of tests-be at the current key, [$2 motivo]
+  local e; e=$(ls -dt "$R7"/evidence/*/ | head -1); "$FIC_PY" -c 'import json, sys
+p = sys.argv[1]; d = json.load(open(p, encoding="utf-8")); d["esito"] = sys.argv[2]; d["motivo"] = sys.argv[3]
+json.dump(d, open(p, "w", encoding="utf-8"))' "$(cygpath -m "${e}tests-be.json" 2>/dev/null || printf '%s' "${e}tests-be.json")" "$1" "${2:-}"
+}
+build7 "$DL" "$DR"; setev8 BLOCKED "venv assente"
+no8 "S8 D1: un gate BLOCKED → NV resta (exit 4)" "" "evidenze mancanti: "
+mut8 "$W/mut-s8-d1.sh" 's/^\( *\)if miss or nfail != "0":  # DEV-D1$/\1if False:/' && si8 "S8 controprova D1: senza D1 il caso «gate BLOCKED» diventa DEV_PENDING" "$W/mut-s8-d1.sh"
+build7 "$DL" "$DR"; setev8 "NOT RUN" "modulo senza test"
+no8 "S8 D1: un NOT RUN dichiarato (modulo senza test) → NV resta" "" "evidenze mancanti: "
+build7 "$DL" "$DR"; setev8 FAIL "1 failed"
+no8 "S8: un gate FAIL → exit 4 come oggi con NV (nessun FAIL scritto, spec intatta)"
+build7 "$DL" "$DR"; rm -f "$R7/counterproof/CP-1.json"
+no8 "S8 D1: una controprova senza risultato → NV resta" "" "evidenze mancanti: "
+# D3: only the classes driver and dev:<token of the plan> with Result NOT RUN
+build7 "$DL" "$DR"$'\n'"| obligation: permessi | yes | tests-be, controllo a mano | NOT RUN | — |"
+no8 "S8 D3: una riga obligation: NOT RUN (anche col nome di un gate di REQ) + la voce DEV → NV resta" "" "riga delle evidenze che il driver non sa verificare: obligation: permessi \(classe obbligo\)"
+mut8 "$W/mut-s8-d3.sh" 's/^\( *\)fuori = .*# DEV-D3$/\1fuori = []/' && si8 "S8 controprova D3: senza D3 il caso «obligation NOT RUN + voce DEV» diventa DEV_PENDING" "$W/mut-s8-d3.sh"
+build7 "$DL" "| dev: | yes | psql select … | NOT RUN (--no-dev) | — |"
+no8 "S8 D3: una riga DEV senza token → NV resta"
+build7 "$DL" "| dev: dev:RF1 | yes | psql select … | FAIL | — |"
+no8 "S8 D3: la riga dev:dev:RF1 con Result FAIL → NV resta"
+build7 "" "$DR"
+no8 "S8 D2: piano senza voci DEV, una riga dev: → NV resta" "" "il piano non ha voci DEV"
+# D4: one to one
+build7 "$DL"$'\n'"- [dev: T1] il valore in tabella rosso se: il valore manca" "$DR"
+no8 "S8 D4: un token del piano (dev:T1) senza la sua riga → NV resta" "" "righe DEV diverse dalle voci del piano"
+build7 "$DL" "$DR"$'\n'"| dev: dev:RF1 | yes | controllo a mano della pagina | NOT RUN | — |"
+no8 "S8 D4: due righe con lo stesso token (una vera, una che copre un controllo non-DEV non eseguito) → NV resta" "" "righe DEV diverse dalle voci del piano"
+mut8 "$W/mut-s8-d4.sh" 's/^\( *\)doppi = .*# DEV-D4$/\1doppi = []/' && si8 "S8 controprova D4: senza l'unicita' dei token il caso «due righe con lo stesso token» diventa DEV_PENDING" "$W/mut-s8-d4.sh"
+# D0: the approval is not stale (contract, tree, reviewed surface FRESH), format 2
+build7 "$DL" "$DR"; sed -i 's/^| P1 | `modules\/api\/app\/services\/goals.py` | x | T1 |$/| P1 | `modules\/api\/app\/services\/goals.py` | y | T1 |/' "$S7"; cp "$S7" "$W/s7-prima"
+no8 "S8 D0: il piano cambiato dopo la review → NV resta" "" "contratto della review diverso"
+mut8 "$W/mut-s8-d0.sh" 's/^\( *\)w = _d0_contratto(.*# DEV-D0$/\1w = ""/' && si8 "S8 controprova D0: senza D0 il caso «piano cambiato» diventa DEV_PENDING" "$W/mut-s8-d0.sh"
+build7 "$DL" "$DR" "modules/x_altro.txt"; printf 'altro flusso\n' > "$R/modules/x_altro.txt"; bash "$FIC_GATES" --run-dir "$R7" std "${F_STD[@]}" >/dev/null 2>&1
+no8 "S8 D0: un file cambiato dopo la review (tree) → NV resta" "" "tree del Reviewed snapshot diverso"
+[ -f "$W/mut-s8-d0.sh" ] && si8 "S8 controprova D0: senza D0 il caso «file cambiato dopo la review» diventa DEV_PENDING" "$W/mut-s8-d0.sh"
+rm -f "$R/modules/x_altro.txt"
+printf 'nuovo fuori\n' > "$R/modules/fuori_manifesto.txt"; build7 "$DL" "$DR"
+no8 "S8 D0 (S7 1.6): tree uguale ma NEW-SURFACE, solo righe dev: aperte → NV resta" "" "codice STALE"
+mut8 "$W/mut-s8-codice.sh" 's/^\( *\)co = _pd(pd, "codice").split("\\n")  # DEV-CODICE$/\1co = ["Code: FRESH"]/' && si8 "S8 controprova D0: togliendo la 1.6 da D0 il caso NEW-SURFACE diventa DEV_PENDING" "$W/mut-s8-codice.sh"
+rm -f "$R/modules/fuori_manifesto.txt"
+build7 "$DL" "$DR" "" 1
+no8 "S8 D0: piano in formato 1 → NV resta" "" "piano non in formato 2"
+# D5
+build7 "$DL" "$DR"; finding7 '{"severita":"major","file":"a.py","riga":1,"testo":"manca il caso vuoto"}'
+no8 "S8 D5: un finding major nel result.json → NV resta" "" "rilievo bloccante della review \(major: manca il caso vuoto\)"
+build7 "$DL" "$DR"; COP7= no8 "S8 D5: senza --copertura → NV resta" "" "result.json della review assente"
 rm -rf "$W7"
 
 # --- 7. nothing to sign: spec untouched ---

@@ -91,6 +91,8 @@ def main():
             line = m.group(1).strip()
             if line.startswith("DONE"):
                 rec["outcome"] = "IMPLEMENTED"
+            elif line.startswith("DEV_PENDING"):   # Maat 1.9.3 (S8): its own outcome, never IMPLEMENTED
+                rec["outcome"] = "DEV_PENDING"
             elif line.startswith("STOP") and re.search(r"Feature status:\s*NEEDS_VERIFICATION", spec):
                 rec["outcome"] = "NEEDS_VERIFICATION"
             else:
