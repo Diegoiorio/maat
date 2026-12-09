@@ -2721,7 +2721,9 @@ def py_claim(T, c, trel, seps=None):
 
 
 def vitest_blocks(text):
-    """blocchi FAIL del reporter di default: file (relativo alla radice del modulo), segmenti del nome o None (suite), testo"""
+    """blocchi FAIL del reporter di default: file (relativo alla radice del modulo), segmenti del nome o None (suite), testo.
+    Intestazioni consecutive senza corpo = un gruppo di vitest con lo stesso errore: condividono il corpo che segue
+    (1.9.3, N2-a); un separatore chiude il gruppo"""
     lines = ANSI.sub("", text).split("\n")
     blocks, cur, ran = [], None, set()
     for l in lines:
@@ -2735,7 +2737,10 @@ def vitest_blocks(text):
         if m:
             rest = m.group(2).strip()
             segs = [x.strip() for x in rest[1:].split(" > ")] if rest.startswith(">") else None
-            cur = {"file": m.group(1).lstrip("./"), "segs": segs, "body": [], "own": None}
+            body = []
+            if cur is not None and not any(x.strip() for x in cur["body"]):
+                body = cur["body"]  # GRUPPO-VITEST
+            cur = {"file": m.group(1).lstrip("./"), "segs": segs, "body": body, "own": None}
             blocks.append(cur)
             continue
         if SEPL.search(l):

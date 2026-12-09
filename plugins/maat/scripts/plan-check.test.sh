@@ -2976,6 +2976,96 @@ expect 3 "-" "K1 diff-test --dal-post: senza .post-tree di un test-red = uscita 
 expect 2 "-" "K1 diff-test: --fase (S1, rimandata) = uso" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run" --fase 04-implement
 rm -f "$DTR/modules/api/tests/test_dt.py" "$T/dt.run/log/03-test-red.post-tree"
 
+# ── 1.9.3 (N2): the reds of vitest — grouped FAIL headers, twins of a describe matrix, `\`` in a code span, code frame ──
+# Synthetic module tests/a.test.ts of the fe module (report: vitest) of the fake repo. spec93 <file cell> <assertion cell>
+# <mutation cell> [extra rows of the test table]: a format 2 plan with T1 (and the extra rows).
+export PLAN_CHECK_ROOT="$R"
+. "$HERE/python.sh"; export FIC_PY
+mkdir -p "$R/modules/app/apps/admin/tests" "$R/modules/app/apps/admin/utils"
+printf "import { somma } from '../utils/somma'\nit('x', () => { expect(somma(1, 1)).toBe(2) })\n" > "$R/modules/app/apps/admin/tests/a.test.ts"
+printf "export function somma(a: number, b: number): number {\n  return 0\n}\n" > "$R/modules/app/apps/admin/utils/somma.ts"
+spec93() {
+  local s
+  s=$(cat <<'EOF'
+# Titolo
+## Requisiti funzionali
+1. RF1 — la somma.
+## Piano di implementazione
+Plan format: 2
+Plan status: APPROVED
+Test level: std
+Superfici a rischio: nessuna
+### File toccati
+- `modules/app/apps/admin/utils/somma.ts`
+- `modules/app/apps/admin/tests/a.test.ts` (nuovo)
+### Passi
+#### Blocco B1 — tutto
+scrive: `modules/app/apps/admin/utils/somma.ts`
+dopo: nessuno
+
+| id | file | modifica | test |
+|---|---|---|---|
+| P1 | `modules/app/apps/admin/utils/somma.ts` | somma | @IDS@ |
+### Tracciabilità requisiti
+| Req | Passi del piano | Verifica |
+|---|---|---|
+| RF1 | P1 | @IDS@ |
+### Piano di test
+| ID | requisito | file | asserzione | mutazione |
+|---|---|---|---|---|
+| T1 | RF1 | @F@ | @A@ | @M@ |
+EOF
+)
+  s=${s//@F@/"$1"}; s=${s//@A@/"$2"}; s=${s//@M@/"$3"}
+  if [ -n "${4:-}" ]; then s=${s//@IDS@/"T1, T2"}; printf '%s\n%s\n' "$s" "$4"; else printf '%s\n' "${s//@IDS@/T1}"; fi
+}
+# ev93 <folder> <vitest log>: evidence with the be gate green and the fe gate FAIL with that log
+ev93() { mkev "$1" "$JU_GREEN" PASS "$2" FAIL; }
+r93() { bash "$PC" rossi "$@"; }
+# has <pattern> <description> -- command...   (the output must contain the pattern, whatever the exit code)
+has() {
+  local pat="$1" desc="$2"; shift 3
+  local out; out=$("$@" 2>&1)
+  if ! printf '%s\n' "$out" | grep -qE -- "$pat"; then echo "FAIL [$desc] manca /$pat/"; printf '%s\n' "$out" | sed 's/^/    /'; fail=$((fail+1)); return; fi
+  pass=$((pass+1))
+}
+VSEP='⎯⎯⎯⎯⎯⎯⎯'
+# N2-a: vitest prints the headers of the tests with the same error one after the other, then ONE body
+VT_GRP=" ❯ tests/a.test.ts  (3 tests | 2 failed) 5ms
+$VSEP Failed Tests 2 $VSEP
+ FAIL  tests/a.test.ts > somma > uno > vale due (uno)
+ FAIL  tests/a.test.ts > somma > due > vale due (due)
+AssertionError: expected 1 to be 2 // Object.is equality
+ ❯ tests/a.test.ts:7:15
+$VSEP[1/2]$VSEP
+      Tests  2 failed | 1 passed (3)"
+ev93 "$T/ev93-grp" "$VT_GRP"
+F93='`modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due (uno)` (nuovo)'
+F93B='`modules/app/apps/admin/tests/a.test.ts::somma > due > vale due (due)` (nuovo)'
+spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—' "| T2 | RF1 | $F93B | rosso se: \`expected 1 to be 2\` | — |" > "$T/n2a.md"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-a: la prima di due intestazioni FAIL consecutive prende il corpo condiviso (dimostrato)" -- r93 "$T/n2a.md" --evidence "$T/ev93-grp" --run-dir "$T/n2a.run"
+expect 0 "^rosso T2: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-a: la seconda intestazione (quella col corpo) resta dimostrata" -- r93 "$T/n2a.md" --evidence "$T/ev93-grp" --run-dir "$T/n2a.run"
+VT_GRP_INV=${VT_GRP/ FAIL  tests\/a.test.ts > somma > uno > vale due (uno)/ FAIL  tests/a.test.ts > somma > tre > vale due (tre)}
+ev93 "$T/ev93-inv" "$VT_GRP_INV"
+spec93 "$F93B" 'rosso se: `expected 1 to be 2`' '—' > "$T/n2a-inv.md"
+has "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-a: T1 nominato dalla seconda intestazione = dimostrato come prima" -- r93 "$T/n2a-inv.md" --evidence "$T/ev93-inv" --run-dir "$T/n2a.run"
+VT_SEP=" ❯ tests/a.test.ts  (3 tests | 2 failed) 5ms
+ FAIL  tests/a.test.ts > somma > uno > vale due (uno)
+$VSEP[1/2]$VSEP
+ FAIL  tests/a.test.ts > somma > due > vale due (due)
+AssertionError: expected 1 to be 2 // Object.is equality
+ ❯ tests/a.test.ts:7:15
+$VSEP[2/2]$VSEP
+      Tests  2 failed | 1 passed (3)"
+ev93 "$T/ev93-sep" "$VT_SEP"
+expect 1 "^rosso T1: rosso_diverso" "N2-a: un separatore chiude il gruppo (la prima intestazione resta senza corpo)" -- r93 "$T/n2a.md" --evidence "$T/ev93-sep" --run-dir "$T/n2a.run"
+expect 1 "^rosso T2: dimostrato " "N2-a: dopo il separatore l'intestazione col corpo e' dimostrata" -- r93 "$T/n2a.md" --evidence "$T/ev93-sep" --run-dir "$T/n2a.run"
+bash "$PC" esiti "$T/n2a.md" --evidence "$T/ev93-grp" --out "$T/n2a-es.json" >/dev/null 2>&1
+expect 0 "^AssertionError: expected 1 to be 2 // Object.is equality$" "N2-a esiti (K1): la riga_errore della prima intestazione del gruppo e' il testo del corpo" -- "$FIC_PY" -c 'import json,sys; print(json.load(open(sys.argv[1],encoding="utf-8"))["test"]["T1"]["riga_errore"])' "$T/n2a-es.json"
+if mutpc n2a 's/^                body = cur\["body"\]  # GRUPPO-VITEST$/                body = []/'; then
+  expect 1 "^rosso T1: rosso_diverso" "controprova N2-a: senza la condivisione del corpo la prima intestazione torna rosso_diverso (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2a/plan-check.sh" rossi "$T/n2a.md" --evidence "$T/ev93-grp" --run-dir "$T/n2a.run"
+else echo "FAIL [controprova N2-a: la mutazione non si applica]"; fail=$((fail+1)); fi
+
 # ── usage ────────────────────────────────────────────────────────────────────────────────────────
 expect 2 "uso:" "argomenti sbagliati = uscita 2" -- bash "$PC" boh
 
