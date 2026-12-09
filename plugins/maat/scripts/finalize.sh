@@ -10,6 +10,12 @@
 # IT ACTS only if the "## Review implementazione" (or "## Implementation review") section (outside the fences) has
 # `Review status: APPROVED` and `Feature status: IMPLEMENTED`: it never promotes beyond the review verdict (obligations, e2e and snapshot are
 # known only to the review). Otherwise it touches nothing (exit 4).
+# 1.9.3 (S7): `Review status: APPROVED` + `Feature status: NEEDS_VERIFICATION` is a candidate for the PROMOTION in the
+# same phase: IMPLEMENTED (exit 0, «Promozione: finalize.sh — da NEEDS_VERIFICATION (…)» under Finalize:) only with a
+# format 2 plan without Obbligo: and without DEV items (plan-check.sh dev), the review's contract still the Basis:, the
+# tree of the Reviewed snapshot = the current tree, every open row of the evidence table a gate of the driver
+# (classifica_righe, shared with S8), the evidence below complete, the reviewed surface FRESH (driver.py codice) and no
+# blocker/major finding in the --copertura result.json; otherwise «promozione: no — <reason>» and exit 4, spec untouched.
 # IT CONFIRMS IMPLEMENTED only if:
 #   1. every REQUIRED gate — the gates.sh list, `maat_gate_richiesti <level> <files of touched.txt>` from
 #      .claude/maat.json: tests-<module> for every module with a test command or with touched files, controlli-<module>
@@ -104,8 +110,10 @@ WSPEC=$(win "$SPEC")
 # --- is there anything to sign? ---
 st=$(py stato "$WSPEC" | tr -d '\r')
 rs=${st%%|*} fs=${st#*|}
+promo=0
 case "$rs/$fs" in
   APPROVED*/IMPLEMENTED*) ;;
+  APPROVED*/NEEDS_VERIFICATION*) promo=1 ;;   # 1.9.3 (S7): a candidate for the promotion (below), otherwise exit 4
   *) echo "finalize: esito=INVARIATO — $(msg finalize.nothing_to_sign rs="${rs}" fs="${fs}")"; exit 4 ;;
 esac
 
@@ -183,6 +191,35 @@ deboli=""
 if [ ${#weak[@]} -gt 0 ]; then
   for w in "${weak[@]}"; do printf '%s\n' "$(msg finalize.weak_proof w="$w")"; done
   deboli=$(printf '%s; ' "${weak[@]}"); deboli=" ($(msg finalize.weak_proofs list="${deboli%; }"))"
+fi
+# 1.9.3 (S7): APPROVED + NEEDS_VERIFICATION is promoted to IMPLEMENTED in the same phase only if ALL hold (Python
+# promuovibile): plan in format 2 without Obbligo: and without DEV items (plan-check.sh dev empty), the contract of the
+# review unchanged, the tree of the Reviewed snapshot = the current tree, every open row of the evidence table a gate of
+# the driver (classifica_righe), the evidence complete (miss empty, no F), the reviewed surface FRESH (driver.py codice:
+# the function of row 13) and no blocker/major finding in the review's result.json (--copertura). Otherwise one line
+# «promozione: no — <reason>» and exit 4 with the spec untouched, byte for byte. (S8's DEV_PENDING would come after.)
+if [ $promo -eq 1 ]; then
+  pd=$(mktemp -d) || exit 2
+  bash "$PC" contract "$SPEC" > "$pd/contract" 2>/dev/null; echo $? > "$pd/contract.rc"
+  bash "$PC" basis "$SPEC" > "$pd/basis" 2>/dev/null
+  bash "$PC" dev "$SPEC" > "$pd/dev" 2>/dev/null; echo $? > "$pd/dev.rc"
+  (cd "$(dirname "$SPEC")" && bash "$HROOT/scripts/review-surface.sh" tree) > "$pd/tree" 2>/dev/null
+  drvp=${FIC_DRIVER_PY:-$HROOT/scripts/driver.py}
+  "$FIC_PY" "$(win "$drvp")" codice "$WSPEC" > "$pd/codice" 2>&1; echo $? > "$pd/codice.rc"
+  cpj=0; [ -f "$run/counterproof/mutations.json" ] && cpj=1
+  mdet=""; [ ${#miss[@]} -gt 0 ] && { mdet=$(printf '%s; ' "${miss[@]}"); mdet=${mdet%; }; }
+  why=$(py promuovibile "$WSPEC" "$(win "$pd")" "$([ -n "$cop" ] && win "$cop")" "$mdet" "$nfail" "$cpj" ${REQ[@]+"${REQ[@]}"} | tr -d '\r')
+  rm -rf "$pd"
+  if [ -n "$why" ]; then
+    echo "promozione: no — $why"
+    echo "finalize: esito=INVARIATO — $(msg finalize.nothing_to_sign rs="${rs}" fs="${fs}")"
+    exit 4
+  fi
+  det="$(msg finalize.det_ok gates="${REQ[*]}" key="$(basename "$ev" | cut -c1-12)")$deboli"
+  py scrivi "$WSPEC" PROMOSSO "$det" || { echo "finalize: $(msg finalize.spec_unwritable)" >&2; exit 2; }
+  unisci
+  echo "finalize: esito=IMPLEMENTED — $(msg finalize-193.promoted det="$det")"
+  exit 0
 fi
 if [ ${#miss[@]} -eq 0 ]; then
   det="$(msg finalize.det_ok gates="${REQ[*]}" key="$(basename "$ev" | cut -c1-12)")$deboli"
@@ -381,6 +418,128 @@ def cmd_controprove(run, spec, l2file=""):
                              T("finalize.cp_table", cell=cells[0], res=cells[3] or T("finalize.no_outcome"))))
 
 
+def righe_evidenze(spec):
+    """The rows of the review's evidence table (| Gate | Req. | Command / check | Result | Evidence |), 5 cells each."""
+    lines = leggi(spec)
+    out, on = [], False
+    for i in review(lines):
+        t = corpo(lines[i]).strip()
+        if not t.startswith("|"):
+            on = False
+            continue
+        cells = [c.strip() for c in t.strip("|").split("|")]
+        if len(cells) >= 5 and re.match(r"(?i)gate$", cells[0]) and re.match(r"(?i)req", cells[1]):
+            on = True
+            continue
+        if not on or all(re.match(r"^:?-+:?$", c) for c in cells if c):
+            continue
+        out.append((cells + [""] * 5)[:5])
+    return out
+
+
+def _testa(c):
+    """A cell without the leading spaces and markdown markers (*, _, `)."""
+    return c.strip().lstrip(" \t*_`")
+
+
+def classe_riga(gate, cmd, ris, evid, req, cp):
+    """1.9.3 (S7 point 6, shared with S8): the class of an OPEN row, the first rule that holds decides."""
+    g = _testa(gate)
+    if g.lower().startswith("dev:"):  # 6.a: a dev: Gate cell is never driver, whatever the other columns say
+        tok = g[4:].split()
+        return "dev:" + (tok[0].strip("*_`") if tok else "")
+    if g.lower().startswith(("obligation:", "obbligo:")):  # 6.b
+        return "obbligo"
+    if ris.strip().upper().startswith(("FAIL", "BLOCKED")) or re.search(r"(?i)e2e", gate + " " + cmd):
+        return "altro"
+    for r in req:  # 6.c
+        if re.search(r"(?<![\w-])" + re.escape(r) + r"(?![\w-])", gate + " " + cmd):
+            return "driver"
+    if "VERIFY (driver" in ris + " " + evid or "driver (evidence/" in ris + " " + evid:
+        return "driver"
+    if cp and re.search(r"counterproof|controprov", gate, re.I):  # 6.d
+        return "driver"
+    return "altro"  # 6.e
+
+
+def classifica_righe(spec, req, cp):
+    """[(Gate cell, class)] of the open rows of the evidence table (Req. not «no», Result not PASS/SKIPPED): driver,
+    dev:<token>, obbligo or altro. S7 (promotion) and S8 (DEV_PENDING) read the same classes, neither reclassifies."""
+    res = []
+    for gate, rq, cmd, ris, evid in righe_evidenze(spec):
+        if re.match(r"(?i)no\b", _testa(rq)) or ris.strip().upper().startswith(("PASS", "SKIPPED")):
+            continue
+        res.append((gate, classe_riga(gate, cmd, ris, evid, req, cp)))
+    return res
+
+
+def cmd_classifica(spec, cp, *req):
+    for gate, cl in classifica_righe(spec, req, cp == "1"):
+        print("%s\t%s" % (cl, gate))
+
+
+def promuovibile(spec, pd, cop, miss, nfail, cp, req):
+    """'' if APPROVED + NEEDS_VERIFICATION can be promoted to IMPLEMENTED (S7 points 1.1-1.7), otherwise the reason."""
+    import subprocess
+
+    def rd(n):
+        try:
+            with open(os.path.join(pd, n), encoding="utf-8", errors="replace") as f:
+                return f.read().replace("\r", "")
+        except OSError:
+            return ""
+    con = rd("contract").split("\n")
+    if rd("contract.rc").strip() != "0" or "Plan format: 2" not in con:  # 1.1
+        return T("finalize-193.no_fmt2")
+    obl = [l for l in con if l.startswith("Obbligo:")]
+    if obl:
+        return T("finalize-193.obbligo", o=obl[0])
+    dev = [l for l in rd("dev").split("\n") if l.strip()]
+    if rd("dev.rc").strip() != "0" or dev:  # PROMO-DEV
+        return T("finalize-193.dev", tok=" ".join(l.split()[1] for l in dev if len(l.split()) > 1) or "?")
+    bl = rd("basis").split("\n")  # 1.2
+    st = ([l[8:] for l in bl if l.startswith("Status: ")] or [""])[0]
+    cur = ([l[7:] for l in bl if l.startswith("Basis: ")] or [""])[0]
+    lines = leggi(spec)
+    idx = review(lines)
+    hx = re.compile(r"spec [0-9a-f]{12}|plan [0-9a-f]{12}")
+    rc = hx.findall(valore(lines, idx, "Reviewed contract:"))
+    if not st.startswith(("FRESH", "LEGACY")) or len(rc) != 2 or rc != hx.findall(cur):
+        return T("finalize-193.contract", st=st or "-")
+    mt = re.match(r".*tree ([0-9a-f]{7,})", valore(lines, idx, "Reviewed snapshot:"))  # 1.3
+    now = rd("tree").strip()
+    rt = ""
+    if mt and now:
+        p = subprocess.run(["git", "rev-parse", "--verify", "-q", mt.group(1) + "^{tree}"], cwd=os.path.dirname(spec)
+                           or ".", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        rt = p.stdout.decode("utf-8", "replace").strip() if p.returncode == 0 else ""
+    if not rt or rt != now:  # PROMO-TREE
+        return T("finalize-193.tree")
+    aperte = [(g, c) for g, c in classifica_righe(spec, req, cp == "1") if c != "driver"]  # PROMO-RIGHE
+    if aperte:
+        return T("finalize-193.row", cell=aperte[0][0], cl=aperte[0][1])
+    if miss or nfail != "0":  # 1.5
+        return T("finalize-193.evidence", det=miss or "FAIL")
+    co = rd("codice").split("\n")  # 1.6, PROMO-CODICE
+    if rd("codice.rc").strip() != "0" or not co[0].startswith("Code: "):
+        return T("finalize-193.codice_fail", why=(co[-1] if co[-1] else co[0])[:200] or "-")
+    if co[0] != "Code: FRESH":
+        return T("finalize-193.codice", code=co[0][6:])
+    obj = load(cop) if cop else None  # 1.7, PROMO-FINDING
+    if not isinstance(obj, dict) or not isinstance(obj.get("finding", []), list):
+        return T("finalize-193.no_cop")
+    bloc = [f for f in obj.get("finding", []) if isinstance(f, dict) and f.get("severita") in ("blocker", "major")]
+    if bloc:
+        return T("finalize-193.finding", sev=bloc[0].get("severita"), t=" ".join(str(bloc[0].get("testo", "")).split())[:200])
+    return ""
+
+
+def cmd_promuovibile(spec, pd, cop, miss, nfail, cp, *req):
+    why = promuovibile(spec, pd, cop, miss, nfail, cp, req)
+    if why:
+        print(" ".join(why.split()))
+
+
 def cmd_scrivi(spec, stato, det):
     lines = leggi(spec)
     idx = review(lines)
@@ -391,7 +550,14 @@ def cmd_scrivi(spec, stato, det):
     ora = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     det = " ".join(det.split())
     ver = None
-    if stato in ("NEEDS_VERIFICATION", "FAIL"):
+    promo = None
+    if stato == "PROMOSSO":
+        # 1.9.3 (S7): APPROVED + NEEDS_VERIFICATION promoted in the same phase; the old Verification: in the trace line
+        promo = "Promozione: finalize.sh — da NEEDS_VERIFICATION (%s) · %s" % (valore(lines, idx, "Verification:") or "-", ora)
+        stato = "IMPLEMENTED"
+        lines[fsi] = "Feature status: IMPLEMENTED" + eol
+        ver = "Verification: VERIFIED (finalize.sh: %s)" % det
+    elif stato in ("NEEDS_VERIFICATION", "FAIL"):
         # FAIL (harness-pt09, verdict = AND): the review decision row "APPROVED + un gate FAIL"
         lines[fsi] = "Feature status: %s" % ("PLANNED" if stato == "FAIL" else stato) + eol
         if stato == "FAIL":
@@ -413,11 +579,13 @@ def cmd_scrivi(spec, stato, det):
     snap = re.sub(r"[ \t]+", " ", valore(lines, idx, "Reviewed snapshot:")).strip(" ")
     sfp = hashlib.sha256(snap.encode("utf-8")).hexdigest()[:12]
     fin = "Finalize: %s — snapshot %s — %s · %s" % (stato, sfp, det, ora) + eol
-    old = [i for i in idx if corpo(lines[i]).startswith("Finalize:")]
+    old = [i for i in idx if corpo(lines[i]).startswith(("Finalize:", "Promozione:"))]
     for i in reversed(old):
         del lines[i]
     fsi = primo(lines, review(lines), "Feature status:")
     lines.insert(fsi + 1, fin)
+    if promo is not None:
+        lines.insert(fsi + 2, promo + eol)
     salva(spec, lines)
 
 
@@ -566,6 +734,8 @@ def cmd_unisci(spec, cop, ev, run, *moduli):
             j += 1
         del lines[old:j]
         fi = primo(lines, review(lines), "Finalize:")
+    if fi + 1 < len(lines) and corpo(lines[fi + 1]).startswith("Promozione:"):
+        fi += 1   # 1.9.3 (S7): the trace of the promotion stays right under the Finalize: line
     k12 = os.path.basename(ev.rstrip("/\\"))[:12] if ev else T("finalize.no_current_key")
     blocco = ["%s: %s)" % (EV_HEAD, T("finalize.ev_head", k12=k12)),
               "| Requirement | Test IDs | Evidence |", "|---|---|---|"] + righe
@@ -576,4 +746,4 @@ def cmd_unisci(spec, cop, ev, run, *moduli):
 
 sys.stdout.reconfigure(encoding="utf-8")
 {"stato": cmd_stato, "gate": cmd_gate, "controprove": cmd_controprove, "scrivi": cmd_scrivi,
- "unisci": cmd_unisci}[sys.argv[1]](*sys.argv[2:])
+ "unisci": cmd_unisci, "promuovibile": cmd_promuovibile, "classifica": cmd_classifica}[sys.argv[1]](*sys.argv[2:])

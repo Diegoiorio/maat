@@ -17,6 +17,7 @@
 #   plan-check.sh skeleton     <spec>                      skeleton (steps, files, surfaces, lines) below or above the cap
 #   plan-check.sh split        <madre> [<figlia>…]         partition of the requirements among the children of a chain
 #   plan-check.sh closed       <spec>                      is the ring closed? (fresh Finalize: IMPLEMENTED) · exit 0|1
+#   plan-check.sh dev          <spec>                      1.9.3: the DEV items of the plan, «dev: <token> — <line>» (read-only)
 #   plan-check.sh basis        <spec> --write-tests        (format 2) records "tests <fp>" in the Approved basis
 #   plan-check.sh accept|tests|stubs|rossi|l2 <spec> …     test-red phase and L2 (harness-pt11, below: cmd_f2x)
 #   plan-check.sh taglia       <spec> [--diff <file>] [--override full|light]   1.7.0: the size of the cycle
@@ -631,6 +632,20 @@ cmd_closed() {
   local w; w=$(closed_why "$1")
   if [ -z "$w" ]; then echo "$(msg plan-check.closed_yes)"; return 0; fi
   echo "$(msg plan-check.closed_no w="$w")"; return 1
+}
+# dev <spec> (1.9.3; S8, point 1 — read-only): the DEV items of the plan, frozen by its fingerprint, one line
+# «dev: <token> — <the list item>»: every [e2e-locator: <e2e spec>] item of the plan (token e2e:<e2e spec>) and every
+# item of the test plan marked [dev: <ID>] (Italian [su-dev: <ID>]; token dev:<ID>), outside the fences. Nothing
+# printed = no DEV item. Exit 0; no plan section: 1. finalize.sh promotes a NEEDS_VERIFICATION only when it is empty.
+cmd_dev() {
+  [ $# -eq 1 ] && [ -f "$1" ] || die_usage
+  local ann; ann=$(annotate "$1")
+  has_plan_section "$ann" || { echo "nessuna sezione '## Piano di implementazione' (fuori dai blocchi di codice)"; return 1; }
+  printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0' | full_line \
+    | sed -nE 's/^[[:space:]]*(([-*]|[0-9]+\.)[[:space:]]+\[e2e-locator:[[:space:]]*([^]]*[^][:space:]])[[:space:]]*\].*)$/dev: e2e:\3 — \1/p'
+  printf '%s\n' "$ann" | awk -F'\t' '$3 == 0' | test_zone | cut -f2- \
+    | sed -nE 's/^[[:space:]]*(([-*]|[0-9]+\.)[[:space:]]+\[(dev|su-dev):[[:space:]]*([^]]*[^][:space:]])[[:space:]]*\].*)$/dev: dev:\4 — \1/p'
+  return 0
 }
 # last_post_tree <run-dir>: the tree of the last .post-tree (highest number label), or nothing.
 last_post_tree() {
@@ -4705,6 +4720,7 @@ case "$sub" in
   skeleton) cmd_skeleton "$@" ;;
   split) cmd_split "$@" ;;
   closed) cmd_closed "$@" ;;
+  dev) cmd_dev "$@" ;;
   taglia) cmd_taglia "$@" ;;
   e1) cmd_e1 "$@" ;;
   accept|tests|stubs|rossi|l2|additivo) cmd_f2x "$sub" "$@" ;;

@@ -2994,6 +2994,17 @@ expect 3 "-" "K1 diff-test --dal-post: senza .post-tree di un test-red = uscita 
 expect 2 "-" "K1 diff-test: --fase (S1, rimandata) = uso" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run" --fase 04-implement
 rm -f "$DTR/modules/api/tests/test_dt.py" "$T/dt.run/log/03-test-red.post-tree"
 
+# ── 1.9.3: dev (S8 point 1, read-only; S7 promotes only with it empty) ─────────────────────────────
+printf '%s\n' "# D" "## Piano di implementazione" "Plan status: APPROVED" "- [e2e-locator: e2e-1-goals.spec.ts] titolo rosso se: x" \
+  "### Piano di test" "| ID | file |" "|---|---|" "- [dev: T3] riga nel DB rosso se: manca" "- [su-dev: RF2] vista sul DEV" '```' \
+  "- [dev: T9] dentro un recinto" '```' "- una riga che cita [dev: T4] non in testa" "### Changelog revisione piano" "- [dev: T5] nel changelog" > "$T/dev.md"
+expect 0 "^dev: e2e:e2e-1-goals.spec.ts — - \[e2e-locator: e2e-1-goals.spec.ts\] titolo" "dev: la riga [e2e-locator: col token e2e:" -- bash "$PC" dev "$T/dev.md"
+expect 0 "^dev: dev:T3 — - \[dev: T3\] riga nel DB" "dev: la voce [dev: T3] del piano di test col token dev:T3" -- bash "$PC" dev "$T/dev.md"
+expect 0 "^dev: dev:RF2 — " "dev: [su-dev: RF2] (italiano) col token dev:RF2" -- bash "$PC" dev "$T/dev.md"
+refute "T9|T4|T5" "dev: niente righe nei recinti, a meta riga o nel changelog" -- bash "$PC" dev "$T/dev.md"
+expect 0 "^$" "dev: un piano senza voci DEV non stampa nulla" -- bash "$PC" dev "$T/f2.md"
+expect 1 "nessuna sezione" "dev: spec senza piano = uscita 1" -- bash "$PC" dev "$T/noplan.md"
+
 # ── usage ────────────────────────────────────────────────────────────────────────────────────────
 expect 2 "uso:" "argomenti sbagliati = uscita 2" -- bash "$PC" boh
 

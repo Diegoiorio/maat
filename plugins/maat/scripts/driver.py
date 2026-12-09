@@ -2923,7 +2923,12 @@ def cmd_run(argv):
                         if mo:
                             da = mo.group(1)
                             break
-                return fine("STOP", T("driver.nv_done", what=da or T("driver.nv_no_detail")), 1)
+                # 1.9.3 (S7): why finalize.sh did not promote it (its line «promozione: no — <reason>»)
+                pn = [l[len("promozione: no — "):] for l in _records((_read(os.path.join(run_fs, "log", label + ".finalize"))
+                                                                     or "").replace("\r", ""))
+                      if l.startswith("promozione: no — ")]
+                return fine("STOP", T("driver.nv_done", what=da or T("driver.nv_no_detail")) +
+                            (T("driver-193.nv_not_promoted", why=pn[0]) if pn else ""), 1)
         prev = (word, state, label, nrip)
 
 

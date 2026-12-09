@@ -340,7 +340,7 @@ case "$FAKE_MODE" in
   json-rotto) : > "$d/log/$l.jsonl"; echo x > "$d/log/$l.pre-tree"; echo y > "$d/log/$l.post-tree"
     printf '{"fase":"implement","esito":"FORSE"}\n' > "$d/log/$l.result.json"
     printf 'ESITO FASE implement: OK — fatto\nstate=%s\n' "$(st)" > "$d/log/$l.esito"; exit 0 ;;
-  avanza|nv|nv-ver|nv-vuoto|nv-en)
+  avanza|nv|nv-ver|nv-vuoto|nv-en|nv-promo|nv-rifiutata)
     case "$l" in
       *implement*) : > "$d/log/$l.jsonl"; echo x > "$d/log/$l.pre-tree"; echo y > "$d/log/$l.post-tree"
         printf 'ESITO FASE implement: OK — fatto\nstate=%s\n' "$(st)" > "$d/log/$l.esito" ;;
@@ -354,6 +354,13 @@ case "$FAKE_MODE" in
         # 1.4.0: the lines as finalize.sh writes them in English (the detail follows the language, the prefixes not)
         [ "$FAKE_MODE" = nv-en ] && printf '%s\n' "Finalize: NEEDS_VERIFICATION — snapshot 0123456789ab — tests-x: NOT RUN (declared: no test) — no test in module x, checks green · 2026-10-29T10:00:00Z" \
           "Verification: PARTIAL (finalize.sh: tests-x: NOT RUN (declared: no test) — no test in module x, checks green)" >> "$spec"
+        # 1.9.3 (S7): what finalize.sh does after a review that wrote NEEDS_VERIFICATION: promoted, or refused with its line
+        if [ "$FAKE_MODE" = nv-promo ]; then
+          sed -i 's/^Feature status: NEEDS_VERIFICATION$/Feature status: IMPLEMENTED/' "$spec"
+          printf 'finalize: esito=IMPLEMENTED — promozione da NEEDS_VERIFICATION nella stessa fase: gate x\nexit=0\n' > "$d/log/$l.finalize"
+        fi
+        [ "$FAKE_MODE" = nv-rifiutata ] && printf '%s\n' "Verification: PARTIAL (finalize.sh: tests-y: NOT RUN (--no-dev))" >> "$spec" &&
+          printf 'promozione: no — codice STALE\nfinalize: esito=INVARIATO — x\nexit=4\n' > "$d/log/$l.finalize"
         printf 'ESITO FASE review: OK — finta\nstate=%s\n' "$(st)" > "$d/log/$l.esito" ;;
     esac; exit 0 ;;
 esac
@@ -402,6 +409,12 @@ export MAAT_LINGUA=en; drun nv-en "$SP"; export MAAT_LINGUA=it
 check "  1.4.0: le righe Finalize:/Verification: scritte in inglese, lette in inglese → lo stesso STOP col dettaglio" '[ $rc -eq 1 ] && grep -qF "Driver result: STOP — cycle finished: signature NEEDS_VERIFICATION — to verify: tests-x: NOT RUN (declared: no test) — no test in module x, checks green; the promotion" "$T/run.out" && [ "$(calls)" = 2 ]'
 drun nv-en "$SP"
 check "  e lette in italiano: lo stesso dettaglio" '[ $rc -eq 1 ] && grep -qF "Driver result: STOP — ciclo finito: firma NEEDS_VERIFICATION — da verificare: tests-x: NOT RUN (declared: no test) — no test in module x, checks green; la promozione" "$T/run.out"'
+# 1.9.3 (S7): finalize.sh promotes the NEEDS_VERIFICATION in the same phase → DONE with one review; refused → STOP with
+# its reason (driver-193.nv_not_promoted, from log/<label>.finalize)
+drun nv-promo "$SP"
+check "S7: review NEEDS_VERIFICATION promossa da finalize.sh nella stessa fase → Driver result: DONE, una sola review" '[ $rc -eq 0 ] && grep -q "Driver result: DONE" "$T/run.out" && [ "$(tr "\n" " " < "$FAKE_CALLS")" = "01-implement 02-review " ]'
+drun nv-rifiutata "$SP"
+check "S7: promozione rifiutata → STOP come oggi, con il motivo della riga «promozione: no»" '[ $rc -eq 1 ] && grep -qF "Driver result: STOP — ciclo finito: firma NEEDS_VERIFICATION — da verificare: tests-y: NOT RUN (--no-dev); la promozione a IMPLEMENTED e'"'"' di un'"'"'invocazione successiva, dopo la verifica; nessuna promozione in questa fase: codice STALE" "$T/run.out" && [ "$(calls)" = 2 ]'
 # counterproof (pk09, on a copy): the old reason «riprovare ora troverebbe…» turns the case above red. 1.4.0: the
 # text is in the catalog, so the mutation is made on the catalog of a copy (driver.py + maat_msg.py + lib/messages.tsv)
 NVD="$T/nv-vecchio"; mkdir -p "$NVD/lib"; cp "$DRV" "$NVD/driver.py"; cp "$HERE/maat_paths.py" "$HERE/maat_msg.py" "$NVD/"

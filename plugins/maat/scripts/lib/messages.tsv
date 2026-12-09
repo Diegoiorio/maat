@@ -509,6 +509,21 @@ plan-check-193.closed_no_driver	code of the ring not verifiable ({why})	codice d
 run-phase-193.ring_prompt_check	pass --surface-base {rb} --prev-file {prev} to every review-surface.sh check of this review; the previous rings' files ({files}) are not this ring's surface: a change to one of them is a STOP, not a finding	passa --surface-base {rb} --prev-file {prev} a ogni review-surface.sh check di questa review; i file degli anelli precedenti ({files}) non sono la superficie di questo anello: una loro modifica e' uno STOP, non un rilievo
 driver-193.usage_codice	usage: driver.py codice <spec-<name>.md>	uso: driver.py codice <spec-<name>.md>
 
+# --- finalize-193, driver-193 (1.9.3, S7, written by hand): APPROVED + NEEDS_VERIFICATION promoted to IMPLEMENTED by
+# finalize.sh in the same phase, with the reason of a promotion refused (the line «promozione: no — <reason>»)
+finalize-193.promoted	promotion from NEEDS_VERIFICATION in the same phase: {det}	promozione da NEEDS_VERIFICATION nella stessa fase: {det}
+finalize-193.no_fmt2	plan not in format 2 (its gates are prose)	piano non in formato 2 (i suoi gate sono prosa)
+finalize-193.obbligo	the contract has an obligation ({o}): it closes only on the user's evidence	il contratto ha un obbligo ({o}): si chiude solo sull'evidenza dell'utente
+finalize-193.dev	the plan has DEV items ({tok}): they are verified on DEV, not here	il piano ha voci DEV ({tok}): si verificano su DEV, non qui
+finalize-193.contract	contract of the review different from the current Basis: (Status: {st})	contratto della review diverso dalla Basis: attuale (Status: {st})
+finalize-193.tree	tree of the Reviewed snapshot different from the current tree (a file changed after the review)	tree del Reviewed snapshot diverso dal tree attuale (un file cambiato dopo la review)
+finalize-193.row	evidence row the driver cannot verify: {cell} (class {cl})	riga delle evidenze che il driver non sa verificare: {cell} (classe {cl})
+finalize-193.evidence	evidence missing: {det}	evidenze mancanti: {det}
+finalize-193.codice	code {code}	codice {code}
+finalize-193.codice_fail	code not verifiable (driver.py codice: {why})	codice non verificabile (driver.py codice: {why})
+finalize-193.no_cop	result.json of the review missing or unreadable (--copertura)	result.json della review assente o illeggibile (--copertura)
+finalize-193.finding	blocking finding of the review ({sev}: {t})	rilievo bloccante della review ({sev}: {t})
+driver-193.nv_not_promoted	; no promotion in this phase: {why}	; nessuna promozione in questa fase: {why}
 
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
