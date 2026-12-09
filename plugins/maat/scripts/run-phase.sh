@@ -2338,7 +2338,7 @@ ring_prompt() {
     # previous rings outside this ring's touched.txt (the --prev-file of the driver's check, here for the reviewer's)
     printf 'base=%s\ntree=%s\n' "$rb" "$rt" > "$dir/log/$label.anello"
     printf '%s\n' "$cso" | sed -n 's/^Anelli precedenti: //p' | head -1 | sed 's/ — .*//; s/^(.*)$//' | tr ' ' '\n' | grep . \
-      | LC_ALL=C sort -u | comm -23 - <(LC_ALL=C sort -u "$dir/log/$label.anello.paths") > "$dir/log/$label.anello.prev"
+      | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(LC_ALL=C sort -u "$dir/log/$label.anello.paths") > "$dir/log/$label.anello.prev"
     { cat "$prompt0"; printf '\n%s\n%s\n%s\n' "DIFF DELL'ANELLO (driver, run-phase.sh): $rd — $(msg run-phase.ring_prompt rb="$rb" rt="$rt")" "$ridx" \
         "$(msg run-phase-193.ring_prompt_check rb="$rb" prev="$dir/log/$label.anello.prev" files="$(tr '\n' ' ' < "$dir/log/$label.anello.prev" | sed 's/ $//')")"; } > "$dir/log/$label.prompt-anello"
     prompt="$dir/log/$label.prompt-anello" stdin_file="$dir/log/$label.prompt-anello"

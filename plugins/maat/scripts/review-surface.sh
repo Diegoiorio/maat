@@ -224,8 +224,8 @@ case "$cmd" in
     # New paths relative to the RECORDED base (1.9.3: to the ring's base, --surface-base) that were not in the
     # approved manifest; the files of the previous rings (--prev-file) are never known.
     known=$( { read_paths "$PF"; [ -n "$XF" ] && read_paths "$XF"; } | LC_ALL=C sort -u)
-    [ -n "$PRV" ] && known=$(comm -23 <(printf '%s\n' "$known") <(read_paths "$PRV") | grep -v '^$')
-    added=$(comm -13 <(printf '%s\n' "$known") <(g diff --name-only --no-renames "${SB:-$BASE}" "$new" | LC_ALL=C sort -u) | grep -v '^$')
+    [ -n "$PRV" ] && known=$(LC_ALL=C comm -23 <(printf '%s\n' "$known") <(read_paths "$PRV") | grep -v '^$')
+    added=$(LC_ALL=C comm -13 <(printf '%s\n' "$known") <(g diff --name-only --no-renames "${SB:-$BASE}" "$new" | LC_ALL=C sort -u) | grep -v '^$')
     if g cat-file -e "$TREE^{tree}" 2>/dev/null; then
       pathspecs "$PF"
       delta=""

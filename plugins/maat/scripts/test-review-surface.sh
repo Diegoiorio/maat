@@ -329,6 +329,31 @@ out=$(rs check --base "$B5" --tree "$T6" --paths-file "$R5/.git/scope-ab" --surf
 if has "$out" '^Status: FRESH$'; then ok "  controprova: senza --prev-file lo Scope lo nasconde (FRESH)"; else ko "senza --prev-file: atteso FRESH" "$out"; fi
 rs check --base "$B5" --tree "$T6" --paths-file "$R5/.git/scope-ab" --prev-file "$R5/.git/prev-a" >/dev/null 2>&1; rc=$?
 if [ $rc -eq 2 ]; then ok "--prev-file senza --surface-base: uso, exit 2"; else ko "--prev-file senza --surface-base: atteso exit 2, avuto $rc"; fi
+# 1.9.3 (review): --prev-file does not depend on the caller's locale. Mixed-case paths: in C order m/B.py comes before
+# m/a.py, a UTF-8 locale that sorts by letter puts them the other way round (comm in that locale on C-sorted input
+# misses the match). Ring 1's m/a.py in ring 2's Scope (with ring 2's own m/B.py), changed after the ring's base → NEW-SURFACE.
+LOC=""
+for l in en_US.UTF-8 en_US.utf8 it_IT.UTF-8 it_IT.utf8 $(locale -a 2>/dev/null | tr -d '\r' | grep -iE '\.utf-?8$' | grep -viE '^(C|POSIX)([._]|$)'); do
+  [ "$(printf 'B\na\n' | LC_ALL=$l sort 2>/dev/null | head -1)" = a ] && { LOC=$l; break; }
+done
+if [ -z "$LOC" ]; then
+  echo "  SKIPPED --prev-file nel locale del chiamante: nessun locale UTF-8 che ordini a prima di B (qui l'ordine e' sempre quello di C)"
+else
+  mkdir -p m; printf 'a-anello1\n' > m/a.py; P7=$(rs tree)
+  printf 'b-anello2\n' > m/B.py; printf 'a-dopo\n' > m/a.py; T7=$(rs tree)
+  printf 'm/a.py\nm/B.py\n' > "$R5/.git/scope-m"; printf 'm/a.py\n' > "$R5/.git/prev-m"
+  out=$(env LC_ALL="$LOC" bash "$SCRIPT" check --base "$B5" --tree "$T7" --paths-file "$R5/.git/scope-m" --surface-base "$P7" --prev-file "$R5/.git/prev-m" 2>&1)
+  if has "$out" '^Status: STALE$' && has "$out" $'^  NEW-SURFACE\tm/a.py$'; then ok "--prev-file con LC_ALL=$LOC e percorsi misti (m/a.py, m/B.py): il file dell'anello 1 in Scope cambiato dopo la base → NEW-SURFACE"
+  else ko "--prev-file con LC_ALL=$LOC: atteso STALE con NEW-SURFACE m/a.py" "$out"; fi
+  MUT7=$(mktemp -d) || exit 2; trap 'rm -rf "$WORK" "$PF" "${XFILE:-}" "$R5" "$MUT7"' EXIT
+  cp -r "$HERE/lib" "$MUT7/lib"; sed 's/LC_ALL=C comm /comm /g' "$SCRIPT" > "$MUT7/review-surface.sh"
+  if cmp -s "$SCRIPT" "$MUT7/review-surface.sh"; then ko "controprova locale: la mutazione (comm senza LC_ALL=C) non si applica"
+  else
+    out=$(env LC_ALL="$LOC" bash "$MUT7/review-surface.sh" check --base "$B5" --tree "$T7" --paths-file "$R5/.git/scope-m" --surface-base "$P7" --prev-file "$R5/.git/prev-m" 2>&1)
+    if ! has "$out" $'^  NEW-SURFACE\tm/a.py$'; then ok "  controprova: comm senza LC_ALL=C nel locale $LOC perde m/a.py (rosso)"; else ko "controprova locale: il mutante vede ancora m/a.py" "$out"; fi
+  fi
+  rm -rf m
+fi
 # without the new options the output is byte for byte that of 1.9.2 (the script of the tag, when the history is readable)
 OLD5=$(mktemp -d) || exit 2; trap 'rm -rf "$WORK" "$PF" "${XFILE:-}" "$R5" "$OLD5"' EXIT
 if git -C "$HERE" show v1.9.2:plugins/maat/scripts/review-surface.sh > "$OLD5/review-surface.sh" 2>/dev/null && [ -s "$OLD5/review-surface.sh" ]; then

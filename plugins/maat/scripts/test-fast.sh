@@ -450,10 +450,10 @@ classify_extra() {
       printf '  UNRESOLVED  %s\n' "${paths[@]}"
       has_unres=1; continue
     fi
-    intro=$(comm -23 <(printf '%s
+    intro=$(LC_ALL=C comm -23 <(printf '%s
 ' "$cur" | grep -v '^$') <(printf '%s
 ' "$base_msgs" | grep -v '^$'))
-    pre=$(comm -12 <(printf '%s
+    pre=$(LC_ALL=C comm -12 <(printf '%s
 ' "$cur" | grep -v '^$') <(printf '%s
 ' "$base_msgs" | grep -v '^$'))
     if [ -n "$pre" ]; then
