@@ -391,7 +391,7 @@ build7 "" "" "" "" permessi
 no7 "S7 1.1: contratto con Obbligo: → nessuna promozione" "il contratto ha un obbligo \(Obbligo: permessi"
 build7 "- [dev: T3] riga nel DB dopo il salvataggio rosso se: la riga manca" "| dev: dev:T3 | yes | psql … tests-be … | NOT RUN (--no-dev) | — |"
 no7 "S7 1.1: piano con [dev: T3] e la riga dev: dev:T3 che nomina tests-be → nessuna promozione (senza --no-dev)" "il piano ha voci DEV \(dev:T3\)"
-pyf() { sed '1,/^#__PYTHON__$/d' "$1" | MAAT_MSG_PY="$(cygpath -m "$HERE/maat_msg.py" 2>/dev/null || printf '%s' "$HERE/maat_msg.py")" "$FIC_PY" - "${@:2}" | tr -d '\r'; }
+pyf() { sed '1,/^#__PYTHON__$/d' "$1" | PYTHONDONTWRITEBYTECODE=1 MAAT_MSG_PY="$(cygpath -m "$HERE/maat_msg.py" 2>/dev/null || printf '%s' "$HERE/maat_msg.py")" "$FIC_PY" - "${@:2}" | tr -d '\r'; }
 S7W=$(cygpath -m "$S7" 2>/dev/null || printf '%s' "$S7")
 chk "S7 6.a (test unitario): la riga dev: dev:T3 | … tests-be … e' della classe dev:dev:T3, non driver" '[ "$(pyf "$FZ" classifica "$S7W" 1 tests-be tests-fe | grep "dev: dev:T3" | cut -f1)" = dev:dev:T3 ]' "$(pyf "$FZ" classifica "$S7W" 1 tests-be tests-fe)"
 M7="$W/mut-s7-6a.sh"; sed 's/^\( *\)if g.lower().startswith("dev:"):  # 6.a.*$/\1if False:/' "$FZ" > "$M7"
