@@ -353,7 +353,10 @@ plan (not on purely defensive ones, `defensive: `: recorded, judged by the revie
 obtained in this invocation, whatever its cause (a later invocation makes one promotion attempt:
 `cycle-state.sh` row 12) — a `BLOCKED` environment gate (tunnel, WSL timeout), `NOT RUN (--no-dev)`,
 `NOT RUN (file misto)`, an approval made stale by the freshness check, gate artefacts the user must
-accept. Code is not "fixed" for an environment problem: report the cause and the command.
+accept. Code is not "fixed" for an environment problem: report the cause and the command. Since 1.9.3
+`finalize.sh` promotes it **in the same phase** when the only open rows of the evidence table are gates of the
+driver (format 2 plan, no obligation, no DEV item, same contract and tree, evidence complete, code `FRESH`, no
+blocker/major finding): the cycle goes on to `DONE`; otherwise the STOP says why (`promozione: no — <reason>`).
 
 ## Sub-session permissions — declared, not hidden
 

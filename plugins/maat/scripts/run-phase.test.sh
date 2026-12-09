@@ -688,8 +688,13 @@ FAKE_TOUCH="$FIC_REPO/a.py" crun spec-m-2-b 72-implement; rc=$?
 check "  controprova: tree uguale al .post-tree dell'anello 1 → l'implement parte" '[ $rc -eq 0 ] && [ -f "$T/c72-implement.args" ]'
 # M1: ring 2's review receives ITS diff, built by the driver from the ring's base (never HEAD)
 printf '#!/usr/bin/env bash\nexit 4\n' > "$T/fin-4"; chmod +x "$T/fin-4"
+printf 'a.py\nc1.py\n' > "$CD/spec-m-1-a.run/touched.txt"   # 1.9.3 (S4): c1.py, a file of ring 1 only (PREV)
 FIC_FINALIZE="$T/fin-4" crun spec-m-2-b 78-review; rc=$?
+printf 'a.py\n' > "$CD/spec-m-1-a.run/touched.txt"
 RDIFF="$CD/spec-m-2-b.run/log/78-review.anello.diff"
+RB78=$(cat "$CD/spec-m-1-a.run/log/02-implement.post-tree")
+check "1.9.3 (S4): il prompt dell'anello 2 chiede --surface-base <base> --prev-file <file> a ogni check" 'grep -qF -- "--surface-base $RB78 --prev-file $CD/spec-m-2-b.run/log/78-review.anello.prev" "$T/c78-review.stdin"'
+check "  .anello.prev = file dell'anello 1 fuori dal touched.txt dell'anello 2; .anello con la base" '[ "$(cat "$CD/spec-m-2-b.run/log/78-review.anello.prev")" = c1.py ] && grep -qx "base=$RB78" "$CD/spec-m-2-b.run/log/78-review.anello"'
 check "M1: review dell'anello 2 → diff dell'anello scritto dal driver, in coda al prompt" '[ $rc -eq 0 ] && [ -s "$RDIFF" ] && grep -q "^DIFF DELL.ANELLO (driver, run-phase.sh): $RDIFF — base anello $(cat "$CD/spec-m-1-a.run/log/02-implement.post-tree")" "$T/c78-review.stdin"'
 check "  a.py toccato da 1 e da 2: il diff ha l'hunk dell'anello 2 e non quello dell'anello 1" 'grep -q "^+toccato" "$RDIFF" && ! grep -Eq "^[-+]anello1" "$RDIFF"'
 check "  controprova del test: dal commit (HEAD) lo stesso file mostra anche l'hunk dell'anello 1" '(cd "$FIC_REPO" && git diff HEAD -- a.py) | grep -q "^+anello1"'

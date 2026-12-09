@@ -17,6 +17,7 @@
 #   plan-check.sh skeleton     <spec>                      skeleton (steps, files, surfaces, lines) below or above the cap
 #   plan-check.sh split        <madre> [<figlia>…]         partition of the requirements among the children of a chain
 #   plan-check.sh closed       <spec>                      is the ring closed? (fresh Finalize: IMPLEMENTED) · exit 0|1
+#   plan-check.sh dev          <spec>                      1.9.3: the DEV items of the plan, «dev: <token> — <line>» (read-only)
 #   plan-check.sh basis        <spec> --write-tests        (format 2) records "tests <fp>" in the Approved basis
 #   plan-check.sh basis        <spec> --citati-inizio --out <f> · --write-citati [--run-dir <d>]   1.9.3 (S9): L6, below
 #   plan-check.sh accept|tests|stubs|rossi|l2 <spec> …     test-red phase and L2 (harness-pt11, below: cmd_f2x)
@@ -597,7 +598,8 @@ madre_of() {
 # cycle-state.sh (plan-check.sh closed): Review status APPROVED, Feature status IMPLEMENTED and a FRESH
 # "Finalize: IMPLEMENTED — snapshot <x12> — … · <ora UTC>" line, with the finalize_gap rules of cycle-state.sh:
 # <x12> = fingerprint of the current "Reviewed snapshot:" and a time not older than the last launched review
-# (<run-dir>/log/<n>-*review*.jsonl). No legacy fallback: without Finalize the ring is open.
+# (<run-dir>/log/<n>-*review*.jsonl). No legacy fallback: without Finalize the ring is open. 1.9.3 (S4): then the code
+# of the ring, as the driver computes it (closed_code).
 closed_why() {
   local sec rs fs fz snap fs12 now ts rl rt run="${1%.md}.run"
   sec=$(tr -d '\r' < "$1" | awk '{ isf = ($0 ~ /^[ \t]*(```|~~~)/) } isf { inf = !inf; next } inf { next }
@@ -616,9 +618,30 @@ closed_why() {
   ts=$( [ -n "$ts" ] && date -u -d "$ts" +%s 2>/dev/null )
   [ -n "$ts" ] || { echo "$(msg plan-check.closed_no_time)"; return; }
   rl=$(ls "$run/log" 2>/dev/null | sed -n 's/^\([0-9][0-9]*-[^.]*review[^.]*\)\.jsonl$/\1/p' | sort -t- -k1,1n | tail -1)
-  [ -n "$rl" ] || return 0
-  rt=$(date -r "$run/log/$rl.jsonl" +%s 2>/dev/null)
-  [ -n "$rt" ] && [ "$ts" -ge "$rt" ] || echo "$(msg plan-check.closed_older rl="$rl")"
+  if [ -n "$rl" ]; then
+    rt=$(date -r "$run/log/$rl.jsonl" +%s 2>/dev/null)
+    [ -n "$rt" ] && [ "$ts" -ge "$rt" ] || { echo "$(msg plan-check.closed_older rl="$rl")"; return; }
+  fi
+  closed_code "$1"
+}
+# closed_code <spec> (1.9.3, S4): the code of the ring, from `driver.py codice` (FIC_DRIVER_PY or the driver next to this
+# script): the single function of the driver's row 13 (the ring's base, the files of the previous rings, the final tree
+# of a ring whose successor started). FRESH or LEGACY = closed; STALE, UNKNOWN, no Python or a failed driver = open.
+closed_code() {
+  local drv out rc c p
+  need_py >/dev/null 2>&1 || { echo "$(msg plan-check-193.closed_no_driver why="$(msg plan-check.no_python)")"; return; }
+  drv=${FIC_DRIVER_PY:-$PC_HERE/driver.py}
+  drv=$(maat_cygm "$drv" 2>/dev/null || printf '%s' "$drv")
+  out=$("$FIC_PY" "$drv" codice "$(maat_cygm "$1" 2>/dev/null || printf '%s' "$1")" 2>&1); rc=$?
+  out=${out//$'\r'/}
+  c=$(printf '%s\n' "$out" | sed -n 's/^Code: //p' | head -1)
+  case "$rc/$c" in
+    0/FRESH|0/LEGACY) return 0 ;;
+    0/STALE|0/UNKNOWN|0/n/a)
+      p=$(printf '%s\n' "$out" | grep -m1 $'\t' | cut -f2-)
+      echo "$(msg plan-check-193.closed_code code="$c" p="${p:--}")" ;;
+    *) echo "$(msg plan-check-193.closed_no_driver why="driver.py codice: exit $rc$(printf '%s\n' "$out" | tail -1 | sed 's/^./ — &/')")" ;;
+  esac
 }
 closed_of() { [ -z "$(closed_why "$1")" ]; }
 cmd_closed() {
@@ -626,6 +649,20 @@ cmd_closed() {
   local w; w=$(closed_why "$1")
   if [ -z "$w" ]; then echo "$(msg plan-check.closed_yes)"; return 0; fi
   echo "$(msg plan-check.closed_no w="$w")"; return 1
+}
+# dev <spec> (1.9.3; S8, point 1 — read-only): the DEV items of the plan, frozen by its fingerprint, one line
+# «dev: <token> — <the list item>»: every [e2e-locator: <e2e spec>] item of the plan (token e2e:<e2e spec>) and every
+# item of the test plan marked [dev: <ID>] (Italian [su-dev: <ID>]; token dev:<ID>), outside the fences. Nothing
+# printed = no DEV item. Exit 0; no plan section: 1. finalize.sh promotes a NEEDS_VERIFICATION only when it is empty.
+cmd_dev() {
+  [ $# -eq 1 ] && [ -f "$1" ] || die_usage
+  local ann; ann=$(annotate "$1")
+  has_plan_section "$ann" || { echo "nessuna sezione '## Piano di implementazione' (fuori dai blocchi di codice)"; return 1; }
+  printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0' | full_line \
+    | sed -nE 's/^[[:space:]]*(([-*]|[0-9]+\.)[[:space:]]+\[e2e-locator:[[:space:]]*([^]]*[^][:space:]])[[:space:]]*\].*)$/dev: e2e:\3 — \1/p'
+  printf '%s\n' "$ann" | awk -F'\t' '$3 == 0' | test_zone | cut -f2- \
+    | sed -nE 's/^[[:space:]]*(([-*]|[0-9]+\.)[[:space:]]+\[(dev|su-dev):[[:space:]]*([^]]*[^][:space:]])[[:space:]]*\].*)$/dev: dev:\4 — \1/p'
+  return 0
 }
 # last_post_tree <run-dir>: the tree of the last .post-tree (highest number label), or nothing.
 last_post_tree() {
@@ -5082,6 +5119,7 @@ case "$sub" in
   skeleton) cmd_skeleton "$@" ;;
   split) cmd_split "$@" ;;
   closed) cmd_closed "$@" ;;
+  dev) cmd_dev "$@" ;;
   taglia) cmd_taglia "$@" ;;
   e1) cmd_e1 "$@" ;;
   accept|tests|stubs|rossi|l2|additivo|attesi|toccati) cmd_f2x "$sub" "$@" ;;

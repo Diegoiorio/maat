@@ -548,6 +548,33 @@ worktree-cycle-193.retired_warn	WARNING — {t}	AVVISO — {t}
 # plan phase (plan-check.sh basis --citati-inizio / --write-citati); a failure leaves the L6 rule of 1.9.2
 run-phase-193.citati_pre_failed	{label}: the state of the previous ring at the start of the plan was not recorded: the citati will not be recorded, the L6 rule of 1.9.2 applies	{label}: lo stato dell'anello precedente all'inizio del piano non e' registrato: il citati non sara' registrato, vale la regola L6 della 1.9.2
 run-phase-193.citati_failed	{label}: citati not recorded in the Approved basis (plan-check.sh basis --write-citati exit {rc}): the L6 rule of 1.9.2 applies	{label}: citati non registrato in Approved basis (plan-check.sh basis --write-citati exit {rc}): vale la regola L6 della 1.9.2
+# --- review-surface-193, cycle-state-193, plan-check-193, run-phase-193, driver-193 (1.9.3, S4, written by hand): the
+# freshness of the code of a ring computed from the code, with the ring's base (review-surface.sh check --surface-base,
+# --current-tree, --prev-file; driver.py codice, the single function of closed, cycle-state and the driver)
+review-surface-193.surface_base_absent	--surface-base {t} does not resolve to a tree	--surface-base {t} non risolve a un tree
+review-surface-193.current_tree_absent	--current-tree {t} does not resolve to a tree	--current-tree {t} non risolve a un tree
+cycle-state-193.ring_base_moved	ring {prev} was signed again after the review of ring {k}: its last .post-tree is not the base this review saw	l'anello {prev} e' stato firmato di nuovo dopo la review dell'anello {k}: il suo ultimo .post-tree non e' la base che questa review ha visto
+cycle-state-193.ring_prev_changed	files of previous rings changed after their closing ({files}): no review of ring {k} would see them, its diff covers only its own touched.txt. Remedy: bring each file back to the .post-tree of the ring that wrote it; or, to keep the change, add it to {touched} and relaunch (it then enters the ring's diff, and it cannot be excluded)	file di anelli precedenti cambiati dopo la loro chiusura ({files}): nessuna review dell'anello {k} li vedrebbe, il suo diff copre solo il suo touched.txt. Rimedio: riporta ogni file al .post-tree dell'anello che lo ha scritto; oppure, per tenere la modifica, aggiungilo a {touched} e rilancia (entra allora nel diff dell'anello, e non si puo' escludere)
+plan-check-193.closed_code	code of the ring {code} after the signature ({p})	codice dell'anello {code} dopo la firma ({p})
+plan-check-193.closed_no_driver	code of the ring not verifiable ({why})	codice dell'anello non verificabile ({why})
+run-phase-193.ring_prompt_check	pass --surface-base {rb} --prev-file {prev} to every review-surface.sh check of this review; the previous rings' files ({files}) are not this ring's surface: a change to one of them is a STOP, not a finding	passa --surface-base {rb} --prev-file {prev} a ogni review-surface.sh check di questa review; i file degli anelli precedenti ({files}) non sono la superficie di questo anello: una loro modifica e' uno STOP, non un rilievo
+driver-193.usage_codice	usage: driver.py codice <spec-<name>.md>	uso: driver.py codice <spec-<name>.md>
+
+# --- finalize-193, driver-193 (1.9.3, S7, written by hand): APPROVED + NEEDS_VERIFICATION promoted to IMPLEMENTED by
+# finalize.sh in the same phase, with the reason of a promotion refused (the line «promozione: no — <reason>»)
+finalize-193.promoted	promotion from NEEDS_VERIFICATION in the same phase: {det}	promozione da NEEDS_VERIFICATION nella stessa fase: {det}
+finalize-193.no_fmt2	plan not in format 2 (its gates are prose)	piano non in formato 2 (i suoi gate sono prosa)
+finalize-193.obbligo	the contract has an obligation ({o}): it closes only on the user's evidence	il contratto ha un obbligo ({o}): si chiude solo sull'evidenza dell'utente
+finalize-193.dev	the plan has DEV items ({tok}): they are verified on DEV, not here	il piano ha voci DEV ({tok}): si verificano su DEV, non qui
+finalize-193.contract	contract of the review different from the current Basis: (Status: {st})	contratto della review diverso dalla Basis: attuale (Status: {st})
+finalize-193.tree	tree of the Reviewed snapshot different from the current tree (a file changed after the review)	tree del Reviewed snapshot diverso dal tree attuale (un file cambiato dopo la review)
+finalize-193.row	evidence row the driver cannot verify: {cell} (class {cl})	riga delle evidenze che il driver non sa verificare: {cell} (classe {cl})
+finalize-193.evidence	evidence missing: {det}	evidenze mancanti: {det}
+finalize-193.codice	code {code}	codice {code}
+finalize-193.codice_fail	code not verifiable (driver.py codice: {why})	codice non verificabile (driver.py codice: {why})
+finalize-193.no_cop	result.json of the review missing or unreadable (--copertura)	result.json della review assente o illeggibile (--copertura)
+finalize-193.finding	blocking finding of the review ({sev}: {t})	rilievo bloccante della review ({sev}: {t})
+driver-193.nv_not_promoted	; no promotion in this phase: {why}	; nessuna promozione in questa fase: {why}
 
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]

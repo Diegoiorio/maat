@@ -255,7 +255,9 @@ fin_en "$FZ"
 chk "en: IMPLEMENTED, Verification e Finalize col dettaglio inglese e i prefissi di sempre" '[ $rc -eq 0 ] && [ "$(fstat)" = IMPLEMENTED ] && grep -q "^Verification: VERIFIED (finalize.sh: gates tests-.* at the current key (evidence/" "$SP" && grep -q "^Finalize: IMPLEMENTED — snapshot $SFP — gates .*counterproofs red on assertion · [0-9T:Z-]*$" "$SP" && printf "%s\n" "$out" | tail -1 | grep -q "^finalize: esito=IMPLEMENTED — confirmed: gates "' "$out $(grep -E "^(Verification|Finalize)" "$SP")"
 chk "en: tabella Evidence in inglese, «not covered» contato" 'row "R6 nessuno" | grep -q "| not covered (no test ID) |$" && row "R3 mancante" | grep -q "| not covered (no result: tests/test_goals.py::test_inesistente) |$" && grep -q "^Requirement evidence (finalize.sh: requirement → test ID → result of VERIFY, evidence/" "$SP" && printf "%s\n" "$out" | grep -q "^finalize: Evidence composed — 6 requirements, 4 not covered$"' "$out $(grep -A8 "^Requirement evidence" "$SP")"
 chk "en: niente italiano del catalogo nella spec" '! grep -qE "non coperto|alla chiave attuale|controprove rosse|requisito → ID|Evidence composta" "$SP"' "$(grep -A8 "^Finalize" "$SP")"
-chk "en: plan-check.sh closed rilegge la riga Finalize inglese (anello chiuso), in en e in it" 'MAAT_LINGUA=en bash "$ROOT/scripts/plan-check.sh" closed "$SP" >/dev/null 2>&1 && MAAT_LINGUA=it bash "$ROOT/scripts/plan-check.sh" closed "$SP" >/dev/null 2>&1' "$(MAAT_LINGUA=en bash "$ROOT/scripts/plan-check.sh" closed "$SP" 2>&1)"
+# 1.9.3 (S4): closed also checks the code; this fixture has no repository and a symbolic snapshot, so the code is UNKNOWN:
+# the English Finalize: line is accepted when the answer is about the code (past every check of the Finalize: line)
+chk "en: plan-check.sh closed rilegge la riga Finalize inglese (accettata: la risposta riguarda il codice), in en e in it" '{ MAAT_LINGUA=en bash "$ROOT/scripts/plan-check.sh" closed "$SP" 2>&1 || :; } | grep -q "^Ring: OPEN — code of the ring UNKNOWN" && { MAAT_LINGUA=it bash "$ROOT/scripts/plan-check.sh" closed "$SP" 2>&1 || :; } | grep -q "^Anello: APERTO — codice dell.anello UNKNOWN"' "$(MAAT_LINGUA=en bash "$ROOT/scripts/plan-check.sh" closed "$SP" 2>&1)"
 nx() { MAAT_LINGUA=$1 bash "$ROOT/scripts/cycle-state.sh" "$SP" 2>/dev/null | tr -d '\r' | sed -n 's/^Next: \([A-Z-]*\).*/\1/p'; }
 chk "en: cycle-state.sh legge la riga Finalize inglese: stessa parola di Next in it e in en" '[ -n "$(nx it)" ] && [ "$(nx it)" = "$(nx en)" ]' "it=$(nx it) en=$(nx en)"
 M="$W/mut-uncov.sh"
@@ -307,6 +309,125 @@ if cmp -s "$FZ" "$MK"; then ko "K8 controprova: la mutazione dell esclusione del
   else ko "K8 controprova: con l esclusione del build rimessa il caso senza build.json non diventa IMPLEMENTED" "$out"; fi
 fi
 RUN=$RUNK SP=$SPK
+
+# --- 6f. 1.9.3 (S7): APPROVED + NEEDS_VERIFICATION promoted in the same phase. The spec lives in the repository (an
+#     ignored folder: the tree check and driver.py codice need it there), plan in format 2, evidence at the current key,
+#     a red counterproof, the review's result.json. Every condition alone refuses (exit 4, spec identical byte for byte).
+W7="$R/wf7"; mkdir -p "$W7"; printf '*\n' > "$W7/.gitignore"
+S7="$W7/spec-p.md" R7="$W7/spec-p.run"; PCS="$ROOT/scripts/plan-check.sh" RSS="$ROOT/scripts/review-surface.sh"
+plan7() { # $1 extra line of the test plan, $2 1 = format 1, $3 the risk surfaces
+  printf '%s\n' "# P" "## Contesto" "Contesto." "## Requisiti funzionali" "1. RF1 — somma." "## Piano di implementazione" \
+    "$([ "${2:-}" = 1 ] || echo "Plan format: 2")" "Plan status: APPROVED" "Test level: std" "Superfici a rischio: ${3:-nessuna}" \
+    "### File toccati" "- \`modules/api/app/services/goals.py\`" "- \`modules/app/apps/admin/utils/goals.ts\`" \
+    "### Passi" "#### Blocco B1 — x" "scrive: \`modules/api/app/services/goals.py\`" "dopo: nessuno" "" \
+    "| id | file | modifica | test |" "|---|---|---|---|" "| P1 | \`modules/api/app/services/goals.py\` | x | T1 |" \
+    "### Tracciabilità requisiti" "| Req | Passi del piano | Verifica |" "|---|---|---|" "| RF1 | P1 | T1 |" \
+    "### Piano di test" "| ID | requisito | file | asserzione | mutazione |" "|---|---|---|---|---|" \
+    "| T1 | RF1 | \`modules/api/tests/test_goals.py::test_f\` | rosso se: \`assert 1 == 2\` | — |" ${1:+"$1"} \
+    "### Changelog revisione piano" "- giro 1: ok"
+}
+rev7() { # $1 extra row of the evidence table, $2 Excluded — the review section as it is written with --no-dev
+  local cur sn; cur=$(bash "$PCS" basis "$S7" | sed -n 's/^Basis: //p')
+  sn="base $(git -C "$R" rev-parse HEAD) · tree $(cd "$R" && bash "$RSS" tree)"
+  printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: NEEDS_VERIFICATION" "Verification: NOT RUN (--no-dev)" \
+    "Reviewed snapshot: $sn" "Reviewed contract: $(printf '%s' "$cur" | grep -o 'spec [0-9a-f]\{12\} · plan [0-9a-f]\{12\}')" \
+    "Review rounds: 1/3 · post-approval NEEDS_CHANGES: 0/1" "" \
+    "| Gate | Req. | Command / check | Result | Evidence |" "|---|---|---|---|---|" \
+    "| backend tests (tests-be) | yes | pytest | NOT RUN (--no-dev) | — |" \
+    "| frontend tests | yes | tests-fe | VERIFY (driver, in parallelo) | — |" \
+    "| plan: counterproof CP-1 | yes | mutazione di f | NOT RUN (--no-dev) | — |" ${1:+"$1"} "" \
+    "<details><summary>Manifest</summary>" "" "Scope:" "${F_STD[@]}" "" "Excluded:" "${2:-}" "" "</details>" >> "$S7"
+}
+finding7() { printf '{"fase":"review","esito":"OK","motivo":"m","deviazioni":[],"bloccato_su":"nessuno","file":[],"gate_interni":[],"finding":[%s],"copertura":[{"requisito":"RF1","test":["CP-1"]}]}\n' "${1:-}" > "$W/r7.json"; }
+build7() { # $1 extra test-plan line, $2 extra evidence row, $3 Excluded, $4 format 1, $5 surfaces — then the gates
+  rm -rf "$R7"; mkdir -p "$R7/counterproof"; printf '%s\n' "${F_STD[@]}" > "$R7/touched.txt"
+  plan7 "${1:-}" "${4:-}" "${5:-}" > "$S7"
+  local cur; cur=$(bash "$PCS" basis "$S7" | sed -n 's/^Basis: //p'); sed -i "s/^Superfici a rischio: .*/&\nApproved basis: $cur/" "$S7"
+  rev7 "${2:-}" "${3:-}"
+  printf '[{"id":"CP-1"}]\n' > "$R7/counterproof/mutations.json"
+  printf '{"id":"CP-1","esito":"rosso_asserzione","controprova":"PASS"}\n' > "$R7/counterproof/CP-1.json"
+  bash "$FIC_GATES" --run-dir "$R7" std "${F_STD[@]}" >/dev/null 2>&1; finding7; cp "$S7" "$W/s7-prima"
+}
+fin7() { out=$(bash "${1:-$FZ}" --level std ${COP7---copertura "$W/r7.json"} "$R7" 2>&1); rc=$?; }
+f7() { tr -d '\r' < "$S7" | sed -n 's/^Feature status: //p'; }
+no7() { # $1 description, $2 regex of the reason, [$3 script]
+  fin7 "${3:-}"
+  if [ $rc -eq 4 ] && cmp -s "$S7" "$W/s7-prima" && printf '%s\n' "$out" | grep -Eq "^promozione: no — $2"; then ok
+  else ko "$1: atteso exit 4, spec identica, «promozione: no — /$2/» (rc=$rc)" "$out"; fi
+}
+SN7=""
+build7; SN7=$(tr -d '\r' < "$S7" | sed -n 's/^Reviewed snapshot: //p'); sed -i 's/$/\r/' "$S7"; cp "$S7" "$W/s7-prima"
+fin7
+chk "S7: APPROVED + NEEDS_VERIFICATION, righe dei gate del driver, evidenze PASS, controprova rossa → IMPLEMENTED nella stessa fase (exit 0)" '[ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ] && printf "%s\n" "$out" | tail -1 | grep -q "^finalize: esito=IMPLEMENTED — promozione da NEEDS_VERIFICATION nella stessa fase: gate "' "$out"
+chk "  Verification VERIFIED (finalize.sh: …), Finalize: IMPLEMENTED sullo snapshot, la riga Promozione: subito sotto" 'tr -d "\r" < "$S7" | grep -q "^Verification: VERIFIED (finalize.sh: gate" && tr -d "\r" < "$S7" | grep -A1 "^Finalize: IMPLEMENTED — snapshot $(printf "%s" "$SN7" | sha256sum | cut -c1-12) — " | tail -1 | grep -q "^Promozione: finalize.sh — da NEEDS_VERIFICATION (NOT RUN (--no-dev)) · "' "$(cat "$S7")"
+chk "  spec CRLF: ogni riga resta CRLF" '[ "$(grep -c $'"'"'\r$'"'"' "$S7")" = "$(wc -l < "$S7")" ]'
+chk "  la tabella delle evidenze del revisore resta com e" 'grep -q "^| backend tests (tests-be) | yes | pytest | NOT RUN (--no-dev) | — |" "$S7"'
+# each condition alone
+build7 "" "" "modules/x_altro.txt"; printf 'altro flusso\n' > "$R/modules/x_altro.txt"; bash "$FIC_GATES" --run-dir "$R7" std "${F_STD[@]}" >/dev/null 2>&1
+no7 "S7 1.3: un file cambiato dopo la review (escluso: il codice resta FRESH, evidenze fresche) → nessuna promozione" "tree del Reviewed snapshot diverso"
+M7="$W/mut-s7-tree.sh"; sed 's/^\( *\)if not rt or rt != now:  # PROMO-TREE$/\1if False:/' "$FZ" > "$M7"
+if cmp -s "$FZ" "$M7"; then ko "S7 controprova 1.3: la mutazione non si applica"; else
+  fin7 "$M7"; if [ $rc -eq 0 ]; then ok; else ko "S7 controprova: senza il controllo del tree il caso non promuove (il test non discrimina)" "$out"; fi; fi
+rm -f "$R/modules/x_altro.txt"
+build7; sed -i 's/^| P1 | `modules\/api\/app\/services\/goals.py` | x | T1 |$/| P1 | `modules\/api\/app\/services\/goals.py` | y | T1 |/' "$S7"; cp "$S7" "$W/s7-prima"
+no7 "S7 1.2: il piano cambiato dopo la review → nessuna promozione" "contratto della review diverso"
+build7 "" "| obligation: permessi | yes | tests-be, controllo a mano | NOT RUN | — |"
+no7 "S7 1.4: una riga obligation: NOT RUN (anche col nome di un gate) → nessuna promozione" "riga delle evidenze che il driver non sa verificare: obligation: permessi \(classe obbligo\)"
+M7="$W/mut-s7-righe.sh"; sed 's/^\( *\)aperte = .*# PROMO-RIGHE$/\1aperte = []/' "$FZ" > "$M7"
+if cmp -s "$FZ" "$M7"; then ko "S7 controprova 1.4: la mutazione non si applica"; else
+  fin7 "$M7"; if [ $rc -eq 0 ]; then ok; else ko "S7 controprova: senza la classificazione delle righe il caso obligation: non promuove" "$out"; fi; fi
+build7 "" "| e2e goals | yes | playwright e2e-6-goals.spec.ts | NOT RUN (--no-dev) | — |"
+no7 "S7 1.4: una riga e2e → nessuna promozione" "riga delle evidenze .*\(classe altro\)"
+build7 "" "| controllo a mano della pagina | yes | guardare | NOT RUN | — |"
+no7 "S7 1.4: una riga non classificabile → nessuna promozione" "riga delle evidenze .*\(classe altro\)"
+build7; EV7=$(ls -dt "$R7"/evidence/*/ | head -1); "$FIC_PY" -c 'import json, sys
+p = sys.argv[1]; d = json.load(open(p, encoding="utf-8")); d["esito"] = "BLOCKED"; json.dump(d, open(p, "w", encoding="utf-8"))' "$(cygpath -m "${EV7}tests-be.json" 2>/dev/null || printf '%s' "${EV7}tests-be.json")"
+no7 "S7 1.5: un gate BLOCKED nelle evidenze → nessuna promozione" "evidenze mancanti: "
+build7; printf '{"id":"CP-1","esito":"verde","motivo":"non coperta"}\n' > "$R7/counterproof/CP-1.json"
+no7 "S7 1.5: una controprova verde → nessuna promozione e nessun FAIL scritto (spec intatta)" "evidenze mancanti: controprova CP-1: verde"
+build7 "" "" "" 1
+no7 "S7 1.1: piano in formato 1 → nessuna promozione" "piano non in formato 2"
+build7 "" "" "" "" permessi
+no7 "S7 1.1: contratto con Obbligo: → nessuna promozione" "il contratto ha un obbligo \(Obbligo: permessi"
+build7 "- [dev: T3] riga nel DB dopo il salvataggio rosso se: la riga manca" "| dev: dev:T3 | yes | psql … tests-be … | NOT RUN (--no-dev) | — |"
+no7 "S7 1.1: piano con [dev: T3] e la riga dev: dev:T3 che nomina tests-be → nessuna promozione (senza --no-dev)" "il piano ha voci DEV \(dev:T3\)"
+pyf() { sed '1,/^#__PYTHON__$/d' "$1" | PYTHONDONTWRITEBYTECODE=1 MAAT_MSG_PY="$(cygpath -m "$HERE/maat_msg.py" 2>/dev/null || printf '%s' "$HERE/maat_msg.py")" "$FIC_PY" - "${@:2}" | tr -d '\r'; }
+S7W=$(cygpath -m "$S7" 2>/dev/null || printf '%s' "$S7")
+chk "S7 6.a (test unitario): la riga dev: dev:T3 | … tests-be … e' della classe dev:dev:T3, non driver" '[ "$(pyf "$FZ" classifica "$S7W" 1 tests-be tests-fe | grep "dev: dev:T3" | cut -f1)" = dev:dev:T3 ]' "$(pyf "$FZ" classifica "$S7W" 1 tests-be tests-fe)"
+M7="$W/mut-s7-6a.sh"; sed 's/^\( *\)if g.lower().startswith("dev:"):  # 6.a.*$/\1if False:/' "$FZ" > "$M7"
+chk "S7 controprova 6.a: senza la precedenza dev: la stessa riga diventa driver" '! cmp -s "$FZ" "$M7" && [ "$(pyf "$M7" classifica "$S7W" 1 tests-be tests-fe | grep "dev: dev:T3" | cut -f1)" = driver ]'
+no7 "  senza la sola 6.a il caso resta exit 4 grazie alla condizione «dev vuoto» di 1.1" "il piano ha voci DEV" "$M7"
+M7B="$W/mut-s7-dev.sh"; sed 's/^\( *\)if rd("dev.rc").strip() != "0" or dev:  # PROMO-DEV$/\1if False:/' "$FZ" > "$M7B"
+no7 "  senza la sola condizione «dev vuoto» il caso resta exit 4 grazie alla 6.a" "riga delle evidenze .*\(classe dev:dev:T3\)" "$M7B"
+sed 's/^\( *\)if g.lower().startswith("dev:"):  # 6.a.*$/\1if False:/' "$M7B" > "$M7"
+if cmp -s "$M7B" "$M7"; then ko "S7 controprova 1.1+6.a: la mutazione non si applica"; else
+  fin7 "$M7"; if [ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]; then ok; else ko "S7 controprova: senza «dev vuoto» e senza la 6.a il caso [dev: T3] non promuove (il test non discrimina)" "$out"; fi; fi
+build7 "" "| obligation: permessi | yes | tests-be | NOT RUN | — |"
+chk "S7 6.b (test unitario): una riga obligation: col nome di un gate → classe obbligo" '[ "$(pyf "$FZ" classifica "$S7W" 1 tests-be tests-fe | grep "obligation: permessi" | cut -f1)" = obbligo ]'
+M7="$W/mut-s7-6b.sh"; sed 's/^\( *\)if g.lower().startswith(("obligation:", "obbligo:")):  # 6.b$/\1if False:/' "$FZ" > "$M7"
+chk "S7 controprova 6.b: senza la 6.b la riga obligation: diventa driver" '! cmp -s "$FZ" "$M7" && [ "$(pyf "$M7" classifica "$S7W" 1 tests-be tests-fe | grep "obligation: permessi" | cut -f1)" = driver ]'
+# 1.6: tree equal, NEW-SURFACE (a file outside the manifest, changed from the recorded base BEFORE the snapshot)
+printf 'nuovo fuori\n' > "$R/modules/fuori_manifesto.txt"; build7
+no7 "S7 1.6: tree uguale ma NEW-SURFACE → driver.py codice STALE, nessuna promozione" "codice STALE"
+out6=$(cd "$W7" && "$FIC_PY" "$(cygpath -m "$ROOT/scripts/driver.py" 2>/dev/null || echo "$ROOT/scripts/driver.py")" codice spec-p.md 2>&1)
+chk "  driver.py codice dice NEW-SURFACE" 'printf "%s
+" "$out6" | grep -q "NEW-SURFACE	modules/fuori_manifesto.txt"' "$out6"
+M7="$W/mut-s7-codice.sh"; sed 's/^\( *\)co = rd("codice").split("\\n")  # 1.6, PROMO-CODICE$/\1co = ["Code: FRESH"]/' "$FZ" > "$M7"
+if cmp -s "$FZ" "$M7"; then ko "S7 controprova 1.6: la mutazione non si applica"; else
+  fin7 "$M7"; if [ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]; then ok; else ko "S7 controprova: senza la 1.6 il caso NEW-SURFACE non promuove (il test non discrimina)" "$out"; fi; fi
+rm -f "$R/modules/fuori_manifesto.txt"
+build7; printf 'import sys\nsys.exit(1)\n' > "$W/drv-rotto.py"
+FIC_DRIVER_PY="$(cygpath -m "$W/drv-rotto.py" 2>/dev/null || printf '%s' "$W/drv-rotto.py")" no7 "S7 1.6: driver che esce 1 → nessuna promozione" "codice non verificabile"
+# 1.7: findings of the review
+build7; finding7 '{"severita":"major","file":"a.py","riga":1,"testo":"manca il caso vuoto"}'
+no7 "S7 1.7: result.json con un finding major → nessuna promozione" "rilievo bloccante della review \(major: manca il caso vuoto\)"
+M7="$W/mut-s7-finding.sh"; sed 's/^\( *\)obj = load(cop) if cop else None  # 1.7, PROMO-FINDING$/\1return ""/' "$FZ" > "$M7"
+if cmp -s "$FZ" "$M7"; then ko "S7 controprova 1.7: la mutazione non si applica"; else
+  fin7 "$M7"; if [ $rc -eq 0 ]; then ok; else ko "S7 controprova: senza la 1.7 il caso major non promuove (il test non discrimina)" "$out"; fi; fi
+build7; finding7 '{"severita":"minor","file":"a.py","riga":1,"testo":"un nome"},{"severita":"nit","file":"a.py","riga":2,"testo":"spazio"}'
+fin7; chk "S7 1.7: solo minor e nit → promozione (exit 0)" '[ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]' "$out"
+build7; COP7= no7 "S7 1.7: senza --copertura → nessuna promozione" "result.json della review assente"
+rm -rf "$W7"
 
 # --- 7. nothing to sign: spec untouched ---
 spec NEEDS_CHANGES PLANNED; cp "$SP" "$W/prima"

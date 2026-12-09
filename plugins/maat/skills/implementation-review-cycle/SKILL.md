@@ -120,7 +120,7 @@ the scope (`min`/`std`/`legacy`: tests of the touched modules; `full`: plus lint
 - `VERIFY IN PARALLELO (driver, run-phase.sh): …` in the context → do not run nor wait for the level's suites
   (nor the counterproofs the line gives to the driver): their rows say `VERIFY (driver, in parallelo)`; pass the
   reviewer's `Test IDs` per requirement as the phase JSON's `copertura`; `APPROVED` → `IMPLEMENTED` with
-  `Verification: VERIFIED (provisional: driver VERIFY in parallel)`. Other plan gates keep their rules.
+  `Verification: VERIFIED (provisional: driver VERIFY in parallel)`. Other plan gates keep their rules. The rows of the driver's gates carry `VERIFY (driver, in parallelo)` or `driver (evidence/<key>)` in Result or Evidence: the marker `finalize.sh` reads to promote a `NEEDS_VERIFICATION` in the same phase (1.9.3).
 - Neither line (a review by hand) → `gate-manuali.md`.
 - `DEVIAZIONI DIFENSIVE (driver, run-phase.sh): <file>` in the context → give the reviewer those lines (label,
   text) to judge against the plan: a deviation declared `defensive: ` (`difensiva: `) not purely defensive (it changes
@@ -138,7 +138,7 @@ the scope (`min`/`std`/`legacy`: tests of the touched modules; `full`: plus lint
 - An `APPROVED` with `Blocked on:` or uncovered files is not an approval: re-run the reviewer on the uncovered
   part, free once per range; a second partial costs an iteration, a third → `NEEDS HUMAN DECISION`.
 - Before writing: `review-surface.sh check` on the snapshot just reviewed (its base, tree, scope and excluded
-  lists) and `plan-check.sh basis` again. Not `FRESH`, or a different `Basis:` → at most `NEEDS_VERIFICATION`,
+  lists; for a ring k > 1 also `--surface-base <rb> --prev-file <file>`, as in `freschezza.md`) and `plan-check.sh basis` again. Not `FRESH`, or a different `Basis:` → at most `NEEDS_VERIFICATION`,
   approval stale (`Reviewed contract:` keeps the Step 1 values).
 
 | Reviewer | Required gates | Review status | Feature status | Verification |
@@ -147,7 +147,7 @@ the scope (`min`/`std`/`legacy`: tests of the touched modules; `full`: plus lint
 | APPROVED | no plan gate, level's suites all `SKIPPED` | `APPROVED` | `IMPLEMENTED` | `VERIFIED (static only — no applicable tests: <paths>)` |
 | APPROVED | any `FAIL` | `NEEDS_CHANGES` | `PLANNED` | `PARTIAL (<failed gate>)` |
 | APPROVED | none failed, some `BLOCKED` / `NOT RUN` | `APPROVED` | `NEEDS_VERIFICATION` | `PARTIAL (<gates>)` |
-| APPROVED | `--no-dev` | `APPROVED` | `NEEDS_VERIFICATION` | `NOT RUN (--no-dev)` |
+| APPROVED | `--no-dev`: without the driver's `VERIFY IN PARALLELO`/`EVIDENZE DEI GATE` lines; under the driver `--no-dev` applies only to rows the driver cannot run (e2e on the remote verification, obligations) | `APPROVED` | `NEEDS_VERIFICATION` | `NOT RUN (--no-dev)` |
 | NEEDS_CHANGES | any | `NEEDS_CHANGES` | `PLANNED` | as measured |
 | STOP_HUMAN_DECISION_REQUIRED | any | `NEEDS HUMAN DECISION` | `PLANNED` | as measured |
 
