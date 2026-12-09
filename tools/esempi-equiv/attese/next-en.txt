@@ -459,8 +459,6 @@ Review status: APPROVED
 Feature status: IMPLEMENTED
 Reviewed contract: FRESH
 Code: FRESH
-  Status: FRESH
-    EXCLUDED-CHANGED	src/b.py
 Last code phase: 02-implement · PHASE RESULT implement: OK — a() returns the new value · result.json: OK — m
 State: 6cf56fccfd84
 Next: DONE — code equal to the approved snapshot
@@ -532,13 +530,13 @@ Next: DONE — section without a snapshot (legacy): freshness of the code not ve
 == progetto-catena-codice-cambiato/spec-esempio-catena-d
 Plan status: (assente)
 Plan basis: n/a
-Catena: madre di 1 anelli · spec-esempio-catena-d-1-core chiuso; Chiusura: IMPLEMENTED — base 8472faa77d8bc5ac415f86c5ed554b044c7896de · tree 85557a110cb7935b14840654f02368df17d87d9a · gates PASS · e2e not required · 2026-01-01T12:00:00Z
+Catena: madre di 1 anelli · spec-esempio-catena-d-1-core aperto; Chiusura: IMPLEMENTED — base 8472faa77d8bc5ac415f86c5ed554b044c7896de · tree 85557a110cb7935b14840654f02368df17d87d9a · gates PASS · e2e not required · 2026-01-01T12:00:00Z
 Review section: absent
 Reviewed contract: n/a
 Code: n/a
 Last code phase: (nessuna)
-State: 690ab9873c52
-Next: CHIUSURA — chain code changed after the closing (STALE): it is done again
+State: 4f956975f4f2
+Next: WAIT — catena: ring 1/1 (spec-esempio-catena-d-1-core) not closed: the cycle runs on that ring; the mother closes after the last one
 == exit 0
 == progetto-catena-codice-cambiato/spec-esempio-catena-d-1-core
 Plan status: APPROVED
