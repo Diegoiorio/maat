@@ -239,7 +239,8 @@ export MAAT_CONFIG_PY="$HERE/maat-config.py" PROJECT_ROOT="$R"
 # the be interpreter (python of the example: .venv312/bin/python, then .venv/bin/python): the second one exists
 mkdir -p "$R/modules/api/.venv/bin"; : > "$R/modules/api/.venv/bin/python"
 PLUGIN_DIR=$(cd "$HERE/.." && pwd)
-mutpc() { # <name> <sed expression> → mutant of plan-check.sh next to lib/maat-paths.sh and the catalog (the plugin from MAAT_ROOT)
+mutpc() { # <name> <sed expression> → mutant of plan-check.sh next to lib/maat-paths.sh and the catalog (the plugin from MAAT_ROOT;
+  # no driver.py next to it: since S4 a mutant that reaches closed needs FIC_DRIVER_PY, otherwise every ring is open)
   mkdir -p "$T/pcm-$1/lib"; cp "$HERE/lib/maat-paths.sh" "$HERE/lib/maat-msg.sh" "$HERE/lib/messages.tsv" "$T/pcm-$1/lib/"
   cp "$HERE/maat_msg.py" "$T/pcm-$1/"   # 1.4.0: the message catalog and its two readers, next to the mutant
   sed "$2" "$PC" > "$T/pcm-$1/plan-check.sh"; ! cmp -s "$PC" "$T/pcm-$1/plan-check.sh"
@@ -933,6 +934,7 @@ sed -i 's/^Interface for:/Interfaccia per:/' $IFF
 # Same repo catrepo, a chain of its own (wf9). The cited set P = the paths of the plan of ring 2 (src/x.py) ∪ the
 # "Interfaccia per:" of ring 1 (src/y.py). Counterproofs on mutants of plan-check.sh (mutpc).
 S9="$G/wf9"; mkdir -p "$S9"
+printf '*\n' > "$S9/.gitignore"   # 1.9.3 (S4): the specs and run dirs outside the code (closed checks the code)
 S9A="$S9/spec-s-1-a.md" S9B="$S9/spec-s-2-b.md" S9R1="$S9/spec-s-1-a.run" S9R2="$S9/spec-s-2-b.run"
 s9ok() { local d=$1; shift; if "$@"; then pass=$((pass+1)); else echo "FAIL [$d]"; fail=$((fail+1)); fi; }
 s9init() { # [$1 = step line of the plan of ring 2]: ring 1 reviewed APPROVED, NEEDS_VERIFICATION (open); ring 2 approved
@@ -948,12 +950,14 @@ s9init() { # [$1 = step line of the plan of ring 2]: ring 1 reviewed APPROVED, N
 s9pre() { bash "$PC" basis --citati-inizio "$S9B" --out "$S9R2/log/$1.citati-pre" >/dev/null 2>&1; : > "$S9R2/log/$1.jsonl"; }
 s9snap() { sed -i "s/^Reviewed snapshot: .*/Reviewed snapshot: $1/" "$S9A"; }
 s9close() { # ring 1 closes on the current working tree (Finalize on its Reviewed snapshot, .post-tree); touched.txt = the arguments
-  local sn; sn=$(sed -n 's/^Reviewed snapshot: //p' "$S9A")
-  sed -i 's/^Feature status: .*/Feature status: IMPLEMENTED/' "$S9A"
-  printf '%s\n' "Finalize: IMPLEMENTED — snapshot $(printf '%s' "$sn" | sha256sum | cut -c1-12) — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$S9A"
+  # 1.9.3 (S4): closed also checks the code, so the closing review is signed on the real working tree, with its Scope
+  local sn; sn="base $(git -C "$G" rev-parse HEAD) · tree $(cd "$G" && bash "$HERE/review-surface.sh" tree)"
+  sed -i "s/^Reviewed snapshot: .*/Reviewed snapshot: $sn/; s/^Feature status: .*/Feature status: IMPLEMENTED/" "$S9A"
+  printf '%s\n' "Finalize: IMPLEMENTED — snapshot $(printf '%s' "$sn" | sha256sum | cut -c1-12) — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "" "Scope:" "src/x.py" "src/y.py" >> "$S9A"
   (cd "$G" && bash "$HERE/review-surface.sh" tree) > "$S9R1/log/09-fix.post-tree"; printf '%s\n' "$@" > "$S9R1/touched.txt"
 }
-s9pm() { env MAAT_ROOT="$PLUGIN_DIR" bash "$@"; }   # a mutant of plan-check.sh, the plugin from MAAT_ROOT
+s9pm() { env MAAT_ROOT="$PLUGIN_DIR" FIC_DRIVER_PY="$DRV_REAL" bash "$@"; }   # a mutant of plan-check.sh, the plugin from MAAT_ROOT (S4: the real driver.py, none next to the mutant)
 s9has() { grep -Eq '^Approved basis: .* · citati [0-9a-f]{12}$' "$S9B"; }
 s9not() { ! grep -q 'citati' "$S9B"; }
 # --citati-inizio: nothing with ring 1 not yet reviewed APPROVED; snapshot=, tree=, ora= once it is
@@ -3269,6 +3273,7 @@ expect 1 "-" "N2-c attesi: Tn assente = uscita 1" -- bash "$PC" attesi "$T/n2c-a
 G3="$T/cat93"; mkdir -p "$G3/src" "$G3/x" "$G3/wf"
 (cd "$G3" && git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false \
   && printf 'x1\n' > src/x.py && printf 'a1\n' > x/a.ts && git add -A && git commit -qm init)
+printf '*\n' > "$G3/wf/.gitignore"   # 1.9.3 (S4): the specs and run dirs outside the code (closed checks the code)
 printf '%s\n' "# Madre" "Figlie: spec-n-1-a, spec-n-2-b" "## Requisiti funzionali" "### RF1 — uno" "### RF2 — due" > "$G3/wf/spec-n.md"
 printf '%s\n' "# Figlia" "Dipende da: nessuno" 'Interfaccia per: `src/x.py` — api' "## Requisiti funzionali" "1. RF1 — testo" \
   "## Piano di implementazione" "Plan status: APPROVED" '1. Cambia `src/x.py`.' > "$G3/wf/spec-n-1-a.md"
@@ -3276,12 +3281,13 @@ printf '%s\n' "# Figlia" "Dipende da: spec-n-1-a" "Interfaccia per: nessuna" "##
   "## Piano di implementazione" "Plan status: APPROVED" "Superfici a rischio: nessuna" '1. Usa `` x/a.ts `` e `src/z.py`.' \
   '```js' 'const s = `${a}\`b` + `x/q.ts`' '```' > "$G3/wf/spec-n-2-b.md"
 B3="$G3/wf/spec-n-2-b.md" R3="$G3/wf/spec-n-1-a.run"
-apr93() { local c; c=$(env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" bash "${2:-$PC}" basis "$1" | sed -n 's/^Basis: //p'); sed -i "/^Approved basis:/d; s/^Superfici a rischio: .*/&\nApproved basis: $c/" "$1"; }
+apr93() { local c; c=$(env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" ${2:+"FIC_DRIVER_PY=$DRV_REAL"} bash "${2:-$PC}" basis "$1" | sed -n 's/^Basis: //p'); sed -i "/^Approved basis:/d; s/^Superfici a rischio: .*/&\nApproved basis: $c/" "$1"; }
 bs93() { env PLAN_CHECK_ROOT="$G3" bash "${2:-$PC}" basis "$1"; }
 apr93 "$B3"   # ring 1 open: no interfaccia recorded
 mkdir -p "$R3/log"
-printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: IMPLEMENTED" "Reviewed snapshot: base aaa · tree bbb" \
-  "Finalize: IMPLEMENTED — snapshot $(printf '%s' "base aaa · tree bbb" | sha256sum | cut -c1-12) — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$G3/wf/spec-n-1-a.md"
+SN3="base $(git -C "$G3" rev-parse HEAD) · tree $(cd "$G3" && bash "$HERE/review-surface.sh" tree)"   # S4: a real snapshot
+printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: IMPLEMENTED" "Reviewed snapshot: $SN3" \
+  "Finalize: IMPLEMENTED — snapshot $(printf '%s' "$SN3" | sha256sum | cut -c1-12) — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)" "" "Scope:" "src/x.py" >> "$G3/wf/spec-n-1-a.md"
 (cd "$G3" && git add -A && git write-tree) > "$R3/log/02-implement.post-tree"
 printf 'src/x.py\n' > "$R3/touched.txt"
 expect 0 "^Catena: anello 2/2 di spec-n · precedente spec-n-1-a \(chiuso\)$" "N2-c code_paths: la catena di prova ha l'anello 1 chiuso" -- bs93 "$B3"
@@ -3290,10 +3296,10 @@ printf 'x/a.ts\n' > "$R3/touched.txt"
 expect 0 "^Status: STALE \(touched: x/a.ts\)$" "N2-c code_paths: lo span doppio \`\` x/a.ts \`\` e' letto (P contiene x/a.ts)" -- bs93 "$B3"
 printf 'src/x.py\n' > "$R3/touched.txt"
 if mutpc n2cdbl 's/^        if codes(l) != codes(l, False):  # CODE-PATHS-RIFIUTO$/        if "``" in l or codes(l) != codes(l, False):/'; then
-  expect 0 "^Status: STALE \(touched\)$" "controprova N2-c: col rifiuto degli span a due backtick il piano con span doppio torna STALE (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" bash "$T/pcm-n2cdbl/plan-check.sh" basis "$B3"
+  expect 0 "^Status: STALE \(touched\)$" "controprova N2-c: col rifiuto degli span a due backtick il piano con span doppio torna STALE (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" FIC_DRIVER_PY="$DRV_REAL" bash "$T/pcm-n2cdbl/plan-check.sh" basis "$B3"
 else echo "FAIL [controprova N2-c span doppio: la mutazione non si applica]"; fail=$((fail+1)); fi
 if mutpc n2crec "s/awk -F'\\\\t' '\$2 == \"plan\" \&\& \$3 == 0' | full_line | code_paths/awk -F'\\\\t' '\$2 == \"plan\"' | full_line | code_paths/"; then
-  expect 0 "^Status: STALE \(touched\)$" "controprova N2-c: senza saltare i recinti la riga di template literal rende il piano STALE (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" bash "$T/pcm-n2crec/plan-check.sh" basis "$B3"
+  expect 0 "^Status: STALE \(touched\)$" "controprova N2-c: senza saltare i recinti la riga di template literal rende il piano STALE (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" FIC_DRIVER_PY="$DRV_REAL" bash "$T/pcm-n2crec/plan-check.sh" basis "$B3"
 else echo "FAIL [controprova N2-c recinti: la mutazione non si applica]"; fail=$((fail+1)); fi
 apr93 "$B3"   # ring 1 closed: the interfaccia is recorded
 expect 0 "^Basis: .* · interfaccia [0-9a-f]{12}$" "N2-c code_paths: riga Interfaccia per: normale = impronta come oggi" -- bs93 "$B3"
@@ -3302,7 +3308,7 @@ sed -i 's/^Interfaccia per: .*/Interfaccia per: `a \\` b` e `x\/y.ts`/' "$G3/wf/
 if mutpc n2cifc 's/^        if codes(l) != codes(l, False):  # CODE-PATHS-RIFIUTO$/        if False:/'; then
   apr93 "$B3" "$T/pcm-n2cifc/plan-check.sh"   # approved as the mutant reads it: only the unreadable line differs
   expect 0 "^Status: STALE \(interfaccia: la riga \"Interfaccia per:\" non si legge" "N2-c code_paths: Interfaccia per: con \`a \\\` b\` = STALE iface_unreadable" -- bs93 "$B3"
-  expect 0 "^Status: FRESH$" "controprova N2-c: senza l'exit 1 di code_paths la riga illeggibile da' FRESH (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" bash "$T/pcm-n2cifc/plan-check.sh" basis "$B3"
+  expect 0 "^Status: FRESH$" "controprova N2-c: senza l'exit 1 di code_paths la riga illeggibile da' FRESH (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" FIC_DRIVER_PY="$DRV_REAL" bash "$T/pcm-n2cifc/plan-check.sh" basis "$B3"
 else echo "FAIL [controprova N2-c interfaccia: la mutazione non si applica]"; fail=$((fail+1)); fi
 grep -q '^Interfaccia per: `a \\` b` e `x/y.ts`$' "$G3/wf/spec-n-1-a.md" && pass=$((pass+1)) || { echo "FAIL [N2-c code_paths: la fixture non ha la riga illeggibile]"; fail=$((fail+1)); }
 
