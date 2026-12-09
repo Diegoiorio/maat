@@ -181,7 +181,14 @@ halfway, and the cycle's review does not see their files in its diff. Opt-in; wi
   does not bring them; on resume the worktree's win); copies the modules' `preparati` (files written by their
   `preparazione`) from the main tree when their guide file is there (the lint and `vitest-classify` need them:
   without them the lint is `BLOCKED`); checks the worktree's WSL
-  copy `~/fic-mirror-<hash>` (node_modules seeded in hardlinks from `~/fic-mirror`); prints the path (last line);
+  copy `~/fic-mirror-<hash>` (node_modules seeded in hardlinks from `~/fic-mirror`); prints the path (last line).
+  **Never install inside a cycle worktree.** Its dependency folders are links to the main tree's: an install that
+  succeeds writes into the main tree's dependencies, one that fails can rename the link and leave a real folder in its
+  place. A new dependency is installed in the main tree (with `--ignore-scripts` when the post-install step fails
+  there too, then the framework's prepare step on its own) and committed; then a new cycle worktree from a base that
+  has it (`crea` refuses different dependency files). Since 1.9.3 a link renamed that way (`.<name>-*`) is a STOP on
+  resume, a warning in `stato` and named by `rimuovi`; the session guard gives an install run in a cycle worktree
+  its own reason;
 - `stato <name>` — where, branch, the cycle's `State`/`Next` (`cycle-state.sh` on the worktree's spec), lock, changed files;
 - `riporta <name> [--forza]` — spec and run directory back to the main tree's `.claude/.ai-workflow/`, for
   `cycle-report.py` and the user; never the code. The run directory is **aligned**, not merged (full copy next to it,

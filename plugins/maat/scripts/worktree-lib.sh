@@ -116,6 +116,20 @@ dep_links() { # $1 root → the relative paths of the installed dependencies (co
   done < <(wt_conf)
   return 0
 }
+dep_ritirati() { # $1 worktree root → «<entry>\t<link>» (relative paths) for each dependency link of the main tree
+  # (dep_links "$MAIN") whose folder in the worktree holds a link named .<name>-*: the form in which a package manager
+  # (npm) «retires» a folder it is replacing. 1.9.3 (S10): an install inside the worktree, which renamed the link to the
+  # main tree's dependencies and left a real folder in its place. Generic: no package manager named in the code.
+  local r=$1 p d b l
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    d=${p%/*}; b=${p##*/}; [ "$d" = "$p" ] && d=""
+    for l in "$r/${d:+$d/}.$b"-*; do
+      [ -L "$l" ] && printf '%s\t%s\n' "$p" "${l#"$r"/}"   # DEP-RITIRATO
+    done
+  done < <(dep_links "$MAIN")
+  return 0
+}
 link_dep() { # $1 source (existing folder), $2 link to create (must not exist)
   [ -d "$1" ] || { echo "${WT_TAG:-replay}: $(msg worktree-lib.link_src_missing src="$1")" >&2; return 1; }
   { [ -e "$2" ] || [ -L "$2" ]; } && { echo "${WT_TAG:-replay}: $(msg worktree-lib.link_exists dst="$2")" >&2; return 1; }

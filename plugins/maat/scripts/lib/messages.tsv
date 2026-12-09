@@ -520,6 +520,11 @@ counterproof-193.anche_contains	copia_anche {a} of the module {module} contains 
 counterproof-193.private_anche	copia_anche {a}: not copied into the private copy {i}	copia_anche {a}: non copiata nella copia privata {i}
 maat-config-193.anche_contains	{name}: moduli.{i}.copia_anche: {a} contains the radice_pacchetti of the module ({pkg}): declare only the folders the tests read outside the module	{name}: moduli.{i}.copia_anche: {a} contiene la radice_pacchetti del modulo ({pkg}): dichiara solo le cartelle che i test leggono fuori dal modulo
 
+# --- worktree-cycle-193 (1.9.3, S10, written by hand): a link to the main tree's dependencies renamed by an install
+# inside a cycle worktree (crea on resume: STOP; stato: warning; rimuovi: the remedy next to the leftover link)
+worktree-cycle-193.retired_link	{p}: the link to the main tree's dependencies was renamed to {l} and a real folder took its place (an install inside the worktree). Remove the real folder {p} and rename {l} back to {p}, or remove the worktree and create it again	{p}: il collegamento alle dipendenze del tree principale e' stato rinominato in {l} e al suo posto c'e' una cartella vera (un'installazione dentro il worktree). Togli la cartella vera {p} e rinomina {l} in {p}, oppure togli il worktree e crealo di nuovo
+worktree-cycle-193.retired_warn	WARNING — {t}	AVVISO — {t}
+
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
 run-phase.hfp_nc	harness fingerprint not computable	impronta del harness non calcolabile
