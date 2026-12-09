@@ -1724,8 +1724,6 @@ gia_corretto() { # $1 = Tn
 #                                      <why> over 200 characters
 #   info <rossi.json> <Tn>           → «<file>\t<name>» of rossi.json (test-red), exit 1 missing
 #   runner <file>                    → the controprova runner of its module in maat.json (pytest, vitest, …; «-» none)
-#   attesi <test row>                → the expected texts of the row, one per line (the backticks of its assertion cell,
-#                                      otherwise the «rosso se:» of its mutation), as plan-check testi_attesi
 #   esito <esiti.json> <Tn>          → «<esito>\t<riga_errore>» of esiti; exit 1 unreadable
 #   candidati <es1> <es2> <file> <id> → the cases of <file> red in BOTH rounds, other than <id>, in the order of the
 #                                      first report: «<test_id>» per line (at most 4: the 4th only to say there are more)
@@ -1734,7 +1732,8 @@ gia_corretto() { # $1 = Tn
 #                                      casi_completo, and the file itself verde or rosso); a case absent → «absent»
 #                                      (never green)
 #   cp <id.json>                     → the esito of a counterproof result, «-» unreadable
-#   piano <spec>                     → the paths of «### File toccati» (backticks), one per line
+#   (1.9.3, N2-c.4: the expected texts of a Tn and the paths of «### File toccati» come from plan-check.sh attesi and
+#   toccati, the parser of the plan: no second reading here)
 S2_PY='
 import json, os, re, sys
 sys.dont_write_bytecode = True
@@ -1767,13 +1766,6 @@ elif a[0] == "runner":
     k = mc.instrada(r, a[1])
     m = next((x for x in r["moduli"] if k and x["nome"] == k[0] and k[1] == "radice"), None)
     print(((m or {}).get("controprova") or {}).get("runner") or "-")
-elif a[0] == "attesi":
-    c = [x.strip() for x in a[1].strip().strip("|").split("|")]
-    t = re.findall(r"`([^`]+)`", c[3]) if len(c) > 3 else []
-    if not t and len(c) > 4:
-        t = re.findall(r"rosso se:\s*`([^`]+)`|red if:\s*`([^`]+)`", c[4])
-        t = [x or y for x, y in t]
-    print("\n".join(" ".join(x.split()) for x in t if x.strip()))
 elif a[0] == "esito":
     t = ((jl(a[1]) or {}).get("test") or {}).get(a[2])
     if not isinstance(t, dict):
@@ -1800,17 +1792,6 @@ elif a[0] == "caso":
         print("%s\t%d\t%s" % (c.get("esito"), comp, " ".join(str(c.get("riga_errore") or c.get("messaggio") or "").split())[:300]))
 elif a[0] == "cp":
     print((jl(a[1]) or {}).get("esito") or "-")
-elif a[0] == "piano":
-    zona = False
-    for l in open(a[1], encoding="utf-8", errors="replace"):
-        l = l.rstrip("\r\n")
-        if re.match(r"^###[ \t]+(File toccati|Touched files)\b", l):
-            zona = True; continue
-        if zona and re.match(r"^#{1,3}[ \t]", l):
-            zona = False
-        if zona:
-            for p in re.findall(r"`([^`]+)`", l):
-                print(re.sub(r"::.*$", "", p))
 '
 s2py() { MAAT_CONFIG_PY="$MAAT_SCRIPTS/maat-config.py" PROJECT_ROOT=$FIC_REPO "$FIC_PY" -c "$S2_PY" "$@" 2>>"$err" | tr -d '\r'; }
 # the proof worktrees of this phase, one per line in log/<label>.prova-wt (the subshells add to it): removed at the end,
@@ -1872,11 +1853,16 @@ s2_una() { # $1 = Tn, $2 = class, $3 = deviation, $4 = evidence of the phase, $5
     [ -n "$x" ] || x=$(msg run-phase-190.d_proof c="$cl" tn="$tn" why="plan-check deviazione exit $rc")   # DEVIAZIONE-EXIT
     printf '%s\n' "$x"; return
   fi
-  attesi=$(s2py attesi "$(printf '%s\n' "$out" | sed -n 's/^test row: //p')")
+  # 1.9.3 (N2-c.4): the expected texts as rossi reads them (plan-check.sh attesi), fail-closed like deviazione
+  attesi=$(bash "$PC" attesi "$SPEC_F" "$tn" 2>>"$err"); rc=$?
+  [ $rc -eq 0 ] || { msg run-phase-190.d_proof c="$cl" tn="$tn" why="plan-check attesi exit $rc"; return; }   # ATTESI-EXIT
+  attesi=$(printf '%s\n' "$attesi" | tr -d '\r')
   # D1: the acceptance files changed are files of the declared T only; no other file beyond the plan; never a shared one
   local tf pf ch fuori
   tf=$(cat "$dir/log/$label.dif-files" 2>/dev/null)
-  pf=$(s2py piano "$SPEC_F")
+  pf=$(bash "$PC" toccati "$SPEC_F" 2>>"$err"); rc=$?   # 1.9.3 (N2-c.4): the paths of File toccati as the plan parser reads them
+  [ $rc -eq 0 ] || { msg run-phase-190.d_proof c="$cl" tn="$tn" why="plan-check toccati exit $rc"; return; }   # TOCCATI-EXIT
+  pf=$(printf '%s\n' "$pf" | tr -d '\r')
   fuori=$(printf '%s\n' "$(cat "$dir/log/$label.dif-changed")" | grep -v '^$' | while IFS= read -r x; do
       case "${x##*/}" in conftest.py|setup*|vitest.setup*|*fixture*) echo "$x"; continue ;; esac
       case "/$x/" in */fixtures/*|*/__fixtures__/*) echo "$x"; continue ;; esac

@@ -575,11 +575,12 @@ EOF
 chmod +x "$T/gates-s2" "$T/cp-s2" "$T/giudice-s2.sh"
 TSP2="$T/w7/spec-s.md" TRUN2="$T/w7/spec-s.run"; mkdir -p "$T/w7"; export TSP2 TRUN2 PCK
 mkspec2() { # approved plan with T1 on S2_TF (S2_T1N), the code S2_CODE, a changelog; run dir and feature files reset.
-  # S2_XROWS: more rows of the test plan, S2_XFILES: more touched files, S2_VER: the Verifica of RF1 (one line each)
+  # S2_XROWS: more rows of the test plan, S2_XFILES: more touched files, S2_VER: the Verifica of RF1 (one line each),
+  # S2_T1A: the assertion cell of T1 (1.9.3)
   local tf=${S2_TF:-modules/api/tests/test_fmtp.py} co=${S2_CODE:-modules/api/app/fmtp.py} rows
   rm -rf "$TRUN2" "$FIC_REPO/modules/api/app/fmtp.py" "$FIC_REPO/modules/api/tests/test_fmtp.py" "$FIC_REPO/modules/api/tests/test_fmtq.py" \
     "$FIC_REPO/modules/api/tests/conftest.py" "$FIC_REPO/modules/api/requirements.txt" "$FIC_REPO/modules/web"
-  rows="| T1 | RF1 | \`$tf::${S2_T1N:-test_uno}\` (nuovo) | rosso se: \`1 prelievo fallito\` | — |"
+  rows="| T1 | RF1 | \`$tf::${S2_T1N:-test_uno}\` (nuovo) | ${S2_T1A:-rosso se: \`1 prelievo fallito\`} | — |"
   printf '%s\n' "# S" "## Requisiti funzionali" "1. RF1 — il messaggio." "## Piano di implementazione" "Plan format: 2" "Plan status: APPROVED" \
     "Test level: std" "Superfici a rischio: nessuna" "### File toccati" "- \`$co\` (nuovo)" \
     "- \`$tf\` (nuovo)" ${S2_XFILES:+"$S2_XFILES"} "### Passi" "#### Blocco B1 — x" "scrive: \`$co\`" "dopo: nessuno" "" \
@@ -653,6 +654,9 @@ s2k() { # <case> <regex> <description> <env assignments…> [-- <deviation> <jud
   check "$ds" 'se1 "$c" | grep -q "$re" && nowt && [ ! -f "$TRUN2/log/$c-implement.deviazioni-impl" ]' "$(se1 "$c")"
 }
 s2k b2 "^PHASE RESULT implement: STOP — il T1 originale fallisce su un testo atteso sull'implementazione" "S2 D3 (a): T1 vecchio rosso sul testo atteso su A → STOP d_on_text (la colpa è del codice)" S2_a="uno:text vittima:fail"
+# 1.9.3 (N2-c.4): the expected texts come from plan-check.sh attesi; a cell with a backslash-escaped backtick in a span
+# is read as rossi reads it (the old reading of the texts): the red on the expected text is still d_on_text
+s2k b2e "^PHASE RESULT implement: STOP — il T1 originale fallisce su un testo atteso sull'implementazione" "S2 D3 (a) 1.9.3: \\\` nella cella dei testi attesi (plan-check attesi) → STOP d_on_text come prima" S2_a="uno:text vittima:fail" 'S2_T1A=rosso se: `1 prelievo fallito` o `a \` b`'
 s2k b3 "^PHASE RESULT implement: STOP — il T1 originale non si carica" "S2 D3 (a): T1 vecchio rosso d'import su A → STOP d_old_load" S2_a="uno:imp vittima:fail"
 s2k b4 "^PHASE RESULT implement: STOP — nessuna prova da script della classe patch-non-ripristinata per T1 (A: verde, rosso_diverso)" "S2 D3 (a): T1 vecchio verde al 1° giro e rosso (non sul testo) al 2° → STOP d_proof" S2_a2="uno:fail vittima:fail"
 s2k b5 "^PHASE RESULT implement: STOP — nessuna vittima di T1 nel suo file" "S2 D3 (b): nessun altro caso rosso nel file su A → STOP d_victim" S2_a="uno:pass vittima:pass" S2_a2="uno:pass vittima:pass"

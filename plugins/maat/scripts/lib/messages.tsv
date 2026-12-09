@@ -497,6 +497,13 @@ cycle-report-190.default_on	1.9 correction of defective tests with proof: on by 
 counterproof-192.nm_link	node_modules of {pk}: read-only links not created ({why}); symbolic links are needed (on Windows: Developer Mode, or run in WSL), npx would go to the network	node_modules di {pk}: collegamenti in sola lettura non creati ({why}); servono i link simbolici (su Windows: modalita' sviluppatore, o eseguire in WSL), npx andrebbe in rete
 counterproof-192.nm_linked	node_modules of {pk} linked read-only from the source (one link for each entry, caches in the copy)	node_modules di {pk} collegato in sola lettura dall'origine (un link per voce, cache nella copia)
 
+# --- plan-check-193 (1.9.3, written by hand): the reds of vitest (N2: twins of a describe matrix, the code frame), a
+# backslash-escaped backtick inside a code span of the plan (N2-c), the matcher source in a vitest red if (S2)
+plan-check-193.code_escape	line {n}: a backslash-escaped backtick inside a code span is read as a literal backtick: «{c}»; the markdown form is a double-backtick span	riga {n}: un backtick preceduto dalla barra rovescia dentro uno span di codice è letto come backtick letterale: «{c}»; la forma markdown è uno span con due backtick
+plan-check-193.str_escape	line {n}: a backslash-escaped backtick inside a code span of Strings and data-test («{v}»): write a double-backtick span	riga {n}: backtick preceduto dalla barra rovescia dentro uno span di codice di Stringhe e data-test («{v}»): scrivi uno span con due backtick
+plan-check-193.text_escape	line {n}: {id}: a backtick escaped with a backslash inside a code span of the assertion or mutation cell: write a double-backtick span	riga {n}: {id}: backtick preceduto dalla barra rovescia dentro uno span di codice della cella asserzione o mutazione: scrivi uno span con due backtick
+plan-check-193.iface_unreadable	the "Interface for:" line cannot be read (a backslash-escaped backtick inside a code span): write each path as a plain `path` span	la riga "Interfaccia per:" non si legge (un backtick preceduto dalla barra rovescia dentro uno span di codice): scrivi ogni percorso come semplice span `percorso`
+
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
 run-phase.hfp_nc	harness fingerprint not computable	impronta del harness non calcolabile

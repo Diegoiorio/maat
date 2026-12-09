@@ -3066,6 +3066,166 @@ if mutpc n2a 's/^                body = cur\["body"\]  # GRUPPO-VITEST$/        
   expect 1 "^rosso T1: rosso_diverso" "controprova N2-a: senza la condivisione del corpo la prima intestazione torna rosso_diverso (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2a/plan-check.sh" rossi "$T/n2a.md" --evidence "$T/ev93-grp" --run-dir "$T/n2a.run"
 else echo "FAIL [controprova N2-a: la mutazione non si applica]"; fail=$((fail+1)); fi
 
+# N2-c: inside a span opened by ONE backtick, a backslash-escaped backtick is a literal backtick (names and paths only).
+# toks seen through «plan-check.sh toccati» (the paths of ### File toccati as toks reads them)
+tc93() { # <file> <lines added under ### File toccati>
+  local f=$1; shift
+  ADD=$(printf '%s\n' "$@") awk '{ print } /^### File toccati$/ { print ENVIRON["ADD"] }' <(spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—') > "$f"
+}
+tc93 "$T/tc93.md" '- `modules/x/a \`b\` c.ts`' '- `` modules/x/d \`e.ts ``' '- `modules/x/C:\`' '- `modules/x/f\\` e `modules/x/g.ts`' '- `a.ts\` e `b.ts`'
+expect 0 '^modules/x/a `b` c\.ts$' "N2-c toks: \`a \\\`b\\\` c\` = a \`b\` c" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^modules/x/d \\`e\.ts$' "N2-c toks: span a due backtick invariato (la barra resta)" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^modules/x/C:\\$' "N2-c toks: \`C:\\\` a fine cella resta C:\\ (lo span non si chiude con la regola nuova: lettura di oggi)" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^modules/x/f\\\\$' "N2-c toks: barra doppia (numero pari) = il backtick chiude come oggi" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^modules/x/g\.ts$' "N2-c toks: dopo la barra doppia lo span seguente si legge" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^a\.ts` e$' "N2-c toccati: \`a.ts\\\` e \`b.ts\` = quello che legge toks" -- bash "$PC" toccati "$T/tc93.md"
+refute '^b\.ts$' "N2-c toccati: nessun b.ts (la regex del vecchio parser lo dava)" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^modules/app/apps/admin/tests/a\.test\.ts$' "N2-c toccati: i percorsi senza ::nome" -- bash "$PC" toccati "$T/tc93.md"
+# the name of the test (file column) with `\``: the vitest name has the backticks
+VT_ESC=" ❯ tests/a.test.ts  (1 test | 1 failed) 5ms
+ FAIL  tests/a.test.ts > gruppo > rifiuta \`..\` nel percorso
+AssertionError: expected 200 to be 404 // Object.is equality
+ ❯ tests/a.test.ts:5:3
+$VSEP[1/1]$VSEP
+      Tests  1 failed (1)"
+ev93 "$T/ev93-esc" "$VT_ESC"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::gruppo > rifiuta \`..\` nel percorso` (nuovo)' 'rosso se: `expected 200 to be 404`' '—' > "$T/n2c-nome.md"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:5 " "N2-c: nome con \\\`..\\\` nella colonna file = dimostrato (1.9.2: verde)" -- r93 "$T/n2c-nome.md" --evidence "$T/ev93-esc" --run-dir "$T/n2c.run"
+expect 0 "^AVVISO: riga [0-9]+: un backtick preceduto dalla barra rovescia .*«[^»]*gruppo > rifiuta \`..\` nel percorso" "N2-c lint2: colonna file con \\\` = AVVISO code_escape con lo span letto" -- bash "$PC" lint2 "$T/n2c-nome.md"
+refute "^VIOLAZIONE" "N2-c lint2: colonna file con \\\` = nessuna VIOLAZIONE" -- bash "$PC" lint2 "$T/n2c-nome.md"
+if mutpc n2cesc 's/^        if s\[i\] == "`" and esc and j == i + 1:  # ESC-LETTERALE$/        if False:/'; then
+  expect 1 "^rosso T1: verde " "controprova N2-c: con esc ignorato il nome torna verde (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2cesc/plan-check.sh" rossi "$T/n2c-nome.md" --evidence "$T/ev93-esc" --run-dir "$T/n2c.run"
+else echo "FAIL [controprova N2-c esc: la mutazione non si applica]"; fail=$((fail+1)); fi
+# Strings and data-test: the two readings differ = VIOLAZIONE str_escape
+{ spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—'; printf '%s\n' '### Stringhe e data-test' '| azione | tipo | valore |' '|---|---|---|' '| aggiunge | stringa | `Titolo \`x\` qui` |'; } > "$T/n2c-str.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: backtick preceduto dalla barra rovescia dentro uno span di codice di Stringhe e data-test" "N2-c lint2: \\\` in Stringhe e data-test = VIOLAZIONE str_escape" -- bash "$PC" lint2 "$T/n2c-str.md"
+if mutpc n2cstr 's/^            if c\[2:3\] and codes(c\[2\], False) != codes(c\[2\]):  # STR-ESCAPE$/            if False:/'; then
+  expect 0 "^lint2: OK" "controprova N2-c: senza il controllo str_escape la riga di Stringhe passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2cstr/plan-check.sh" lint2 "$T/n2c-str.md"
+else echo "FAIL [controprova N2-c str_escape: la mutazione non si applica]"; fail=$((fail+1)); fi
+# assertion and mutation cells: the two readings differ = VIOLAZIONE text_escape (the value used stays the old reading)
+MUT93='`modules/app/apps/admin/utils/somma.ts` · `somma` · `return 0` → `return 1` · rosso se: `expected 1 to be 2`'
+spec93 "$F93" 'rosso se: `x\` and `y`' '—' > "$T/n2c-as.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: T1: backtick preceduto dalla barra rovescia dentro uno span di codice della cella asserzione o mutazione" "N2-c lint2: colonna asserzione con \`x\\\` and \`y\` = VIOLAZIONE text_escape" -- bash "$PC" lint2 "$T/n2c-as.md"
+spec93 "$F93" 'rosso se: la somma' '`modules/app/apps/admin/utils/somma.ts` · `somma` · `return 0` → `return 1` · rosso se: `a \`b\` c`' > "$T/n2c-mr.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: T1: backtick preceduto dalla barra rovescia" "N2-c lint2: \\\` nel rosso se della mutazione = VIOLAZIONE text_escape" -- bash "$PC" lint2 "$T/n2c-mr.md"
+spec93 "$F93" 'rosso se: la somma' '`modules/app/apps/admin/utils/somma.ts` · `somma` · `\` → `/` · rosso se: `expected 1 to be 2`' > "$T/n2c-bs.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: T1: backtick preceduto dalla barra rovescia" "N2-c lint2: mutazione \`\\\` → \`/\` = VIOLAZIONE text_escape (falso positivo voluto)" -- bash "$PC" lint2 "$T/n2c-bs.md"
+spec93 "$F93" 'rosso se: la somma' '`modules/app/apps/admin/utils/somma.ts` · `somma` · `` \ `` → `/` · rosso se: `expected 1 to be 2`' > "$T/n2c-bs2.md"
+refute "^VIOLAZIONE" "N2-c lint2: mutazione \`\` \\ \`\` → \`/\` (span doppio) = nessuna VIOLAZIONE" -- bash "$PC" lint2 "$T/n2c-bs2.md"
+bash "$PC" gen "$T/n2c-bs2.md" --run-dir "$T/n2c-bs2.run" >/dev/null 2>&1
+expect 0 '^\\ /$' "N2-c gen: lo span doppio dà cerca = \\ e sostituisci = /" -- "$FIC_PY" -c 'import json,sys; m=json.load(open(sys.argv[1],encoding="utf-8"))[0]["mutazione"]; print(m["cerca"], m["sostituisci"])' "$T/n2c-bs2.run/counterproof/mutations.json"
+if mutpc n2ctxt 's/^            if codes(c\[3\], False) != codes(c\[3\]) or codes(c\[4\], False) != codes(c\[4\]):  # TEXT-ESCAPE$/            if False:/'; then
+  refute "VIOLAZIONE: .*T1: backtick preceduto" "controprova N2-c: senza il controllo text_escape la colonna asserzione passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2ctxt/plan-check.sh" lint2 "$T/n2c-as.md"
+else echo "FAIL [controprova N2-c text_escape: la mutazione non si applica]"; fail=$((fail+1)); fi
+# plan-check.sh attesi <spec> <Tn>: testi_attesi, one per line, spaces compressed (run-phase.sh D3-TESTO reads it)
+spec93 "$F93" 'rosso se: `expected 1 to be 2` o `uno   due`' '—' "| T2 | RF1 | $F93B | rosso se: la somma | $MUT93 |
+| T3 | RF1 | $F93B | rosso se: \`a \\| b\` | — |" > "$T/n2c-att.md"
+expect 0 '^expected 1 to be 2 uno due $' "N2-c attesi: i testi fra backtick dell'asserzione, spazi compressi" -- sh -c 'bash "$1" attesi "$2" T1 | tr "\n" " "' _ "$PC" "$T/n2c-att.md"
+expect 0 '^expected 1 to be 2$' "N2-c attesi: senza testi nell'asserzione, il rosso se della mutazione" -- bash "$PC" attesi "$T/n2c-att.md" T2
+expect 0 '^a \| b$' "N2-c attesi: \\| nella cella (cells) = una barra nel testo" -- bash "$PC" attesi "$T/n2c-att.md" T3
+expect 1 "-" "N2-c attesi: Tn assente = uscita 1" -- bash "$PC" attesi "$T/n2c-att.md" T9
+# code_paths (N2-c.5) through basis of a ring 2: the L6 cited paths (fences skipped, double-backtick spans read) and the
+# "Interfaccia per:" line of ring 1 (a line the two readings read differently = STALE with iface_unreadable)
+G3="$T/cat93"; mkdir -p "$G3/src" "$G3/x" "$G3/wf"
+(cd "$G3" && git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false \
+  && printf 'x1\n' > src/x.py && printf 'a1\n' > x/a.ts && git add -A && git commit -qm init)
+printf '%s\n' "# Madre" "Figlie: spec-n-1-a, spec-n-2-b" "## Requisiti funzionali" "### RF1 — uno" "### RF2 — due" > "$G3/wf/spec-n.md"
+printf '%s\n' "# Figlia" "Dipende da: nessuno" 'Interfaccia per: `src/x.py` — api' "## Requisiti funzionali" "1. RF1 — testo" \
+  "## Piano di implementazione" "Plan status: APPROVED" '1. Cambia `src/x.py`.' > "$G3/wf/spec-n-1-a.md"
+printf '%s\n' "# Figlia" "Dipende da: spec-n-1-a" "Interfaccia per: nessuna" "## Requisiti funzionali" "1. RF2 — testo" \
+  "## Piano di implementazione" "Plan status: APPROVED" "Superfici a rischio: nessuna" '1. Usa `` x/a.ts `` e `src/z.py`.' \
+  '```js' 'const s = `${a}\`b` + `x/q.ts`' '```' > "$G3/wf/spec-n-2-b.md"
+B3="$G3/wf/spec-n-2-b.md" R3="$G3/wf/spec-n-1-a.run"
+apr93() { local c; c=$(env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" bash "${2:-$PC}" basis "$1" | sed -n 's/^Basis: //p'); sed -i "/^Approved basis:/d; s/^Superfici a rischio: .*/&\nApproved basis: $c/" "$1"; }
+bs93() { env PLAN_CHECK_ROOT="$G3" bash "${2:-$PC}" basis "$1"; }
+apr93 "$B3"   # ring 1 open: no interfaccia recorded
+mkdir -p "$R3/log"
+printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: IMPLEMENTED" "Reviewed snapshot: base aaa · tree bbb" \
+  "Finalize: IMPLEMENTED — snapshot $(printf '%s' "base aaa · tree bbb" | sha256sum | cut -c1-12) — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$G3/wf/spec-n-1-a.md"
+(cd "$G3" && git add -A && git write-tree) > "$R3/log/02-implement.post-tree"
+printf 'src/x.py\n' > "$R3/touched.txt"
+expect 0 "^Catena: anello 2/2 di spec-n · precedente spec-n-1-a \(chiuso\)$" "N2-c code_paths: la catena di prova ha l'anello 1 chiuso" -- bs93 "$B3"
+expect 0 "^Status: FRESH$" "N2-c code_paths: piano di k con recinto (backtick e \\\` dentro) e span doppio = FRESH come la 1.9.2" -- bs93 "$B3"
+printf 'x/a.ts\n' > "$R3/touched.txt"
+expect 0 "^Status: STALE \(touched: x/a.ts\)$" "N2-c code_paths: lo span doppio \`\` x/a.ts \`\` e' letto (P contiene x/a.ts)" -- bs93 "$B3"
+printf 'src/x.py\n' > "$R3/touched.txt"
+if mutpc n2cdbl 's/^        if codes(l) != codes(l, False):  # CODE-PATHS-RIFIUTO$/        if "``" in l or codes(l) != codes(l, False):/'; then
+  expect 0 "^Status: STALE \(touched\)$" "controprova N2-c: col rifiuto degli span a due backtick il piano con span doppio torna STALE (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" bash "$T/pcm-n2cdbl/plan-check.sh" basis "$B3"
+else echo "FAIL [controprova N2-c span doppio: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc n2crec "s/awk -F'\\\\t' '\$2 == \"plan\" \&\& \$3 == 0' | full_line | code_paths/awk -F'\\\\t' '\$2 == \"plan\"' | full_line | code_paths/"; then
+  expect 0 "^Status: STALE \(touched\)$" "controprova N2-c: senza saltare i recinti la riga di template literal rende il piano STALE (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" bash "$T/pcm-n2crec/plan-check.sh" basis "$B3"
+else echo "FAIL [controprova N2-c recinti: la mutazione non si applica]"; fail=$((fail+1)); fi
+apr93 "$B3"   # ring 1 closed: the interfaccia is recorded
+expect 0 "^Basis: .* · interfaccia [0-9a-f]{12}$" "N2-c code_paths: riga Interfaccia per: normale = impronta come oggi" -- bs93 "$B3"
+expect 0 "^Status: FRESH$" "N2-c code_paths: riapprovata con l'interfaccia = FRESH" -- bs93 "$B3"
+sed -i 's/^Interfaccia per: .*/Interfaccia per: `a \\` b` e `x\/y.ts`/' "$G3/wf/spec-n-1-a.md"
+if mutpc n2cifc 's/^        if codes(l) != codes(l, False):  # CODE-PATHS-RIFIUTO$/        if False:/'; then
+  apr93 "$B3" "$T/pcm-n2cifc/plan-check.sh"   # approved as the mutant reads it: only the unreadable line differs
+  expect 0 "^Status: STALE \(interfaccia: la riga \"Interfaccia per:\" non si legge" "N2-c code_paths: Interfaccia per: con \`a \\\` b\` = STALE iface_unreadable" -- bs93 "$B3"
+  expect 0 "^Status: FRESH$" "controprova N2-c: senza l'exit 1 di code_paths la riga illeggibile da' FRESH (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" bash "$T/pcm-n2cifc/plan-check.sh" basis "$B3"
+else echo "FAIL [controprova N2-c interfaccia: la mutazione non si applica]"; fail=$((fail+1)); fi
+grep -q '^Interfaccia per: `a \\` b` e `x/y.ts`$' "$G3/wf/spec-n-1-a.md" && pass=$((pass+1)) || { echo "FAIL [N2-c code_paths: la fixture non ha la riga illeggibile]"; fail=$((fail+1)); }
+
+# N2-b: the twin of a proven Tn (a describe matrix: same code, same positions, red on the text of Tn) is not a conflict.
+# vtb <header> <body lines…>: one FAIL block; vtl <n failed> <blocks…>: the log with the summary
+vtb() { local h=$1; shift; printf ' FAIL  tests/a.test.ts > %s\n' "$h"; [ $# -eq 0 ] || printf '%s\n' "$@"; printf '%s[x/x]%s\n' "$VSEP" "$VSEP"; }
+vth() { printf ' FAIL  tests/a.test.ts > %s
+' "$1"; }   # a header of a group (no body, no separator)
+vtl() { local n=$1; shift; printf ' ❯ tests/a.test.ts  (%s tests | %s failed) 5ms\n' "$((n + 1))" "$n"; printf '%s' "$@"; printf '      Tests  %s failed | 1 passed (%s)\n' "$n" "$((n + 1))"; }
+AS2='AssertionError: expected 1 to be 2 // Object.is equality'
+L7=' ❯ tests/a.test.ts:7:15'
+spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—' > "$T/n2b.md"
+ev93 "$T/ev93-tw" "$VT_GRP"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-b: T1 dimostrato sulla matrice uno/due" -- r93 "$T/n2b.md" --evidence "$T/ev93-tw" --run-dir "$T/n2b.run"
+expect 0 "^gemello: tests/a.test.ts > somma > due > vale due \(due\) — gemello di T1 \(stesso codice: posizioni del rosso 7; rosso sul suo testo\): non è un conflitto$" "N2-b: il blocco della variante due e' un gemello di T1" -- r93 "$T/n2b.md" --evidence "$T/ev93-tw" --run-dir "$T/n2b.run"
+refute "^conflitto:" "N2-b: il gemello non e' un conflitto" -- r93 "$T/n2b.md" --evidence "$T/ev93-tw" --run-dir "$T/n2b.run"
+expect 0 '^\{"T1": \["tests/a.test.ts > somma > due > vale due \(due\)"\]\}$' "N2-b: rossi.json gemelli = {T1: [id]}" -- "$FIC_PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["gemelli"]))' "$T/n2b.run/test-red/rossi.json"
+# the cases that stay a conflict (exit 1, a «conflitto:» line)
+n2bc() { # <case> <description> <plan> <log>
+  ev93 "$T/ev93-c$1" "$4"
+  expect 1 "^conflitto: tests/a.test.ts > " "N2-b resta conflitto ($1): $2" -- r93 "$3" --evidence "$T/ev93-c$1" --run-dir "$T/n2b.run"
+  refute "^gemello:" "N2-b nessun gemello ($1): $2" -- r93 "$3" --evidence "$T/ev93-c$1" --run-dir "$T/n2b.run"
+}
+n2bc 1 "corpo proprio, stesso testo, posizione :9 invece di :7" "$T/n2b.md" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7")
+" "$(vtb 'somma > due > vale due (due)' "$AS2" ' ❯ tests/a.test.ts:9:15')
+")"
+n2bc 2 "stessa posizione, messaggio senza il testo di T1" "$T/n2b.md" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7")
+" "$(vtb 'somma > due > vale due (due)' 'TypeError: x is not a function' "$L7")
+")"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::somma > uno > a > vale due (uno)` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/n2b-c3.md"
+n2bc 3 "due describe con sostituzioni diverse (uno→due, a→b)" "$T/n2b-c3.md" "$(vtl 2 "$(vth 'somma > uno > a > vale due (uno)')
+" "$(vtb 'somma > due > b > vale due (due)' "$AS2" "$L7")
+")"
+n2bc 4 "differenza solo nella foglia" "$T/n2b.md" "$(vtl 2 "$(vth 'somma > uno > vale due (uno)')
+" "$(vtb 'somma > uno > vale tre (uno)' "$AS2" "$L7")
+")"
+n2bc 5 "helper: cornici [3, 10] e [3, 14]" "$T/n2b.md" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" ' ❯ tests/a.test.ts:3:5' ' ❯ tests/a.test.ts:10:3')
+" "$(vtb 'somma > due > vale due (due)' "$AS2" ' ❯ tests/a.test.ts:3:5' ' ❯ tests/a.test.ts:14:3')
+")"
+spec93 "$F93" 'rosso se: `expected 5 to be 6`' '—' > "$T/n2b-c6.md"
+n2bc 6 "T1 rosso_diverso: il gemello non e' adottato" "$T/n2b-c6.md" "$VT_GRP"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::somma uno vale due (uno)` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/n2b-c7.md"
+n2bc 7 "nome di T1 nella forma -t (senza « > »)" "$T/n2b-c7.md" "$VT_GRP"
+spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—' "| T2 | RF1 | \`modules/app/apps/admin/tests/a.test.ts::somma > tre > vale due (tre)\` (nuovo) | rosso se: \`expected 1 to be 2\` | — |" > "$T/n2b-c8.md"
+n2bc 8 "due righe del piano che potrebbero adottare lo stesso blocco" "$T/n2b-c8.md" "$(vtl 3 "$(vth 'somma > uno > vale due (uno)')
+" "$(vth 'somma > tre > vale due (tre)')
+" "$(vtb 'somma > due > vale due (due)' "$AS2" "$L7")
+")"
+spec93 "$F93" 'rosso se: `expected 1 to be 2` o `toBe(2)`' '—' > "$T/n2b-c9.md"
+n2bc 9 "corpo proprio TypeError, testo di T1 solo nella cornice di codice" "$T/n2b-c9.md" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7" '      5|   it("vale due", () => {' '      7|   expect(f()).toBe(2)' '       |               ^')
+" "$(vtb 'somma > due > vale due (due)' 'TypeError: f is not a function' "$L7" '      7|   expect(f()).toBe(2)' '       |               ^')
+")"
+# real vitest projects (|web| and |node|, the same segments): both target of T1 as before, no twin
+VT_PRJ=$(printf '%s\n' ' ❯ |web| tests/a.test.ts  (1 test | 1 failed) 5ms' ' ❯ |node| tests/a.test.ts  (1 test | 1 failed) 5ms' \
+  ' FAIL  |web| tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/2]$VSEP" \
+  ' FAIL  |node| tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[2/2]$VSEP" '      Tests  2 failed (2)')
+ev93 "$T/ev93-prj" "$VT_PRJ"
+expect 0 "^rosso T1: dimostrato " "N2-b: progetti veri di vitest, entrambi i blocchi target di T1 come prima" -- r93 "$T/n2b.md" --evidence "$T/ev93-prj" --run-dir "$T/n2b.run"
+refute "^gemello:" "N2-b: progetti veri di vitest, nessuna riga gemello" -- r93 "$T/n2b.md" --evidence "$T/ev93-prj" --run-dir "$T/n2b.run"
+if mutpc n2b 's/^                if len(cand) == 1:  # GEMELLO-ADOTTATO$/                if False:/'; then
+  expect 1 "^conflitto: tests/a.test.ts > somma > due > vale due \(due\) — " "controprova N2-b: senza l'adozione del gemello torna il conflitto (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2b/plan-check.sh" rossi "$T/n2b.md" --evidence "$T/ev93-tw" --run-dir "$T/n2b.run"
+else echo "FAIL [controprova N2-b: la mutazione non si applica]"; fail=$((fail+1)); fi
+
 # ── usage ────────────────────────────────────────────────────────────────────────────────────────
 expect 2 "uso:" "argomenti sbagliati = uscita 2" -- bash "$PC" boh
 

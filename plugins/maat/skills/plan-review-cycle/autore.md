@@ -324,7 +324,10 @@ test`, `azione | tipo | valore` (`aggiunge` / `toglie`, `stringa` / `data-test`,
 - **mutation** = the counterproof, in `counterproof.sh`'s form, or `—`:
   `` `file` · `symbol` · `search` → `replace` · red if: `text of the error message` ``.
   `(empty)` in place of the replacement removes `search`; `search` must occur **once** in the file
-  *after* the implementation; a `|` is written `\|`, a backtick needs a double-backtick span. File and
+  *after* the implementation; a `|` is written `\|`. A backtick inside a code span: a double-backtick span
+  (``` `` a `b` `` ```); `` \` `` is read as a literal backtick too, with a warning; never in Strings and data-test, the
+  assertion or the mutation (`lint2` refuses it there). A mutation that replaces a backslash: ``` `` \ `` → `/` ```
+  (double-backtick span with spaces: `\`), never `` `\` → `/` `` (the new reading would swallow the next span). File and
   test in the same module of `.claude/maat.json` (a test under the `radice` of the file's module). Which rows
   carry one follows the level (none at `min`, the central gate at `std`, every new case at `full`).
 - `[floor:`, `[e2e-locator:` and `⚠️` lines stay list items under the table, as in format 1; a

@@ -19,6 +19,9 @@
 #   plan-check.sh closed       <spec>                      is the ring closed? (fresh Finalize: IMPLEMENTED) · exit 0|1
 #   plan-check.sh basis        <spec> --write-tests        (format 2) records "tests <fp>" in the Approved basis
 #   plan-check.sh accept|tests|stubs|rossi|l2 <spec> …     test-red phase and L2 (harness-pt11, below: cmd_f2x)
+#   plan-check.sh attesi <spec> <Tn> · toccati <spec>      1.9.3 (N2-c.4): the expected texts of a Tn (one per line, spaces
+#                                                          compressed; exit 1 no such Tn) and the paths of File toccati, as
+#                                                          the parser of the plan reads them (run-phase.sh D3-TESTO and D1)
 #   plan-check.sh taglia       <spec> [--diff <file>] [--override full|light]   1.7.0: the size of the cycle
 #   plan-check.sh e1           <reply>                     1.7.0: the round of the small plan review escalates?
 #
@@ -615,14 +618,17 @@ last_post_tree() {
   local l; l=$(ls "$1/log" 2>/dev/null | sed -n 's/^\([0-9][0-9]*-[^.]*\)\.post-tree$/\1/p' | sort -t- -k1,1n | tail -1)
   [ -n "$l" ] && tr -d '\r\n ' < "$1/log/$l.post-tree"
 }
-# code_paths: the backticked paths of the lines on stdin (with a /), without ::name and :line.
-code_paths() { grep -o '`[^`]*`' | tr -d '`' | grep '/' | sed -E 's/::.*//; s/:[0-9]+(-[0-9]+)?$//; s/[[:space:]].*$//' | grep . | LC_ALL=C sort -u || true; }
+# code_paths: the backticked paths of the lines on stdin (with a /), without ::name and :line. 1.9.3 (N2-c.5): the spans
+# are read by toks of the plan parser (double-backtick spans as CommonMark, an unpaired backtick is text); a line that the
+# two readings read differently (a backslash-escaped backtick inside a single-backtick span) is refused: exit 1, no path
+# (a path could disappear or change). Exit 2 without Python. The callers treat a non-zero exit as STALE.
+code_paths() { need_py || return 2; "$FIC_PY" -I "$TMPD/plan_check_f2.py" code_paths; }
 # iface_fp <previous spec> <tree> <root>: fingerprint of the files of its "Interfaccia per:" (or "Interface
 # for:") line in that tree
-# (path + blob, or ABSENT); nothing if the line names no files.
+# (path + blob, or ABSENT); nothing if the line names no files; exit 1 if the line cannot be read (code_paths).
 iface_fp() {
   local l p out=""
-  l=$(head_val "$1" "Interfaccia per:" "Interface for:" | code_paths)
+  l=$(head_val "$1" "Interfaccia per:" "Interface for:" | code_paths) || return 1   # IFACE-ILLEGGIBILE
   [ -n "$l" ] || return 0
   while IFS= read -r p; do
     out="$out$p $(git -C "$3" rev-parse -q --verify "$2:$p" 2>/dev/null || echo ABSENT)
@@ -654,7 +660,7 @@ cmd_basis() {
   fi
   cur=$(basis_of "$ann")
   # Chain (harness-pt12): the madre / prec / interfaccia fields, only for a child.
-  local ch madre="" k="" nk="" prev="" pclosed=0 ptree="" f
+  local ch madre="" k="" nk="" prev="" pclosed=0 ptree="" f iunr=0
   ch=$(madre_of "$1")
   if [ -n "$ch" ]; then
     IFS=$'\t' read -r madre k nk prev <<< "$ch"
@@ -664,7 +670,10 @@ cmd_basis() {
       if closed_of "$prev"; then
         pclosed=1
         ptree=$(last_post_tree "${prev%.md}.run")
-        if [ -n "$ptree" ]; then f=$(iface_fp "$prev" "$ptree" "$(repo_root "$1")"); [ -n "$f" ] && cur="$cur · interfaccia $f"; fi
+        if [ -n "$ptree" ]; then
+          if f=$(iface_fp "$prev" "$ptree" "$(repo_root "$1")"); then [ -n "$f" ] && cur="$cur · interfaccia $f"
+          else iunr=1; fi   # 1.9.3 (N2-c.5): the line cannot be read = STALE (below), never a fingerprint without it
+        fi
       fi
     fi
     echo "Catena: anello $k/$nk di $(basename "$madre" .md)$([ "$prev" != - ] && printf ' · precedente %s (%s)' "$(basename "$prev" .md)" "$([ $pclosed -eq 1 ] && echo chiuso || echo aperto)")"
@@ -701,7 +710,9 @@ cmd_basis() {
   [ "$rs" = "$cs" ] || what="spec"
   [ "$rp" = "$cp" ] || what="${what:+$what, }plan"
   local fld r c hit cited
+  [ $iunr -eq 0 ] || what="${what:+$what, }interfaccia: $(msg plan-check-193.iface_unreadable)"
   for fld in madre prec interfaccia; do
+    [ $iunr -eq 1 ] && [ $fld = interfaccia ] && continue
     r=$(printf '%s\n' "$rec" | sed -n "s/.*$fld[[:space:]]\{1,\}\([0-9a-f]\{12\}\).*/\1/p")
     c=$(printf '%s\n' "$cur" | sed -n "s/.*$fld \([0-9a-f]*\).*/\1/p")
     if [ -n "$r" ]; then [ "$r" = "$c" ] || what="${what:+$what, }$fld"
@@ -710,8 +721,12 @@ cmd_basis() {
   # L6: plan approved while the previous ring was implementing (no "interfaccia" recorded), now closed:
   # ANY file cited by the plan and touched by the previous ring → STALE, delta round with k-1 closed.
   if [ $pclosed -eq 1 ] && [ -z "$(printf '%s\n' "$rec" | sed -n 's/.*interfaccia[[:space:]]\{1,\}\([0-9a-f]\{12\}\).*/\1/p')" ]; then
-    cited=$(printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan"' | full_line | code_paths)
+    # 1.9.3 (N2-c.5): the lines of the fences are skipped as in the other readers of the plan; a plan that code_paths
+    # cannot read is STALE (touched), never fewer cited paths
     hit=""
+    if ! cited=$(printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0' | full_line | code_paths); then
+      cited=""; what="${what:+$what, }touched"
+    fi
     [ -n "$cited" ] && hit=$([ -f "${prev%.md}.run/touched.txt" ] && tr -d '\r' < "${prev%.md}.run/touched.txt" | grep -xF -f <(printf '%s\n' "$cited") | head -1)   # CONTROLLO-L6-TOUCHED
     [ -n "$hit" ] && what="${what:+$what, }touched: $hit"
   fi
@@ -796,14 +811,51 @@ def load():
     return rows
 
 
-def toks(s):
-    """testo e code span (anche con piu backtick), come li legge il markdown"""
+def chiusura_esc(s, j):
+    """1.9.3 (N2-c): the closing backtick of a span opened by ONE backtick at j-1, when a backslash-escaped backtick
+    is a literal backtick: the first single backtick not preceded by an odd number of backslashes; -1 if none"""
+    n = len(s)
+    k = j
+    while k < n:
+        if s[k] != "`":
+            k += 1
+            continue
+        e = k
+        while e < n and s[e] == "`":
+            e += 1
+        b = k
+        while b > j and s[b - 1] == "\\":
+            b -= 1
+        if e - k == 1 and (k - b) % 2 == 0:
+            return k
+        k = e
+    return -1
+
+
+def toks(s, esc=True):
+    """testo e code span (anche con piu backtick), come li legge il markdown. 1.9.3 (N2-c): con esc (il default),
+    in uno span aperto da UN backtick un backtick preceduto da un numero dispari di barre rovesciate e un backtick
+    letterale; se cosi lo span non si chiude, la lettura di prima (CommonMark). esc=False: CommonMark sempre (testi,
+    mutazione e Stringhe, dove le due letture devono coincidere: lint2)"""
     out, buf, i, n = [], "", 0, len(s)
     while i < n:
         if s[i] == "`":
             j = i
             while j < n and s[j] == "`":
                 j += 1
+        if s[i] == "`" and esc and j == i + 1:  # ESC-LETTERALE
+            k = chiusura_esc(s, j)
+            if k >= 0:
+                if buf:
+                    out.append(("t", buf))
+                    buf = ""
+                c = s[j:k].replace("\\`", "`")
+                if len(c) >= 2 and c[0] == " " and c[-1] == " " and c.strip():
+                    c = c[1:-1]
+                out.append(("c", c))
+                i = k + 1
+                continue
+        if s[i] == "`":
             m = re.compile("(?<!`)" + s[i:j] + "(?!`)").search(s, j)
             if m:
                 if buf:
@@ -825,8 +877,8 @@ def toks(s):
     return out
 
 
-def codes(s):
-    return [v for k, v in toks(s) if k == "c"]
+def codes(s, esc=True):
+    return [v for k, v in toks(s, esc) if k == "c"]
 
 
 def cells(t):
@@ -958,7 +1010,7 @@ def parse_mut(cell):
     if cell.strip().lower() in NONE:
         return None, None
     parts, cur = [], []
-    for k, v in toks(cell):
+    for k, v in toks(cell, False):
         if k == "c":
             cur.append((k, v))
             continue
@@ -1084,7 +1136,11 @@ def build(rows, root):
             ref = cs[0].strip() if cs else ""
             path, name = (ref.split("::", 1) + [""])[:2]
             T = {"id": tid, "n": n, "reqs": items(c[1]), "path": path.strip(), "name": name.strip(), "mut": None,
-                 "asserzione": c[3].strip(), "texts": [x for x in codes(c[3]) if x.strip()]}
+                 "asserzione": c[3].strip(), "texts": [x for x in codes(c[3], False) if x.strip()]}
+            # 1.9.3 (N2-c): the texts and the mutation are a proof or a search: the old reading (esc=False) is used, and
+            # a cell the two readings read differently is refused (a double-backtick span is the markdown form)
+            if codes(c[3], False) != codes(c[3]) or codes(c[4], False) != codes(c[4]):  # TEXT-ESCAPE
+                G.append(_msg.T("plan-check-193.text_escape", n=n, id=tid))
             if not ref:
                 G.append(_msg.T("plan-check.tp_no_backtick", n=n, id=tid))
             elif not path_ok(root, T["path"], M):
@@ -1467,6 +1523,15 @@ def lint2(M, root, run=None):
     E, W = M["E"], M["W"]
     tests, steps = M["tests"], M["steps"]
     E.extend(M["G"])
+    # 1.9.3 (N2-c): a backslash-escaped backtick inside a single-backtick span is read as a literal backtick (names and
+    # paths): the reviewer of the plan sees the reading (each cell of a table row, otherwise the whole line)
+    for name in ("Piano di test", "File toccati", "Passi"):
+        for n, t in M["sec"].get(name, []):
+            for x in (cells(t) if t.lstrip().startswith("|") else [t]):
+                vecchi = codes(x, False)
+                if codes(x) != vecchi:  # CODE-ESCAPE
+                    W.append(_msg.T("plan-check-193.code_escape", n=n,
+                                    c=" · ".join(y for y in codes(x) if y not in vecchi)))
     covered = set(r for T in tests.values() for r in T["reqs"])
     known = set(r for n, r, v in M["reqs"])
     for n, r, ver in M["reqs"]:
@@ -1523,7 +1588,9 @@ def lint2(M, root, run=None):
                 v, c = c[3].strip(), c[:3]
                 if v.lower() not in NONE:
                     vs = re.split(r"\s+(?:" + chr(0x2014) + r"|-)\s+", v, maxsplit=1)
-                    vc = codes(vs[0])
+                    if codes(vs[0], False) != codes(vs[0]):  # STR-ESCAPE (verificato)
+                        E.append(_msg.T("plan-check-193.str_escape", n=n, v=" · ".join(codes(vs[0]))))
+                    vc = codes(vs[0], False)
                     vf = (vc[0] if vc else vs[0]).strip()
                     why = vs[1].strip() if len(vs) > 1 else ""
                     if not rel_ok(vf) or not why:
@@ -1532,7 +1599,10 @@ def lint2(M, root, run=None):
                         ver = (vf, why)
             az, tp = (c[0].strip().lower(), c[1].strip().lower()) if len(c) == 3 else ("", "")
             az, tp = STR_AZ.get(az, az), STR_TP.get(tp, tp)
-            cs = codes(c[2]) if len(c) == 3 else []
+            # 1.9.3 (N2-c): a longer value would find fewer existing tests: the two readings must agree
+            if c[2:3] and codes(c[2], False) != codes(c[2]):  # STR-ESCAPE
+                E.append(_msg.T("plan-check-193.str_escape", n=n, v=" · ".join(codes(c[2]))))
+            cs = codes(c[2], False) if len(c) == 3 else []
             val = cs[0] if cs else (c[2].strip().strip("\u00ab\u00bb\"") if len(c) == 3 else "")
             if az not in ("aggiunge", "toglie") or tp not in ("stringa", "data-test") or not val:
                 E.append(_msg.T("plan-check.str_row", n=n))
@@ -3117,7 +3187,7 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
     for tb in tables(M["sec"].get("Stringhe e data-test", [])):
         for n, c in tb["rows"]:
             if len(c) >= 3 and STR_AZ.get(c[0].strip().lower()) == "aggiunge" and c[1].strip().lower() in STR_TP:
-                cs = codes(c[2])
+                cs = codes(c[2], False)
                 v = cs[0] if cs else c[2].strip().strip("\u00ab\u00bb\"")
                 if v:
                     adds.append((STR_TP[c[1].strip().lower()], v))
@@ -4158,19 +4228,54 @@ def cmd_wbasis(spec, nr, fp):
     return 0
 
 
+def cmd_code_paths():
+    """1.9.3 (N2-c.5): code_paths of the bash (the lines on stdin): the paths of the spans as toks reads them; a line
+    that the two readings read differently = exit 1 and no path"""
+    out = set()
+    for l in sys.stdin.read().split("\n"):
+        l = l.rstrip("\r")
+        if codes(l) != codes(l, False):  # CODE-PATHS-RIFIUTO
+            return 1
+        for c in codes(l):
+            c = c.replace("`", "")
+            if "/" not in c:
+                continue
+            c = re.sub(r"::.*", "", c)
+            c = re.sub(r":[0-9]+(-[0-9]+)?$", "", c)
+            c = re.sub(r"\s.*$", "", c)
+            if c:
+                out.add(c)
+    for c in sorted(out, key=lambda x: x.encode("utf-8")):
+        print(c)
+    return 0
+
+
 cmd = sys.argv[1]
 if cmd == "wbasis":
     sys.exit(cmd_wbasis(*sys.argv[2:5]))
+if cmd == "code_paths":
+    sys.exit(cmd_code_paths())
 _CONF["root"] = sys.argv[2]   # the repository root: maat.json by default, read at the first question (conf)
 M = build(load(), sys.argv[2])
 if not M["is2"] and cmd in ("lint2", "gen", "skeleton"):
     print(_msg.T("plan-check.not_applicable", cmd=cmd))
     sys.exit(0)
-if not M["is2"] and cmd in ("accept", "tests", "stubs", "rossi", "l2", "additivo", "deviazione", "esiti", "corretto"):
+if not M["is2"] and cmd in ("accept", "tests", "stubs", "rossi", "l2", "additivo", "deviazione", "esiti", "corretto",
+                            "attesi", "toccati"):
     print(_msg.T("plan-check.not_applicable", cmd=cmd))
     sys.exit(2)
 if cmd == "accept":
     sys.exit(cmd_accept(M))
+elif cmd == "attesi":   # 1.9.3 (N2-c.4): the expected texts of a Tn as rossi reads them (run-phase.sh D3-TESTO)
+    if sys.argv[3] not in M["tests"]:
+        sys.exit(1)
+    for x in testi_attesi(M["tests"][sys.argv[3]]):
+        print(" ".join(x.split()))
+    sys.exit(0)
+elif cmd == "toccati":   # 1.9.3 (N2-c.4): the paths of ### File toccati as toks reads them, without ::name (run-phase.sh D1)
+    for x in M["files"]:
+        print(re.sub(r"::.*$", "", x))
+    sys.exit(0)
 elif cmd == "tests":
     sys.exit(cmd_tests(M, sys.argv[2]))
 elif cmd == "stubs":
@@ -4282,7 +4387,7 @@ cmd_gen() {
 #   l2     <spec> [--run-dir <d>]          for finalize.sh: "L2 <id>: OK | NO — <motivo>" of the mutations on new
 #          files, on the current code (stub = exported symbols, every symbol in a test, tests fingerprint FRESH)
 cmd_f2x() {
-  local sub=$1 spec="" run="" ev="" dif="" inst=""; shift
+  local sub=$1 spec="" run="" ev="" dif="" inst="" tn=""; shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --run-dir) [ $# -ge 2 ] || die_usage; run="$2"; shift 2 ;;
@@ -4290,10 +4395,13 @@ cmd_f2x() {
       --instabili) [ "$sub" = rossi ] && [ $# -ge 2 ] && [ -f "$2" ] || die_usage; inst="$2"; shift 2 ;;
       --diff) { [ "$sub" = stubs ] || [ "$sub" = additivo ]; } && [ $# -ge 2 ] && [ -f "$2" ] || die_usage; dif="$2"; shift 2 ;;
       -*) die_usage ;;
-      *) [ -z "$spec" ] || die_usage; spec="$1"; shift ;;
+      *) if [ -z "$spec" ]; then spec="$1"
+         elif [ "$sub" = attesi ] && [ -z "$tn" ]; then tn="$1"
+         else die_usage; fi; shift ;;
     esac
   done
   [ -n "$spec" ] && [ -f "$spec" ] || die_usage
+  [ "$sub" != attesi ] || [ -n "$tn" ] || die_usage
   [ "$sub" != rossi ] || [ -n "$ev" ] || die_usage
   [ "$sub" != additivo ] || [ -n "$dif" ] || die_usage
   [ -n "$run" ] || run="${spec%.md}.run"
@@ -4303,7 +4411,8 @@ cmd_f2x() {
   root=$(repo_root "$spec")
   [ -z "$dif" ] || dif=$(maat_cygm "$dif" 2>/dev/null || printf '%s' "$dif")
   case $sub in
-    accept|tests) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" "$sub" "$root" ;;
+    accept|tests|toccati) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" "$sub" "$root" ;;
+    attesi) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" attesi "$root" "$tn" ;;
     stubs) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" stubs "$root" "$run" ${dif:+"$dif"} ;;
     additivo) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" additivo "$root" "$dif" ;;
     rossi) [ -z "$inst" ] || inst=$(maat_cygm "$inst" 2>/dev/null || printf '%s' "$inst")
@@ -4690,7 +4799,7 @@ case "$sub" in
   closed) cmd_closed "$@" ;;
   taglia) cmd_taglia "$@" ;;
   e1) cmd_e1 "$@" ;;
-  accept|tests|stubs|rossi|l2|additivo) cmd_f2x "$sub" "$@" ;;
+  accept|tests|stubs|rossi|l2|additivo|attesi|toccati) cmd_f2x "$sub" "$@" ;;
   deviazione) cmd_deviazione "$@" ;;
   diff-test) cmd_diff_test "$@" ;;
   giudizio) cmd_giudizio "$@" ;;
