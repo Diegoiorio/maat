@@ -644,6 +644,17 @@ def cmd_valida(args):
     for i, m in moduli(_cfg):   # AVVISO-COPIA-RADICE
         if m.get("copia") and norm(m.get("radice_pacchetti", m.get("radice", ""))) == "":
             err(T("maat-config-180.root_copy", name=p, i=i, nome=m.get("nome", "")))
+    # 1.9.3 (S11): a copia_anche that contains the module's radice_pacchetti (".", the root, a parent) is refused:
+    # test-fast.sh and counterproof.sh would refuse it at every run (BLOCKED); here before the cycle
+    rifiuti = 0
+    for i, m in moduli(_cfg):
+        pac = norm(m.get("radice_pacchetti", m.get("radice", "")))
+        for a in m.get("copia_anche", []):
+            if sotto(pac, norm(a)):  # ANCHE-CONTIENE
+                err(T("maat-config-193.anche_contains", name=p, i=i, a=a, pkg=pac or "."))
+                rifiuti += 1
+    if rifiuti:
+        raise Uscita(1)
     print("maat-config: " + T("maat-config.valid", p=p))
 
 

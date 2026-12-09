@@ -66,13 +66,17 @@ fi
 # fake vitest whose result depends on the loaded CONTENT: red if src.ts contains ROSSO (equivalence
 # guard: a file that is out of sync changes the result)
 [ "${1:-}" = vitest ] && grep -q ROSSO ../../apps/admin/src.ts 2>/dev/null && rc=1
+# 1.9.3 (S11): FAKE_DATI=<path relative to the cwd>: a test that reads a file of the repository as data (red without it)
+[ "${1:-}" = vitest ] && [ -n "${FAKE_DATI:-}" ] && [ ! -f "$FAKE_DATI" ] && rc=1
 exit "${FAKE_RC:-$rc}"
 EOF
 # fake rsync only if FAKE_RSYNC_NOOP: simulates a sync that aligned nothing
 # FAKE_RSYNC_NOOP_ONCE=<file>: a single empty sync (while the file exists), then the real rsync
 # FAKE_RSYNC_FAIL: every rsync fails (exit 23), like an interrupted rsync
+# FAKE_RSYNC_LOG=<file>: every call appended to the file (1.9.3, S11)
 cat > "$BIN/rsync" <<'EOF'
 #!/usr/bin/env bash
+[ -n "${FAKE_RSYNC_LOG:-}" ] && echo "$*" >> "$FAKE_RSYNC_LOG"
 [ -n "${FAKE_RSYNC_FAIL:-}" ] && exit 23
 [ -n "${FAKE_RSYNC_NOOP:-}" ] && exit 0
 [ -n "${FAKE_RSYNC_NOOP_ONCE:-}" ] && [ -e "$FAKE_RSYNC_NOOP_ONCE" ] && { rm -f "$FAKE_RSYNC_NOOP_ONCE"; exit 0; }
@@ -675,6 +679,38 @@ fi
 rm -f "$HP/scripts/vf-mut-prep.sh"; mv "$A/apps/admin/.nuxt/tsconfig.via" "$A/apps/admin/.nuxt/tsconfig.json"
 fo=$( . "$HP/scripts/fic-mirror.sh"; fic_mirror_init "$W" && fic_seed_node_modules "$W/modules/app" "$T/altrove/modules/app"; echo "rc=$?" )
 check "fic-mirror: copia fuori da \$FIC_MIRROR -> rifiuto col motivo, nessuna cartella indovinata" 'printf "%s" "$fo" | grep -q "rc=1" && printf "%s" "$fo" | grep -q "copia fuori da" && [ ! -e "$T/altrove" ]'
+
+# 34. 1.9.3 (S11): copia_anche of the module, next to the copy of radice_pacchetti (a test that reads repository files
+#     outside its module as data); a copia_anche that contains radice_pacchetti refused before any copy
+mkdir -p "$R/dati"; echo uno > "$R/dati/x"
+varia 'm = c["moduli"][0]; m["copia_anche"] = ["dati", "modules/app/packages/ui", "non-esiste"]' "$T/anche.json"
+DATI=../../../../dati/x   # from the module root in the copy ($M/apps/admin) to the copy of the repo root
+rm -f "$T/rsync.log"; MAAT_CONFIG=$T/anche.json FAKE_DATI=$DATI FAKE_RSYNC_LOG=$T/rsync.log vf tests/a.test.ts
+check "copia_anche: la cartella dati e' copiata accanto alla copia, il runner la legge (PASS)" '[ "$(rc)" = 0 ] && grep -q "esito=PASS luogo=copia" "$T/out" && [ -f "$HOME/fic-mirror/dati/x" ]'
+check "  una copia_anche dentro radice_pacchetti si salta, una assente nella sorgente non da errore" '! grep -q "packages/ui/ " "$T/rsync.log" && grep -q "/dati/ " "$T/rsync.log" && [ ! -e "$HOME/fic-mirror/non-esiste" ]'
+rm "$R/dati/x"; echo due > "$R/dati/y"
+MAAT_CONFIG=$T/anche.json FAKE_DATI=$DATI vf tests/a.test.ts
+check "  file tolto dalla sorgente -> sparisce dalla copia (--delete), il runner non lo legge piu' (FAIL)" '[ "$(rc)" = 1 ] && [ ! -e "$HOME/fic-mirror/dati/x" ] && [ -f "$HOME/fic-mirror/dati/y" ]'
+echo uno > "$R/dati/x"; rm -rf "$HOME/fic-mirror/dati"
+sed 's|^  \[ -d "\$ROOT/\$a" \] \|\| continue$|  continue|' "$HP/scripts/test-fast.sh" > "$HP/scripts/vf-mut.sh"
+if cmp -s "$HP/scripts/test-fast.sh" "$HP/scripts/vf-mut.sh"; then check "controprova copia_anche: la mutazione non si applica" false
+else
+  rm -f "$FAKE_LOG"; MAAT_CONFIG=$T/anche.json FAKE_DATI=$DATI tfin_mut tests/a.test.ts > "$T/out" 2>&1; echo $? > "$T/rc"
+  check "  controprova: senza la copia di copia_anche il finto runner e' FAIL" '[ "$(rc)" = 1 ] && grep -q "esito=FAIL luogo=copia" "$T/out"'
+fi
+for a in . modules; do
+  varia "m = c[\"moduli\"][0]; m[\"copia_anche\"] = [\"$a\"]" "$T/anche-c.json"
+  rm -f "$T/rsync.log"; MAAT_CONFIG=$T/anche-c.json FAKE_RSYNC_LOG=$T/rsync.log vf tests/a.test.ts
+  check "copia_anche [\"$a\"] contiene radice_pacchetti -> BLOCKED anche_contains, exit 3, nessuna copia" '[ "$(rc)" = 3 ] && grep -q "esito=BLOCKED (copia_anche $a del modulo fe contiene la sua radice_pacchetti (modules/app)" "$T/out" && [ ! -s "$T/rsync.log" ] && [ ! -f "$FAKE_LOG" ]'
+done
+varia 'm = c["moduli"][0]; m["copia_anche"] = ["."]' "$T/anche-c.json"
+sed 's|^  if \[ -z "\$a" \] \|\| \[ "\$PKG" = "\$a" \] \|\| \[ "\${PKG#"\$a"/}" != "\$PKG" \]; then   # ANCHE-CONTIENE$|  if false; then|' "$HP/scripts/test-fast.sh" > "$HP/scripts/vf-mut.sh"
+if cmp -s "$HP/scripts/test-fast.sh" "$HP/scripts/vf-mut.sh"; then check "controprova anche_contains: la mutazione non si applica" false
+else
+  rm -f "$T/rsync.log"; MAAT_CONFIG=$T/anche-c.json FAKE_RSYNC_LOG=$T/rsync.log tfin_mut tests/a.test.ts > "$T/out" 2>&1
+  check "  controprova: senza il controllo il caso «.» sincronizza la radice del repository (il finto rsync lo registra)" 'grep -q -- "--exclude=node_modules $R// $HOME/fic-mirror//" "$T/rsync.log"'
+fi
+rm -f "$HP/scripts/vf-mut.sh"; rm -rf "$R/dati" "$HOME/fic-mirror/dati"
 
 # 32. DRVFS PROBE: the cache premise on the real /mnt/c filesystem (not on the temporary ext4 of the cases
 #     above). Scratch file in the root of the REAL repository (not in the copy, outside modules/app, hence

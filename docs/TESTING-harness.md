@@ -139,6 +139,10 @@ bash plugins/maat/scripts/<name>.test.sh
 - **One engine in the suites too (1.6.0).** `cycle-state.test.sh` and `run-phase.test.sh` test the driver through
   its wrappers. A **mutation counterproof** of a row of the table or of a branch of the validator is a mutated copy of
   `driver.py`, given with `FIC_DRIVER_PY=<copy>` (the variants `CS=` and `RP=` change the wrapper, not the decision).
+- A test that reads repository files outside its module as data (sources cited by a document, a schema): declare
+  their folders in the module's `copia_anche`, otherwise the WSL copy of `test-fast.sh` and the private copies of the
+  counterproofs do not have them (1.9.3). In a cycle the log of every gate is `evidence/<hash>/<gate>.log`; by hand,
+  redirect the output of `test-fast.sh`.
 - In WSL (they need `rsync` and `flock`): `test-fast.test.sh`, `vitest-classify.test.sh`, `counterproof.test.sh`,
   `comandi-equivalenza.test.sh`. Since 1.5.0 `comandi-equivalenza.test.sh` reads no git history, so it also runs in
   WSL on a worktree created from Windows (see «The commands of the gates: frozen reference»).

@@ -512,6 +512,14 @@ plan-check-193.matcher_src_assert	line {n}: {id}: texts of the assertion that ar
 plan-check-193.matcher_use	write the text vitest prints, for example «{f}»	scrivi il testo che vitest stampa, per esempio «{f}»
 plan-check-193.matcher_generic	copy a fragment of the error line vitest prints for this red (the line after FAIL, not the code frame)	copia un frammento della riga dell'errore che vitest stampa per questo rosso (la riga dopo FAIL, non la cornice di codice)
 
+# --- test-fast-193, counterproof-193, maat-config-193 (1.9.3, S11, written by hand): the copia_anche folders of a module in
+# every copy (test-fast.sh and the private copies of counterproof.sh), and a copia_anche that contains the module refused
+test-fast-193.anche_failed	copia_anche {a}: the folder could not be copied next to the copy of the module	copia_anche {a}: la cartella non si copia accanto alla copia del modulo
+test-fast-193.anche_contains	copia_anche {a} of the module {module} contains its radice_pacchetti ({pkg}): declare only the folders the tests read outside the module	copia_anche {a} del modulo {module} contiene la sua radice_pacchetti ({pkg}): dichiara solo le cartelle che i test leggono fuori dal modulo
+counterproof-193.anche_contains	copia_anche {a} of the module {module} contains its radice_pacchetti ({pkg}): declare only the folders the tests read outside the module	copia_anche {a} del modulo {module} contiene la sua radice_pacchetti ({pkg}): dichiara solo le cartelle che i test leggono fuori dal modulo
+counterproof-193.private_anche	copia_anche {a}: not copied into the private copy {i}	copia_anche {a}: non copiata nella copia privata {i}
+maat-config-193.anche_contains	{name}: moduli.{i}.copia_anche: {a} contains the radice_pacchetti of the module ({pkg}): declare only the folders the tests read outside the module	{name}: moduli.{i}.copia_anche: {a} contiene la radice_pacchetti del modulo ({pkg}): dichiara solo le cartelle che i test leggono fuori dal modulo
+
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
 run-phase.hfp_nc	harness fingerprint not computable	impronta del harness non calcolabile

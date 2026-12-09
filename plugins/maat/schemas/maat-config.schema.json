@@ -235,7 +235,7 @@
             "items": { "type": "string" }
           },
           "copia_anche": {
-            "description": "Read-only folders, relative to the repo, that the counterproofs copy together with the module (rsync -a --delete --checksum --exclude=node_modules), outside the manifest check: for example a schema read by the tests. The mutations stay under the module.",
+            "description": "Read-only folders, relative to the repo, that the counterproofs and test-fast.sh copy together with the module (rsync -a --delete --checksum --exclude=node_modules), outside the manifest check: for example a schema, or the sources cited by a document, that the tests read as data. Since 1.9.3 also into every private copy of the counterproofs and into the copy of test-fast.sh; a folder that contains radice_pacchetti is refused. The mutations stay under the module.",
             "type": "array",
             "items": { "type": "string" }
           },
