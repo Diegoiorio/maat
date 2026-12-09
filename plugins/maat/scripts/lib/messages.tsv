@@ -504,6 +504,7 @@ plan-check-193.str_escape	line {n}: a backslash-escaped backtick inside a code s
 plan-check-193.text_escape	line {n}: {id}: a backtick escaped with a backslash inside a code span of the assertion or mutation cell: write a double-backtick span	riga {n}: {id}: backtick preceduto dalla barra rovescia dentro uno span di codice della cella asserzione o mutazione: scrivi uno span con due backtick
 plan-check-193.iface_unreadable	the "Interface for:" line cannot be read (a backslash-escaped backtick inside a code span): write each path as a plain `path` span	la riga "Interfaccia per:" non si legge (un backtick preceduto dalla barra rovescia dentro uno span di codice): scrivi ogni percorso come semplice span `percorso`
 plan-check-193.red_twin	twin of {tid} (same code: failure positions {pos}; red on its text): not a conflict	gemello di {tid} (stesso codice: posizioni del rosso {pos}; rosso sul suo testo): non è un conflitto
+plan-check-193.red_frame_only	red, but the declared text appears only in the source lines vitest prints around the failure ({texts}), not in the error: not proven; declare a fragment of the error line	rosso, ma il testo dichiarato compare solo nelle righe di sorgente che vitest stampa attorno al rosso ({texts}), non nell'errore: non dimostrato; dichiara un frammento della riga dell'errore
 
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]

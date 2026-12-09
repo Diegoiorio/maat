@@ -3226,6 +3226,37 @@ if mutpc n2b 's/^                if len(cand) == 1:  # GEMELLO-ADOTTATO$/       
   expect 1 "^conflitto: tests/a.test.ts > somma > due > vale due \(due\) — " "controprova N2-b: senza l'adozione del gemello torna il conflitto (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2b/plan-check.sh" rossi "$T/n2b.md" --evidence "$T/ev93-tw" --run-dir "$T/n2b.run"
 else echo "FAIL [controprova N2-b: la mutazione non si applica]"; fail=$((fail+1)); fi
 
+# N2-d: the code frame vitest prints around the failure is not the text of the error (verdict, vitest only)
+VT_FR=$(printf '%s\n' ' ❯ tests/a.test.ts  (1 test | 1 failed) 5ms' ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' \
+  'TypeError: f is not a function' ' ❯ tests/a.test.ts:7:12' '      5|   it("vale due", () => {' '      7|   expect(f()).toBe(1)' \
+  '       |            ^' "$VSEP[1/1]$VSEP" '      Tests  1 failed (1)')
+ev93 "$T/ev93-fr" "$VT_FR"
+spec93 "$F93" 'rosso se: `toBe(1)`' '—' > "$T/n2d-src.md"
+expect 1 "^rosso T1: rosso_diverso modules/app/apps/admin/tests/a.test.ts:7 — rosso, ma il testo dichiarato compare solo nelle righe di sorgente che vitest stampa attorno al rosso \(toBe\(1\)\)" "N2-d: testo dichiarato solo nella cornice di codice = rosso_diverso red_frame_only (1.9.2: dimostrato)" -- r93 "$T/n2d-src.md" --evidence "$T/ev93-fr" --run-dir "$T/n2d.run"
+spec93 "$F93" 'rosso se: `f is not a function`' '—' > "$T/n2d-err.md"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-d: testo dell'errore = dimostrato, posizione dal corpo intero" -- r93 "$T/n2d-err.md" --evidence "$T/ev93-fr" --run-dir "$T/n2d.run"
+VT_FR2=$(printf '%s\n' ' ❯ tests/a.test.ts  (1 test | 1 failed) 5ms' ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' \
+  "$AS2" "$L7" '      7|   expect(somma(1, 1)).toBe(2)' '       |                       ^' "$VSEP[1/1]$VSEP" '      Tests  1 failed (1)')
+ev93 "$T/ev93-fr2" "$VT_FR2"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-d: AssertionError con la cornice, testo dell'errore = dimostrato (non regredisce)" -- r93 "$T/n2b.md" --evidence "$T/ev93-fr2" --run-dir "$T/n2d.run"
+refute "toBe\(2\)" "N2-d: il messaggio della riga rosso non porta la cornice" -- r93 "$T/n2b.md" --evidence "$T/ev93-fr2" --run-dir "$T/n2d.run"
+# a probe whose expected text is only in the frame: no limite_dimostrato
+{ spec93 "$F93" 'rosso se: `f is not a function`' '—'; printf '%s\n' "- ⚠️ Rischio da verificare in test-red: f non regge — sonda: T1 — decisione: $KR — se vera: «TroppoProfondo»"; } > "$T/n2d-sonda.md"
+VT_FR3=${VT_FR/expect(f()).toBe(1)/expect(f()).toBe(TroppoProfondo)}
+ev93 "$T/ev93-fr3" "$VT_FR3"
+regrip2 "$T/n2d-s.run" $KR
+expect 0 "^rosso T1: dimostrato " "N2-d: sonda col testo atteso solo nella cornice = nessun limite_dimostrato" -- r93 "$T/n2d-sonda.md" --evidence "$T/ev93-fr3" --run-dir "$T/n2d-s.run"
+# JUnit (pytest): the > and E lines are the text pytest prints for the assertion: untouched
+JU_PYT='<testcase classname="tests.test_calc" name="test_somma"><failure message="assert 0 == 1">&gt;       assert f() == 1
+E       assert 0 == 1
+tests/test_calc.py:4: AssertionError</failure></testcase>'
+mkev "$T/ev93-ju" "$JU_PYT" FAIL " ✓ tests/fmt.test.ts  (1 test) 3ms" PASS
+spec93 '`modules/api/tests/test_calc.py::test_somma`' 'rosso se: `assert 0 == 1`' '—' > "$T/n2d-ju.md"
+expect 0 "^rosso T1: dimostrato modules/api/tests/test_calc.py:4 " "N2-d: JUnit (pytest) con le righe > ed E = dimostrato come prima" -- r93 "$T/n2d-ju.md" --evidence "$T/ev93-ju" --run-dir "$T/n2d.run"
+if mutpc n2d 's/^        msg = senza_cornice(raw) if cornice else nrm(raw)  # CORNICE-VT$/        msg = nrm(raw)/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova N2-d: con nrm del corpo intero il testo della cornice torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2d/plan-check.sh" rossi "$T/n2d-src.md" --evidence "$T/ev93-fr" --run-dir "$T/n2d.run"
+else echo "FAIL [controprova N2-d: la mutazione non si applica]"; fail=$((fail+1)); fi
+
 
 # ── usage ────────────────────────────────────────────────────────────────────────────────────────
 expect 2 "uso:" "argomenti sbagliati = uscita 2" -- bash "$PC" boh

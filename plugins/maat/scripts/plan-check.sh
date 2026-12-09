@@ -2882,18 +2882,22 @@ def posizione(T, raw, trel):
     return "%s:%s" % (T["path"], hit[-1]) if hit else None
 
 
-def verdict(T, failed, suite, ran, passed, imp, trel):
-    """(esito, motivo, messaggio, posizione) di un test di accettazione sulla base con stub"""
+def verdict(T, failed, suite, ran, passed, imp, trel, cornice=False):
+    """(esito, motivo, messaggio, posizione) di un test di accettazione sulla base con stub. 1.9.3 (N2-d): cornice=True
+    (only the vitest branch): the texts are compared with the error without the code frame vitest prints
+    (senza_cornice), and that is the message returned; the position is always read on the whole body"""
     texts = T["texts"] or ([T["mut"]["asserzione"]] if T["mut"] else [])
     if failed:
         raw = "\n".join(failed)
-        msg = nrm(raw)
+        msg = senza_cornice(raw) if cornice else nrm(raw)  # CORNICE-VT
         pos = posizione(T, raw, trel)
         if imp.search(msg):  # CLASSIFICAZIONE-IMPORT
             return "rosso_import", _msg.T("plan-check.red_import"), msg, pos
         if not texts:  # CONTROLLO-ASSERZIONE: without an assertion text no red is proven
             return "rosso_senza_asserzione", _msg.T("plan-check.red_no_text"), msg, pos
         if texts and not any(nrm(x) in msg for x in texts):
+            if cornice and any(nrm(x) in nrm(raw) for x in texts):  # SOLO-CORNICE
+                return "rosso_diverso", _msg.T("plan-check-193.red_frame_only", texts=" | ".join(texts)), msg, pos
             return "rosso_diverso", _msg.T("plan-check.red_other", texts=" | ".join(texts)), msg, pos
         if not pos:  # CONTROLLO-POSIZIONE: ID + position in the test file
             return "rosso_senza_asserzione", _msg.T("plan-check.red_no_pos"), msg, pos
@@ -3114,7 +3118,7 @@ def leggi_esiti(M, root, ev):
                 sel = [(x, e) for x, e in zip(anc_bad, anc_err) if leaf and leaf in x]
                 failed, errs = [x for x, _e in sel], [e for _x, e in sel]
             ran = trel in ran_files or any(b["file"] == trel for b in blocks)
-            out[tid] = verdict(T, failed, suite, ran, ran and not failed and not suite, IMPORT_JS, trel)
+            out[tid] = verdict(T, failed, suite, ran, ran and not failed and not suite, IMPORT_JS, trel, cornice=True)
         # 1.9.0 (K1): the riga_errore of the first failure; empty when not recognized (the caller stops: not verifiable)
         rerr[tid] = errs[0] if failed and errs else ""
     return out, rerr, blocked, gates, fmt, rad, rep
