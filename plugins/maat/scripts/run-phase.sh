@@ -946,7 +946,9 @@ is_ring() { # is the spec of this run dir listed in the Figlie: (Children:) line
 # launched (start of a ring, review of a ring) or a STOP outcome (end of a phase), never an OK outcome with state= empty.
 cycle_state_read() { # <spec>: the output in cso; 1 = no State: line, the reason in cs_why (text after "Next: STOP — ")
   local rc
-  cso=$(bash "$HERE/cycle-state.sh" "$1" 2>>"$err"); rc=$?
+  local cs_nd=()   # 1.9.3 (review of S8): the driver's --no-dev (FIC_NO_DEV=1, always set by it) reaches the table here too
+  [ "${FIC_NO_DEV:-}" = 1 ] && cs_nd=(--no-dev)   # S8-CS-NODEV
+  cso=$(bash "$HERE/cycle-state.sh" "$1" ${cs_nd[@]+"${cs_nd[@]}"} 2>>"$err"); rc=$?
   cso=${cso//$'\r'/}; cs_why=""
   grep -q '^State: ' <<< "$cso" && return 0
   cs_why=$(printf '%s\n' "$cso" | sed -n 's/^Next: //p' | head -1); cs_why=${cs_why#STOP — }

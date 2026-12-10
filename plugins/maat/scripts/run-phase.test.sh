@@ -688,6 +688,35 @@ MAAT_LINGUA=en crun spec-m-2-b 71b-implement; rc=$?
 check "  1.4.0 (f): STOP — catena in inglese ancora riconosciuto da run-phase.sh: exit 7, niente sotto-sessione" '[ $rc -eq 7 ] && [ ! -f "$T/c71b-implement.args" ] && grep -q "^STOP — catena: the working tree .* — phase not launched$" "$CD/spec-m-2-b.run/log/71b-implement.stderr"'
 cp "$T/hfp-it" "$CD/spec-m-2-b.run/harness.fp"
 rm -f "$FIC_REPO/z.py"
+# 1.9.3 (review of S8): the start of a ring reads the table with the driver's --no-dev. With FIC_NO_DEV=1 cycle-state.sh
+# gets --no-dev (ring k DEV_PENDING: the driver says IMPLEMENT, so must run-phase); without it, as before. On a copy of the
+# harness whose cycle-state.sh records its arguments and answers IMPLEMENT only with --no-dev (WAIT — catena otherwise,
+# the ring_impl_wait_dev of the bug). Counterproof: cycle_state_read without --no-dev → exit 7 with FIC_NO_DEV=1 (red).
+HC2="$T/hc2"; mkdir -p "$HC2"; cp -r "$HERE" "$HC2/scripts"; cp -r "$HERE/../schemas" "$HERE/../.claude-plugin" "$HC2/"
+cat > "$HC2/scripts/cycle-state.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$CS_ARGS"
+case " $* " in
+  *" --no-dev "*) printf 'State: s8nd\nNext: IMPLEMENT — anello pronto\n' ;;
+  *) printf 'State: s8nd\nNext: WAIT — catena: l%simplement dell%sanello 2 aspetta la promozione dell%sanello 1 (DEV_PENDING)\n' "'" "'" "'" ;;
+esac
+EOF
+cp "$FIC_REPO/a.py" "$T/a.py-s8nd"; cp "$CD/spec-m-2-b.run/touched.txt" "$T/touched-s8nd" 2>/dev/null || : > "$T/touched-s8nd"
+mv "$CD/spec-m-2-b.run/harness.fp" "$T/hfp-s8nd"   # a copy of the harness: no fingerprint check on these three calls
+c2run() { CS_ARGS="$T/cs-args-$2" FAKE_OUT="$T/c$2" bash "$1" "$CD/spec-m-2-b.run" "$2" "$T/prompt.md" 2>"$T/c$2.err" </dev/null; }
+c2run "$HC2/scripts/run-phase.sh" 71d-implement; rc=$?
+check "S8 (review): senza FIC_NO_DEV la tabella senza --no-dev, WAIT — catena → implement non lanciato (exit 7)" '[ $rc -eq 7 ] && [ ! -f "$T/c71d-implement.args" ] && ! grep -q -- --no-dev "$T/cs-args-71d-implement"'
+sed 's/^\( *\)\[ "\${FIC_NO_DEV:-}" = 1 \] && cs_nd=(--no-dev)   # S8-CS-NODEV$/\1:/' "$RP" > "$HC2/scripts/run-phase-mut.sh"
+if cmp -s "$RP" "$HC2/scripts/run-phase-mut.sh"; then fail=$((fail + 1)); n=$((n + 1)); echo "FAIL: controprova S8-CS-NODEV: la mutazione non si applica"
+else
+  FIC_NO_DEV=1 c2run "$HC2/scripts/run-phase-mut.sh" 71e-implement; rc=$?
+  check "controprova S8 (review): senza --no-dev in cycle_state_read, FIC_NO_DEV=1 e l'anello resta in WAIT (exit 7, il caso sotto sarebbe rosso)" '[ $rc -eq 7 ] && [ ! -f "$T/c71e-implement.args" ] && [ -s "$T/cs-args-71e-implement" ] && ! grep -q -- --no-dev "$T/cs-args-71e-implement"'
+fi
+FIC_NO_DEV=1 c2run "$HC2/scripts/run-phase.sh" 71f-implement; rc=$?
+check "S8 (review): FIC_NO_DEV=1 → cycle-state.sh riceve --no-dev, l'implement dell'anello parte (niente exit 7)" '[ $rc -ne 7 ] && [ -f "$T/c71f-implement.args" ] && grep -q -- "--no-dev" "$T/cs-args-71f-implement"'
+rm -f "$CD/spec-m-2-b.run/log/71d-implement."* "$CD/spec-m-2-b.run/log/71e-implement."* "$CD/spec-m-2-b.run/log/71f-implement."*
+mv "$T/hfp-s8nd" "$CD/spec-m-2-b.run/harness.fp"; cp "$T/a.py-s8nd" "$FIC_REPO/a.py"
+if [ -s "$T/touched-s8nd" ]; then cp "$T/touched-s8nd" "$CD/spec-m-2-b.run/touched.txt"; else rm -f "$CD/spec-m-2-b.run/touched.txt"; fi; rm -rf "$HC2"
 FAKE_TOUCH="$FIC_REPO/a.py" crun spec-m-2-b 72-implement; rc=$?
 check "  controprova: tree uguale al .post-tree dell'anello 1 → l'implement parte" '[ $rc -eq 0 ] && [ -f "$T/c72-implement.args" ]'
 # M1: ring 2's review receives ITS diff, built by the driver from the ring's base (never HEAD)
