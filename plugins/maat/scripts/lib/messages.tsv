@@ -535,9 +535,11 @@ plan-check-193.citati_removed	the citati recorded by an earlier launch removed	t
 # every copy (test-fast.sh and the private copies of counterproof.sh), and a copia_anche that contains the module refused
 test-fast-193.anche_failed	copia_anche {a}: the folder could not be copied next to the copy of the module	copia_anche {a}: la cartella non si copia accanto alla copia del modulo
 test-fast-193.anche_contains	copia_anche {a} of the module {module} contains its radice_pacchetti ({pkg}): declare only the folders the tests read outside the module	copia_anche {a} del modulo {module} contiene la sua radice_pacchetti ({pkg}): dichiara solo le cartelle che i test leggono fuori dal modulo
+test-fast-193.anche_path	copia_anche {a} of the module {module} is not a path inside the repository (absolute, a drive letter or ..): declare a relative folder	copia_anche {a} del modulo {module} non e' un percorso dentro il repository (assoluto, con lettera di unita' o ..): dichiara una cartella relativa
 counterproof-193.anche_contains	copia_anche {a} of the module {module} contains its radice_pacchetti ({pkg}): declare only the folders the tests read outside the module	copia_anche {a} del modulo {module} contiene la sua radice_pacchetti ({pkg}): dichiara solo le cartelle che i test leggono fuori dal modulo
 counterproof-193.private_anche	copia_anche {a}: not copied into the private copy {i}	copia_anche {a}: non copiata nella copia privata {i}
 maat-config-193.anche_contains	{name}: moduli.{i}.copia_anche: {a} contains the radice_pacchetti of the module ({pkg}): declare only the folders the tests read outside the module	{name}: moduli.{i}.copia_anche: {a} contiene la radice_pacchetti del modulo ({pkg}): dichiara solo le cartelle che i test leggono fuori dal modulo
+maat-config-193.anche_path	{name}: moduli.{i}.copia_anche: {a} is not a path inside the repository (absolute, a drive letter or ..): declare a relative folder	{name}: moduli.{i}.copia_anche: {a} non e' un percorso dentro il repository (assoluto, con lettera di unita' o ..): dichiara una cartella relativa
 
 # --- worktree-cycle-193 (1.9.3, S10, written by hand): a link to the main tree's dependencies renamed by an install
 # inside a cycle worktree (crea on resume: STOP; stato: warning; rimuovi: the remedy next to the leftover link)

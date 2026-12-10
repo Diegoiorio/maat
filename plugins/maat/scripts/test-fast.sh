@@ -236,6 +236,11 @@ anche_leggi() {
 }
 anche_leggi || { echo "vitest-fast: esito=BLOCKED ($(msg test-fast-193.anche_failed a="maat.json")) luogo=-"; exit 3; }
 for a in ${CA_DIRS[@]+"${CA_DIRS[@]}"}; do
+  # 1.9.3 (review): only a relative path inside the repository (the rel_ok rule of counterproof.sh): an absolute one, a
+  # drive letter or a «..» segment would make the rsync --delete below write outside the copy
+  if [ "${a#/}" != "$a" ] || [[ $a =~ ^[A-Za-z]: ]] || [[ /$a/ == */../* ]]; then   # ANCHE-PERCORSO
+    echo "vitest-fast: esito=BLOCKED ($(msg test-fast-193.anche_path a="$a" module="$MODULO")) luogo=-"; exit 3
+  fi
   if [ -z "$a" ] || [ "$PKG" = "$a" ] || [ "${PKG#"$a"/}" != "$PKG" ]; then   # ANCHE-CONTIENE
     echo "vitest-fast: esito=BLOCKED ($(msg test-fast-193.anche_contains a="${a:-.}" pkg="$PKG" module="$MODULO")) luogo=-"; exit 3
   fi

@@ -780,6 +780,14 @@ check "copia_anche [\".\"] contiene radice_pacchetti -> exit 1 (maat-config-193.
 check "copia_anche [\"modules\"] (genitore del modulo) -> exit 1" 'caso_anche "" modules'
 m=$(mutante anche 's/            if sotto(pac, norm(a)):  # ANCHE-CONTIENE/            if False:/')
 check "controprova: senza il controllo copia_anche [\".\"] passa valida, rosso" '[ -n "$m" ] && ! caso_anche "$m" .'
+# 1.9.3 (review): a copia_anche that is not a path inside the repository (.., absolute, a drive letter) -> exit 1
+caso_percorso() { anche_cfg "$T/anche-p.json" "[\"$2\"]"; "$FIC_PY" "${1:-$MC}" valida "$T/anche-p.json" > "$T/out" 2>&1; local rc=$?
+  [ $rc = 1 ] && grep -qF "maat-config: $T/anche-p.json: moduli.0.copia_anche: $2 non e' un percorso dentro il repository" "$T/out"; }
+for a in ../fuori /tmp/fuori C:/fuori dati/../../fuori; do
+  check "copia_anche [\"$a\"] fuori dal repository -> exit 1 (maat-config-193.anche_path)" "caso_percorso '' '$a'"
+done
+m=$(mutante percorso 's/^\( *\)if not rel_ok(norm(a)):  # ANCHE-PERCORSO$/\1if False:/')
+check "controprova: senza il controllo copia_anche [\"../fuori\"] passa valida, rosso" '[ -n "$m" ] && ! caso_percorso "$m" ../fuori'
 
 echo "maat-config.test.sh: $pass ok, $fail falliti"
 [ "$fail" = 0 ]

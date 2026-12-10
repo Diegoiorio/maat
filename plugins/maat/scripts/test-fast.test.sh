@@ -698,6 +698,24 @@ else
   rm -f "$FAKE_LOG"; MAAT_CONFIG=$T/anche.json FAKE_DATI=$DATI tfin_mut tests/a.test.ts > "$T/out" 2>&1; echo $? > "$T/rc"
   check "  controprova: senza la copia di copia_anche il finto runner e' FAIL" '[ "$(rc)" = 1 ] && grep -q "esito=FAIL luogo=copia" "$T/out"'
 fi
+# 1.9.3 (review): a copia_anche that is not a path inside the repository (.., absolute, a drive letter) refused before
+# any copy (BLOCKED anche_path, exit 3), as counterproof.sh filters it with rel_ok. Counterproof: without the check
+# «../fuori» is synchronized outside the copy (the fake rsync records it). Before the anche_contains counterproof below,
+# which syncs the repository root into the copy on purpose and leaves it unusable.
+mkdir -p "$R/../fuori"; echo f > "$R/../fuori/x"
+for a in ../fuori /tmp/fuori C:/fuori dati/../../fuori; do
+  varia "m = c[\"moduli\"][0]; m[\"copia_anche\"] = [\"$a\"]" "$T/anche-p.json"
+  rm -f "$T/rsync.log"; MAAT_CONFIG=$T/anche-p.json FAKE_RSYNC_LOG=$T/rsync.log vf tests/a.test.ts
+  check "copia_anche [\"$a\"] fuori dal repository -> BLOCKED anche_path, exit 3, nessuna copia" '[ "$(rc)" = 3 ] && grep -qF "esito=BLOCKED (copia_anche $a del modulo fe non e'"'"' un percorso dentro il repository" "$T/out" && [ ! -s "$T/rsync.log" ] && [ ! -f "$FAKE_LOG" ]'
+done
+varia 'm = c["moduli"][0]; m["copia_anche"] = ["../fuori"]' "$T/anche-p.json"
+sed 's|^  if \[ "\${a#/}" != "\$a" \] .*# ANCHE-PERCORSO$|  if false; then|' "$HP/scripts/test-fast.sh" > "$HP/scripts/vf-mut.sh"
+if cmp -s "$HP/scripts/test-fast.sh" "$HP/scripts/vf-mut.sh"; then check "controprova anche_path: la mutazione non si applica" false
+else
+  rm -f "$T/rsync.log"; MAAT_CONFIG=$T/anche-p.json FAKE_RSYNC_LOG=$T/rsync.log tfin_mut tests/a.test.ts > "$T/out" 2>&1
+  check "  controprova: senza il controllo «../fuori» si sincronizza fuori dalla copia (il finto rsync lo registra)" 'grep -qF -- "$R/../fuori/ " "$T/rsync.log" || { tail -n 3 "$T/out" | sed "s/^/    /"; sed "s/^/    rsync: /" "$T/rsync.log" 2>/dev/null; false; }'
+fi
+rm -rf "$R/../fuori" "$HOME/fuori" "$HOME/fic-mirror/../fuori"
 for a in . modules; do
   varia "m = c[\"moduli\"][0]; m[\"copia_anche\"] = [\"$a\"]" "$T/anche-c.json"
   rm -f "$T/rsync.log"; MAAT_CONFIG=$T/anche-c.json FAKE_RSYNC_LOG=$T/rsync.log vf tests/a.test.ts
