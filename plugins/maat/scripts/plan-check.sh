@@ -4969,7 +4969,7 @@ def barre_js(vecchio, nuovo):
         if l in righe or puro:
             continue
         if "/" in LITERAL.sub("\x22\x22", l):
-            return "riga cambiata con / fuori dalle stringhe: non leggibile"
+            return _msg.T("plan-check-193.r3_js_slash")
     return ""
 
 
@@ -5046,6 +5046,11 @@ def rilievo_r3(T, nome, so, sn, attesi, v, fine):
         if bn is None:
             v("d_assert" if wn == "name" else "d_outside", "%s (%s)" % (nome, wn))
             return fine(len(po))
+        # 1.9.3 (review of S5, round 4), fail-closed and first: JS cannot be read here (automatic semicolons, multi-line
+        # strings and templates, regex literals, the value under test reassigned), so the body of Tn may not change at
+        # all, comment and blank lines included (CRLF read as LF). The checks below stay as a second line of defence
+        if so[bo[0]:bo[1]].replace("\r\n", "\n") != sn[bn[0]:bn[1]].replace("\r\n", "\n"):  # CORPO-JS-INVARIATO
+            v("d_assert", _msg.T("plan-check-193.r3_js_body", tn=nome))
         w = importi_js(so[:bo[0]], sn[:bn[0]], so) if so[bo[1]:] == sn[bn[1]:] else "changed after the test"
         if w:
             v("d_outside", "%s (%s)" % (T["path"], w))

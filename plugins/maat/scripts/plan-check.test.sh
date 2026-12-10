@@ -3334,7 +3334,9 @@ expect 1 "^violazione d_assert: " "S5 corretto rilievo: lettura B, pytest.raises
 expect 1 "^zone protette: 4$" "S5 corretto rilievo: la chiamata raises e il suo with col testo atteso sono nodi protetti" -- krc "$T/s5-b.py" "$T/s5-b-old.py"
 # vitest
 sost "$T/s5-old.ts" "$T/s5-a.ts" "import { valida } from '../src/offerte'\n" "import { valida } from '../src/offerte'\nimport { pulisci } from '../src/pulizia'\n" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  expect(esito.errore).toBe('sconto oltre la soglia')\n  pulisci()\n"
-expect 0 "^trasformazione: rilievo/vitest — libera$" "S5 corretto rilievo vitest: import aggiunto e una riga dopo l'asserzione = nessuna violazione" -- krc "$T/s5-a.ts" "$T/s5-old.ts" T3
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest: import aggiunto e una riga dopo l'asserzione nel corpo di Tn = d_assert (1.9.3, round 4: il corpo di Tn non cambia)" -- krc "$T/s5-a.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-imo.ts" "import { valida } from '../src/offerte'\n" "import { valida } from '../src/offerte'\nimport { pulisci } from '../src/pulizia'\n"
+expect 0 "^trasformazione: rilievo/vitest — libera$" "S5 corretto rilievo vitest (controllo): solo un import di un nome nuovo, corpo di Tn invariato = nessuna violazione, come prima" -- krc "$T/s5-imo.ts" "$T/s5-old.ts" T3
 sost "$T/s5-old.ts" "$T/s5-imv.ts" "import { valida } from '../src/offerte'\n" "import { valida } from '../src/offerte'\nimport { esito } from '../src/x'\n"
 expect 1 "^violazione d_outside: " "S5 corretto rilievo vitest: import di un nome gia' usato nel file = d_outside" -- krc "$T/s5-imv.ts" "$T/s5-old.ts" T3
 sost "$T/s5-old.ts" "$T/s5-retv.ts" "  expect(esito.errore)" "  if (!esito.errore) return\n  expect(esito.errore)"
@@ -3381,8 +3383,8 @@ expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: «const f 
 sost "$T/s5-old.ts" "$T/s5-fp.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito.tmp) esito.elimina()\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
 expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: falso positivo accettato, «if (c) chiamata()» senza ; prima di un'asserzione invariata = STOP" -- krc "$T/s5-fp.ts" "$T/s5-old.ts" T3
 sost "$T/s5-old.ts" "$T/s5-pv.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  esito.visto = true;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
-expect 0 "^trasformazione: rilievo/vitest — libera$" "S5 corretto rilievo vitest: un'istruzione chiusa da ; prima dell'asserzione = nessuna violazione" -- krc "$T/s5-pv.ts" "$T/s5-old.ts" T3
-if mutpc s5grd 's/^    if any(len(x) > 3 and x\[3\] for x in pn):  # GUARDIA-RIGA-PRIMA .*$/    if False:/'; then
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest: un'istruzione chiusa da ; prima dell'asserzione cambia il corpo di Tn = d_assert (1.9.3, round 4)" -- krc "$T/s5-pv.ts" "$T/s5-old.ts" T3
+if mutpc s5grd 's/^    if any(len(x) > 3 and x\[3\] for x in pn):  # GUARDIA-RIGA-PRIMA .*$/    if False:/;s/^\( *\)if .*  # CORPO-JS-INVARIATO$/\1if False:/'; then
   expect 0 "^trasformazione: " "controprova S5: senza la regola della riga prima l'if senza graffe passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-ifng.ts" --run-dir "$S5RUN"
   expect 0 "^trasformazione: " "controprova S5: senza la regola della riga prima «cond &&» passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-and.ts" --run-dir "$S5RUN"
   expect 0 "^trasformazione: " "controprova S5: senza la regola della riga prima «if (c) {} else» passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-ifel.ts" --run-dir "$S5RUN"
@@ -3402,17 +3404,125 @@ expect 1 "^violazione d_(assert|outside): " "S5 corretto rilievo vitest: (b) var
 sost "$T/s5-old.ts" "$T/s5-rxc.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  /[//]/; if (esito.errore === undefined) return;\n  esito.visto = true;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
 expect 1 "^violazione d_(assert|outside): " "S5 corretto rilievo vitest: (c) il return dopo «/[//]/;» = STOP" -- krc "$T/s5-rxc.ts" "$T/s5-old.ts" T3
 sost "$T/s5-old.ts" "$T/s5-rxd.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito) /x\\//.test(''); if (esito.errore === undefined) return;\n  esito.visto = true;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
-expect 1 "^violazione d_assert: riga cambiata con / fuori dalle stringhe: non leggibile$" "S5 corretto rilievo vitest: (c') una regex dopo ) letta come divisione nasconde il return = d_assert" -- krc "$T/s5-rxd.ts" "$T/s5-old.ts" T3
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest: (c') una regex dopo ) letta come divisione nasconde il return = d_assert" -- krc "$T/s5-rxd.ts" "$T/s5-old.ts" T3
 # accepted false positive (fail-closed, a STOP to look at by hand): a changed line with a division is not readable either
 sost "$T/s5-old.ts" "$T/s5-div.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  const r = esito.a / esito.b;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
-expect 1 "^violazione d_assert: riga cambiata con / fuori dalle stringhe: non leggibile$" "S5 corretto rilievo vitest: falso positivo accettato, una divisione in una riga cambiata = STOP" -- krc "$T/s5-div.ts" "$T/s5-old.ts" T3
-if mutpc s5bar 's/^        if wb:  # BARRA-FUORI-STRINGHE$/        if False:/'; then
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest: una divisione in una riga cambiata = STOP (il corpo di Tn non cambia)" -- krc "$T/s5-div.ts" "$T/s5-old.ts" T3
+if mutpc s5bar 's/^        if wb:  # BARRA-FUORI-STRINGHE$/        if False:/;s/^\( *\)if .*  # CORPO-JS-INVARIATO$/\1if False:/'; then
   expect 0 "^trasformazione: " "controprova S5: senza la regola della / fuori dalle stringhe la regex dopo ) passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5bar/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-rxd.ts" --run-dir "$S5RUN"
   expect 0 "^trasformazione: " "controprova S5: senza la regola della / fuori dalle stringhe la divisione passa" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5bar/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-div.ts" --run-dir "$S5RUN"
 else echo "FAIL [controprova S5 barra: la mutazione non si applica]"; fail=$((fail+1)); fi
-if mutpc s5blc 's/^\( *\)inb, c0 = True, c0\[:j\]  # BLOCCO-APERTO$/\1pass/'; then
+if mutpc s5blc 's/^\( *\)inb, c0 = True, c0\[:j\]  # BLOCCO-APERTO$/\1pass/;s/^\( *\)if .*  # CORPO-JS-INVARIATO$/\1if False:/'; then
   expect 0 "^trasformazione: " "controprova S5: senza lo stato del commento a blocco la riga commentata conta come presente (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5blc/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-blc.ts" --run-dir "$S5RUN"
 else echo "FAIL [controprova S5 commento a blocco: la mutazione non si applica]"; fail=$((fail+1)); fi
+# 1.9.3 (review of S5, round 4): R3 for vitest is maximally strict, the body of Tn may not change (CORPO-JS-INVARIATO).
+# The shapes below came out free with the checks of before while node skips (or trivially passes) the assertion.
+cat > "$T/s5-r4-02.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  * 1; if (esito.errore === undefined) return
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (02): una riga «* 1; if (…) return» letta come commento = d_assert" -- krc "$T/s5-r4-02.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-03.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  * 1; return
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (03): una riga «* 1; return» letta come commento = d_assert" -- krc "$T/s5-r4-03.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-04.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  const s = `
+  }`; const f = () => 0; if (esito.errore !== undefined && f() === 0) {
+  expect(esito.errore).toBe('sconto oltre la soglia')
+  }
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (04): una } dentro un template su piu righe = d_assert" -- krc "$T/s5-r4-04.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-05.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  const s = 'a\
+  }'; const f = () => 0; if (esito.errore !== undefined && f() === 0) {
+  expect(esito.errore).toBe('sconto oltre la soglia')
+  }
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (05): una } dentro una stringa con la barra a fine riga = d_assert" -- krc "$T/s5-r4-05.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-09.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = { errore: 'sconto oltre la soglia' };
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (09): il valore sotto prova riassegnato (tautologia) = d_assert" -- krc "$T/s5-r4-09.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-10.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 }) && { errore: 'sconto oltre la soglia' };
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (10): il valore sotto prova sostituito con && (tautologia) = d_assert" -- krc "$T/s5-r4-10.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-11.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  ;[esito.errore] = ['sconto oltre la soglia'];
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (11): il campo sotto prova sovrascritto (tautologia) = d_assert" -- krc "$T/s5-r4-11.ts" "$T/s5-old.ts" T3
+if mutpc s5cor 's/^\( *\)if .*  # CORPO-JS-INVARIATO$/\1if False:/'; then
+  expect 0 "^trasformazione: rilievo/vitest — libera$" "controprova S5: senza la regola del corpo invariato il caso 02 del round 4 passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5cor/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-r4-02.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: rilievo/vitest — libera$" "controprova S5: senza la regola del corpo invariato il caso 09 del round 4 passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5cor/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-r4-09.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: rilievo/vitest — libera$" "controprova S5: senza la regola del corpo invariato il caso 10 del round 4 passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5cor/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-r4-10.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: rilievo/vitest — libera$" "controprova S5: senza la regola del corpo invariato il caso 11 del round 4 passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5cor/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-r4-11.ts" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 corpo invariato: la mutazione non si applica]"; fail=$((fail+1)); fi
 # 1.9.3 (review of S5): R3 for pytest, a decorator of Tn added (or removed, or changed) is d_assert: a wrapper can swallow
 # AssertionError. Imported (with a new import, allowed alone) and inline lambda. Counterproof: without the check both pass (red).
 sost "$T/s5-a.py" "$T/s5-dec.py" 'def test_t2_sconto_oltre_soglia(tmp_path):' 'from app.aiuti import tollerante\n\n\n@tollerante\ndef test_t2_sconto_oltre_soglia(tmp_path):'

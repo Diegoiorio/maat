@@ -70,10 +70,11 @@ update between cycles.
   Tn recomputed from the review's `result.json`; R2 only the files of the declared tests; R3 `corretto --classe
   rilievo`: every protected assertion of test-red still there, `raises` with an expected text included, with the same
   chain of enclosing statements, no new `return`/`continue`/`break` before one, nothing changed outside the test but
-  added imports of new names; R4 red on its assertion on the stubs; R5 green twice and alone; R6 the judge, ACCEPT with
-  every requirement and `Finding: <key>`), then records the fingerprints, `correzioni.json` and the register as for a
-  defective test. A test is corrected at most once per cycle, whatever the family; the same switch
-  `ciclo.correzione_test`; implement cannot use it. Its counterproof is never absorbed (L2), and a broader expected
+  added imports of new names, and for vitest no change at all to the body of the test (comment and blank lines
+  included: JS is not read reliably enough, any change stops the cycle); R4 red on its assertion on the stubs; R5 green
+  twice and alone; R6 the judge, ACCEPT with every requirement and `Finding: <key>`), then records the fingerprints,
+  `correzioni.json` and the register as for a defective test. A test is corrected at most once per cycle, whatever the
+  family; the same switch `ciclo.correzione_test`; implement cannot use it. Its counterproof is never absorbed (L2), and a broader expected
   exception or a weakened test that passes on the stubs stays a STOP. A fix that changed the test without declaring it
   still stops, with a cause that says so, and the next fix gets `TEST CAMBIATO SENZA DICHIARAZIONE` to declare it
   without redoing it. The cycle report counts the third family.
@@ -98,6 +99,8 @@ update between cycles.
   a statement (`;`, `{`, `}`) and is not as in test-red, and any change to the decorators of Tn: fail-closed, so a
   few correct changes stop and are decided by hand. The promotion of rule 1.4 refuses an empty evidence table or one
   it does not recognise, and `DEV_PENDING` is never signed after a failed check.
+- **Known limits.** R3 checks only the body of the protected test: a change to helpers, mocks or fixtures outside Tn that
+  makes its assertion trivially true is not detected by the script. The review is the safeguard.
 
 ## 1.9.2 — the counterproof mirror of a single-root Node project gets its node_modules (read-only)
 

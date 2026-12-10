@@ -314,9 +314,9 @@ From 1.9.2 to 1.9.3 no default changes, and one new outcome. With `--worktree` (
 open checks are the DEV items of its plan (`[e2e-locator:` lines and the new `[dev: <ID>]` items of the test plan)
 ends `DEV_PENDING`, exit 5, instead of `NEEDS_VERIFICATION`: it is never counted as `IMPLEMENTED`, and a chain with a
 `DEV_PENDING` ring never closes as done. A test changed on a finding of the review is accepted with proof, under the
-same switch `ciclo.correzione_test`. The reds of vitest are read as vitest prints them, and a ring's code is judged on
-its code: a chain whose code changed after its closing waits instead of closing. The harness fingerprint changes:
-update between cycles. See `CHANGELOG.md`.
+same switch `ciclo.correzione_test`; for a vitest test any change to the body of the test stops the cycle. The reds
+of vitest are read as vitest prints them, and a ring's code is judged on its code: a chain whose code changed after its
+closing waits instead of closing. The harness fingerprint changes: update between cycles. See `CHANGELOG.md`.
 
 From 1.9.1 to 1.9.2 no default changes. The counterproof of a module without `copia` (a single-root Node project, for
 example) now finds the dependencies in its copy: the copy's `node_modules` holds one read-only link per entry of the
