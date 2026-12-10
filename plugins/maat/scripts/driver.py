@@ -347,7 +347,7 @@ def _json_rule(p):
         # 1.9.0 (K4): in implement/fix the same for a defective-test deviation accepted in log/<label>.deviazioni-impl
         acc_i = _accettate(p[:-len(".result.json")] + ".deviazioni-impl") \
             if d.get("fase") in FASI_IMPL and p.endswith(".result.json") else set()
-        dev_i = [x for x in dev if not (x.startswith(TEST_DIFETTOSO) and x in acc_i)]  # JSON-RULE-IMPL
+        dev_i = [x for x in dev if not (x.startswith(TEST_DIFETTOSO + TEST_RILIEVO) and x in acc_i)]  # JSON-RULE-IMPL
         if [x for x in dev_i if not x.startswith(DIFENSIVA) and not (x.startswith(TEST_DATA) and x in acc)]:  # JSON-RULE-TEST-DATA
             s = "STOP|" + T("cycle-state.json_dev", n=len(dev), devs=one("; ".join(dev)))
         elif bs.lower() not in NESSUNO:
@@ -1206,6 +1206,10 @@ TEST_DATA = ("test-data: ", "dati-test: ")
 # and writes log/<label>.deviazioni-impl); the prefix is the same in every language of the catalog, like test-data
 TEST_DIFETTOSO = ("test-difettoso: ", "defective-test: ")
 FAMIGLIA_DIFETTOSO = "test-difettoso"   # token of the «Deviazione accettata:» line of driver.log, every language
+# 1.9.3 (S5): an acceptance test changed by the fix because a finding of the review asks for it, accepted with proof by
+# run-phase.sh (s2_rilievo) in the same log/<label>.deviazioni-impl; its token in driver.log
+TEST_RILIEVO = ("rilievo-test: ", "finding-test: ")
+FAMIGLIA_RILIEVO = "rilievo-test"
 FASI_IMPL = ("implement", "fix")
 DEV_ACCETTATA_RIGA = "Deviazione accettata: "   # prefix of the driver.log line (K0.6), every language
 FASI_VALIDA =("plan", "test-red", "implement", "review", "fix")   # the phases whose outcome passes through `valida`
@@ -1562,12 +1566,60 @@ def righe_dev_impl(run_fs, label):
     sha, acc, out = hashlib.sha256(b).hexdigest()[:12], _accettate(p), []
     for l in b.decode("utf-8", "replace").replace("\r", "").split("\n"):
         t = " ".join(l.split("\t")[0].split())
-        if t in acc and t.startswith(TEST_DIFETTOSO):
+        if t in acc and t.startswith(TEST_DIFETTOSO + TEST_RILIEVO):
             tn = t.split(": ", 1)[1].split(" — ", 1)[0].strip()
-            r = "%s%s · %s · %s · sha=%s" % (DEV_ACCETTATA_RIGA, label, FAMIGLIA_DIFETTOSO, tn, sha)
+            fam = FAMIGLIA_RILIEVO if t.startswith(TEST_RILIEVO) else FAMIGLIA_DIFETTOSO   # 1.9.3 (S5)
+            r = "%s%s · %s · %s · sha=%s" % (DEV_ACCETTATA_RIGA, label, fam, tn, sha)
             if r not in out:
                 out.append(r)
     return out
+
+
+def righe_rilievi(spec_fs, run_fs, label, root):
+    """1.9.3 (S5): the lines of the prompt of the fix <label>: «RILIEVO SU TEST DI ACCETTAZIONE (driver): <key> · <Tn> ·
+    <file>:<riga|-> — <text, at most 200> — <what to do>» for every blocker/major finding of the last review before it
+    that plan-check.sh rilievi-test links to an acceptance test (on the .pre-tree of the first fix after that review,
+    otherwise the current tree: the one this fix starts from), and «TEST CAMBIATO SENZA DICHIARAZIONE (driver): <file> —
+    <key> · <Tn> — …» when the last fix after that review stopped on such a change (log/<fix>.rt-non-dichiarato of
+    run-phase.sh). "" without a review, or when a command fails (no line: the family then has no link, fail-closed)"""
+    n = int(label.split("-")[0])
+    rv = [l for l in _labels(run_fs, r"-review") if int(l.split("-")[0]) < n
+          and os.path.isfile(os.path.join(run_fs, "log", l + ".result.json"))]
+    if not rv:
+        return ""
+    r, nr = rv[-1], int(rv[-1].split("-")[0])
+    fx = [l for l in _labels(run_fs, r"-fix") if nr < int(l.split("-")[0]) < n]
+    pre = [l for l in fx if os.path.isfile(os.path.join(run_fs, "log", l + ".pre-tree"))]
+    if pre:
+        tree = (_read(os.path.join(run_fs, "log", pre[0] + ".pre-tree")) or "").strip()
+    else:
+        rc, tree = _run([BASH, _fw(RS), "tree"], cwd=root)
+        tree = _subst(tree).strip() if rc == 0 else ""
+    if not re.match(r"^[0-9a-f]{40,64}$", tree):
+        return ""
+    rc, out = _run([BASH, _fw(PC), "rilievi-test", _rel(spec_fs, root), "--run-dir", _rel(run_fs, root), "--review", r,
+                    "--albero", tree], cwd=root)
+    if rc != 0:
+        return ""
+    try:
+        ff = json.load(open(os.path.join(run_fs, "log", r + ".result.json"), encoding="utf-8")).get("finding") or []
+    except (OSError, ValueError, AttributeError):
+        return ""
+    testi = {hashlib.sha256(_enc(json.dumps(f, sort_keys=True, ensure_ascii=False))).hexdigest()[:8]:
+             " ".join(str(f.get("testo") or "").split())[:200] for f in ff if isinstance(f, dict)}
+    righe = ""
+    for l in out.replace("\r", "").split("\n"):
+        c = l.split("\t")
+        if len(c) == 4 and c[0] in testi:
+            righe += "RILIEVO SU TEST DI ACCETTAZIONE (driver): %s · %s · %s:%s — %s — %s\n" % (
+                c[0], c[1], c[2], c[3], testi[c[0]], T("driver-193.prompt_finding"))
+    if fx:
+        for l in (_read(os.path.join(run_fs, "log", fx[-1] + ".rt-non-dichiarato")) or "").replace("\r", "").split("\n"):
+            c = l.split("\t")
+            if len(c) == 3:
+                righe += "TEST CAMBIATO SENZA DICHIARAZIONE (driver): %s — %s · %s — %s\n" % (
+                    c[0], c[1], c[2], T("driver-193.prompt_undeclared"))
+    return righe
 
 
 def errore_api(run_fs, label):
@@ -1641,7 +1693,9 @@ def classifica(fase, run_fs, label, spec_fs):
     altre = [d for d in devs if not d.startswith(DIFENSIVA) and not d.startswith(TEST_DATA)]
     # 1.9.0 (K4): implement/fix, the defective-test family and the deviations that are neither difensiva nor of it
     tdi = [d for d in devs if d.startswith(TEST_DIFETTOSO)] if fase in FASI_IMPL else []
-    altre_i = [d for d in devs if not d.startswith(DIFENSIVA) and not d.startswith(TEST_DIFETTOSO)]
+    # 1.9.3 (S5): the finding-test family next to it, in the order of the deviations
+    tdi = [d for d in devs if d in tdi or (fase in FASI_IMPL and d.startswith(TEST_RILIEVO))]  # CLASSIFICA-RILIEVO
+    altre_i = [d for d in devs if not d.startswith(DIFENSIVA) and not d.startswith(TEST_DIFETTOSO + TEST_RILIEVO)]
     stato, decs = _stato_piano(spec_fs) if fase == "plan" else ("", [])
     nhd = stato.startswith("NEEDS HUMAN DECISION")
     # B10: every decision of a valid form also passes the check of its type; the not valid ones (form or check), with
@@ -2806,6 +2860,8 @@ def cmd_run(argv):
                     extra += "SONDA SMENTITA (driver): %s — %s — decisione %s — %s\n" % (
                         tid, " ".join(str(s.get("affermazione")).split())[:300], s.get("decisione"),
                         T("driver-180.review_disproved"))
+        if fase == "fix":   # 1.9.3 (S5): the findings of the review on acceptance tests, mapped by the driver
+            extra += righe_rilievi(spec_fs, run_fs, label, root)
         if fase == "review":   # B10: the human decisions of the plan that no script verified, for the reviewer
             for l in (_read(os.path.join(run_fs, "driver.log")) or "").replace("\r", "").split("\n"):
                 if " " + NON_VERIFICATA_RIGA in l:

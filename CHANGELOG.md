@@ -44,6 +44,22 @@ frame of vitest, a matcher source in a vitest `red if`). The harness fingerprint
   launch and at the end and those files did not change during the phase; at k−1's closing the same files are compared
   in its last `.post-tree`: equal → no STALE, different → `STALE (citati…)` (stricter than before for a cited file
   changed by someone else). Without `citati` the rule is the one of 1.9.2.
+- **An acceptance test changed on a finding of the review is accepted with proof, without a STOP.** A fix that corrected
+  a test because the review asked for it stopped on «acceptance tests changed after test-red», with a remedy in several
+  steps by hand. Now the driver maps the blocker/major findings of the last review onto the acceptance tests
+  (`plan-check.sh rilievi-test`, on the tree the review saw) and gives the fix one `RILIEVO SU TEST DI ACCETTAZIONE`
+  line per pair; the fix declares `finding-test: <Tn> — <key> — <why>` (also `rilievo-test: `) and has it judged with
+  the judge file of `plan-check.sh giudizio … --famiglia rilievo-test`. `run-phase.sh` proves it again (R1 the key and
+  Tn recomputed from the review's `result.json`; R2 only the files of the declared tests; R3 `corretto --classe
+  rilievo`: every protected assertion of test-red still there, `raises` with an expected text included, with the same
+  chain of enclosing statements, no new `return`/`continue`/`break` before one, nothing changed outside the test but
+  added imports of new names; R4 red on its assertion on the stubs; R5 green twice and alone; R6 the judge, ACCEPT with
+  every requirement and `Finding: <key>`), then records the fingerprints, `correzioni.json` and the register as for a
+  defective test. A test is corrected at most once per cycle, whatever the family; the same switch
+  `ciclo.correzione_test`; implement cannot use it. Its counterproof is never absorbed (L2), and a broader expected
+  exception or a weakened test that passes on the stubs stays a STOP. A fix that changed the test without declaring it
+  still stops, with a cause that says so, and the next fix gets `TEST CAMBIATO SENZA DICHIARAZIONE` to declare it
+  without redoing it. The cycle report counts the third family.
 
 ## 1.9.2 — the counterproof mirror of a single-root Node project gets its node_modules (read-only)
 

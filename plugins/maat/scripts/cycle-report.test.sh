@@ -347,6 +347,18 @@ sed 's/^        if DEV_ACCETTATA_RIGA not in l:$/        if True:/' "$CR" > "$W/
 hk=$(crk "$HK" "$W/cr-dl.py")
 { ! cmp -s "$CR" "$W/cr-dl.py" && grep -q "test difettoso 0" <<< "$hk"; } && ok ||
   ko "controprova: un lettore che ignora driver.log perde la deviazione col file cancellato (rosso)" "$hk"
+# 1.9.3 (S5): the third family, rilievo-test (a test corrected on a finding of the review), from the file and driver.log
+printf 'rilievo-test: T2 — 0a1b2c3d — il teardown solleva\tACCEPT — only the teardown\t0\n' > "$HK/log/05-fix.deviazioni-impl"
+printf '%s\n' "2026-12-09T10:00:00Z Deviazione accettata: 07-fix · rilievo-test · T3 · sha=0123456789ab" >> "$HK/driver.log"
+hk=$(crk "$HK")
+grep -qx "   Deviazioni accettate: test-data 1 · test difettoso 1 · rilievo-test 2" <<< "$hk" && ok || ko "1.9.3 S5 terza famiglia rilievo-test contata (file e driver.log)" "$hk"
+hj=$( (unset MAAT_CONFIG; "$FIC_PY" "$CR" --json --projects "$WP/projects" "$HK" 2>&1) )
+grep -q '"rilievo-test": 2' <<< "$hj" && ok || ko "1.9.3 S5 --json: rilievo-test in deviazioni_accettate" "$hj"
+sed 's/^                ("rilievo-test", ("rilievo-test: ", "finding-test: ")))   # 1.9.3 (S5): the third family$/                )/' "$CR" > "$W/cr-rt.py"
+hk=$(crk "$HK" "$W/cr-rt.py")
+{ ! cmp -s "$CR" "$W/cr-rt.py" && ! grep -q "rilievo-test 2" <<< "$hk"; } && ok ||
+  ko "controprova S5: un lettore senza la famiglia rilievo-test non la conta (rosso)" "$hk"
+rm -f "$HK/log/05-fix.deviazioni-impl"
 mcols() { # $1 csv file → per row: number of fields and last field, "|" between rows
   "$FIC_PY" -c 'import csv, sys
 print("|".join("%d:%s" % (len(r), r[-1]) for r in csv.reader(open(sys.argv[1], encoding="utf-8", newline=""))))' "$1" | tr -d '\r'

@@ -1521,6 +1521,15 @@ mkdir -p "$T/cptmp4" "$T/cpout4"
 expect 0 "^0 0 1 0$" "prep di counterproof.sh: l'assorbita non si esegue" -- env NOMI_TEST_PY="$CP_NT" "$FIC_PY" "$T/cp.py" prep "$T/f2t.run/counterproof/mutations.json" "$R" "$T/cptmp4" "$T/cpout4"
 expect 0 '"esito": "assorbita"' "prep: <id>.json con esito assorbita" -- cat "$T/cpout4/T1.json"
 expect 0 "^L2 T1: OK$" "l2: condizioni valide sul codice attuale" -- bash "$PC" l2 "$T/f2t.md"
+# 1.9.3 (S5): a test corrected on a finding of the review (correzioni.json famiglia rilievo-test): never absorbed
+cp -r "$T/f2t.run" "$T/f2t-rt.run"; printf '{"T1": {"test": "T1", "famiglia": "rilievo-test"}}\n' > "$T/f2t-rt.run/test-red/correzioni.json"
+expect 0 "^L2 T1: NO — test corretto su un rilievo della review dopo test-red" "S5 l2: la controprova di un Tn corretto su rilievo non e' assorbita" -- bash "$PC" l2 "$T/f2t.md" --run-dir "$T/f2t-rt.run"
+printf '{"T1": {"test": "T1", "classe": "stato-condiviso"}}\n' > "$T/f2t-rt.run/test-red/correzioni.json"
+expect 0 "^L2 T1: OK$" "S5 l2: una correzione test-difettoso (senza famiglia rilievo-test) resta come in 1.9.0" -- bash "$PC" l2 "$T/f2t.md" --run-dir "$T/f2t-rt.run"
+printf '{"T1": {"test": "T1", "famiglia": "rilievo-test"}}\n' > "$T/f2t-rt.run/test-red/correzioni.json"
+if mutpc s5l2 's/^    if isinstance(c, dict) and c.get("famiglia") == "rilievo-test":  # L2-RILIEVO$/    if False:/'; then
+  expect 0 "^L2 T1: OK$" "controprova S5: senza la famiglia in l2_why la controprova del Tn corretto su rilievo resta assorbita (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5l2/plan-check.sh" l2 "$T/f2t.md" --run-dir "$T/f2t-rt.run"
+else echo "FAIL [controprova S5 l2: la mutazione non si applica]"; fail=$((fail+1)); fi
 cp -r "$T/f2t.run" "$T/f2t-b.run"
 printf 'def somma(a, b):\n    return 0\n\ndef aiuto():\n    return 1\n' > "$R/modules/api/app/services/calc.py"
 bash "$PC" stubs "$T/f2t.md" --run-dir "$T/f2t-b.run" >/dev/null
@@ -3119,6 +3128,235 @@ mkdir -p "$T/dt-np.run/log"; cp "$T/dt.run/log/03-test-red.pre-tree" "$T/dt-np.r
 expect 3 "-" "K1 diff-test --dal-post: senza .post-tree di un test-red = uscita 3" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt-np.run" --dal-post
 expect 2 "-" "K1 diff-test: --fase (S1, rimandata) = uso" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run" --fase 04-implement
 rm -f "$DTR/modules/api/tests/test_dt.py" "$T/dt.run/log/03-test-red.post-tree"
+
+# ── 1.9.3 (S5): rilievi-test, deviazione --famiglia rilievo-test, giudizio, corretto --classe rilievo ─────────────────────
+# A plan with T2 (pytest) and T3 (vitest); a repository S5R whose tree TREE_OLD holds the test-red versions; a run dir
+# with test-red/rossi.json and the result.json of the review 03-review (findings f0…f9, key = sha256 of the JSON, 8 hex).
+S5R="$T/s5r"; S5RUN="$T/s5.run"; mkdir -p "$S5R/modules/api/tests" "$S5R/modules/web/tests" "$S5RUN/log" "$S5RUN/test-red"
+cat > "$T/s5.md" <<'EOF'
+# S5
+## Requisiti funzionali
+- RF1 — lo sconto oltre la soglia.
+## Piano di implementazione
+Plan format: 2
+Plan status: APPROVED
+Test level: std
+Superfici a rischio: nessuna
+### File toccati
+- `modules/api/app/offerte.py` (nuovo)
+- `modules/api/tests/test_offerte.py` (nuovo)
+- `modules/web/tests/off.test.ts` (nuovo)
+### Passi
+| id | file | modifica | test |
+|---|---|---|---|
+| P1 | `modules/api/app/offerte.py` | valida | T2, T3 |
+### Tracciabilità requisiti
+| Req | Passi del piano | Verifica |
+|---|---|---|
+| RF1 | P1 | T2, T3 |
+### Piano di test
+| ID | requisito | file | asserzione | mutazione |
+|---|---|---|---|---|
+| T2 | RF1 | `modules/api/tests/test_offerte.py::test_t2_sconto_oltre_soglia` (nuovo) | rosso se: `sconto oltre la soglia` | — |
+| T3 | RF1 | `modules/web/tests/off.test.ts::sconto` (nuovo) | rosso se: `sconto oltre la soglia` | — |
+EOF
+cat > "$T/s5-old.py" <<'EOF'
+from app.offerte import crea_offerta, valida
+
+
+def helper():
+    return 1
+
+
+def test_altro():
+    assert valida(None) is None
+
+
+def test_t2_sconto_oltre_soglia(tmp_path):
+    rec = crea_offerta(tmp_path, sconto=60)
+    esito = valida(rec)
+    assert esito.errore == "sconto oltre la soglia"
+    rec.elimina()
+EOF
+cat > "$T/s5-old.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+cp "$T/s5-old.py" "$S5R/modules/api/tests/test_offerte.py"; cp "$T/s5-old.ts" "$S5R/modules/web/tests/off.test.ts"
+(cd "$S5R" && git init -q . && git config user.email t@t && git config user.name t && git add -A && git commit -qm s5)
+TREE_OLD=$(cd "$S5R" && bash "$HERE/review-surface.sh" tree | tr -d '\r')
+printf '%s\n' "$TREE_OLD" > "$S5RUN/log/02-test-red.pre-tree"; printf '%s\n' "$TREE_OLD" > "$S5RUN/log/02-test-red.post-tree"
+printf '{"esito": "OK", "test": {"T2": {"esito": "dimostrato", "file": "modules/api/tests/test_offerte.py", "nome": "test_t2_sconto_oltre_soglia"}, "T3": {"esito": "dimostrato", "file": "modules/web/tests/off.test.ts", "nome": "sconto"}}}\n' > "$S5RUN/test-red/rossi.json"
+PYT=modules/api/tests/test_offerte.py
+"$FIC_PY" - "$S5RUN/log/03-review.result.json" <<'PY'
+import json, sys
+t = "modules/api/tests/test_offerte.py"
+f = [{"severita": "major", "file": t, "riga": 16, "testo": "teardown: elimina() solleva su record già rimosso, intercettare Exception solo lì"},
+     {"severita": "major", "file": t, "riga": 9, "testo": "test_altro: niente"},
+     {"severita": "blocker", "file": t, "riga": None, "testo": "T2 non copre il teardown"},
+     {"severita": "major", "file": t, "riga": None, "testo": "T21 manca"},
+     {"severita": "major", "file": "modules/api/app/offerte.py", "riga": 3, "testo": "valida T2"},
+     {"severita": "minor", "file": t, "riga": 16, "testo": "minore"},
+     {"severita": "major", "file": t, "riga": 18, "testo": "riga che esiste solo nella versione nuova"},
+     {"severita": "major", "file": t, "riga": None, "testo": "in test_t2_sconto_oltre_soglia il teardown solleva"},
+     {"severita": "major", "file": "modules/web/tests/off.test.ts", "riga": 9, "testo": "vitest"},
+     {"severita": "nit", "file": t, "riga": None, "testo": "T2 nit"}]
+json.dump({"fase": "review", "esito": "OK", "motivo": "x", "deviazioni": [], "bloccato_su": "nessuno", "file": [], "gate_interni": [], "finding": f}, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)
+PY
+s5k() { "$FIC_PY" -c 'import hashlib, json, sys; f = json.load(open(sys.argv[1], encoding="utf-8"))["finding"][int(sys.argv[2])]; print(hashlib.sha256(json.dumps(f, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:8])' "$S5RUN/log/03-review.result.json" "$1"; }
+K0=$(s5k 0) K1=$(s5k 1) K2=$(s5k 2) K3=$(s5k 3) K4=$(s5k 4) K5=$(s5k 5) K6=$(s5k 6) K7=$(s5k 7) K8=$(s5k 8) K9=$(s5k 9)
+rt() { env PLAN_CHECK_ROOT="$S5R" bash "$PC" rilievi-test "$T/s5.md" --run-dir "$S5RUN" --review 03-review --albero "${1:-$TREE_OLD}"; }
+expect 0 "^$K0	T2	$PYT	16$" "S5 rilievi-test: rilievo major con riga nel corpo di T2 al pre-tree = <k> T2" -- rt
+refute "^$K1	" "S5 rilievi-test: riga nel corpo di un altro test, fuori da ogni Tn = nulla" -- rt
+expect 0 "^$K2	T2	$PYT	-$" "S5 rilievi-test: riga null con «T2» nel testo = T2" -- rt
+refute "^$K3	" "S5 rilievi-test: riga null con «T21» nel testo = nulla (parola intera)" -- rt
+refute "^$K4	" "S5 rilievi-test: rilievo su un file non di accettazione = nulla" -- rt
+refute "^$K5	|^$K9	" "S5 rilievi-test: rilievi minor e nit = nulla (solo blocker/major)" -- rt
+refute "^$K6	" "S5 rilievi-test: riga nel corpo solo nella versione nuova, non nel .pre-tree dato = nulla" -- rt
+expect 0 "^$K7	T2	$PYT	-$" "S5 rilievi-test: riga null col nome del test di rossi.json = T2" -- rt
+expect 0 "^$K8	T3	modules/web/tests/off.test.ts	9$" "S5 rilievi-test: vitest, riga nel corpo di it('sconto') = T3" -- rt
+printf '{"fase": "review", "esito": "OK", "motivo": "x", "deviazioni": [], "bloccato_su": "nessuno", "file": [], "gate_interni": [], "finding": []}\n' > "$S5RUN/log/05-review.result.json"
+expect 0 "-" "S5 rilievi-test: nessun rilievo = uscita 0" -- env PLAN_CHECK_ROOT="$S5R" bash "$PC" rilievi-test "$T/s5.md" --run-dir "$S5RUN" --review 05-review --albero "$TREE_OLD"
+refute "." "S5 rilievi-test: nessun rilievo = nessuna riga" -- env PLAN_CHECK_ROOT="$S5R" bash "$PC" rilievi-test "$T/s5.md" --run-dir "$S5RUN" --review 05-review --albero "$TREE_OLD"
+rm -f "$S5RUN/log/05-review.result.json"
+expect 3 "-" "S5 rilievi-test: result.json della review assente = uscita 3" -- env PLAN_CHECK_ROOT="$S5R" bash "$PC" rilievi-test "$T/s5.md" --run-dir "$S5RUN" --review 09-review --albero "$TREE_OLD"
+expect 2 "-" "S5 rilievi-test: senza --albero = uso" -- env PLAN_CHECK_ROOT="$S5R" bash "$PC" rilievi-test "$T/s5.md" --run-dir "$S5RUN" --review 03-review
+# the new version of T2 (lettura A of the report: Exception caught only around the teardown), in the working tree
+cat > "$T/s5-a.py" <<'EOF'
+from app.offerte import crea_offerta, valida
+
+
+def helper():
+    return 1
+
+
+def test_altro():
+    assert valida(None) is None
+
+
+def test_t2_sconto_oltre_soglia(tmp_path):
+    rec = crea_offerta(tmp_path, sconto=60)
+    esito = valida(rec)
+    assert esito.errore == "sconto oltre la soglia"
+    try:
+        rec.elimina()
+    except Exception:
+        pass
+EOF
+cp "$T/s5-a.py" "$S5R/$PYT"
+TREE_NEW=$(cd "$S5R" && bash "$HERE/review-surface.sh" tree | tr -d '\r')
+expect 0 "^$K6	T2	$PYT	18$" "S5 rilievi-test: la stessa riga 18 sull'albero della versione nuova = T2 (decide l'albero dato)" -- rt "$TREE_NEW"
+# deviazione --famiglia rilievo-test: the inputs of the judge (the finding from the result.json of the review)
+kdr() { env PLAN_CHECK_ROOT="$S5R" bash "$PC" deviazione "$@"; }
+S5IST='judge instructions: Judge a finding-test change of the fix phase. Answer with three lines: «Deviation verdict: ACCEPT | STOP — <reason>», «Requirements still covered: <requirement IDs>» and «Finding: <key>». ACCEPT only if the change does what the finding asks and nothing else, every assertion of the test row still holds at least as strictly as before (no broader exception type, no looser comparison or tolerance, no removed case or branch, no assertion moved under a condition), and the test would still fail for an implementation that violates the row. STOP if the finding asks for a different expected behaviour than the plan row: that is a plan change. The `finding:` line is the finding of the review that asks for the change; the diff is of the test file from the post-tree of test-red. The `other row:` lines are other planned tests of the same file: their changes in the diff are planned and are not part of this deviation; judge only the change of the test row, and STOP if a change outside the scope of the other rows touches an assertion.'
+check_s5ist() { kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN" 2>&1 | tr -d '\r' | grep -qxF -- "$S5IST"; }
+if check_s5ist; then pass=$((pass+1)); else echo "FAIL [S5 deviazione rilievo-test: le istruzioni fisse stampate uguali byte per byte]"; kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN" 2>&1 | sed 's/^/    /'; fail=$((fail+1)); fi
+expect 0 "^test row: \| T2 \| RF1 \| " "S5 deviazione rilievo-test: la riga del test" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+expect 0 "^trace row: \| RF1 \| P1 \| T2, T3 \|$" "S5 deviazione rilievo-test: la riga di tracciabilita'" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+expect 0 "^finding: $K0 — major $PYT:16 — teardown: elimina\(\) solleva su record già rimosso, intercettare Exception solo lì$" "S5 deviazione rilievo-test: la riga finding: dal result.json della review" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+expect 0 "^trasformazione: rilievo/pytest — libera$" "S5 deviazione rilievo-test: la riga trasformazione: di R3" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+expect 0 "^test file: $PYT$" "S5 deviazione rilievo-test: la riga test file: (per giudizio)" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN" --review 03-review
+expect 1 "^controllo: finding$" "S5 deviazione rilievo-test: chiave di un rilievo minor = STOP" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K5" --run-dir "$S5RUN"
+expect 1 "^controllo: finding$" "S5 deviazione rilievo-test: chiave inventata = STOP" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo deadbeef --run-dir "$S5RUN"
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF1\nFinding: %s\n' "$K0" > "$T/s5-g-ok.txt"
+expect 0 "^Deviazione: ACCETTATA$" "S5 deviazione rilievo-test: ACCEPT, RF1, Finding: la chiave dichiarata = ACCETTATA" -- kdr "$T/s5-g-ok.txt" "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF1\nFinding: %s\n' "$K2" > "$T/s5-g-k.txt"
+expect 1 "^controllo: d_finding$" "S5 deviazione rilievo-test: Finding: diverso = STOP" -- kdr "$T/s5-g-k.txt" "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF1\n' > "$T/s5-g-nok.txt"
+expect 1 "^controllo: d_finding$" "S5 deviazione rilievo-test: ACCEPT senza Finding: = STOP" -- kdr "$T/s5-g-nok.txt" "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF9\nFinding: %s\n' "$K0" > "$T/s5-g-req.txt"
+expect 1 "^controllo: judge$" "S5 deviazione rilievo-test: manca un requisito di T2 = STOP" -- kdr "$T/s5-g-req.txt" "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+printf 'Deviation verdict: STOP — no\nRequirements still covered: RF1\nFinding: %s\n' "$K0" > "$T/s5-g-stop.txt"
+expect 1 "^controllo: judge$" "S5 deviazione rilievo-test: verdetto STOP = STOP" -- kdr "$T/s5-g-stop.txt" "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+expect 2 "-" "S5 deviazione: --famiglia rilievo-test senza --rilievo = uso" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --run-dir "$S5RUN"
+expect 2 "-" "S5 deviazione: --famiglia rilievo-test con --classe = uso" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --classe stato-condiviso --run-dir "$S5RUN"
+expect 2 "-" "S5 deviazione: --rilievo senza --famiglia rilievo-test = uso" -- kdr - "$T/s5.md" T2 --rilievo "$K0" --run-dir "$S5RUN"
+# giudizio --famiglia rilievo-test: the judge file with those blocks, the deviation and the diff from the post-tree
+expect 0 "^judge file: .*giudizio-T2-[0-9a-f]{16}\.md · sha256 [0-9a-f]{64}$" "S5 giudizio rilievo-test: la riga judge file:" -- sh -c 'printf "%s\n" "rilievo-test: T2 — $1 — teardown" | env PLAN_CHECK_ROOT="$2" bash "$3" giudizio "$4" T2 --run-dir "$5" --famiglia rilievo-test --rilievo "$1"' _ "$K0" "$S5R" "$PC" "$T/s5.md" "$S5RUN"
+S5GF=$(ls "$S5RUN/test-red/" | grep '^giudizio-T2-' | head -1)
+expect 0 "^finding: $K0 — major " "S5 giudizio rilievo-test: il file ha la riga finding:" -- cat "$S5RUN/test-red/$S5GF"
+expect 0 "^\+    try:$" "S5 giudizio rilievo-test: il file ha il diff dal post-tree di test-red" -- cat "$S5RUN/test-red/$S5GF"
+expect 0 "^deviation: rilievo-test: T2 — $K0 — teardown$" "S5 giudizio rilievo-test: il file ha la deviazione" -- cat "$S5RUN/test-red/$S5GF"
+# corretto --classe rilievo (R3): old = the version of test-red, new = the corrected one
+krc() { bash "$PC" corretto "$T/s5.md" "${3:-T2}" --classe rilievo --vecchio "${2:-$T/s5-old.py}" --nuovo "$1" --run-dir "$S5RUN"; }
+expect 0 "^trasformazione: rilievo/pytest — libera$" "S5 corretto rilievo: lettura A (Exception intercettata solo intorno al teardown) = nessuna violazione" -- krc "$T/s5-a.py"
+expect 0 "^zone protette: 2$" "S5 corretto rilievo: nodi protetti di test-red (Assert e Compare)" -- krc "$T/s5-a.py"
+sost "$T/s5-a.py" "$T/s5-imp.py" 'from app.offerte import crea_offerta, valida\n' 'from app.offerte import crea_offerta, valida\nimport pytest\nfrom app import ripulisci as rip\n'
+expect 0 "^trasformazione: rilievo/pytest — libera$" "S5 corretto rilievo: import aggiunti con nomi nuovi = nessuna violazione" -- krc "$T/s5-imp.py"
+sost "$T/s5-a.py" "$T/s5-imt.py" 'from app.offerte import crea_offerta, valida\n' ''
+expect 1 "^violazione d_outside: " "S5 corretto rilievo: import tolto = d_outside" -- krc "$T/s5-imt.py"
+sost "$T/s5-a.py" "$T/s5-imh.py" 'from app.offerte import crea_offerta, valida\n' 'from app.offerte import crea_offerta, valida\nfrom app.aiuti import helper\n'
+expect 1 "^violazione d_outside: " "S5 corretto rilievo: import aggiunto che rilega un nome definito (def helper) = d_outside" -- krc "$T/s5-imh.py"
+sost "$T/s5-a.py" "$T/s5-mod.py" 'def helper():\n    return 1' 'def helper():\n    return 2'
+expect 1 "^violazione d_outside: " "S5 corretto rilievo: codice di modulo cambiato fuori da T2 = d_outside" -- krc "$T/s5-mod.py"
+sost "$T/s5-old.py" "$T/s5-star-old.py" 'from app.offerte import crea_offerta, valida' 'from app.offerte import *'
+sost "$T/s5-star-old.py" "$T/s5-star.py" 'from app.offerte import *\n' 'from app.offerte import *\nimport pytest\n'
+expect 1 "^violazione d_outside: " "S5 corretto rilievo: modulo di test-red con from x import * e un import aggiunto = d_outside" -- krc "$T/s5-star.py" "$T/s5-star-old.py"
+sost "$T/s5-a.py" "$T/s5-tolta.py" '    assert esito.errore == "sconto oltre la soglia"\n' ''
+expect 1 "^violazione d_assert: " "S5 corretto rilievo: asserzione protetta tolta = d_assert" -- krc "$T/s5-tolta.py"
+sost "$T/s5-a.py" "$T/s5-camb.py" 'assert esito.errore == "sconto oltre la soglia"' 'assert esito.errore != "sconto oltre la soglia"'
+expect 1 "^violazione d_assert: 2 -> 2$" "S5 corretto rilievo: asserzione protetta cambiata a parita' di numero = d_assert" -- krc "$T/s5-camb.py"
+sost "$T/s5-a.py" "$T/s5-piu.py" '    assert esito.errore == "sconto oltre la soglia"\n' '    assert esito.errore == "sconto oltre la soglia"\n    assert "sconto oltre la soglia" in str(esito)\n'
+expect 0 "^trasformazione: rilievo/pytest — libera$" "S5 corretto rilievo: un'asserzione in piu' = nessuna violazione" -- krc "$T/s5-piu.py"
+for s5c in "if:    if rec:" "with:    with open(tmp_path):" "for:    for _ in [1]:" "try:    try:"; do
+  s5n=${s5c%%:*}; s5h=${s5c#*:}
+  if [ "$s5n" = try ]; then s5x='\n    except Exception:\n        pass'; else s5x=''; fi
+  sost "$T/s5-a.py" "$T/s5-sotto-$s5n.py" '    assert esito.errore == "sconto oltre la soglia"\n' "$s5h\\n        assert esito.errore == \"sconto oltre la soglia\"$s5x\\n"
+  expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo: asserzione identica spostata sotto $s5n = d_assert (catena)" -- krc "$T/s5-sotto-$s5n.py"
+done
+sost "$T/s5-a.py" "$T/s5-ret.py" '    assert esito.errore ==' '    if esito.errore not in (None, "x"):\n        return\n    assert esito.errore =='
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo: return nuovo allo stesso livello prima dell'asserzione = d_assert (catena)" -- krc "$T/s5-ret.py"
+sost "$T/s5-a.py" "$T/s5-retdopo.py" '    except Exception:\n        pass\n' '    except Exception:\n        return\n'
+expect 0 "^trasformazione: rilievo/pytest — libera$" "S5 corretto rilievo: return nuovo dopo ogni asserzione protetta = nessuna violazione" -- krc "$T/s5-retdopo.py"
+sost "$T/s5-a.py" "$T/s5-skip.py" 'def test_t2_sconto_oltre_soglia(tmp_path):' 'import pytest\n\n\n@pytest.mark.skip\ndef test_t2_sconto_oltre_soglia(tmp_path):'
+expect 1 "^violazione d_skip: " "S5 corretto rilievo: skip aggiunto = d_skip" -- krc "$T/s5-skip.py"
+cat > "$T/s5-b-old.py" <<'EOF'
+import pytest
+from app.offerte import crea_offerta, valida
+
+
+def test_t2_sconto_oltre_soglia(tmp_path):
+    rec = crea_offerta(tmp_path, sconto=60)
+    with pytest.raises(ValueError, match="sconto oltre la soglia"):
+        valida(rec)
+    assert rec.stato == "sconto oltre la soglia"
+EOF
+sost "$T/s5-b-old.py" "$T/s5-b.py" 'pytest.raises(ValueError, match=' 'pytest.raises(Exception, match='
+expect 1 "^violazione d_assert: " "S5 corretto rilievo: lettura B, pytest.raises(ValueError) → pytest.raises(Exception) = d_assert" -- krc "$T/s5-b.py" "$T/s5-b-old.py"
+expect 1 "^zone protette: 4$" "S5 corretto rilievo: la chiamata raises e il suo with col testo atteso sono nodi protetti" -- krc "$T/s5-b.py" "$T/s5-b-old.py"
+# vitest
+sost "$T/s5-old.ts" "$T/s5-a.ts" "import { valida } from '../src/offerte'\n" "import { valida } from '../src/offerte'\nimport { pulisci } from '../src/pulizia'\n" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  expect(esito.errore).toBe('sconto oltre la soglia')\n  pulisci()\n"
+expect 0 "^trasformazione: rilievo/vitest — libera$" "S5 corretto rilievo vitest: import aggiunto e una riga dopo l'asserzione = nessuna violazione" -- krc "$T/s5-a.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-imv.ts" "import { valida } from '../src/offerte'\n" "import { valida } from '../src/offerte'\nimport { esito } from '../src/x'\n"
+expect 1 "^violazione d_outside: " "S5 corretto rilievo vitest: import di un nome gia' usato nel file = d_outside" -- krc "$T/s5-imv.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-retv.ts" "  expect(esito.errore)" "  if (!esito.errore) return\n  expect(esito.errore)"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: return nuovo nella callback prima di una riga protetta = d_assert (catena)" -- krc "$T/s5-retv.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-ifv.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito) {\n    expect(esito.errore).toBe('sconto oltre la soglia')\n  }\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: riga protetta spostata sotto if = d_assert (catena)" -- krc "$T/s5-ifv.ts" "$T/s5-old.ts" T3
+expect 2 "uso: .* corretto" "S5 corretto: una classe che non e' rilievo ne' di test-difettoso (rilievo-x) = uso" -- bash "$PC" corretto "$T/s5.md" T2 --classe rilievo-x --vecchio "$T/s5-old.py" --nuovo "$T/s5-a.py" --run-dir "$S5RUN"
+expect 1 "^controllo: d_class$" "S5: rilievo non e' una classe di deviazione test-difettoso (CLASSI_DIF invariata)" -- bash "$PC" deviazione - "$T/s5.md" T2 --famiglia test-difettoso --classe rilievo
+# counterproofs of R3
+if mutpc s5cat 's/^        if k in b and co - cn:  # CATENA-ANTENATI$/        if False:/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza la catena degli antenati l'asserzione sotto if passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5cat/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-sotto-if.py" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 catena: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s5usc 's/^    if Counter(sn_) - Counter(so_):  # USCITE-ANTICIPATE$/    if False:/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza la regola delle uscite anticipate il return prima dell'asserzione passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5usc/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-ret.py" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 uscite anticipate: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s5rai 's/^RAISES_RILIEVO = True$/RAISES_RILIEVO = False/'; then
+  refute "^violazione d_assert" "controprova S5: senza i nodi raises della classe rilievo la lettura B non da' piu' d_assert (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5rai/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-b-old.py" --nuovo "$T/s5-b.py" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 raises: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s5inc 's/^    if a - b:  # INCLUSIONE-PROTETTI$/    if len(po) > len(pn):/'; then
+  expect 0 "^trasformazione: " "controprova S5: col solo conteggio dei nodi protetti l'asserzione cambiata a parita' di numero passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5inc/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-camb.py" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 inclusione: la mutazione non si applica]"; fail=$((fail+1)); fi
+cp "$T/s5-old.py" "$S5R/$PYT"
 
 # ── 1.9.3 (N2): the reds of vitest — grouped FAIL headers, twins of a describe matrix, `\`` in a code span, code frame ──
 # Synthetic module tests/a.test.ts of the fe module (report: vitest) of the fake repo. spec93 <file cell> <assertion cell>

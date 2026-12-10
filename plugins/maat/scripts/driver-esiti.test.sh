@@ -786,6 +786,72 @@ if tmut dlr 's/^\( *\)ev(r)$/\1pass/'; then
   check "  controprova: senza la scrittura in driver.log nessuna riga (rosso)" '! grep -q "Deviazione accettata: " "$RR/driver.log" 2>/dev/null'
 else check "  controprova riga Deviazione accettata: la mutazione si applica" false; fi
 rm -rf "$RR" "$T/drv-dlr.py" "$T/rp-impl" "$T/cs-impl"
+# --- 15c. 1.9.3 (S5): an acceptance test changed by the fix on a finding of the review («rilievo-test: »/«finding-test: »).
+# classifica and _json_rule accept the family like test-difettoso (ACCEPT in log/<label>.deviazioni-impl); in run, the
+# fix prompt holds «RILIEVO SU TEST DI ACCETTAZIONE (driver)» for the blocker/major findings that plan-check.sh
+# rilievi-test links to a Tn (never a minor one, never a line outside the test), «TEST CAMBIATO SENZA DICHIARAZIONE
+# (driver)» after a fix stopped on an undeclared change, and the K4 line «· rilievo-test ·» in driver.log.
+DR1='rilievo-test: T1 — 0a1b2c3d — il teardown solleva su record gia rimosso'
+im_dev rt-okdev fix "PHASE RESULT fix: OK — corretto" "[\"$DR1\"]" "$DR1	ACCEPT — only the teardown	0
+"
+im_dev rt-nofile fix "PHASE RESULT fix: OK — corretto" "[\"$DR1\"]"
+im_dev rt-en fix "PHASE RESULT fix: OK — corretto" "[\"finding-test: T1 — 0a1b2c3d — the teardown raises\"]" "finding-test: T1 — 0a1b2c3d — the teardown raises	ACCEPT	0
+"
+CASI_S5="rt-okdev:fix rt-nofile:fix rt-en:fix"
+CLO=$("$FIC_PY" "$T/cl.py" "$DRV" "$CL" $CASI_S5 2>&1 | tr -d '\r')
+check "1.9.3 S5 classifica: fix OK con la rilievo-test ACCEPT in .deviazioni-impl → OK-DEVIAZIONE deviazione-impl (anche finding-test)" '[ "$(clv rt-okdev)" = "OK-DEVIAZIONE deviazione-impl log/01-fix.deviazioni-impl" ] && [ "$(clv rt-en)" = "OK-DEVIAZIONE deviazione-impl log/01-fix.deviazioni-impl" ]' "$CLO"
+check "1.9.3 S5 classifica: senza .deviazioni-impl → UMANO deviazione-impl" '[ "$(clv rt-nofile)" = "UMANO deviazione-impl log/01-fix.result.json" ]'
+jrf() { "$FIC_PY" -c 'import importlib.util, sys
+sys.dont_write_bytecode = True
+s = importlib.util.spec_from_file_location("d", sys.argv[1]); d = importlib.util.module_from_spec(s); s.loader.exec_module(d)
+print(d._json_rule(sys.argv[2]).split("|")[0])' "$1" "$CL/$2.run/log/01-fix.result.json" | tr -d '\r'; }
+check "1.9.3 S5 _json_rule di fix: rilievo-test accettata → OK; senza il file → STOP" '[ "$(jrf "$DRV" rt-okdev)" = OK ] && [ "$(jrf "$DRV" rt-nofile)" = STOP ]'
+if tmut s5cl 's/^\( *\)tdi = \[d for d in devs if d in tdi or (fase in FASI_IMPL and d.startswith(TEST_RILIEVO))\]  # CLASSIFICA-RILIEVO$/\1pass/'; then
+  CLO=$("$FIC_PY" "$T/cl.py" "$T/drv-s5cl.py" "$CL" $CASI_S5 2>&1 | tr -d '\r')
+  check "  controprova S5: classifica senza la famiglia rilievo-test → rt-okdev non è più OK-DEVIAZIONE (rosso)" '[ "$(clv rt-okdev)" != "OK-DEVIAZIONE deviazione-impl log/01-fix.deviazioni-impl" ]'
+else check "  controprova S5 classifica: la mutazione si applica" false; fi
+rm -f "$T/drv-s5cl.py"
+# run: a fix after a review with findings on the test file of T1 (fake run-phase.sh and cycle-state, real plan-check)
+SS=$CW/spec-s5.md; RS5=$CW/spec-s5.run
+printf '%s\n' "# S5" "## Requisiti funzionali" "1. RF1 — somma." "## Piano di implementazione" "Plan format: 2" "Plan status: APPROVED" \
+  "Test level: std" "Superfici a rischio: nessuna" "### File toccati" "- \`src/calc.py\` (nuovo)" "- \`src/test_calc.py\` (nuovo)" \
+  "### Passi" "| id | file | modifica | test |" "|---|---|---|---|" "| P1 | \`src/calc.py\` | somma | T1 |" "### Tracciabilità requisiti" \
+  "| Req | Passi del piano | Verifica |" "|---|---|---|" "| RF1 | P1 | T1 |" "### Piano di test" "| ID | requisito | file | asserzione | mutazione |" \
+  "|---|---|---|---|---|" "| T1 | RF1 | \`src/test_calc.py::test_somma\` (nuovo) | rosso se: \`assert 0 == 3\` | — |" > "$SS"
+printf 'def test_somma():\n    assert somma(1, 2) == 3\n    pulisci()\n' > src/test_calc.py
+s5run() { # [variables] → $T/run.out; the run dir from scratch: test-red, the review 03-review with its findings
+  rm -rf "$RS5"; mkdir -p "$RS5/log" "$RS5/test-red"
+  printf '{"esito": "OK", "test": {"T1": {"esito": "dimostrato", "file": "src/test_calc.py", "nome": "test_somma"}}}\n' > "$RS5/test-red/rossi.json"
+  printf '{"fase":"review","esito":"OK","motivo":"m","deviazioni":[],"bloccato_su":"nessuno","file":[],"gate_interni":[],"finding":[{"severita":"major","file":"src/test_calc.py","riga":3,"testo":"teardown: pulisci() solleva, intercettare Exception solo li"},{"severita":"minor","file":"src/test_calc.py","riga":2,"testo":"minore T1"},{"severita":"major","file":"src/calc.py","riga":1,"testo":"codice"}]}\n' > "$RS5/log/03-review.result.json"
+  : > "$RS5/log/03-review.jsonl"; printf 'PHASE RESULT review: OK — r\nstate=x\n' > "$RS5/log/03-review.esito"
+  [ -z "${S5_PRE:-}" ] || { mkdir -p "$RS5/log"; (bash "$FC/review-surface.sh" tree) > "$RS5/log/04-fix.pre-tree"; : > "$RS5/log/04-fix.jsonl"
+    printf 'PHASE RESULT fix: STOP — non dichiarato\nstate=x\n' > "$RS5/log/04-fix.esito"; printf 'src/test_calc.py\t%s\tT1\n' "$S5_PRE" > "$RS5/log/04-fix.rt-non-dichiarato"; }
+  env "$@" FAKE_DEV="$DR1" FIC_RUN_PHASE="$T/rp-fix" FIC_CYCLE_STATE="$T/cs-fix" FIC_MAX_FASI=1 FIC_CONTEXT_PACK=- \
+    "$FIC_PY" "${S5_DRV:-$DRV}" run "$SS" > "$T/run.out" 2>&1; }
+cat > "$T/rp-fix" <<'EOF'
+#!/usr/bin/env bash
+d=$1 l=$2; mkdir -p "$d/log"; : > "$d/log/$l.jsonl"
+printf '{"fase":"fix","esito":"OK","motivo":"m","deviazioni":["%s"],"bloccato_su":"nessuno","file":[],"gate_interni":[],"finding":[]}\n' "$FAKE_DEV" > "$d/log/$l.result.json"
+printf '%s\tACCEPT\t%064d\n' "$FAKE_DEV" 0 > "$d/log/$l.deviazioni-impl"
+printf 'PHASE RESULT fix: OK — test T1 corretto sul rilievo\nstate=x\n' > "$d/log/$l.esito"; echo 0 > "$d/log/$l.exit"
+exit 0
+EOF
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "State: fix-fisso" "Next: FIX — finto"\n' > "$T/cs-fix"
+chmod +x "$T/rp-fix" "$T/cs-fix"
+s5run
+K0S5=$("$FIC_PY" -c 'import hashlib, json, sys; f = json.load(open(sys.argv[1], encoding="utf-8"))["finding"]; print(" ".join(hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:8] for x in f))' "$RS5/log/03-review.result.json" | tr -d '\r')
+KM=${K0S5%% *}; KN=$(echo "$K0S5" | cut -d' ' -f2); KC=${K0S5##* }
+PF5="$RS5/prompts/04-fix.md"
+check "1.9.3 S5 run: il prompt del fix ha la riga RILIEVO SU TEST DI ACCETTAZIONE del rilievo major sul corpo di T1" 'grep -q "^RILIEVO SU TEST DI ACCETTAZIONE (driver): $KM · T1 · src/test_calc.py:3 — teardown: pulisci() solleva, intercettare Exception solo li — se cambi questo test" "$PF5"' || { tail -5 "$T/run.out"; cat "$PF5" 2>/dev/null; }
+check "  solo blocker/major e solo i Tn collegati: niente riga per il rilievo minor ne' per quello sul codice" '! grep -q "$KN\|$KC" "$PF5" && [ "$(grep -c "^RILIEVO SU TEST" "$PF5")" = 1 ]'
+check "1.9.3 S5 run: fix OK-DEVIAZIONE → riga «Deviazione accettata: 04-fix · rilievo-test · T1 · sha=<12>» in driver.log" 'grep -q "Deviazione accettata: 04-fix · rilievo-test · T1 · sha=[0-9a-f]\{12\}$" "$RS5/driver.log"' || tail -5 "$T/run.out"
+S5_PRE=$KM s5run
+check "1.9.3 S5 run: dopo un fix fermato su un cambio non dichiarato, il prompt del fix dopo ha TEST CAMBIATO SENZA DICHIARAZIONE" 'grep -q "^TEST CAMBIATO SENZA DICHIARAZIONE (driver): src/test_calc.py — $KM · T1 — " "$RS5/prompts/05-fix.md" && grep -q "^RILIEVO SU TEST DI ACCETTAZIONE (driver): $KM · T1 " "$RS5/prompts/05-fix.md"' || cat "$RS5/prompts/05-fix.md" 2>/dev/null
+if tmut s5pr 's/^\( *\)extra += righe_rilievi(spec_fs, run_fs, label, root)$/\1pass/'; then
+  S5_DRV="$T/drv-s5pr.py" s5run
+  check "  controprova S5: senza righe_rilievi il prompt del fix non ha la riga del rilievo (rosso)" '! grep -q "^RILIEVO SU TEST" "$PF5"'
+else check "  controprova S5 prompt: la mutazione si applica" false; fi
+rm -rf "$RS5" "$SS" src/test_calc.py "$T/drv-s5pr.py" "$T/rp-fix" "$T/cs-fix"
 # --- 16. (1.8.1, G2-3) the usage limit of a sub-session: a STOP with its reason, not a mute exit 1. The fixture is the
 # real event of a 5-hour limit (reduced and anonymised: no session or request ids): a normal result, the synthetic
 # assistant message, then the last `result` with api_error_status 429 and api_error usage_limit_reached. (a) errore_api
