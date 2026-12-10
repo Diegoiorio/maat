@@ -3246,6 +3246,12 @@ expect 1 "^VIOLAZIONE: riga [0-9]+: backtick preceduto dalla barra rovescia dent
 if mutpc n2cstr 's/^            if c\[2:3\] and codes(c\[2\], False) != codes(c\[2\]):  # STR-ESCAPE$/            if False:/'; then
   expect 0 "^lint2: OK" "controprova N2-c: senza il controllo str_escape la riga di Stringhe passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2cstr/plan-check.sh" lint2 "$T/n2c-str.md"
 else echo "FAIL [controprova N2-c str_escape: la mutazione non si applica]"; fail=$((fail+1)); fi
+# the same rule on the «verificato» cell (the waiver column): \` inside its code span = VIOLAZIONE str_escape (1.9.3, review)
+{ spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—'; printf '%s\n' '### Stringhe e data-test' '| azione | tipo | valore | verificato |' '|---|---|---|---|' '| toglie | stringa | `Scaduto` | `modules/app/apps/admin/tests/a\`b.test.ts` — riscritto dal flusso X |'; } > "$T/n2c-strv.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: backtick preceduto dalla barra rovescia dentro uno span di codice di Stringhe e data-test" "N2-c lint2: \\\` nella cella verificato = VIOLAZIONE str_escape" -- bash "$PC" lint2 "$T/n2c-strv.md"
+if mutpc n2cstrv 's/^                    if codes(vs\[0\], False) != codes(vs\[0\]):  # STR-ESCAPE (verificato)$/                    if False:/'; then
+  refute "backtick preceduto dalla barra rovescia" "controprova N2-c: senza il controllo str_escape sulla cella verificato la riga passa senza la VIOLAZIONE (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2cstrv/plan-check.sh" lint2 "$T/n2c-strv.md"
+else echo "FAIL [controprova N2-c str_escape verificato: la mutazione non si applica]"; fail=$((fail+1)); fi
 # assertion and mutation cells: the two readings differ = VIOLAZIONE text_escape (the value used stays the old reading)
 MUT93='`modules/app/apps/admin/utils/somma.ts` · `somma` · `return 0` → `return 1` · rosso se: `expected 1 to be 2`'
 spec93 "$F93" 'rosso se: `x\` and `y`' '—' > "$T/n2c-as.md"

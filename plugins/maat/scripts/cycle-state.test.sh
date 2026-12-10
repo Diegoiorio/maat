@@ -390,6 +390,12 @@ expect "S4 2.4: .anello con la base attuale → DONE" "^DONE"
 printf 'base=0123456789abcdef0123456789abcdef01234567\ntree=x\n' > "$RB/log/04-review.anello"
 expect "S4 2.4: base dell'anello cambiata dopo la review → REVIEW" "^REVIEW"
 out_has "$KB" "  con la riga RING-BASE-MOVED" $'^  RING-BASE-MOVED\t0123456789abcdef0123456789abcdef01234567 → '
+# counterproof (1.9.3, review): the check of _codice off (its if never holds) → the same ring 2 is DONE again
+mkdir -p "$O/s4/lib"; sed 's/^\( *\)if .*# RING-BASE-MOVED$/\1if False:/' "$HERE/driver.py" > "$O/s4/driver.py"
+cp "$HERE/maat_paths.py" "$HERE/maat_msg.py" "$O/s4/"; cp "$HERE/lib/messages.tsv" "$O/s4/lib/"
+if cmp -s "$HERE/driver.py" "$O/s4/driver.py"; then fail=$((fail + 1)); echo "FAIL [controprova RING-BASE-MOVED: la mutazione non si applica]"
+else o=$(s4next "$KB"); if printf '%s\n' "$o" | grep -q '^DONE'; then pass=$((pass + 1))
+  else fail=$((fail + 1)); echo "FAIL [controprova RING-BASE-MOVED: senza il controllo l'anello 2 deve tornare DONE]"; printf '    %s\n' "$o"; fi; fi
 pcc "$KB" "  closed dell'anello 2 → APERTO" 1
 rm -f "$RB/log/04-review.anello"; expect "  .anello assente → nessun cambio (DONE)" "^DONE"
 rm -rf "$RA" "$RB" "$RM" "$MA" "$KA" "$KB" "$O/s4"; SP=.claude/.ai-workflow/spec-x.md; reset
