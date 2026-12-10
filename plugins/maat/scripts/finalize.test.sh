@@ -437,6 +437,15 @@ if cmp -s "$FZ" "$M7C"; then ko "S7 promuovibile che si rompe: la mutazione non 
 M7="$W/mut-s7-vuoto.sh"; sed 's/^\( *\)if \[ \$prc -ne 0 \] || \[ "\$(printf .%s\\n. "\$pout" | tail -n 1)" != PROMUOVIBILE \]; then   # PROMO-TOKEN$/\1if [ -n "$pout" ]; then/' "$M7C" > "$M7"
 if cmp -s "$M7C" "$M7"; then ko "S7 controprova del token: la mutazione non si applica"; else
   fin7 "$M7"; if [ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]; then ok; else ko "S7 controprova: con «motivo vuoto = promuovi» il guasto deve promuovere (il test non discrimina)" "$out"; fi; fi
+# 1.9.3 (review): rule 1.4 with nothing to classify. No evidence-table header recognised (table removed, or a header
+# with fewer columns) → no promotion. Counterproof: without the check of the header the same spec promotes (red).
+build7; sed -i '/^| Gate | Req\. | Command \/ check | Result | Evidence |$/d' "$S7"; cp "$S7" "$W/s7-prima"
+no7 "S7 1.4: tabella delle evidenze senza intestazione → nessuna promozione" "tabella delle evidenze della review assente o non riconosciuta"
+M7="$W/mut-s7-tabella.sh"; sed 's/^\( *\)if not testa_evidenze(spec):  # PROMO-TABELLA .*$/\1if False:/' "$FZ" > "$M7"
+if cmp -s "$FZ" "$M7"; then ko "S7 controprova tabella: la mutazione non si applica"; else
+  fin7 "$M7"; if [ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]; then ok; else ko "S7 controprova: senza il controllo dell'intestazione la spec senza tabella non promuove (il test non discrimina)" "$out"; fi; fi
+build7; sed -i 's/^| Gate | Req\. | Command \/ check | Result | Evidence |$/| Gate | Req. | Command \/ check | Result |/' "$S7"; cp "$S7" "$W/s7-prima"
+no7 "S7 1.4: intestazione delle evidenze con meno colonne → nessuna promozione" "tabella delle evidenze della review assente o non riconosciuta"
 rm -rf "$W7"
 
 # --- 7. nothing to sign: spec untouched ---

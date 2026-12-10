@@ -577,6 +577,7 @@ finalize-193.codice_fail	code not verifiable (driver.py codice: {why})	codice no
 finalize-193.no_cop	result.json of the review missing or unreadable (--copertura)	result.json della review assente o illeggibile (--copertura)
 finalize-193.finding	blocking finding of the review ({sev}: {t})	rilievo bloccante della review ({sev}: {t})
 finalize-193.promo_failed	the check of the promotion did not answer (exit {rc}: {why})	la verifica della promozione non ha risposto (exit {rc}: {why})
+finalize-193.no_table	evidence table of the review missing or not recognised (header | Gate | Req. | Command / check | Result | Evidence |)	tabella delle evidenze della review assente o non riconosciuta (intestazione | Gate | Req. | Command / check | Result | Evidence |)
 driver-193.nv_not_promoted	; no promotion in this phase: {why}	; nessuna promozione in questa fase: {why}
 
 # --- run-phase (lingua-converti.py)

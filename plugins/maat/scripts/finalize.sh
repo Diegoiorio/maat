@@ -424,6 +424,20 @@ def cmd_controprove(run, spec, l2file=""):
                              T("finalize.cp_table", cell=cells[0], res=cells[3] or T("finalize.no_outcome"))))
 
 
+def _testa_evidenze(cells):
+    return len(cells) >= 5 and re.match(r"(?i)gate$", cells[0]) and re.match(r"(?i)req", cells[1])
+
+
+def testa_evidenze(spec):
+    """True if the review section has the header of the evidence table (5 columns, Gate and Req. first)."""
+    lines = leggi(spec)
+    for i in review(lines):
+        t = corpo(lines[i]).strip()
+        if t.startswith("|") and _testa_evidenze([c.strip() for c in t.strip("|").split("|")]):
+            return True
+    return False
+
+
 def righe_evidenze(spec):
     """The rows of the review's evidence table (| Gate | Req. | Command / check | Result | Evidence |), 5 cells each."""
     lines = leggi(spec)
@@ -434,7 +448,7 @@ def righe_evidenze(spec):
             on = False
             continue
         cells = [c.strip() for c in t.strip("|").split("|")]
-        if len(cells) >= 5 and re.match(r"(?i)gate$", cells[0]) and re.match(r"(?i)req", cells[1]):
+        if _testa_evidenze(cells):
             on = True
             continue
         if not on or all(re.match(r"^:?-+:?$", c) for c in cells if c):
@@ -524,6 +538,8 @@ def promuovibile(spec, pd, cop, miss, nfail, cp, req):
             rt = ""
     if not rt or rt != now:  # PROMO-TREE
         return T("finalize-193.tree")
+    if not testa_evidenze(spec):  # PROMO-TABELLA (1.9.3, review: nothing to classify is not «every row a driver gate»)
+        return T("finalize-193.no_table")
     aperte = [(g, c) for g, c in classifica_righe(spec, req, cp == "1") if c != "driver"]  # PROMO-RIGHE
     if aperte:
         return T("finalize-193.row", cell=aperte[0][0], cl=aperte[0][1])
