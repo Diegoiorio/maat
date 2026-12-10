@@ -2,12 +2,14 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
-## 1.9.3 — the reds of vitest read as vitest prints them, and the data folders in every copy (in progress)
+## 1.9.3 — the reds of vitest read as vitest prints them, a ring's code judged on its code, `DEV_PENDING`
 
-A patch, still in progress on its branch: the parts below are done; more items of 1.9.3 follow before the release. Three
-defects of test-red seen on a development benchmark round of 1.9.2 (a STOP on correct reds), plus reports from the user
-of a sibling harness. No check that guards against a false `IMPLEMENTED` is relaxed: two checks are tightened (the code
-frame of vitest, a matcher source in a vitest `red if`). The harness fingerprint changes: update between cycles.
+A patch. Three defects of test-red seen on a development benchmark round of 1.9.2 (a STOP on correct reds), plus the
+reports of the user of a sibling harness. No check that guards against a false `IMPLEMENTED` is relaxed; several are
+tightened: the code frame of vitest, a matcher source in a vitest `red if`, a ring's code changed after its closing,
+the promotion of a review that only waited for the driver's gates (fail-closed), and the proofs of a test changed on a
+finding of the review. One new outcome, `DEV_PENDING` (exit 5), with `--no-dev`. The harness fingerprint changes:
+update between cycles.
 
 - **Grouped FAIL headers of vitest share their body.** vitest prints the headers of the tests that fail with the same
   error one after the other, then one body: the first headers had an empty body and were `rosso_diverso`. Now the
@@ -37,6 +39,21 @@ frame of vitest, a matcher source in a vitest `red if`). The harness fingerprint
 - **Never install inside a cycle worktree.** Documented in the reference and in `ciclo-worktree.sh`; a dependency link
   renamed by an install inside the worktree (`.<name>-*`) is a STOP on resume, a warning in `stato` and named by
   `rimuovi`; the session guard gives an install in a cycle worktree its own reason (the decision does not change).
+- **The freshness of a ring's code is computed from the code, with the ring's base.** `plan-check.sh closed` called a
+  ring closed on its sign-off alone, while cycle-state compared the code, so the two answers could differ, and a file
+  of a previous ring changed after its closing reached the chain's closing without a review. Now one function
+  (`driver.py codice`) answers for `closed`, cycle-state and the driver: ring k ≥ 2 is checked from the base ring k−1
+  left (`review-surface.sh check --surface-base`); the files of the previous rings are always new surface, whatever
+  list the reviewer chose (`--prev-file`); a superseded ring is judged on the tree it delivered (`--current-tree`); a
+  previous ring signed again after ring k's review gives `RING-BASE-MOVED`. A chain whose code changed after its
+  closing now waits, naming the files and the remedy, instead of closing on its gates alone.
+- **`APPROVED` + `NEEDS_VERIFICATION` promoted in the same phase, without a new review.** A review `APPROVED` whose only
+  open evidence was the driver's own gates ended `NEEDS_VERIFICATION` and asked for another review. Now `finalize.sh`
+  promotes it to `IMPLEMENTED` in the same phase only when every condition holds: a format 2 plan with no DEV item
+  and no obligation, the review's contract equal to the current Basis, the tree unchanged since the review, an
+  evidence table that exists and whose open rows are all gates the driver verifies, the evidence complete, the code
+  `FRESH`, no blocker/major finding. The check must exit 0 and say so explicitly: any error refuses. The reason of a
+  refused promotion is in the driver's line.
 - **L6: the plan of ring k goes STALE at k−1's closing only if the code it cites changed.** A plan approved while
   ring k−1 was reviewed `APPROVED` but still open went STALE (`touched`) when k−1 closed, even with its files
   unchanged. Now the plan phase records, by code, the content of every file the plan cites plus k−1's interface files
@@ -73,6 +90,14 @@ frame of vitest, a matcher source in a vitest `red if`). The harness fingerprint
   exit 5) lets the next ring start with `--no-dev` only; the closing writes `Chiusura: DEV_PENDING` without the e2e
   sub-session, and a mother is never `DONE` while a ring is `DEV_PENDING`, even with an old `Chiusura: IMPLEMENTED`.
   `cycle-report.py` has the field `dev_pendente` (CSV unchanged); the benchmark records map it to its own outcome.
+
+- **Hardening from the review of 1.9.3.** `comm` always runs with `LC_ALL=C` on data sorted the same way (a locale
+  could hide a file of a previous ring), and a suite checks it; every plugin script is checked for syntax by the
+  suites; `copia_anche` must be a relative path inside the repository (`test-fast.sh` and `maat-config.py valida`).
+  For a test changed on a finding, R3 treats as a guard any code line before a protected assertion that does not end
+  a statement (`;`, `{`, `}`) and is not as in test-red, and any change to the decorators of Tn: fail-closed, so a
+  few correct changes stop and are decided by hand. The promotion of rule 1.4 refuses an empty evidence table or one
+  it does not recognise, and `DEV_PENDING` is never signed after a failed check.
 
 ## 1.9.2 — the counterproof mirror of a single-root Node project gets its node_modules (read-only)
 
