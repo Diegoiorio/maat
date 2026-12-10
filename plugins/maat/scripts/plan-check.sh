@@ -4952,6 +4952,10 @@ def rilievo_r3(T, nome, so, sn, attesi, v, fine):
         if xn is None:
             v("d_assert", "%s disappeared" % nome)
             return fine(len(po))
+        # 1.9.3 (review of S5): the decorators of Tn as in test-red. importi_py replaces the whole node (decorators included)
+        # and catene_py walks the statements only: a wrapper added, removed or changed could swallow AssertionError
+        if dd(getattr(xo[2], "decorator_list", [])) != dd(getattr(xn[2], "decorator_list", [])):  # DECORATORI-TN
+            v("d_assert", "decorators of %s changed" % nome)
         mo, mn = copymod.deepcopy(ao), copymod.deepcopy(an)
         yo, yn = nodo_py(mo, nome), nodo_py(mn, nome)
         yo[0][yo[1]] = ast.Pass()

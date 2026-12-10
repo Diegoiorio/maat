@@ -3375,6 +3375,17 @@ else echo "FAIL [controprova S5 guard: la mutazione non si applica]"; fail=$((fa
 if mutpc s5blc 's/^\( *\)inb, c0 = True, c0\[:j\]  # BLOCCO-APERTO$/\1pass/'; then
   expect 0 "^trasformazione: " "controprova S5: senza lo stato del commento a blocco la riga commentata conta come presente (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5blc/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-blc.ts" --run-dir "$S5RUN"
 else echo "FAIL [controprova S5 commento a blocco: la mutazione non si applica]"; fail=$((fail+1)); fi
+# 1.9.3 (review of S5): R3 for pytest, a decorator of Tn added (or removed, or changed) is d_assert: a wrapper can swallow
+# AssertionError. Imported (with a new import, allowed alone) and inline lambda. Counterproof: without the check both pass (red).
+sost "$T/s5-a.py" "$T/s5-dec.py" 'def test_t2_sconto_oltre_soglia(tmp_path):' 'from app.aiuti import tollerante\n\n\n@tollerante\ndef test_t2_sconto_oltre_soglia(tmp_path):'
+expect 1 "^violazione d_assert: decorators of test_t2_sconto_oltre_soglia changed$" "S5 corretto rilievo: decoratore importato aggiunto a T2 = d_assert" -- krc "$T/s5-dec.py"
+sost "$T/s5-a.py" "$T/s5-lam.py" 'def test_t2_sconto_oltre_soglia(tmp_path):' '@(lambda f: f)\ndef test_t2_sconto_oltre_soglia(tmp_path):'
+expect 1 "^violazione d_assert: decorators of test_t2_sconto_oltre_soglia changed$" "S5 corretto rilievo: decoratore lambda in linea aggiunto a T2 = d_assert" -- krc "$T/s5-lam.py"
+expect 1 "^violazione d_assert: decorators of test_t2_sconto_oltre_soglia changed$" "S5 corretto rilievo: decoratore di test-red tolto = d_assert" -- krc "$T/s5-a.py" "$T/s5-lam.py"
+if mutpc s5dec 's/^\( *\)if dd(getattr(xo\[2\], "decorator_list", \[\])) != dd(getattr(xn\[2\], "decorator_list", \[\])):  # DECORATORI-TN$/\1if False:/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza il confronto dei decoratori il decoratore importato passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5dec/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-dec.py" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: " "controprova S5: senza il confronto dei decoratori la lambda passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5dec/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-lam.py" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 decoratori: la mutazione non si applica]"; fail=$((fail+1)); fi
 cp "$T/s5-old.py" "$S5R/$PYT"
 
 # ── 1.9.3 (N2): the reds of vitest — grouped FAIL headers, twins of a describe matrix, `\`` in a code span, code frame ──
