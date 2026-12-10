@@ -427,6 +427,16 @@ if cmp -s "$FZ" "$M7"; then ko "S7 controprova 1.7: la mutazione non si applica"
 build7; finding7 '{"severita":"minor","file":"a.py","riga":1,"testo":"un nome"},{"severita":"nit","file":"a.py","riga":2,"testo":"spazio"}'
 fin7; chk "S7 1.7: solo minor e nit → promozione (exit 0)" '[ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]' "$out"
 build7; COP7= no7 "S7 1.7: senza --copertura → nessuna promozione" "result.json della review assente"
+# 1.9.3 (review): the promotion is fail-closed. A promuovibile that crashes (a mutated copy raising an exception at its
+# start) prints nothing: no promotion, exit 4, spec identical. Counterproof: the old rule «promote when the reason is
+# empty» in place of the positive token → the same crash promotes (red).
+build7; M7C="$W/mut-s7-crash.sh"
+sed "s/^\( *\)\"\"\"'' if APPROVED + NEEDS_VERIFICATION can be promoted.*/\1raise RuntimeError(\"guasto simulato\")/" "$FZ" > "$M7C"
+if cmp -s "$FZ" "$M7C"; then ko "S7 promuovibile che si rompe: la mutazione non si applica"; else
+  no7 "S7: promuovibile che solleva un'eccezione (nessuna stampa) → nessuna promozione" "la verifica della promozione non ha risposto \(exit 1: .*RuntimeError: guasto simulato\)" "$M7C"; fi
+M7="$W/mut-s7-vuoto.sh"; sed 's/^\( *\)if \[ \$prc -ne 0 \] || \[ "\$(printf .%s\\n. "\$pout" | tail -n 1)" != PROMUOVIBILE \]; then   # PROMO-TOKEN$/\1if [ -n "$pout" ]; then/' "$M7C" > "$M7"
+if cmp -s "$M7C" "$M7"; then ko "S7 controprova del token: la mutazione non si applica"; else
+  fin7 "$M7"; if [ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]; then ok; else ko "S7 controprova: con «motivo vuoto = promuovi» il guasto deve promuovere (il test non discrimina)" "$out"; fi; fi
 rm -rf "$W7"
 
 # --- 7. nothing to sign: spec untouched ---

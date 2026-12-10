@@ -576,6 +576,7 @@ finalize-193.codice	code {code}	codice {code}
 finalize-193.codice_fail	code not verifiable (driver.py codice: {why})	codice non verificabile (driver.py codice: {why})
 finalize-193.no_cop	result.json of the review missing or unreadable (--copertura)	result.json della review assente o illeggibile (--copertura)
 finalize-193.finding	blocking finding of the review ({sev}: {t})	rilievo bloccante della review ({sev}: {t})
+finalize-193.promo_failed	the check of the promotion did not answer (exit {rc}: {why})	la verifica della promozione non ha risposto (exit {rc}: {why})
 driver-193.nv_not_promoted	; no promotion in this phase: {why}	; nessuna promozione in questa fase: {why}
 
 # --- run-phase (lingua-converti.py)

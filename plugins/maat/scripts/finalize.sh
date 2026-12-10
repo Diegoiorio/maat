@@ -208,9 +208,15 @@ if [ $promo -eq 1 ]; then
   "$FIC_PY" "$(win "$drvp")" codice "$WSPEC" > "$pd/codice" 2>&1; echo $? > "$pd/codice.rc"
   cpj=0; [ -f "$run/counterproof/mutations.json" ] && cpj=1
   mdet=""; [ ${#miss[@]} -gt 0 ] && { mdet=$(printf '%s; ' "${miss[@]}"); mdet=${mdet%; }; }
-  why=$(py promuovibile "$WSPEC" "$(win "$pd")" "$([ -n "$cop" ] && win "$cop")" "$mdet" "$nfail" "$cpj" ${REQ[@]+"${REQ[@]}"} | tr -d '\r')
+  # fail-closed (1.9.3, review): promoted only when promuovibile exits 0 AND its last line is the token PROMUOVIBILE;
+  # a crash (no output, a traceback on stderr) or any other output is «not promoted», with its reason
+  pout=$(py promuovibile "$WSPEC" "$(win "$pd")" "$([ -n "$cop" ] && win "$cop")" "$mdet" "$nfail" "$cpj" ${REQ[@]+"${REQ[@]}"} 2> "$pd/promo.err")
+  prc=$?; pout=$(printf '%s' "$pout" | tr -d '\r')
+  perr=$(tr -d '\r' < "$pd/promo.err" | grep -v '^[[:space:]]*$' | tail -n 1)
   rm -rf "$pd"
-  if [ -n "$why" ]; then
+  if [ $prc -ne 0 ] || [ "$(printf '%s\n' "$pout" | tail -n 1)" != PROMUOVIBILE ]; then   # PROMO-TOKEN
+    if [ $prc -eq 0 ] && [ -n "$pout" ]; then why=$pout
+    else why=$(msg finalize-193.promo_failed rc="$prc" why="${perr:--}"); fi
     echo "promozione: no — $why"
     echo "finalize: esito=INVARIATO — $(msg finalize.nothing_to_sign rs="${rs}" fs="${fs}")"
     exit 4
@@ -510,9 +516,12 @@ def promuovibile(spec, pd, cop, miss, nfail, cp, req):
     now = rd("tree").strip()
     rt = ""
     if mt and now:
-        p = subprocess.run(["git", "rev-parse", "--verify", "-q", mt.group(1) + "^{tree}"], cwd=os.path.dirname(spec)
-                           or ".", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        rt = p.stdout.decode("utf-8", "replace").strip() if p.returncode == 0 else ""
+        try:   # git missing or not runnable: no tree, so no promotion (1.9.3, review)
+            p = subprocess.run(["git", "rev-parse", "--verify", "-q", mt.group(1) + "^{tree}"], cwd=os.path.dirname(spec)
+                               or ".", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            rt = p.stdout.decode("utf-8", "replace").strip() if p.returncode == 0 else ""
+        except OSError:
+            rt = ""
     if not rt or rt != now:  # PROMO-TREE
         return T("finalize-193.tree")
     aperte = [(g, c) for g, c in classifica_righe(spec, req, cp == "1") if c != "driver"]  # PROMO-RIGHE
@@ -536,8 +545,8 @@ def promuovibile(spec, pd, cop, miss, nfail, cp, req):
 
 def cmd_promuovibile(spec, pd, cop, miss, nfail, cp, *req):
     why = promuovibile(spec, pd, cop, miss, nfail, cp, req)
-    if why:
-        print(" ".join(why.split()))
+    # the shell promotes only on this explicit token (1.9.3, review): an exception prints nothing and is not a yes
+    print(" ".join(why.split()) if why else "PROMUOVIBILE")
 
 
 def cmd_scrivi(spec, stato, det):
