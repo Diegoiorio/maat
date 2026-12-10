@@ -2755,7 +2755,8 @@ if [ "$phase" = review ] && [ $code -eq 0 ] && [ -f "${dir%.run}.md" ]; then
     FIC_GATES="$GATES" FIC_GATES_ROOT="$FIC_REPO" bash "$FINALIZE" --level "$(gates_level)" ${cop_args[@]+"${cop_args[@]}"} "$dir" > "$dir/log/$label.finalize" 2>&1
     frc=$?
     echo "exit=$frc" >> "$dir/log/$label.finalize"
-    case $frc in 0|1|3|4|5) ;; *) fin_fail="finalize fallito ($(msg run-phase.fin_failed rc="$frc" label="$label"))" ;; esac   # 5 = DEV_PENDING written (1.9.3, S8)
+    # 0|1|3|4 as before; 5 = DEV_PENDING written (1.9.3, S8); any other exit is a STOP (fail-closed: fin_fail)
+    case $frc in 0|1|3|4|5) ;; *) fin_fail="finalize fallito ($(msg run-phase.fin_failed rc="$frc" label="$label"))" ;; esac
   fi
 fi
 # driver counterproofs with the mirror not restored (counterproof.sh exit 5): we stop, as in the worker
