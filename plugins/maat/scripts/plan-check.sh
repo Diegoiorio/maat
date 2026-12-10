@@ -4802,6 +4802,8 @@ def includi(po, pn, so_, sn_):
         co, cn = Counter(x[1] for x in po if x[0] == k), Counter(x[1] for x in pn if x[0] == k)
         if k in b and co - cn:  # CATENA-ANTENATI
             return "catena"
+    if any(len(x) > 3 and x[3] for x in pn):  # GUARDIA-RIGA-PRIMA (JS only: the pytest nodes have no such field)
+        return "catena"
     if Counter(sn_) - Counter(so_):  # USCITE-ANTICIPATE
         return "catena"
     return ""
@@ -4881,22 +4883,16 @@ def importi_js(op, np_, so):
 JS_APRE = re.compile(r"^\s*(?:\}\s*)?(if|else|for|while|do|try|catch|finally|switch)\b")
 
 
-def catene_js(corpo, attesi):
-    """the protected lines of a JS body (protetti_js) with the chain of the blocks that hold them (the kind of the line
-    that opened each brace: if, for, try, …, callback, block), and the returns before a protected line, each as
-    (return, the first protected line after it)"""
-    stack, prot, ret = [], [], []
-    # 1.9.3 (review of S5), fail-closed: a line inside or touching a /* … */ block is never a present protected line
-    # (BLOCCO-COMMENTO), and a protected line under a guard without braces gets the link «guard» in its chain
-    # (GUARDIA-SENZA-GRAFFE): the previous code line closes the condition of if/else if/for/while (one or more lines),
-    # ends with && || ?, or is a bare else/do; or the line itself starts with && || ? :. The chains are compared with
-    # reading of test-red, so only a context that changed is a violation.
-    inb, guard, ctrl, depth = False, False, False, 0
-    for i, l in enumerate(corpo.split("\n")):
+def righe_js(corpo, attesi):
+    """per line of a JS body: (line, its code without comments, protected?). Fail-closed: a line inside or touching a
+    /* … */ block is never a present protected line (BLOCCO-COMMENTO); a line inside the block has no code"""
+    out, inb = [], False
+    for l in corpo.split("\n"):
         c0 = LITERAL.sub("\x22\x22", l)
         tocca = inb or "/*" in re.sub(r"//.*$", "", c0)
         if inb:
             if "*/" not in c0:
+                out.append((l, "", False))
                 continue
             inb, c0 = False, c0[c0.index("*/") + 2:]
         c0 = re.sub(r"/\*.*?\*/", "", c0)
@@ -4904,21 +4900,69 @@ def catene_js(corpo, attesi):
         if j >= 0 and (k < 0 or j < k):
             inb, c0 = True, c0[:j]  # BLOCCO-APERTO
         if COMMENT.match(l) and not l.strip().startswith("*/"):
+            out.append((l, "", False))
             continue
-        c = re.sub(r"//.*$", "", c0)
-        s = c.strip()
-        if ("expect(" in l or "assert" in l) and any(nrm(a) in nrm(l) for a in attesi) and not tocca:  # BLOCCO-COMMENTO
-            g = guard or bool(re.match(r"^(&&|\|\||\?|:)", s))
-            prot.append((nrm(l), tuple(stack) + (("guard",) if g else ()), i))  # GUARDIA-SENZA-GRAFFE
-        if s:
-            if not ctrl and re.match(r"^(\}\s*)?(if|else\s+if|for|while)\s*\(", s):
-                ctrl, depth = True, 0
-            if ctrl:
-                depth += s.count("(") - s.count(")")
-                guard = depth <= 0 and s.endswith(")")
-                ctrl = depth > 0
-            else:
-                guard = bool(re.search(r"(&&|\|\||\?)$", s) or re.match(r"^(\}\s*)?(else|do)$", s))
+        prot = ("expect(" in l or "assert" in l) and any(nrm(a) in nrm(l) for a in attesi) and not tocca  # BLOCCO-COMMENTO
+        out.append((l, re.sub(r"//.*$", "", c0), prot))
+    return out
+
+
+def prima_js(righe, i):
+    """the previous code line of line i (blank, comment and block comment lines skipped): (line, stripped code, protected?)
+    or None at the top of the body"""
+    for l, c, p in reversed(righe[:i]):
+        if c.strip():
+            return l, c.strip(), p
+    return None
+
+
+def guardia_js(righe, i, rif):
+    """1.9.3 (review of S5, round 2), one general fail-closed rule: the previous code line of the protected line i is a
+    guard unless it ends a statement or opens or closes a block (ends with ; { }), or is a protected line or an assertion
+    line of test-red (ending with ) or ;), or is the very line before the same assertion in test-red. Anything else
+    (an if or loop condition, else, =>, a comma, && || ? :, an operator, an identifier, a call without ;) is a guard.
+    A protected line that itself starts with && || ? : is a guard too. rif: (the assertion lines of test-red, the
+    lines before each of its protected lines)"""
+    l, c, _ = righe[i]
+    if re.match(r"^(&&|\|\||\?|:)", c.strip()):
+        return True
+    pr = prima_js(righe, i)
+    if pr is None:
+        return False
+    pl, ps, pp = pr
+    if ps.endswith((";", "{", "}")):
+        return False
+    asserzione = ps.endswith((")", ";")) and ("expect(" in pl or "assert" in pl)
+    if asserzione and (pp or nrm(pl) in rif[0]):
+        return False
+    return ps not in rif[1].get(nrm(l), ())
+
+
+def rif_js(corpo, attesi):
+    """what guardia_js reads of test-red: its assertion lines, and the code line before each protected line"""
+    righe = righe_js(corpo, attesi)
+    asserzioni = {nrm(l) for l, c, p in righe if c.strip() and ("expect(" in l or "assert" in l)}
+    prima = {}
+    for i, (l, c, p) in enumerate(righe):
+        if p:
+            pr = prima_js(righe, i)
+            prima.setdefault(nrm(l), set()).add(pr[1] if pr else "")
+    return asserzioni, prima
+
+
+def catene_js(corpo, attesi, rif=None):
+    """the protected lines of a JS body (protetti_js) with the chain of the blocks that hold them (the kind of the line
+    that opened each brace: if, for, try, …, callback, block) and whether the line before guards them (guardia_js, read
+    against rif, the body of test-red; never for test-red itself), and the returns before a protected line, each as
+    (return, the first protected line after it)"""
+    stack, prot, ret = [], [], []
+    righe = righe_js(corpo, attesi)
+    rr = rif_js(rif, attesi) if rif is not None else None
+    for i, (l, c, p) in enumerate(righe):
+        if p:
+            prot.append((nrm(l), tuple(stack), i, rr is not None and guardia_js(righe, i, rr)))
+        if not c.strip():
+            continue
         if re.search(r"(?<![\w$.])return(?![\w$])", c):
             ret.append(i)
         m = JS_APRE.match(c)
@@ -4930,7 +4974,7 @@ def catene_js(corpo, attesi):
                 stack.append(kind)
     salti = []
     for r in ret:
-        dopo = [p[0] for p in prot if p[2] > r]
+        dopo = [x[0] for x in prot if x[2] > r]
         if dopo:
             salti.append(("return", dopo[0]))
     return prot, salti
@@ -4982,7 +5026,7 @@ def rilievo_r3(T, nome, so, sn, attesi, v, fine):
         w = importi_js(so[:bo[0]], sn[:bn[0]], so) if so[bo[1]:] == sn[bn[1]:] else "changed after the test"
         if w:
             v("d_outside", "%s (%s)" % (T["path"], w))
-        pn, sn_ = catene_js(sn[bn[0]:bn[1]], attesi)
+        pn, sn_ = catene_js(sn[bn[0]:bn[1]], attesi, so[bo[0]:bo[1]])
         w = includi(po, pn, so_, sn_)
         if w:
             v("d_assert", w)
