@@ -97,7 +97,7 @@ jsonl	progetto-catene-chiuse	spec-esempio-catena-b-1-dati.run/log/02-implement.j
 spec	progetto-catene-chiuse	spec-esempio-catena-c	STOP	C2-chiusura-fallita	-
 spec	progetto-catene-chiuse	spec-esempio-catena-c-1-report	DONE	13-legacy	-
 spec	progetto-catene-chiuse	spec-esempio-catena-k	CHIUSURA	C2-dev	-
-spec	progetto-catena-codice-cambiato	spec-esempio-catena-d	WAIT	C2-codice-cambiato	-
+spec	progetto-catena-codice-cambiato	spec-esempio-catena-d	WAIT	C2-anello-riaperto	-
 spec	progetto-catena-codice-cambiato	spec-esempio-catena-d-1-core	REVIEW	13-stale	-
 jsonl	progetto-catena-codice-cambiato	spec-esempio-catena-d-1-core.run/log/02-implement.jsonl	-	structured-output,fase-implement,phase-result,none	-
 jsonl	progetto-catena-codice-cambiato	spec-esempio-catena-d-1-core.run/log/03-review.jsonl	-	structured-output,fase-review,phase-result,none	-

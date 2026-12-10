@@ -266,6 +266,18 @@ Last code phase: (nessuna)
 State: c989ef9b37c9
 Next: REVIEW — NEEDS_VERIFICATION: un tentativo di promozione
 == exit 0
+== progetto-singoli/spec-esempio-dev-pending
+Plan status: APPROVED
+Plan basis: FRESH
+Review section: present
+Review status: APPROVED
+Feature status: DEV_PENDING
+Reviewed contract: FRESH
+Code: FRESH
+Last code phase: 02-implement · PHASE RESULT implement: OK — a() returns the new value · result.json: OK — m
+State: 952e82b797b5
+Next: REVIEW — APPROVED + DEV_PENDING con DEV disponibile: un tentativo di promozione con la verifica DEV
+== exit 0
 == progetto-singoli/spec-esempio-finalize-older
 Plan status: APPROVED
 Plan basis: FRESH
@@ -526,6 +538,17 @@ Code: LEGACY
 Last code phase: (nessuna)
 State: d9b2a8bccc6f
 Next: DONE — sezione senza snapshot (legacy): freschezza del codice non verificabile
+== exit 0
+== progetto-catene-chiuse/spec-esempio-catena-k
+Plan status: (assente)
+Plan basis: n/a
+Catena: madre di 2 anelli · spec-esempio-catena-a-1-api chiuso; spec-esempio-catena-a-2-ui chiuso; Chiusura: DEV_PENDING — base b233fbc0bd6ee25864a82f50822a148cca49e063 · tree a5d91e884afda4c93dea1889428310d13644de83 · gates PASS (k) · e2e NOT RUN (--no-dev): e2e-1-x.spec.ts · dev: - · 2026-01-01T12:00:00Z
+Review section: absent
+Reviewed contract: n/a
+Code: n/a
+Last code phase: (nessuna)
+State: 99c0e87a16a0
+Next: CHIUSURA — chiusura DEV_PENDING senza piu' la sua causa (FRESH): la chiusura si rifa'
 == exit 0
 == progetto-catena-codice-cambiato/spec-esempio-catena-d
 Plan status: (assente)

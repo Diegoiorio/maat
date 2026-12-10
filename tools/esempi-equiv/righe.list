@@ -46,7 +46,8 @@ C1-primo-assente	STOP — mother: a child spec missing
 C1-anello-aperto	WAIT — mother: the first ring not closed
 C2-chiusura-assente	CHIUSURA — mother, all rings closed, no chiusura.txt
 C2-done	DONE — mother, «Chiusura: IMPLEMENTED» and the chain code FRESH
-C2-codice-cambiato	CHIUSURA — mother, chain code changed after the closing
+C2-anello-riaperto	WAIT — mother with «Chiusura: IMPLEMENTED», a ring's code changed after the closing: the ring is open again, the cycle goes back to it (1.9.3, S4 point 2)
+# 1.9.3: «CHIUSURA — chain code changed after the closing» (chain_redo, every ring still closed) has no public case since S4: a change to a ring's code reopens the ring first (C2-anello-riaperto)
 C2-chiusura-fallita	STOP — mother, closing failed
 C2-dev	CHIUSURA — mother, «Chiusura: DEV_PENDING» without --no-dev or without its cause (1.9.3): the closing again, never DONE
 C3	WAIT — ring k>1 towards PLAN, the plan of k-1 not APPROVED
