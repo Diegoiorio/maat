@@ -4886,12 +4886,39 @@ def catene_js(corpo, attesi):
     that opened each brace: if, for, try, …, callback, block), and the returns before a protected line, each as
     (return, the first protected line after it)"""
     stack, prot, ret = [], [], []
+    # 1.9.3 (review of S5), fail-closed: a line inside or touching a /* … */ block is never a present protected line
+    # (BLOCCO-COMMENTO), and a protected line under a guard without braces gets the link «guard» in its chain
+    # (GUARDIA-SENZA-GRAFFE): the previous code line closes the condition of if/else if/for/while (one or more lines),
+    # ends with && || ?, or is a bare else/do; or the line itself starts with && || ? :. The chains are compared with
+    # reading of test-red, so only a context that changed is a violation.
+    inb, guard, ctrl, depth = False, False, False, 0
     for i, l in enumerate(corpo.split("\n")):
+        c0 = LITERAL.sub("\x22\x22", l)
+        tocca = inb or "/*" in re.sub(r"//.*$", "", c0)
+        if inb:
+            if "*/" not in c0:
+                continue
+            inb, c0 = False, c0[c0.index("*/") + 2:]
+        c0 = re.sub(r"/\*.*?\*/", "", c0)
+        k, j = c0.find("//"), c0.find("/*")
+        if j >= 0 and (k < 0 or j < k):
+            inb, c0 = True, c0[:j]  # BLOCCO-APERTO
         if COMMENT.match(l) and not l.strip().startswith("*/"):
             continue
-        c = re.sub(r"//.*$", "", LITERAL.sub("\x22\x22", l))
-        if ("expect(" in l or "assert" in l) and any(nrm(a) in nrm(l) for a in attesi):
-            prot.append((nrm(l), tuple(stack), i))
+        c = re.sub(r"//.*$", "", c0)
+        s = c.strip()
+        if ("expect(" in l or "assert" in l) and any(nrm(a) in nrm(l) for a in attesi) and not tocca:  # BLOCCO-COMMENTO
+            g = guard or bool(re.match(r"^(&&|\|\||\?|:)", s))
+            prot.append((nrm(l), tuple(stack) + (("guard",) if g else ()), i))  # GUARDIA-SENZA-GRAFFE
+        if s:
+            if not ctrl and re.match(r"^(\}\s*)?(if|else\s+if|for|while)\s*\(", s):
+                ctrl, depth = True, 0
+            if ctrl:
+                depth += s.count("(") - s.count(")")
+                guard = depth <= 0 and s.endswith(")")
+                ctrl = depth > 0
+            else:
+                guard = bool(re.search(r"(&&|\|\||\?)$", s) or re.match(r"^(\}\s*)?(else|do)$", s))
         if re.search(r"(?<![\w$.])return(?![\w$])", c):
             ret.append(i)
         m = JS_APRE.match(c)

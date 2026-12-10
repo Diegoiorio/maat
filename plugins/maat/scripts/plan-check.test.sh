@@ -3356,6 +3356,25 @@ else echo "FAIL [controprova S5 raises: la mutazione non si applica]"; fail=$((f
 if mutpc s5inc 's/^    if a - b:  # INCLUSIONE-PROTETTI$/    if len(po) > len(pn):/'; then
   expect 0 "^trasformazione: " "controprova S5: col solo conteggio dei nodi protetti l'asserzione cambiata a parita' di numero passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5inc/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-camb.py" --run-dir "$S5RUN"
 else echo "FAIL [controprova S5 inclusione: la mutazione non si applica]"; fail=$((fail+1)); fi
+# 1.9.3 (review of S5): R3 for vitest, fail-closed. The same protected line under a guard without braces (an if without
+# braces, «cond &&» on the line before) is d_assert (catena); inside a /* … */ block it is not present (d_assert).
+# Counterproofs: the old reading (no «guard» link; no block comment state) lets each case through (red).
+sost "$T/s5-old.ts" "$T/s5-ifng.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito)\n    expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: riga protetta sotto un if senza graffe = d_assert (catena)" -- krc "$T/s5-ifng.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-and.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  esito.errore &&\n    expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: riga protetta dopo «cond &&» sulla riga prima = d_assert (catena)" -- krc "$T/s5-and.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-blc.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  /*\n  expect(esito.errore).toBe('sconto oltre la soglia')\n  */\n"
+expect 1 "^violazione d_assert: 1 -> 0$" "S5 corretto rilievo vitest: riga protetta dentro un commento /* … */ = d_assert (non presente)" -- krc "$T/s5-blc.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-ifml.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito &&\n      esito.errore)\n    expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: if senza graffe con la condizione su due righe = d_assert (catena)" -- krc "$T/s5-ifml.ts" "$T/s5-old.ts" T3
+expect 0 "^trasformazione: rilievo/vitest — libera$" "S5 corretto rilievo vitest: la versione di test-red contro se stessa resta libera (nessun falso «guard»)" -- krc "$T/s5-old.ts" "$T/s5-old.ts" T3
+if mutpc s5grd 's/^\( *\)prot.append((nrm(l), tuple(stack) + (("guard",) if g else ()), i))  # GUARDIA-SENZA-GRAFFE$/\1prot.append((nrm(l), tuple(stack), i))/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza il legame guard l'if senza graffe passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-ifng.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: " "controprova S5: senza il legame guard «cond &&» passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-and.ts" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 guard: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s5blc 's/^\( *\)inb, c0 = True, c0\[:j\]  # BLOCCO-APERTO$/\1pass/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza lo stato del commento a blocco la riga commentata conta come presente (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5blc/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-blc.ts" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 commento a blocco: la mutazione non si applica]"; fail=$((fail+1)); fi
 cp "$T/s5-old.py" "$S5R/$PYT"
 
 # ── 1.9.3 (N2): the reds of vitest — grouped FAIL headers, twins of a describe matrix, `\`` in a code span, code frame ──
