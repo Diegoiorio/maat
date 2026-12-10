@@ -129,6 +129,13 @@ imp=0; red=0; div=0
 grep -q IMPORTROTTO src.ts other.ts uncovered.ts 2>/dev/null && imp=1
 grep -q ROSSO src.ts other.ts 2>/dev/null && red=1
 grep -q DIVERSO src.ts 2>/dev/null && div=1
+# 1.9.3 (S11): FAKE_DATI <path from the cwd>: the test reads a repository file as data (missing -> red on another text);
+# FAKE_DATI_SCRIVI <path>: the test writes there its cwd, and says so if it finds the cwd of another run
+[ -n "${FAKE_DATI:-}" ] && [ ! -f "$FAKE_DATI" ] && { red=0; div=1; }
+if [ -n "${FAKE_DATI_SCRIVI:-}" ]; then
+  [ -f "$FAKE_DATI_SCRIVI" ] && [ "$(cat "$FAKE_DATI_SCRIVI")" != "$PWD" ] && echo "scritto_altrui" >> "$FAKE_LOG.all"
+  echo "$PWD" > "$FAKE_DATI_SCRIVI"
+fi
 python3 - "$out" "$pat" "$imp" "$red" "$div" "$PWD/tests/a.test.ts" <<'PYEOF'
 import json, os, re, sys
 out, pat, imp, red, div, name = sys.argv[1:7]
@@ -668,6 +675,40 @@ check "pytest: schema.prisma copiato nella copia" 'cmp -s "$R/modules/db/prisma/
 rm -rf "$R/modules/db/prisma/migrations/m1"
 cpr "$(mj nc2.json "[$(entry NC2 modules/api/app/core.py 'UNO = 1' 'UNO = 1  # ROSSO' modules/api/tests/test_core.py 'tests/test_core.py::test_uno' 'assert 2 == 1')]")"
 check "  allineata: una migrazione tolta sparisce dalla copia" '[ ! -e "$HOME/fic-mirror/modules/db/prisma/migrations/m1" ] && [ -f "$HOME/fic-mirror/modules/db/prisma/schema.prisma" ]'
+
+# 13b. 1.9.3 (S11): step 2 copies the copia_anche folders of the module with copia into EVERY private copy (a test that
+#     reads a repository file outside its module as data); a write there stays in its copy. A copia_anche that contains
+#     radice_pacchetti is refused before any copy. Counterproofs: without the copy -> rosso_diverso; without the check
+#     the parent folder is synced.
+mkdir -p "$R/dati"; echo uno > "$R/dati/x"
+anche_cfg() { python3 -c 'import json, sys
+c = json.load(open(sys.argv[1], encoding="utf-8")); c["moduli"][0]["copia_anche"] = json.loads(sys.argv[3])
+json.dump(c, open(sys.argv[2], "w", encoding="utf-8"))' "$R/.claude/maat.json" "$1" "$2"; }
+anche_cfg "$T/anche.json" '["dati"]'
+L_AN=$(mj an.json "[$(entry AN1 $V/src.ts 'x = 1' 'x = 2 // ROSSO'),$(entry AN2 $V/other.ts 'y = 1' 'y = 2 // ROSSO')]")
+DATI=../../../../dati
+MAAT_CONFIG=$T/anche.json FAKE_DATI=$DATI/x FAKE_DATI_SCRIVI=$DATI/scritto FIC_CP_PARALLEL=2 cpr "$L_AN"
+check_par "copia_anche al gradino 2: ogni copia privata ha dati/x -> rosso_asserzione" '[ "$(rc)" = 0 ] && tail -1 "$T/out" | grep -q "esito=PASS prove=2/2 .*luogo=copie(2)" && [ "$(field AN1 esito)" = rosso_asserzione ] && [ "$(field AN2 esito)" = rosso_asserzione ]'
+check_par "  una scrittura in dati/ resta nella sua copia: nessun run la vede da un'altra, il mirror non la ha" '! grep -q "^scritto_altrui" "$FAKE_LOG.all" && [ "$(grep -c "args=vitest" "$FAKE_LOG.all")" = 2 ] && [ ! -e "$HOME/fic-mirror/dati/scritto" ]'
+rm -rf "$T/pl-an"; mkplug "$T/pl-an"
+sed -i 's/^      \[ -n "\$a" \] \&\& \[ -d "\$MIR\/\$a" \] || continue$/      continue/' "$T/pl-an/scripts/counterproof.sh"
+if cmp -s "$CP" "$T/pl-an/scripts/counterproof.sh"; then echo "FAIL [controprova S11 copia privata: la mutazione non si applica]"; fail=$((fail+1)); n=$((n+1))
+else
+  MAAT_CONFIG=$T/anche.json FAKE_DATI=$DATI/x FIC_CP_PARALLEL=2 CPX="$T/pl-an/scripts/counterproof.sh" cpr "$L_AN"
+  check_par "  controprova: senza la copia di copia_anche nelle copie private -> rosso_diverso" '[ "$(field AN1 esito)" = rosso_diverso ] && [ "$(field AN2 esito)" = rosso_diverso ]'
+fi
+for a in . modules; do
+  anche_cfg "$T/anche-c.json" "[\"$a\"]"
+  rm -f "$T/rsync-an.log"; MAAT_CONFIG=$T/anche-c.json FAKE_RSYNC_LOG=$T/rsync-an.log FIC_CP_PARALLEL=1 cpr "$L_AN"
+  check "copia_anche [\"$a\"] contiene radice_pacchetti -> BLOCKED anche_contains, exit 3, nessuna copia" '[ "$(rc)" = 3 ] && grep -q "esito=BLOCKED (copia_anche $a del modulo fe contiene la sua radice_pacchetti (modules/app)" "$T/out" && [ ! -s "$T/rsync-an.log" ] && [ ! -f "$FAKE_LOG.all" ]'
+done
+sed -i 's/^  \[ -z "\$x" \] || blocked "\$(msg counterproof-193.anche_contains .*$/  :/' "$T/pl-an/scripts/counterproof.sh"
+if ! grep -q '^  :$' "$T/pl-an/scripts/counterproof.sh"; then echo "FAIL [controprova S11 anche_contains: la mutazione non si applica]"; fail=$((fail+1)); n=$((n+1))
+else
+  rm -f "$T/rsync-an.log"; MAAT_CONFIG=$T/anche-c.json FAKE_RSYNC_LOG=$T/rsync-an.log FAKE_RSYNC_NOOP=1 FIC_CP_PARALLEL=1 CPX="$T/pl-an/scripts/counterproof.sh" cpr "$L_AN"
+  check "  controprova: senza il controllo la cartella genitore modules/ e' sincronizzata nel mirror" 'grep -q -- "$R/modules/ $HOME/fic-mirror/modules/" "$T/rsync-an.log"'
+fi
+rm -rf "$T/pl-an" "$R/dati" "$HOME/fic-mirror/dati"
 
 # 14. per-module sync on the example: mutations on both modules -> the same effective sources, destinations and
 #     exclusions as before (EXCL_APP for modules/app, EXCL_API for modules/api, now from the core's single list) and cleanup of

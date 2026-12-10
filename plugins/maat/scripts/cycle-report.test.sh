@@ -289,6 +289,18 @@ printf '%s\n' "2026-11-06T10:00:00Z · avvio · x" "2026-11-06T10:00:02Z · E3 0
 hs=$("$FIC_PY" "$W/cr-su.py" --projects "$WP/projects" "$WP/hv/spec-hs.run" 2>&1)
 { ! cmp -s "$CR" "$W/cr-su.py" && grep -q "   Size: piccola" <<< "$hs"; } && ok ||
   ko "controprova: un lettore che torna a piccola dopo l'escalation → Size: piccola (rosso)" "$hs"
+# --- 1.9.3 (S8): DEV_PENDING, from the Finalize: line of the spec and the mother's chiusura.txt: own field and line ---
+HP8="$W/hv/spec-dp.run"; mkdir -p "$HP8" && cp -r "$R/log" "$HP8/"
+printf '%s\n' "# DP" "## Review implementazione" "Review status: APPROVED" "Feature status: DEV_PENDING" \
+  "Finalize: DEV_PENDING — snapshot 0123456789ab — gate tests-be · dev: dev:RF1 e2e:e2e-1.spec.ts · 2026-12-09T10:00:00Z" > "$W/hv/spec-dp.md"
+hp=$("$FIC_PY" "$CR" --projects "$WP/projects" "$HP8" 2>&1)
+grep -qx "   DEV pendente: dev:RF1 e2e:e2e-1.spec.ts — non IMPLEMENTED" <<< "$hp" && ok || ko "S8: Finalize: DEV_PENDING → riga «DEV pendente: … — non IMPLEMENTED»" "$hp"
+hj=$("$FIC_PY" "$CR" --json --projects "$WP/projects" "$HP8" 2>&1)
+grep -q '"dev_pendente": "dev:RF1 e2e:e2e-1.spec.ts"' <<< "$hj" && ok || ko "S8 --json: campo dev_pendente" "$hj"
+printf 'Chiusura: DEV_PENDING — base b · tree t · gates PASS (k) · e2e NOT RUN (--no-dev): e2e-2.spec.ts · dev: spec-m-1:dev:RF1 · 2026-12-09T10:00:00Z\n' > "$HP8/chiusura.txt"
+hj=$("$FIC_PY" "$CR" --json --projects "$WP/projects" "$HP8" 2>&1)
+grep -q '"dev_pendente": "dev:RF1 e2e:e2e-1.spec.ts; spec-m-1:dev:RF1; e2e: e2e-2.spec.ts"' <<< "$hj" && ok || ko "S8 --json: dev_pendente anche dalla Chiusura: DEV_PENDING della madre" "$hj"
+grep -q "DEV pendente" <<< "$hv" && ko "S8: senza DEV_PENDING nessuna riga DEV pendente" "$hv" || ok
 # --- 1.8.0 (B10, D3): a final STOP of the driver on a decision no script verified is reported, from driver.log ---
 HD="$W/hv/spec-hd.run"; mkdir -p "$HD" && cp -r "$R/log" "$HD/"
 printf '%s\n' "2026-11-16T10:00:00Z Next: PLAN — x" \
@@ -347,6 +359,18 @@ sed 's/^        if DEV_ACCETTATA_RIGA not in l:$/        if True:/' "$CR" > "$W/
 hk=$(crk "$HK" "$W/cr-dl.py")
 { ! cmp -s "$CR" "$W/cr-dl.py" && grep -q "test difettoso 0" <<< "$hk"; } && ok ||
   ko "controprova: un lettore che ignora driver.log perde la deviazione col file cancellato (rosso)" "$hk"
+# 1.9.3 (S5): the third family, rilievo-test (a test corrected on a finding of the review), from the file and driver.log
+printf 'rilievo-test: T2 — 0a1b2c3d — il teardown solleva\tACCEPT — only the teardown\t0\n' > "$HK/log/05-fix.deviazioni-impl"
+printf '%s\n' "2026-12-09T10:00:00Z Deviazione accettata: 07-fix · rilievo-test · T3 · sha=0123456789ab" >> "$HK/driver.log"
+hk=$(crk "$HK")
+grep -qx "   Deviazioni accettate: test-data 1 · test difettoso 1 · rilievo-test 2" <<< "$hk" && ok || ko "1.9.3 S5 terza famiglia rilievo-test contata (file e driver.log)" "$hk"
+hj=$( (unset MAAT_CONFIG; "$FIC_PY" "$CR" --json --projects "$WP/projects" "$HK" 2>&1) )
+grep -q '"rilievo-test": 2' <<< "$hj" && ok || ko "1.9.3 S5 --json: rilievo-test in deviazioni_accettate" "$hj"
+sed 's/^                ("rilievo-test", ("rilievo-test: ", "finding-test: ")))   # 1.9.3 (S5): the third family$/                )/' "$CR" > "$W/cr-rt.py"
+hk=$(crk "$HK" "$W/cr-rt.py")
+{ ! cmp -s "$CR" "$W/cr-rt.py" && ! grep -q "rilievo-test 2" <<< "$hk"; } && ok ||
+  ko "controprova S5: un lettore senza la famiglia rilievo-test non la conta (rosso)" "$hk"
+rm -f "$HK/log/05-fix.deviazioni-impl"
 mcols() { # $1 csv file → per row: number of fields and last field, "|" between rows
   "$FIC_PY" -c 'import csv, sys
 print("|".join("%d:%s" % (len(r), r[-1]) for r in csv.reader(open(sys.argv[1], encoding="utf-8", newline=""))))' "$1" | tr -d '\r'

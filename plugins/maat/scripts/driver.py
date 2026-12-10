@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """driver.py — deterministic orchestrator of /full-implementation-cycle (harness-pt14, block 1).
 
-    driver.py next <spec.md>                   the resume table, the answer of cycle-state.sh (State/Next)
+    driver.py next <spec.md> [--no-dev]        the resume table, the answer of cycle-state.sh (State/Next); 1.9.3 (S8):
+                                               --no-dev (a parameter, never the environment) for rows 12d and C2-dev
+    driver.py causa-dev <madre.md> [<e2e>…]    (1.9.3, S8) causa_dev of a chain's closing with --no-dev: «dev<TAB><ring>:
+                                               <tokens>; …» and «e2e<TAB><spec…>», nothing without a cause (run-phase.sh)
     driver.py run <spec.md> [--max-fasi N] [--dry-run] [-- <flags forwarded to the phases>…]
                                                the state machine: next -> phase -> next … until DONE/STOP/WAIT
     driver.py valida <log.jsonl> <schema> <fase> <result.json>
@@ -16,6 +19,9 @@
     driver.py righe [<cap>]                    instruction lines loaded per phase; exit 1 if the BASE load of one
                                                exceeds the cap (default 300); separately, with no cap, the conditional files,
                                                the load with plan writing (autore.md) and that of the sub-agents
+    driver.py codice <spec.md>                 (1.9.3, S4) «Code: <FRESH|STALE|UNKNOWN|LEGACY|n/a>» and the lines of the
+                                               check: the code of the spec (IMPLEMENTED, NEEDS_VERIFICATION, DEV_PENDING),
+                                               with the ring's base for a ring of a chain; plan-check.sh closed, finalize.sh
 
 CHAINS in `run`: a WAIT naming a ring makes the driver go on with that spec; the DONE of a ring brings it
 back to the mother (which names the next ring or the closing). Same budget, same anti-loop; a hand-over
@@ -60,8 +66,11 @@ check it through python.sh (fic_py_min_ok). So that the check is always reached,
 PYTHON 3.7 (no walrus, no match, no `X | Y` types, no str.removeprefix): an older interpreter must reach the STOP, not a
 SyntaxError.
 
-EXITS of `run`: 0 DONE · 1 STOP · 2 usage · 3 WAIT (chain) · 4 phase running (RUNNING) or lock occupato (BUSY).
-The end line is "Driver result: <DONE|STOP|WAIT|BUSY|RUNNING|DRY-RUN> — …" (1.3.0; up to 1.2.x "Esito driver:", with
+EXITS of `run`: 0 DONE · 1 STOP · 2 usage · 3 WAIT (chain) · 4 phase running (RUNNING) or lock occupato (BUSY) ·
+5 DEV_PENDING (1.9.3, S8: with --no-dev every evidence but the DEV items of the plan; NOT IMPLEMENTED. The exit 5 of
+run-phase.sh, guard not active, is another program's code: it ends as a STOP). `--no-dev` in the flags is the
+parameter no_dev of `next` and FIC_NO_DEV ("1" or "", always set, never inherited) for run-phase.sh.
+The end line is "Driver result: <DONE|STOP|WAIT|BUSY|RUNNING|DRY-RUN|DEV_PENDING> — …" (1.3.0; up to 1.2.x "Esito driver:", with
 OCCUPATO and IN CORSO). The phase result lines are read in both languages (PHASE RESULT / ESITO FASE).
 Events: "driver: …" lines on stdout and in <run-dir>/driver.log.
 
@@ -344,7 +353,7 @@ def _json_rule(p):
         # 1.9.0 (K4): in implement/fix the same for a defective-test deviation accepted in log/<label>.deviazioni-impl
         acc_i = _accettate(p[:-len(".result.json")] + ".deviazioni-impl") \
             if d.get("fase") in FASI_IMPL and p.endswith(".result.json") else set()
-        dev_i = [x for x in dev if not (x.startswith(TEST_DIFETTOSO) and x in acc_i)]  # JSON-RULE-IMPL
+        dev_i = [x for x in dev if not (x.startswith(TEST_DIFETTOSO + TEST_RILIEVO) and x in acc_i)]  # JSON-RULE-IMPL
         if [x for x in dev_i if not x.startswith(DIFENSIVA) and not (x.startswith(TEST_DATA) and x in acc)]:  # JSON-RULE-TEST-DATA
             s = "STOP|" + T("cycle-state.json_dev", n=len(dev), devs=one("; ".join(dev)))
         elif bs.lower() not in NESSUNO:
@@ -365,18 +374,253 @@ class _Next(Exception):
         self.msg = msg
 
 
+# ─────────────────────────────────────────────────────────────── the code of a spec (1.9.3, S4)
+# The Feature status for which the code is checked: `next` (row 13; DEV_PENDING for row 12d of S8, which never occurs
+# before S8) and `driver.py codice` (closed of plan-check.sh, the promotion of finalize.sh: NEEDS_VERIFICATION too).
+CODICE_NEXT = ("IMPLEMENTED", "DEV_PENDING")
+CODICE_CMD = ("IMPLEMENTED", "NEEDS_VERIFICATION", "DEV_PENDING")
+
+
+def _rev_line(review, key):
+    rx = re.compile("^" + key + r":[ \t\n\r\f\v]*")
+    for l in review:
+        mm = rx.match(l)
+        if mm:
+            return l[mm.end():]
+    return ""
+
+
+def _rev_list(review, h):
+    res, on = [], False
+    for l in review:
+        if l == h + ":":
+            on = True
+            continue
+        if on and (re.match(r"^[ \t]*$", l) or l.startswith("Excluded:") or l.startswith("Scope:")
+                   or l.startswith("</details>")):
+            break
+        if on:
+            res.append(l)
+    return res
+
+
+def _catena(spec_fs):
+    """The chain of a ring (a spec listed by a mother of the same folder, the first mother that lists it):
+    {madre, k, n, prev, prev_fs, before, after_fs}; None for a mother or a spec outside a chain. It reads files only."""
+    if _cfiglie(spec_fs):
+        return None
+    SPEC = shown(spec_fs)
+    CDIR_fs, CDIR = os.path.dirname(spec_fs), posixpath.dirname(SPEC)
+    CNAME = posixpath.basename(SPEC)
+    CNAME = CNAME[:-3] if CNAME.endswith(".md") and CNAME != ".md" else CNAME
+    try:
+        cand = sorted(os.listdir(CDIR_fs))
+    except OSError:
+        cand = []
+    for n in cand:
+        p = os.path.join(CDIR_fs, n)
+        if not fnmatch.fnmatchcase(n, "spec-*.md") or not os.path.isfile(p):
+            continue
+        try:
+            with open(p, "rb") as fh:
+                if not re.search(rb"(?:^|\n)(?:Figlie|Children):", fh.read()):
+                    continue
+        except OSError:
+            continue
+        if n[:-3] == CNAME:
+            continue
+        l = _cfiglie(p)
+        if CNAME not in l:
+            continue
+        k = l.index(CNAME) + 1
+        res = {"madre": CDIR + "/" + n, "k": k, "n": len(l), "before": l[:k - 1], "prev": "", "prev_fs": "",
+               "after_fs": os.path.join(CDIR_fs, l[k] + ".md") if k < len(l) else ""}
+        if k > 1:
+            res["prev"], res["prev_fs"] = CDIR + "/" + l[k - 2] + ".md", os.path.join(CDIR_fs, l[k - 2] + ".md")
+        return res
+    return None
+
+
+def _touched(run_fs):
+    return {l for l in _records((_read(os.path.join(run_fs, "touched.txt")) or "").replace("\r", "")) if l}
+
+
+def _prev_files(spec_fs, cat):
+    """PREV: the files of the touched.txt of the rings before this one that are not in its own touched.txt."""
+    if not cat:
+        return []
+    cdir = os.path.dirname(spec_fs)
+    prima = set()
+    for c in cat["before"]:
+        prima |= _touched(os.path.join(cdir, c + ".run"))
+    return sorted(prima - _touched(spec_fs[:-3] + ".run" if spec_fs.endswith(".md") else spec_fs + ".run"))
+
+
+def _solo_prev(code_out, prev):
+    """The NEW-SURFACE paths when every path of the delta on the manifest and every NEW-SURFACE (at least one) is in
+    prev; otherwise []. Only the check with the delta listed (not the fallback on the fingerprint)."""
+    righe = code_out.split("\n")
+    if not any(l.strip() == "Status: STALE" for l in righe):
+        return []
+    delta, nuove, on = [], [], False
+    for l in righe:
+        s = l.strip()
+        if s.startswith("Delta ("):
+            on = True
+            continue
+        if not on:
+            continue
+        if not l.startswith("    ") or "\t" not in s:
+            if s.startswith("Test signals") or s.startswith("Gate-only"):
+                break
+            continue
+        w, _, p = s.partition("\t")
+        if w == "NEW-SURFACE":
+            nuove.append(p)
+        elif w != "EXCLUDED-CHANGED":
+            delta.extend(p.split("\t"))
+    ps = set(prev)
+    if nuove and all(p in ps for p in nuove + delta):
+        return nuove
+    return []
+
+
+def _codice(spec_fs, tmp, stati):
+    """(code, code_out) of the review section of the spec: FRESH | STALE | UNKNOWN | LEGACY, or n/a when the Feature
+    status is not one of stati. For a ring k >= 2 of a chain the surface starts at the ring's base (the last .post-tree
+    of ring k-1) and the files of the previous rings are never known (PREV); for a ring whose successor started the
+    current tree is its own last .post-tree; a ring base moved after the review of k is STALE (RING-BASE-MOVED). NO
+    RECURSION: it reads files and runs review-surface.sh and git only, never plan-check.sh closed/basis nor next."""
+    review = _review_lines(_read(spec_fs) or "")
+    fstatus, snap = _rev_line(review, "Feature status"), _rev_line(review, "Reviewed snapshot")
+    if not fstatus.startswith(tuple(stati)):
+        return "n/a", ""
+    if not snap:
+        return "LEGACY", ""
+    scope, excl = _rev_list(review, "Scope"), [re.sub(r" — .*", "", l) for l in _rev_list(review, "Excluded")]
+    scope_f, excl_f = os.path.join(tmp, "scope"), os.path.join(tmp, "excl")
+    for f, ls in ((scope_f, scope), (excl_f, excl)):
+        with open(f, "wb") as fh:
+            fh.write(_enc("".join(l + "\n" for l in ls)))
+    mb = re.match(r".*base ([0-9a-f]{7,})", snap)
+    mt = re.match(r".*tree ([0-9a-f]{7,})", snap)
+    mf = re.match(r".*fingerprint ([0-9a-f]{7,})", snap)
+    b, t, f = (mb.group(1) if mb else ""), (mt.group(1) if mt else ""), (mf.group(1) if mf else "")
+    if not b or not t or not scope:
+        return "UNKNOWN", "  " + T("cycle-state.code_unreadable")
+    args = [BASH, _fw(RS), "check", "--base", b, "--tree", t, "--paths-file", _fw(scope_f),
+            "--exclude-file", _fw(excl_f)] + (["--fingerprint", f] if f else [])
+    cat = _catena(spec_fs)
+    run_fs = (spec_fs[:-3] if spec_fs.endswith(".md") else spec_fs) + ".run"
+    if cat and cat["prev_fs"]:
+        rb = _cpost(cat["prev_fs"][:-3] + ".run")
+        if rb:
+            rl = _labels(run_fs, "review")
+            an = _read(os.path.join(run_fs, "log", rl[-1] + ".anello")) if rl else None
+            if an is not None:
+                vb = [x[5:].strip() for x in _records(an.replace("\r", "")) if x.startswith("base=")]
+                if (vb[0] if vb else "") != rb:   # RING-BASE-MOVED
+                    mo = T("cycle-state-193.ring_base_moved", prev=cat["k"] - 1, k=cat["k"])
+                    return "STALE", "  RING-BASE-MOVED\t%s → %s — %s" % (vb[0] if vb else "-", rb, mo)
+            pf = os.path.join(tmp, "prev")
+            with open(pf, "wb") as fh:
+                fh.write(_enc("".join(l + "\n" for l in _prev_files(spec_fs, cat))))
+            args += ["--surface-base", rb]  # S4-SURFACE-BASE
+            if "--surface-base" in args:
+                args += ["--prev-file", _fw(pf)]  # S4-PREV-FILE
+    if cat and cat["after_fs"] and any(n.endswith(".pre-tree") for n in _names(cat["after_fs"][:-3] + ".run")):
+        post = _cpost(run_fs)
+        if post:
+            args += ["--current-tree", post]  # S4-CURRENT-TREE
+    co = _subst(_run(args, cwd=os.path.dirname(spec_fs), merge=True)[1])
+    sts = [l[8:] for l in co.split("\n") if l.startswith("Status: ")]
+    s0 = sts[0] if sts else ""
+    code = "FRESH" if s0.startswith("FRESH") else "STALE" if s0.startswith("STALE") else "UNKNOWN"
+    return code, _subst("\n".join("  " + l for l in co.split("\n") if not l.startswith("Current tree:")))
+
+
+def cmd_codice(argv):
+    """driver.py codice <spec>: «Code: <FRESH|STALE|UNKNOWN|LEGACY|n/a>» and the lines of the check (1.9.3, S4)."""
+    if len(argv) != 1 or not os.path.isfile(argv[0]):
+        print(T("driver-193.usage_codice"), file=sys.stderr)
+        return 2
+    tmp = tempfile.mkdtemp(prefix="fic-driver-")
+    try:
+        code, out = _codice(os.path.abspath(argv[0]), tmp, CODICE_CMD)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    sys.stdout.write("Code: " + code + "\n" + (out + "\n" if out else ""))
+    return 0
+
+
 # ─────────────────────────────────────────────────────────────── next (cycle-state.sh table)
-def cycle_state(spec_arg):
-    """The lines cycle-state.sh <spec> prints, the last one is "Next: …". Same table, same scripts."""
+def cycle_state(spec_arg, no_dev=False):
+    """The lines cycle-state.sh <spec> prints, the last one is "Next: …". Same table, same scripts. no_dev (1.9.3, S8):
+    the driver's --no-dev, a parameter (never os.environ): rows 12d and C2-dev."""
     spec_fs = os.path.abspath(spec_arg)
     tmp = tempfile.mkdtemp(prefix="fic-driver-")
     try:
-        return _cycle_state(spec_fs, tmp)
+        return _cycle_state(spec_fs, tmp, no_dev)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _cycle_state(spec_fs, tmp):
+# ─────────────────────────────────────────────────────────────── DEV pending (1.9.3, S8)
+E2E_LOC = re.compile(r"^[ \t]*(?:[-*]|[0-9]+\.)[ \t]+\[e2e-locator:[ \t]*([^\]]*)\]")   # the sed of chiusura_prep
+
+
+def _dev_tok(spec_fs):
+    """The tokens of the «Finalize: DEV_PENDING — … · dev: <tokens> · <UTC>» line of a spec (finalize.sh, S8)."""
+    f = _rev_line(_review_lines(_read(spec_fs) or ""), "Finalize")
+    mm = re.match(r"DEV_PENDING\b.* · dev: (.*?) · [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\s*$", f)
+    return mm.group(1).strip() if mm else ""
+
+
+def _chz_e2e(cdir_fs, figlie):
+    """The e2e of a chain's closing: the [e2e-locator: <spec>] lines of the rings, as run-phase.sh chiusura_prep reads
+    them (the whole file, sorted, unique)."""
+    out = set()
+    for c in figlie:
+        for l in (_read(os.path.join(cdir_fs, c + ".md")) or "").replace("\r", "").split("\n"):
+            mm = E2E_LOC.match(l)
+            if mm and mm.group(1).strip():
+                out.add(mm.group(1).strip())
+    return sorted(out)
+
+
+def causa_dev(anelli, e2e):
+    """THE cause of a DEV_PENDING closing (S8, point 6), the same function for writing it (run-phase.sh, through
+    `driver.py causa-dev`) and for reading it (mother_next): anelli = [(ring, tokens)] of the rings `closed` gives 5,
+    e2e = the closing's e2e list. ("", "") = no cause."""
+    dev = "; ".join("%s:%s" % (c, t or "-") for c, t in anelli)
+    return (dev, " ".join(e2e)) if (dev or e2e) else ("", "")
+
+
+def _closed_rc(p, cwd):
+    """plan-check.sh closed <p> --dev-pendente: 0 closed, 5 closed with DEV pending (S8), 1 open (any other exit)."""
+    rc = _run([BASH, _fw(PC), "closed", p, "--dev-pendente"], cwd=cwd)[0]
+    return rc if rc in (0, 5) else 1
+
+
+def cmd_causa_dev(argv):
+    """driver.py causa-dev <mother> [<e2e spec>…]: the cause of a DEV_PENDING closing, causa_dev (run-phase.sh passes its
+    own e2e list, chz_e2e). Two lines «dev\t…», «e2e\t…» («-» when empty), nothing without a cause; exit 0."""
+    if not argv or not os.path.isfile(argv[0]):
+        print(T("driver-193.usage_causa_dev"), file=sys.stderr)
+        return 2
+    m_fs = os.path.abspath(argv[0])
+    cdir_fs, cdir = os.path.dirname(m_fs), posixpath.dirname(shown(m_fs))
+    anelli = []
+    for c in _cfiglie(m_fs):
+        if _closed_rc(cdir + "/" + c + ".md", cdir_fs) == 5:
+            anelli.append((c, _dev_tok(os.path.join(cdir_fs, c + ".md"))))
+    dev, e2e = causa_dev(anelli, [x for x in argv[1:] if x.strip()])
+    if dev or e2e:
+        sys.stdout.write("dev\t%s\ne2e\t%s\n" % (dev or "-", e2e or "-"))
+    return 0
+
+
+def _cycle_state(spec_fs, tmp, no_dev=False):
     SPEC = shown(spec_fs)
     RUN = (SPEC[:-3] if SPEC.endswith(".md") else SPEC) + ".run"
     run_fs = (spec_fs[:-3] if spec_fs.endswith(".md") else spec_fs) + ".run"
@@ -446,8 +690,15 @@ def _cycle_state(spec_fs, tmp):
             fh.write(_enc("".join(l + "\n" for l in ls)))
 
     # --- chains ---
-    def cclosed(p):
-        return _run([BASH, _fw(PC), "closed", p], cwd=cwd)[0] == 0
+    crcs = {}
+
+    def crc(p):   # 1.9.3 (S8): the exit of `closed --dev-pendente` (0, 5 or 1), once per spec
+        if p not in crcs:
+            crcs[p] = _closed_rc(p, cwd)
+        return crcs[p]
+
+    def cclosed(p, dev_ok):   # 1.9.3 (S8): a DEV_PENDING ring (5) is closed only with dev_ok = no_dev
+        return crc(p) == 0 or (dev_ok and crc(p) == 5)
 
     CDIR_fs, CDIR = os.path.dirname(spec_fs), posixpath.dirname(SPEC)
     CNAME = posixpath.basename(SPEC)
@@ -456,31 +707,10 @@ def _cycle_state(spec_fs, tmp):
     ring_k = ring_n = 0
     ring_madre = ring_prev = ring_prev_fs = ring_base = ring_now = ""
     ring_before = []
-    if not figlie:
-        try:
-            cand = sorted(os.listdir(CDIR_fs))
-        except OSError:
-            cand = []
-        for n in cand:
-            p = os.path.join(CDIR_fs, n)
-            if not fnmatch.fnmatchcase(n, "spec-*.md") or not os.path.isfile(p):
-                continue
-            try:
-                with open(p, "rb") as fh:
-                    if not re.search(rb"(?:^|\n)(?:Figlie|Children):", fh.read()):
-                        continue
-            except OSError:
-                continue
-            if n[:-3] == CNAME:
-                continue
-            l = _cfiglie(p)
-            if CNAME not in l:
-                continue
-            k = l.index(CNAME) + 1
-            ring_madre, ring_k, ring_n, ring_before = CDIR + "/" + n, k, len(l), l[:k - 1]
-            if k > 1:
-                ring_prev, ring_prev_fs = CDIR + "/" + l[k - 2] + ".md", os.path.join(CDIR_fs, l[k - 2] + ".md")
-            break
+    catena = None if figlie else _catena(spec_fs)   # 1.9.3 (S4): the discovery, shared with _codice
+    if catena:
+        ring_madre, ring_k, ring_n, ring_before = catena["madre"], catena["k"], catena["n"], catena["before"]
+        ring_prev, ring_prev_fs = catena["prev"], catena["prev_fs"]
     if ring_prev:
         ring_base = _cpost(ring_prev_fs[:-3] + ".run")
         ring_now = _subst(_run([BASH, _fw(RS), "tree"], cwd=cwd)[1])
@@ -489,8 +719,10 @@ def _cycle_state(spec_fs, tmp):
         for c in figlie:
             if not os.path.isfile(os.path.join(CDIR_fs, c + ".md")):
                 chain_state += c + " assente;"
-            elif cclosed(CDIR + "/" + c + ".md"):
+            elif crc(CDIR + "/" + c + ".md") == 0:
                 chain_state += c + " chiuso;"
+            elif crc(CDIR + "/" + c + ".md") == 5:
+                chain_state += c + " dev-pendente;"
             else:
                 chain_state += c + " aperto;"
         chain_state += _first_line(os.path.join(run_fs, "chiusura.txt"))
@@ -539,26 +771,9 @@ def _cycle_state(spec_fs, tmp):
         tl = _labels(run_fs, "test-red")
         tr_label = tl[-1] if tl else ""
 
-    # --- code (only for IMPLEMENTED) ---
-    code, code_out = "n/a", ""
-    if fstatus.startswith("IMPLEMENTED"):
-        if not snap:
-            code = "LEGACY"
-        else:
-            mb = re.match(r".*base ([0-9a-f]{7,})", snap)
-            mt = re.match(r".*tree ([0-9a-f]{7,})", snap)
-            mf = re.match(r".*fingerprint ([0-9a-f]{7,})", snap)
-            b, t, f = (mb.group(1) if mb else ""), (mt.group(1) if mt else ""), (mf.group(1) if mf else "")
-            if not b or not t or not scope:
-                code, code_out = "UNKNOWN", "  " + T("cycle-state.code_unreadable")
-            else:
-                args = [BASH, _fw(RS), "check", "--base", b, "--tree", t, "--paths-file", _fw(scope_f),
-                        "--exclude-file", _fw(excl_f)] + (["--fingerprint", f] if f else [])
-                co = _subst(_run(args, cwd=cwd, merge=True)[1])
-                sts = [l[8:] for l in co.split("\n") if l.startswith("Status: ")]
-                s0 = sts[0] if sts else ""
-                code = "FRESH" if s0.startswith("FRESH") else "STALE" if s0.startswith("STALE") else "UNKNOWN"
-                code_out = _subst("\n".join("  " + l for l in co.split("\n") if not l.startswith("Current tree:")))
+    # --- code (IMPLEMENTED, and DEV_PENDING for row 12d of S8): 1.9.3 (S4) the single function _codice, also
+    # `driver.py codice` (closed, finalize) ---
+    code, code_out = _codice(spec_fs, tmp, CODICE_NEXT)
 
     out = ["Plan status: " + (plan_raw or "(assente)"), "Plan basis: " + basis]
     if figlie:
@@ -660,7 +875,9 @@ def _cycle_state(spec_fs, tmp):
                 return
             raise _Next("WAIT — catena: " + T("cycle-state.ring_plan_wait", k=ring_k, prev=ring_k - 1, pn=pn,
                                                   pst=pst or T("cycle-state.no_plan")))
-        if not cclosed(ring_prev):
+        if not cclosed(ring_prev, no_dev):
+            if crc(ring_prev) == 5:   # 1.9.3 (S8): DEV_PENDING without --no-dev: promoted first
+                raise _Next("WAIT — catena: " + T("cycle-state-193.ring_impl_wait_dev", k=ring_k, prev=ring_k - 1, pn=pn))
             raise _Next("WAIT — catena: " + T("cycle-state.ring_impl_wait", k=ring_k, prev=ring_k - 1, pn=pn))
         if any(n.endswith(".pre-tree") for n in names):
             return
@@ -676,12 +893,17 @@ def _cycle_state(spec_fs, tmp):
         for i, c in enumerate(figlie, 1):
             if not os.path.isfile(os.path.join(CDIR_fs, c + ".md")):
                 nxt("STOP — catena: " + T("cycle-state.child_missing", c=c, i=i, n=n))
-            if not cclosed(CDIR + "/" + c + ".md"):
+            if not cclosed(CDIR + "/" + c + ".md", no_dev):
                 nxt("WAIT — catena: " + T("cycle-state.ring_open", i=i, n=n, c=c))
+        # 1.9.3 (S8): the rings closed with DEV pending (closed = 5, only with no_dev past the WAIT above)
+        anelli = [(c, _dev_tok(os.path.join(CDIR_fs, c + ".md"))) for c in figlie if crc(CDIR + "/" + c + ".md") == 5]
         cz = _first_line(os.path.join(run_fs, "chiusura.txt"))
         if cz == "":
             nxt("CHIUSURA — " + T("cycle-state.chain_closing", n=n))
-        if cz.startswith("Chiusura: IMPLEMENTED"):
+        if cz.startswith(("Chiusura: IMPLEMENTED", "Chiusura: DEV_PENDING")):
+            dev_cz = cz.startswith("Chiusura: DEV_PENDING")
+            if not dev_cz and anelli:   # Chiusura: IMPLEMENTED counts only if every ring's closed gives 0  # S8-CHZ-IMPL
+                nxt("CHIUSURA — " + T("cycle-state-193.chain_redo_dev", dev=causa_dev(anelli, [])[0]))
             mb = re.match(r".*base ([0-9a-f]{7,})", cz)
             mt = re.match(r".*tree ([0-9a-f]{7,})", cz)
             cp = [l for l in _records((_read(os.path.join(run_fs, "touched.txt")) or "").replace("\r", "")) if l]
@@ -694,8 +916,13 @@ def _cycle_state(spec_fs, tmp):
                                  "--paths-file", _fw(pf)], cwd=cwd)[1])
                 sts = [l[8:] for l in o.split("\n") if l.startswith("Status: ")]
                 s = sts[0] if sts else ""
-            if s.startswith("FRESH"):
+            if s.startswith("FRESH") and not dev_cz:
                 nxt("DONE — " + T("cycle-state.chain_done", n=n))
+            if s.startswith("FRESH"):   # Chiusura: DEV_PENDING, never DONE: the same cause that wrote it, or again
+                dev, e2e = causa_dev(anelli, _chz_e2e(CDIR_fs, figlie)) if no_dev else ("", "")  # S8-CAUSA-LETTA
+                if dev or e2e:
+                    nxt("DEV-PENDING — " + T("cycle-state-193.chain_dev", n=n, dev=dev or "-", e2e=e2e or "-"))
+                nxt("CHIUSURA — " + T("cycle-state-193.chain_dev_gone", st=s))
             nxt("CHIUSURA — " + T("cycle-state.chain_redo", st=s or T("cycle-state.unreadable")))
         nxt("STOP — " + T("cycle-state.chain_failed", why=cz[len("Chiusura: "):] if cz.startswith("Chiusura: ") else cz,
                           run=RUN))
@@ -711,13 +938,15 @@ def _cycle_state(spec_fs, tmp):
         if json_esito == "STOP" and last_state and last_state == STATE:
             nxt("STOP — " + T("cycle-state.json_stop", label=last_label, why=json_why, run=RUN))
 
-    def finalize_gap():
-        if not new_regime:
+    def finalize_gap(attesa="IMPLEMENTED"):
+        # 1.9.3 (S8): the expected word, DEV_PENDING for row 12d — which is signed by finalize.sh only, so it needs the
+        # signature in every regime (fail-closed: a hand-written DEV_PENDING is never accepted)
+        if not new_regime and attesa == "IMPLEMENTED":
             return ""
         f = line("Finalize")
         if f == "":
             return T("cycle-state.fin_unsigned_none")
-        if not f.startswith("IMPLEMENTED"):
+        if not f.startswith(attesa):
             return T("cycle-state.fin_unsigned", f=f)
         mm = re.match(r".*snapshot ([0-9a-f]{12})", f)
         if not mm:
@@ -866,6 +1095,20 @@ def _cycle_state(spec_fs, tmp):
                 to_review(T("cycle-state.fix_done", label=last_label))
             budget_fix()
             nxt("FIX — Review status: NEEDS_CHANGES")
+        if rstatus.startswith("APPROVED") and fstatus.startswith("DEV_PENDING"):   # 12d (1.9.3, S8)
+            if code == "FRESH":
+                fg = finalize_gap("DEV_PENDING")
+                if fg:
+                    nxt("REVIEW — " + T("cycle-state.fin_gap", fg=fg, fin=mostra(os.path.join(HERE, "finalize.sh"))))
+                if no_dev:   # S8-12D-NODEV
+                    nxt("DEV-PENDING — " + T("cycle-state-193.dev_pending", tok=_dev_tok(spec_fs) or "-"))
+                nxt("REVIEW — " + T("cycle-state-193.dev_promote"))
+            if code == "STALE" and ring_k >= 2 and ring_base:   # RING-PREV-CHANGED, as row 13
+                cambiati = _solo_prev(code_out, _prev_files(spec_fs, catena))
+                if cambiati:
+                    nxt("STOP — catena: " + T("cycle-state-193.ring_prev_changed", files=" ".join(cambiati), k=ring_k,
+                                              touched=RUN + "/touched.txt"))
+            nxt("REVIEW — " + T("cycle-state.code_changed", code=code))
         if fstatus.startswith("NEEDS_VERIFICATION"):
             nxt("REVIEW — NEEDS_VERIFICATION: " + T("cycle-state.nv_attempt"))
         if rstatus.startswith("APPROVED") and fstatus.startswith("IMPLEMENTED"):
@@ -877,6 +1120,11 @@ def _cycle_state(spec_fs, tmp):
                 nxt("DONE — " + T("cycle-state.done_fresh"))
             if code == "LEGACY":
                 nxt("DONE — " + T("cycle-state.done_legacy"))
+            if code == "STALE" and ring_k >= 2 and ring_base:   # RING-PREV-CHANGED (1.9.3, S4 point 4)
+                cambiati = _solo_prev(code_out, _prev_files(spec_fs, catena))
+                if cambiati:
+                    nxt("STOP — catena: " + T("cycle-state-193.ring_prev_changed", files=" ".join(cambiati), k=ring_k,
+                                              touched=RUN + "/touched.txt"))
             nxt("REVIEW — " + T("cycle-state.code_changed", code=code))
         nxt("STOP — " + T("cycle-state.unknown", rs=rstatus, fs=fstatus))
     except _Next as e:
@@ -1057,6 +1305,10 @@ TEST_DATA = ("test-data: ", "dati-test: ")
 # and writes log/<label>.deviazioni-impl); the prefix is the same in every language of the catalog, like test-data
 TEST_DIFETTOSO = ("test-difettoso: ", "defective-test: ")
 FAMIGLIA_DIFETTOSO = "test-difettoso"   # token of the «Deviazione accettata:» line of driver.log, every language
+# 1.9.3 (S5): an acceptance test changed by the fix because a finding of the review asks for it, accepted with proof by
+# run-phase.sh (s2_rilievo) in the same log/<label>.deviazioni-impl; its token in driver.log
+TEST_RILIEVO = ("rilievo-test: ", "finding-test: ")
+FAMIGLIA_RILIEVO = "rilievo-test"
 FASI_IMPL = ("implement", "fix")
 DEV_ACCETTATA_RIGA = "Deviazione accettata: "   # prefix of the driver.log line (K0.6), every language
 FASI_VALIDA =("plan", "test-red", "implement", "review", "fix")   # the phases whose outcome passes through `valida`
@@ -1413,12 +1665,60 @@ def righe_dev_impl(run_fs, label):
     sha, acc, out = hashlib.sha256(b).hexdigest()[:12], _accettate(p), []
     for l in b.decode("utf-8", "replace").replace("\r", "").split("\n"):
         t = " ".join(l.split("\t")[0].split())
-        if t in acc and t.startswith(TEST_DIFETTOSO):
+        if t in acc and t.startswith(TEST_DIFETTOSO + TEST_RILIEVO):
             tn = t.split(": ", 1)[1].split(" — ", 1)[0].strip()
-            r = "%s%s · %s · %s · sha=%s" % (DEV_ACCETTATA_RIGA, label, FAMIGLIA_DIFETTOSO, tn, sha)
+            fam = FAMIGLIA_RILIEVO if t.startswith(TEST_RILIEVO) else FAMIGLIA_DIFETTOSO   # 1.9.3 (S5)
+            r = "%s%s · %s · %s · sha=%s" % (DEV_ACCETTATA_RIGA, label, fam, tn, sha)
             if r not in out:
                 out.append(r)
     return out
+
+
+def righe_rilievi(spec_fs, run_fs, label, root):
+    """1.9.3 (S5): the lines of the prompt of the fix <label>: «RILIEVO SU TEST DI ACCETTAZIONE (driver): <key> · <Tn> ·
+    <file>:<riga|-> — <text, at most 200> — <what to do>» for every blocker/major finding of the last review before it
+    that plan-check.sh rilievi-test links to an acceptance test (on the .pre-tree of the first fix after that review,
+    otherwise the current tree: the one this fix starts from), and «TEST CAMBIATO SENZA DICHIARAZIONE (driver): <file> —
+    <key> · <Tn> — …» when the last fix after that review stopped on such a change (log/<fix>.rt-non-dichiarato of
+    run-phase.sh). "" without a review, or when a command fails (no line: the family then has no link, fail-closed)"""
+    n = int(label.split("-")[0])
+    rv = [l for l in _labels(run_fs, r"-review") if int(l.split("-")[0]) < n
+          and os.path.isfile(os.path.join(run_fs, "log", l + ".result.json"))]
+    if not rv:
+        return ""
+    r, nr = rv[-1], int(rv[-1].split("-")[0])
+    fx = [l for l in _labels(run_fs, r"-fix") if nr < int(l.split("-")[0]) < n]
+    pre = [l for l in fx if os.path.isfile(os.path.join(run_fs, "log", l + ".pre-tree"))]
+    if pre:
+        tree = (_read(os.path.join(run_fs, "log", pre[0] + ".pre-tree")) or "").strip()
+    else:
+        rc, tree = _run([BASH, _fw(RS), "tree"], cwd=root)
+        tree = _subst(tree).strip() if rc == 0 else ""
+    if not re.match(r"^[0-9a-f]{40,64}$", tree):
+        return ""
+    rc, out = _run([BASH, _fw(PC), "rilievi-test", _rel(spec_fs, root), "--run-dir", _rel(run_fs, root), "--review", r,
+                    "--albero", tree], cwd=root)
+    if rc != 0:
+        return ""
+    try:
+        ff = json.load(open(os.path.join(run_fs, "log", r + ".result.json"), encoding="utf-8")).get("finding") or []
+    except (OSError, ValueError, AttributeError):
+        return ""
+    testi = {hashlib.sha256(_enc(json.dumps(f, sort_keys=True, ensure_ascii=False))).hexdigest()[:8]:
+             " ".join(str(f.get("testo") or "").split())[:200] for f in ff if isinstance(f, dict)}
+    righe = ""
+    for l in out.replace("\r", "").split("\n"):
+        c = l.split("\t")
+        if len(c) == 4 and c[0] in testi:
+            righe += "RILIEVO SU TEST DI ACCETTAZIONE (driver): %s · %s · %s:%s — %s — %s\n" % (
+                c[0], c[1], c[2], c[3], testi[c[0]], T("driver-193.prompt_finding"))
+    if fx:
+        for l in (_read(os.path.join(run_fs, "log", fx[-1] + ".rt-non-dichiarato")) or "").replace("\r", "").split("\n"):
+            c = l.split("\t")
+            if len(c) == 3:
+                righe += "TEST CAMBIATO SENZA DICHIARAZIONE (driver): %s — %s · %s — %s\n" % (
+                    c[0], c[1], c[2], T("driver-193.prompt_undeclared"))
+    return righe
 
 
 def errore_api(run_fs, label):
@@ -1492,7 +1792,9 @@ def classifica(fase, run_fs, label, spec_fs):
     altre = [d for d in devs if not d.startswith(DIFENSIVA) and not d.startswith(TEST_DATA)]
     # 1.9.0 (K4): implement/fix, the defective-test family and the deviations that are neither difensiva nor of it
     tdi = [d for d in devs if d.startswith(TEST_DIFETTOSO)] if fase in FASI_IMPL else []
-    altre_i = [d for d in devs if not d.startswith(DIFENSIVA) and not d.startswith(TEST_DIFETTOSO)]
+    # 1.9.3 (S5): the finding-test family next to it, in the order of the deviations
+    tdi = [d for d in devs if d in tdi or (fase in FASI_IMPL and d.startswith(TEST_RILIEVO))]  # CLASSIFICA-RILIEVO
+    altre_i = [d for d in devs if not d.startswith(DIFENSIVA) and not d.startswith(TEST_DIFETTOSO + TEST_RILIEVO)]
     stato, decs = _stato_piano(spec_fs) if fase == "plan" else ("", [])
     nhd = stato.startswith("NEEDS HUMAN DECISION")
     # B10: every decision of a valid form also passes the check of its type; the not valid ones (form or check), with
@@ -2555,6 +2857,7 @@ def cmd_run(argv):
     if fd:
         ev("AVVISO: " + T("driver-engine.fic_driver_tolta", v=fd))
     cs_test = os.environ.get("FIC_CYCLE_STATE", "")
+    no_dev = "--no-dev" in flags   # 1.9.3 (S8): from the flags only, never from the environment
 
     while True:
         if spec_fs not in entrati:
@@ -2563,7 +2866,7 @@ def cmd_run(argv):
                              and not os.path.isfile(os.path.join(run_fs, "log", n[:-8] + ".exit")))
             if running:
                 return fine("RUNNING", T("driver.running", label=running[-1]), 4)
-        out = _next_da_script(cs_test, spec_fs) if cs_test else cycle_state(spec_fs)
+        out = _next_da_script(cs_test, spec_fs, no_dev) if cs_test else cycle_state(spec_fs, no_dev)
         state = next((l[7:] for l in out if l.startswith("State: ")), "")
         nx = out[-1][6:] if out and out[-1].startswith("Next: ") else ""
         word = nx.split(" ", 1)[0]
@@ -2582,7 +2885,7 @@ def cmd_run(argv):
         if word == "WAIT":
             m = re.search(r"\((spec-[A-Za-z0-9._-]+)\)", nx)
             dest = os.path.join(os.path.dirname(spec_fs), m.group(1) + ".md") if m else ""
-        elif word == "DONE":
+        elif word in ("DONE", "DEV-PENDING"):   # 1.9.3 (S8): the DEV-PENDING of a ring goes back to the mother as DONE
             m = next((re.match(r"Catena: anello [0-9]+/[0-9]+ di (spec-[A-Za-z0-9._-]+)$", l) for l in out
                       if l.startswith("Catena: anello ")), None)
             dest = os.path.join(os.path.dirname(spec_fs), m.group(1) + ".md") if m else ""
@@ -2595,6 +2898,8 @@ def cmd_run(argv):
             continue
         if word == "DONE":
             return fine("DONE", nx, 0)
+        if word == "DEV-PENDING":   # 1.9.3 (S8): never DONE, never exit 0
+            return fine("DEV_PENDING", T("driver-193.dev_done", what=nx.split(" — ", 1)[-1]), 5)
         if word == "WAIT":
             return fine("WAIT", nx, 3)
         if word == "STOP":
@@ -2657,6 +2962,8 @@ def cmd_run(argv):
                     extra += "SONDA SMENTITA (driver): %s — %s — decisione %s — %s\n" % (
                         tid, " ".join(str(s.get("affermazione")).split())[:300], s.get("decisione"),
                         T("driver-180.review_disproved"))
+        if fase == "fix":   # 1.9.3 (S5): the findings of the review on acceptance tests, mapped by the driver
+            extra += righe_rilievi(spec_fs, run_fs, label, root)
         if fase == "review":   # B10: the human decisions of the plan that no script verified, for the reviewer
             for l in (_read(os.path.join(run_fs, "driver.log")) or "").replace("\r", "").split("\n"):
                 if " " + NON_VERIFICATA_RIGA in l:
@@ -2668,6 +2975,7 @@ def cmd_run(argv):
             fh.write(_enc(" ".join(["/maat:full-implementation-cycle", "--worker=" + fase, name] + pflags) + "\n"
                           + (riga_lotti + "\n" if riga_lotti else "") + extra))
         env = dict(os.environ)
+        env["FIC_NO_DEV"] = "1" if no_dev else ""   # 1.9.3 (S8): always set, never inherited  # S8-FIC-NO-DEV
         if corsie:
             env["FIC_CORSIE"] = _fw(corsie)
         if fase == "implement" and piccola:   # 1.7.0: the small size has a single lane
@@ -2720,7 +3028,7 @@ def cmd_run(argv):
             if c.classe == "UMANO":
                 pv = c.prova if os.path.isabs(c.prova) else os.path.join(run_fs, c.prova)
                 if fase == "plan":   # B9 fix 2: registered, so that the next invocation stops too (row R4 of next)
-                    st_ok = stato_stop_umano(_next_da_script(cs_test, spec_fs) if cs_test else cycle_state(spec_fs),
+                    st_ok = stato_stop_umano(_next_da_script(cs_test, spec_fs, no_dev) if cs_test else cycle_state(spec_fs, no_dev),
                                              spec_fs)  # STATO-STOP-UMANO
                     ev("%s%s · regola=%s · state=%s" % (STOP_UMANO_RIGA, label, c.regola, st_ok))  # STOP-UMANO-REGISTRATO
                 if c.regola == "decisione" and NON_VERIFICATA in c.causa:   # B10-B11 review: as on a STOP line
@@ -2739,7 +3047,7 @@ def cmd_run(argv):
                         ev("%s%s · %s" % (NON_VERIFICATA_RIGA, label, " ".join(c.causa.split())[:600]))
                     return fine("STOP", esito + " · " + c.causa + " · " + T("driver-180.prova", f=_rel(pv, root)), 1)
                 return fine("STOP", esito + " · " + T("driver-180.prova", f=_rel(pv, root)), 1)
-            st_stop = next((l[7:] for l in (_next_da_script(cs_test, spec_fs) if cs_test else cycle_state(spec_fs))
+            st_stop = next((l[7:] for l in (_next_da_script(cs_test, spec_fs, no_dev) if cs_test else cycle_state(spec_fs, no_dev))
                             if l.startswith("State: ")), "")
             d = decidi_ripresa(fase, run_fs, label, spec_fs, c, st_stop, rmax, root)
             scrivi_ripresa(run_fs, label, d, ev)
@@ -2774,7 +3082,17 @@ def cmd_run(argv):
                         if mo:
                             da = mo.group(1)
                             break
-                return fine("STOP", T("driver.nv_done", what=da or T("driver.nv_no_detail")), 1)
+                # 1.9.3 (S7): why finalize.sh did not promote it (its line «promozione: no — <reason>»)
+                pn = [l[len("promozione: no — "):] for l in _records((_read(os.path.join(run_fs, "log", label + ".finalize"))
+                                                                     or "").replace("\r", ""))
+                      if l.startswith("promozione: no — ")]
+                # 1.9.3 (S8): with --no-dev, why it did not become DEV_PENDING either (its line «DEV_PENDING: no — <reason>»)
+                pn += [l[len("DEV_PENDING: no — "):] for l in _records((_read(os.path.join(run_fs, "log", label + ".finalize"))
+                                                                       or "").replace("\r", ""))
+                       if l.startswith("DEV_PENDING: no — ")]
+                pn = ["; ".join(pn)] if pn else []
+                return fine("STOP", T("driver.nv_done", what=da or T("driver.nv_no_detail")) +
+                            (T("driver-193.nv_not_promoted", why=pn[0]) if pn else ""), 1)
         prev = (word, state, label, nrip)
 
 
@@ -2784,9 +3102,10 @@ def _hash(p):
     return hashlib.sha256(d).hexdigest()
 
 
-def _next_da_script(cs, spec_fs):
-    """The lines of the script cs (FIC_CYCLE_STATE, tests only): the source of Next/State instead of our own `next`."""
-    _, o = _run([BASH, _fw(cs), shown(spec_fs)])
+def _next_da_script(cs, spec_fs, no_dev=False):
+    """The lines of the script cs (FIC_CYCLE_STATE, tests only): the source of Next/State instead of our own `next`
+    (1.9.3, S8: with --no-dev it gets the option, as `next` does)."""
+    _, o = _run([BASH, _fw(cs), shown(spec_fs)] + (["--no-dev"] if no_dev else []))
     return _subst(o.replace("\r", "")).split("\n")
 
 
@@ -2884,11 +3203,15 @@ def main(argv):
         return _uso()
     cmd, rest = argv[0], argv[1:]
     if cmd == "next":
+        nd = "--no-dev" in rest   # 1.9.3 (S8): a parameter of next (cycle-state.sh --no-dev), never the environment
+        rest = [a for a in rest if a != "--no-dev"]
         if len(rest) != 1 or not os.path.isfile(rest[0]):
             print(T("driver.usage_next"), file=sys.stderr)
             return 2
-        sys.stdout.write("\n".join(cycle_state(rest[0])) + "\n")
+        sys.stdout.write("\n".join(cycle_state(rest[0], nd)) + "\n")
         return 0
+    if cmd == "causa-dev":
+        return cmd_causa_dev(rest)
     if cmd == "run":
         return cmd_run(rest)
     if cmd == "valida":
@@ -2897,6 +3220,8 @@ def main(argv):
         return cmd_valida(*rest)
     if cmd == "impronta":
         return cmd_impronta(rest)
+    if cmd == "codice":
+        return cmd_codice(rest)
     if cmd == "righe":
         return cmd_righe(rest)
     return _uso()

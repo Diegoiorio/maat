@@ -768,5 +768,26 @@ check "controprova: senza la sonda sotto WindowsApps lo stub dello Store e' tenu
 m=$(mutante wa-dopo 's/w = python_dal_path(v, w)   #/w = None   #/')
 check "controprova: senza la ricerca negli altri elementi del PATH il python3 vero dopo lo stub non si trova, rosso" '[ -n "$m" ] && ! MCX=$m caso_dopo'
 
+# 1.9.3 (S11): a copia_anche that contains radice_pacchetti -> exit 1 with the key; a folder outside the module is valid
+anche_cfg() { "$FIC_PY" -c 'import json, sys
+c = json.load(open(sys.argv[1], encoding="utf-8")); c["moduli"][0]["copia_anche"] = json.loads(sys.argv[3])
+json.dump(c, open(sys.argv[2], "w", encoding="utf-8"))' "$SS" "$1" "$2"; }
+anche_cfg "$T/anche-ok.json" '["dati", "modules/app/packages/ui"]'
+mc valida "$T/anche-ok.json" > "$T/out" 2>&1; check "copia_anche fuori dal modulo (o dentro) -> valido" '[ $? = 0 ]'
+caso_anche() { anche_cfg "$T/anche-ko.json" "[\"$2\"]"; "$FIC_PY" "${1:-$MC}" valida "$T/anche-ko.json" > "$T/out" 2>&1; local rc=$?
+  [ $rc = 1 ] && grep -qF "maat-config: $T/anche-ko.json: moduli.0.copia_anche: $2 contiene la radice_pacchetti del modulo (modules/app)" "$T/out"; }
+check "copia_anche [\".\"] contiene radice_pacchetti -> exit 1 (maat-config-193.anche_contains)" 'caso_anche "" .'
+check "copia_anche [\"modules\"] (genitore del modulo) -> exit 1" 'caso_anche "" modules'
+m=$(mutante anche 's/            if sotto(pac, norm(a)):  # ANCHE-CONTIENE/            if False:/')
+check "controprova: senza il controllo copia_anche [\".\"] passa valida, rosso" '[ -n "$m" ] && ! caso_anche "$m" .'
+# 1.9.3 (review): a copia_anche that is not a path inside the repository (.., absolute, a drive letter) -> exit 1
+caso_percorso() { anche_cfg "$T/anche-p.json" "[\"$2\"]"; "$FIC_PY" "${1:-$MC}" valida "$T/anche-p.json" > "$T/out" 2>&1; local rc=$?
+  [ $rc = 1 ] && grep -qF "maat-config: $T/anche-p.json: moduli.0.copia_anche: $2 non e' un percorso dentro il repository" "$T/out"; }
+for a in ../fuori /tmp/fuori C:/fuori dati/../../fuori; do
+  check "copia_anche [\"$a\"] fuori dal repository -> exit 1 (maat-config-193.anche_path)" "caso_percorso '' '$a'"
+done
+m=$(mutante percorso 's/^\( *\)if not rel_ok(norm(a)):  # ANCHE-PERCORSO$/\1if False:/')
+check "controprova: senza il controllo copia_anche [\"../fuori\"] passa valida, rosso" '[ -n "$m" ] && ! caso_percorso "$m" ../fuori'
+
 echo "maat-config.test.sh: $pass ok, $fail falliti"
 [ "$fail" = 0 ]

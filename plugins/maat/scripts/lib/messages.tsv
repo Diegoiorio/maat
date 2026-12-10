@@ -497,6 +497,137 @@ cycle-report-190.default_on	1.9 correction of defective tests with proof: on by 
 counterproof-192.nm_link	node_modules of {pk}: read-only links not created ({why}); symbolic links are needed (on Windows: Developer Mode, or run in WSL), npx would go to the network	node_modules di {pk}: collegamenti in sola lettura non creati ({why}); servono i link simbolici (su Windows: modalita' sviluppatore, o eseguire in WSL), npx andrebbe in rete
 counterproof-192.nm_linked	node_modules of {pk} linked read-only from the source (one link for each entry, caches in the copy)	node_modules di {pk} collegato in sola lettura dall'origine (un link per voce, cache nella copia)
 
+# --- plan-check-193 (1.9.3, written by hand): the reds of vitest (N2: twins of a describe matrix, the code frame), a
+# backslash-escaped backtick inside a code span of the plan (N2-c), the matcher source in a vitest red if (S2), the cited
+# files of the plan of ring k recorded at approval (S9)
+plan-check-193.code_escape	line {n}: a backslash-escaped backtick inside a code span is read as a literal backtick: «{c}»; the markdown form is a double-backtick span	riga {n}: un backtick preceduto dalla barra rovescia dentro uno span di codice è letto come backtick letterale: «{c}»; la forma markdown è uno span con due backtick
+plan-check-193.str_escape	line {n}: a backslash-escaped backtick inside a code span of Strings and data-test («{v}»): write a double-backtick span	riga {n}: backtick preceduto dalla barra rovescia dentro uno span di codice di Stringhe e data-test («{v}»): scrivi uno span con due backtick
+plan-check-193.text_escape	line {n}: {id}: a backtick escaped with a backslash inside a code span of the assertion or mutation cell: write a double-backtick span	riga {n}: {id}: backtick preceduto dalla barra rovescia dentro uno span di codice della cella asserzione o mutazione: scrivi uno span con due backtick
+plan-check-193.iface_unreadable	the "Interface for:" line cannot be read (a backslash-escaped backtick inside a code span): write each path as a plain `path` span	la riga "Interfaccia per:" non si legge (un backtick preceduto dalla barra rovescia dentro uno span di codice): scrivi ogni percorso come semplice span `percorso`
+plan-check-193.red_twin	twin of {tid} (same code: failure positions {pos}; red on its text): not a conflict	gemello di {tid} (stesso codice: posizioni del rosso {pos}; rosso sul suo testo): non è un conflitto
+plan-check-193.red_frame_only	red, but the declared text appears only in the source lines vitest prints around the failure ({texts}), not in the error: not proven; declare a fragment of the error line	rosso, ma il testo dichiarato compare solo nelle righe di sorgente che vitest stampa attorno al rosso ({texts}), non nell'errore: non dimostrato; dichiara un frammento della riga dell'errore
+plan-check-193.matcher_src	line {n}: {id}: the red if {t} is the source of a vitest matcher: vitest never prints it in the report the counterproof reads (message and stack), the counterproof would be rosso_diverso; {hint}	riga {n}: {id}: il rosso se {t} è il sorgente di un matcher di vitest: vitest non lo stampa mai nel report che la controprova legge (messaggio e pila), la controprova sarebbe rosso_diverso; {hint}
+plan-check-193.matcher_hint	line {n}: {id}: {t} is printed only by matchers built on matcherHint (jest-dom, expect.extend): check the runner prints it, otherwise use the text of the error	riga {n}: {id}: {t} è stampato solo dai matcher costruiti su matcherHint (jest-dom, expect.extend): verifica che il runner lo stampi, altrimenti usa il testo dell'errore
+plan-check-193.matcher_src_all	line {n}: {id}: every text of the assertion is matcher source ({texts}): vitest does not print it in the error, the red can never be proven; declare a fragment of the error line	riga {n}: {id}: ogni testo dell'asserzione è sorgente di un matcher ({texts}): vitest non lo stampa nell'errore, il rosso non si può mai dimostrare; dichiara un frammento della riga dell'errore
+plan-check-193.matcher_src_assert	line {n}: {id}: texts of the assertion that are matcher source ({texts}): vitest does not print them in the error, only the other texts can prove the red	riga {n}: {id}: testi dell'asserzione che sono sorgente di un matcher ({texts}): vitest non li stampa nell'errore, solo gli altri testi possono dimostrare il rosso
+plan-check-193.matcher_use	write the text vitest prints, for example «{f}»	scrivi il testo che vitest stampa, per esempio «{f}»
+plan-check-193.matcher_generic	copy a fragment of the error line vitest prints for this red (the line after FAIL, not the code frame)	copia un frammento della riga dell'errore che vitest stampa per questo rosso (la riga dopo FAIL, non la cornice di codice)
+# S9: basis --citati-inizio / --write-citati, the cited files of the plan of ring k recorded at approval (L6)
+plan-check-193.citati_no_tree	the tree of the working tree cannot be computed	tree del working tree non calcolato
+plan-check-193.citati_no_basis	no Approved basis line (plan not approved)	nessuna riga Approved basis (piano non approvato)
+plan-check-193.citati_not_approved	plan not APPROVED	piano non APPROVED
+plan-check-193.citati_stale	approval STALE ({what}): not recorded	approvazione STALE ({what}): non si registra
+plan-check-193.citati_not_written	Approved basis line not written	riga Approved basis non scritta
+plan-check-193.citati_no_chain	spec outside a chain, or first ring	spec fuori da una catena, o primo anello
+plan-check-193.citati_prev_closed	the previous ring is already closed (its interface counts)	l'anello precedente e' gia' chiuso (vale la sua interfaccia)
+plan-check-193.citati_no_label	no plan label in {run}	nessuna label di piano in {run}
+plan-check-193.citati_no_start	the label {label} has no start file ({label}.citati-pre: the previous ring was not reviewed APPROVED when that launch started)	la label {label} non ha il file d'inizio ({label}.citati-pre: l'anello precedente non era revisionato APPROVED all'inizio di quel lancio)
+plan-check-193.citati_bad_start	the start file of the label {label} cannot be read	il file d'inizio della label {label} non si legge
+plan-check-193.citati_snap_launches	snapshot of the previous ring different between the launches of the plan phase	snapshot dell'anello precedente diverso fra i lanci della fase di piano
+plan-check-193.citati_prev_not_approved	the previous ring is not reviewed APPROVED	l'anello precedente non e' revisionato APPROVED
+plan-check-193.citati_snap_changed	snapshot of the previous ring changed during the plan phase	snapshot dell'anello precedente cambiato durante la fase di piano
+plan-check-193.citati_unreadable	the cited paths cannot be read (a backslash-escaped backtick inside a code span)	i percorsi citati non si leggono (un backtick preceduto dalla barra rovescia dentro uno span di codice)
+plan-check-193.citati_unmeasurable	a cited path cannot be measured in the working tree (a folder, or a broken link)	un percorso citato non si misura nel working tree (una cartella, o un collegamento rotto)
+plan-check-193.citati_p_changed	the cited files changed during the plan phase	i file citati sono cambiati durante la fase di piano
+plan-check-193.citati_removed	the citati recorded by an earlier launch removed	tolto il citati registrato da un lancio precedente
+
+# --- test-fast-193, counterproof-193, maat-config-193 (1.9.3, S11, written by hand): the copia_anche folders of a module in
+# every copy (test-fast.sh and the private copies of counterproof.sh), and a copia_anche that contains the module refused
+test-fast-193.anche_failed	copia_anche {a}: the folder could not be copied next to the copy of the module	copia_anche {a}: la cartella non si copia accanto alla copia del modulo
+test-fast-193.anche_contains	copia_anche {a} of the module {module} contains its radice_pacchetti ({pkg}): declare only the folders the tests read outside the module	copia_anche {a} del modulo {module} contiene la sua radice_pacchetti ({pkg}): dichiara solo le cartelle che i test leggono fuori dal modulo
+test-fast-193.anche_path	copia_anche {a} of the module {module} is not a path inside the repository (absolute, a drive letter or ..): declare a relative folder	copia_anche {a} del modulo {module} non e' un percorso dentro il repository (assoluto, con lettera di unita' o ..): dichiara una cartella relativa
+counterproof-193.anche_contains	copia_anche {a} of the module {module} contains its radice_pacchetti ({pkg}): declare only the folders the tests read outside the module	copia_anche {a} del modulo {module} contiene la sua radice_pacchetti ({pkg}): dichiara solo le cartelle che i test leggono fuori dal modulo
+counterproof-193.private_anche	copia_anche {a}: not copied into the private copy {i}	copia_anche {a}: non copiata nella copia privata {i}
+maat-config-193.anche_contains	{name}: moduli.{i}.copia_anche: {a} contains the radice_pacchetti of the module ({pkg}): declare only the folders the tests read outside the module	{name}: moduli.{i}.copia_anche: {a} contiene la radice_pacchetti del modulo ({pkg}): dichiara solo le cartelle che i test leggono fuori dal modulo
+maat-config-193.anche_path	{name}: moduli.{i}.copia_anche: {a} is not a path inside the repository (absolute, a drive letter or ..): declare a relative folder	{name}: moduli.{i}.copia_anche: {a} non e' un percorso dentro il repository (assoluto, con lettera di unita' o ..): dichiara una cartella relativa
+
+# --- worktree-cycle-193 (1.9.3, S10, written by hand): a link to the main tree's dependencies renamed by an install
+# inside a cycle worktree (crea on resume: STOP; stato: warning; rimuovi: the remedy next to the leftover link)
+worktree-cycle-193.retired_link	{p}: the link to the main tree's dependencies was renamed to {l} and a real folder took its place (an install inside the worktree). Remove the real folder {p} and rename {l} back to {p}, or remove the worktree and create it again	{p}: il collegamento alle dipendenze del tree principale e' stato rinominato in {l} e al suo posto c'e' una cartella vera (un'installazione dentro il worktree). Togli la cartella vera {p} e rinomina {l} in {p}, oppure togli il worktree e crealo di nuovo
+worktree-cycle-193.retired_warn	WARNING — {t}	AVVISO — {t}
+
+# --- run-phase-193, plan-check-193, driver-193, cycle-report-193 (1.9.3, S5, written by hand): an acceptance test
+# changed by the fix because a finding of the review asks for it, the family «rilievo-test: »/«finding-test: »
+# accepted with proof (rilievi-test, R1-R6), its note and register, the prompt lines of the fix and the report
+run-phase-193.rt_phase	finding-test deviation in the {phase} phase: the family exists only in the fix phase, where a finding of the review asks for the change	deviazione rilievo-test nella fase {phase}: la famiglia esiste solo nella fase fix, dove un rilievo della review chiede la modifica
+run-phase-193.rt_link	the finding {k} does not name the file and the line (or the id) of {tn}	il rilievo {k} non nomina il file e la riga (o l'id) di {tn}
+run-phase-193.ok_finding	acceptance test {tn} corrected on the finding {k} of the review, proven red on the stub and green: {d}	test di accettazione {tn} corretto sul rilievo {k} della review, provato rosso sullo stub e verde: {d}
+run-phase-193.note_finding	- note (test corrected on a finding of the review, {label}): {text}	- nota (test corretto su un rilievo della review, {label}): {text}
+run-phase-193.accepted_prompt	deviations accepted by script and judge (test-data, defective test, finding-test: label, text, verdict): list them in the review section «Accepted test deviations» and judge whether each still leaves the requirement covered; a finding-test change is the one your previous finding asked for: check it does that and nothing else	deviazioni accettate da script e giudice (test-data, test difettoso, rilievo-test: etichetta, testo, verdetto): elencale nella sezione di review «Deviazioni di test accettate» e giudica se ognuna lascia coperto il requisito; un rilievo-test è la modifica chiesta dal tuo rilievo precedente: verifica che faccia quello e nient'altro
+run-phase-193.tg_undeclared	acceptance test change asked by the finding {k} but not declared ({files}): relaunch the cycle, the fix declares it as finding-test	cambio di test di accettazione chiesto dal rilievo {k} ma non dichiarato ({files}): rilancia il ciclo, il fix lo dichiara come rilievo-test
+plan-check-193.l2_finding	test corrected on a finding of the review after test-red: the counterproof runs	test corretto su un rilievo della review dopo test-red: la controprova si esegue
+plan-check-193.judge_finding	the «Finding:» of the judge ({f}) is not the declared key {k}	il «Finding:» del giudice ({f}) non è la chiave dichiarata {k}
+plan-check-193.dev_no_finding	{k} is not a blocker or major finding of the review {review}	{k} non è un rilievo blocker o major della review {review}
+plan-check-193.r3_js_body	the body of {tn} changed: in JS it cannot be read, no change to it is allowed (1.9.3)	corpo di {tn} cambiato: in JS non è leggibile, nessuna modifica ammessa (1.9.3)
+plan-check-193.r3_js_slash	a changed line with a / outside the strings: cannot be read	riga cambiata con / fuori dalle stringhe: non leggibile
+driver-193.prompt_finding	if you change this test because the finding asks for it, declare it «finding-test: <Tn> — <key> — <why>» and have it judged with the judge file of plan-check.sh giudizio … --famiglia rilievo-test --rilievo <key> (workers/fix.md)	se cambi questo test perché il rilievo lo chiede, dichiaralo «rilievo-test: <Tn> — <chiave> — <perché>» e fallo giudicare col file di plan-check.sh giudizio … --famiglia rilievo-test --rilievo <chiave> (workers/fix.md)
+driver-193.prompt_undeclared	the last fix changed this acceptance test without declaring it: declare it as finding-test, without redoing the change (workers/fix.md)	l'ultimo fix ha cambiato questo test di accettazione senza dichiararlo: dichiaralo come rilievo-test, senza rifare la modifica (workers/fix.md)
+cycle-report-193.accepted	Accepted deviations: test-data {td} · defective test {dt} · finding-test {rt}	Deviazioni accettate: test-data {td} · test difettoso {dt} · rilievo-test {rt}
+
+# --- run-phase-193 (1.9.3, S9, written by hand): the cited files of the plan of ring k, at the start and at the end of a
+# plan phase (plan-check.sh basis --citati-inizio / --write-citati); a failure leaves the L6 rule of 1.9.2
+run-phase-193.citati_pre_failed	{label}: the state of the previous ring at the start of the plan was not recorded: the citati will not be recorded, the L6 rule of 1.9.2 applies	{label}: lo stato dell'anello precedente all'inizio del piano non e' registrato: il citati non sara' registrato, vale la regola L6 della 1.9.2
+run-phase-193.citati_failed	{label}: citati not recorded in the Approved basis (plan-check.sh basis --write-citati exit {rc}): the L6 rule of 1.9.2 applies	{label}: citati non registrato in Approved basis (plan-check.sh basis --write-citati exit {rc}): vale la regola L6 della 1.9.2
+# --- review-surface-193, cycle-state-193, plan-check-193, run-phase-193, driver-193 (1.9.3, S4, written by hand): the
+# freshness of the code of a ring computed from the code, with the ring's base (review-surface.sh check --surface-base,
+# --current-tree, --prev-file; driver.py codice, the single function of closed, cycle-state and the driver)
+review-surface-193.surface_base_absent	--surface-base {t} does not resolve to a tree	--surface-base {t} non risolve a un tree
+review-surface-193.current_tree_absent	--current-tree {t} does not resolve to a tree	--current-tree {t} non risolve a un tree
+cycle-state-193.ring_base_moved	ring {prev} was signed again after the review of ring {k}: its last .post-tree is not the base this review saw	l'anello {prev} e' stato firmato di nuovo dopo la review dell'anello {k}: il suo ultimo .post-tree non e' la base che questa review ha visto
+cycle-state-193.ring_prev_changed	files of previous rings changed after their closing ({files}): no review of ring {k} would see them, its diff covers only its own touched.txt. Remedy: bring each file back to the .post-tree of the ring that wrote it; or, to keep the change, add it to {touched} and relaunch (it then enters the ring's diff, and it cannot be excluded)	file di anelli precedenti cambiati dopo la loro chiusura ({files}): nessuna review dell'anello {k} li vedrebbe, il suo diff copre solo il suo touched.txt. Rimedio: riporta ogni file al .post-tree dell'anello che lo ha scritto; oppure, per tenere la modifica, aggiungilo a {touched} e rilancia (entra allora nel diff dell'anello, e non si puo' escludere)
+plan-check-193.closed_code	code of the ring {code} after the signature ({p})	codice dell'anello {code} dopo la firma ({p})
+plan-check-193.closed_no_driver	code of the ring not verifiable ({why})	codice dell'anello non verificabile ({why})
+run-phase-193.ring_prompt_check	pass --surface-base {rb} --prev-file {prev} to every review-surface.sh check of this review; the previous rings' files ({files}) are not this ring's surface: a change to one of them is a STOP, not a finding	passa --surface-base {rb} --prev-file {prev} a ogni review-surface.sh check di questa review; i file degli anelli precedenti ({files}) non sono la superficie di questo anello: una loro modifica e' uno STOP, non un rilievo
+driver-193.usage_codice	usage: driver.py codice <spec-<name>.md>	uso: driver.py codice <spec-<name>.md>
+
+# --- finalize-193, driver-193 (1.9.3, S7, written by hand): APPROVED + NEEDS_VERIFICATION promoted to IMPLEMENTED by
+# finalize.sh in the same phase, with the reason of a promotion refused (the line «promozione: no — <reason>»)
+finalize-193.promoted	promotion from NEEDS_VERIFICATION in the same phase: {det}	promozione da NEEDS_VERIFICATION nella stessa fase: {det}
+finalize-193.no_fmt2	plan not in format 2 (its gates are prose)	piano non in formato 2 (i suoi gate sono prosa)
+finalize-193.obbligo	the contract has an obligation ({o}): it closes only on the user's evidence	il contratto ha un obbligo ({o}): si chiude solo sull'evidenza dell'utente
+finalize-193.dev	the plan has DEV items ({tok}): they are verified on DEV, not here	il piano ha voci DEV ({tok}): si verificano su DEV, non qui
+finalize-193.contract	contract of the review different from the current Basis: (Status: {st})	contratto della review diverso dalla Basis: attuale (Status: {st})
+finalize-193.tree	tree of the Reviewed snapshot different from the current tree (a file changed after the review)	tree del Reviewed snapshot diverso dal tree attuale (un file cambiato dopo la review)
+finalize-193.row	evidence row the driver cannot verify: {cell} (class {cl})	riga delle evidenze che il driver non sa verificare: {cell} (classe {cl})
+finalize-193.evidence	evidence missing: {det}	evidenze mancanti: {det}
+finalize-193.codice	code {code}	codice {code}
+finalize-193.codice_fail	code not verifiable (driver.py codice: {why})	codice non verificabile (driver.py codice: {why})
+finalize-193.no_cop	result.json of the review missing or unreadable (--copertura)	result.json della review assente o illeggibile (--copertura)
+finalize-193.finding	blocking finding of the review ({sev}: {t})	rilievo bloccante della review ({sev}: {t})
+finalize-193.promo_failed	the check of the promotion did not answer (exit {rc}: {why})	la verifica della promozione non ha risposto (exit {rc}: {why})
+finalize-193.no_table	evidence table of the review missing or not recognised (header | Gate | Req. | Command / check | Result | Evidence |)	tabella delle evidenze della review assente o non riconosciuta (intestazione | Gate | Req. | Command / check | Result | Evidence |)
+finalize-193.no_rows	evidence table of the review without rows: nothing to classify	tabella delle evidenze della review senza righe: niente da classificare
+finalize-193.table_unknown	a table of the review with a Req. column is not the evidence table ({h}): its rows cannot be classified	una tabella della review con la colonna Req. non e' la tabella delle evidenze ({h}): le sue righe non si possono classificare
+driver-193.nv_not_promoted	; no promotion in this phase: {why}	; nessuna promozione in questa fase: {why}
+
+# --- finalize-193, plan-check-193, cycle-state-193, driver-193, run-phase-193, cycle-report-193 (1.9.3, S8, written by
+# hand): --no-dev with only DEV items left (the plan's [e2e-locator: and [dev: <ID>] items), the distinct outcome DEV_PENDING
+finalize-193.dev_pending	DEV pending, NOT IMPLEMENTED (the DEV verification is missing: {tok}): {det}	DEV pendente, NON IMPLEMENTED (manca la verifica DEV: {tok}): {det}
+finalize-193.dev_verif	DEV pending: {tok}	DEV pendente: {tok}
+finalize-193.dev_none	the plan has no DEV item (plan-check.sh dev)	il piano non ha voci DEV (plan-check.sh dev)
+finalize-193.dev_rows	DEV rows different from the DEV items of the plan (one row «dev: <token>» for each item: {why})	righe DEV diverse dalle voci del piano (una riga «dev: <token>» per voce: {why})
+finalize-193.dev_missing	without a row: {tok}	senza riga: {tok}
+finalize-193.dev_repeated	repeated: {tok}	ripetute: {tok}
+finalize-193.dev_row_result	DEV row {cell} with Result {res}: only NOT RUN (--no-dev) stays pending	riga DEV {cell} con Result {res}: resta pendente solo NOT RUN (--no-dev)
+finalize-193.dev_row_unknown	DEV row {cell}: the token {tok} is not a DEV item of the plan	riga DEV {cell}: il token {tok} non e' una voce DEV del piano
+finalize-193.dev_failed	the check of DEV_PENDING did not answer (exit {rc}: {why})	la verifica di DEV_PENDING non ha risposto (exit {rc}: {why})
+plan-check-193.closed_dev	ring closed with DEV pending (DEV_PENDING: not IMPLEMENTED)	anello chiuso con DEV pendente (DEV_PENDING: non IMPLEMENTED)
+plan-check-193.closed_dev_contract	contract of the review different from the current Basis	contratto della review diverso dalla Basis attuale
+plan-check-193.dev_lint_cap	{n} [dev: items in the test plan: at most 3	{n} voci [dev: nel piano di test: al piu' 3
+plan-check-193.dev_lint_red	line {n}: [dev: {id}] without «red if:»: a DEV item says what makes it red	riga {n}: [dev: {id}] senza «rosso se:» (inglese «red if:»): una voce DEV dice che cosa la fa rossa
+plan-check-193.dev_lint_id	line {n}: [dev: {id}]: {id} is neither a requirement of the spec nor a test (Tn) of the plan	riga {n}: [dev: {id}]: {id} non e' ne' un requisito della spec ne' un test (Tn) del piano
+cycle-state-193.dev_pending	DEV pending (items: {tok}): every other evidence is there; NOT IMPLEMENTED — verify on DEV from the main tree, on the integrated code, without --no-dev	DEV pendente (voci: {tok}): ogni altra evidenza c'e'; NON e' IMPLEMENTED — verificare su DEV dal tree principale, sul codice integrato, senza --no-dev
+cycle-state-193.dev_promote	APPROVED + DEV_PENDING with DEV available: one promotion attempt with the DEV verification	APPROVED + DEV_PENDING con DEV disponibile: un tentativo di promozione con la verifica DEV
+cycle-state-193.chain_dev	chain with DEV pending ({n} rings; DEV pending: {dev}; e2e: {e2e}): closing DEV_PENDING on the current code; NOT IMPLEMENTED — verify on DEV from the main tree	catena con DEV pendente ({n} anelli; DEV pendente: {dev}; e2e: {e2e}): chiusura DEV_PENDING sul codice attuale; NON e' IMPLEMENTED — verificare su DEV dal tree principale
+cycle-state-193.chain_redo_dev	closing IMPLEMENTED but a ring is DEV_PENDING ({dev}): the closing is done again	chiusura IMPLEMENTED ma un anello e' DEV_PENDING ({dev}): la chiusura si rifa'
+cycle-state-193.chain_dev_gone	closing DEV_PENDING whose cause is gone ({st}): the closing is done again	chiusura DEV_PENDING senza piu' la sua causa ({st}): la chiusura si rifa'
+cycle-state-193.ring_impl_wait_dev	the implement of ring {k} waits for ring {prev} ({pn}), which is DEV_PENDING: without --no-dev it is promoted first, with the DEV verification	l'implement dell'anello {k} aspetta l'anello {prev} ({pn}), che e' DEV_PENDING: senza --no-dev si promuove prima, con la verifica DEV
+driver-193.dev_done	cycle finished: DEV_PENDING — the DEV verification is missing: {what}; NOT IMPLEMENTED: verify on DEV from the main tree, on the integrated code	ciclo finito: DEV_PENDING — manca la verifica DEV: {what}; NON e' IMPLEMENTED: verificare su DEV dal tree principale, sul codice integrato
+driver-193.usage_causa_dev	usage: driver.py causa-dev <mother spec-<name>.md> [<e2e spec> ...]	uso: driver.py causa-dev <madre spec-<name>.md> [<spec e2e> ...]
+run-phase-193.chz_dev_fail	the cause of a DEV_PENDING closing cannot be computed (driver.py causa-dev exit {rc})	la causa di una chiusura DEV_PENDING non si calcola (driver.py causa-dev exit {rc})
+run-phase-193.chz_dev	closing DEV_PENDING: gates PASS on the final tree; e2e NOT RUN (--no-dev): {e2e}; DEV pending: {dev} — NOT IMPLEMENTED	chiusura DEV_PENDING: gate PASS sull'albero finale; e2e NOT RUN (--no-dev): {e2e}; DEV pendente: {dev} — NON IMPLEMENTED
+cycle-report-193.dev_pending	DEV pending: {tok} — not IMPLEMENTED	DEV pendente: {tok} — non IMPLEMENTED
+
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
 run-phase.hfp_nc	harness fingerprint not computable	impronta del harness non calcolabile

@@ -15,14 +15,15 @@
 scripts/plan-check.sh	nessuna sezione '## Piano di implementazione' \(fuori dai blocchi di codice\)	1: stdout di basis e contract (basis entra in State, cycle-state.sh:235)
 scripts/plan-check.sh	basis --write-tests: .*	1: stdout di basis --write-tests (stesso comando di basis, letto da run-phase dopo test-red)
 scripts/plan-check.sh	registrata in Approved basis	1: stdout di basis --write-tests
+scripts/plan-check.sh	Citati: non registrati — 	1.9.3 S9: prefisso dello stdout di basis --write-citati (stesso comando di basis, letto dalle suite); la coda segue la lingua
 scripts/plan-check.sh	Catena: anello \$k/\$nk di .*|precedente %s \(%s\)|echo (chiuso|aperto)	1+3: riga Catena: di basis (entra in State)
 scripts/plan-check.sh	\$\{rec:-assente\}	1: Recorded: assente di basis (entra in State)
 scripts/plan-check.sh	Plan status: \(assente\)|Test level: legacy \((assente|duplicata: \$n)\)|Superfici a rischio: |Pavimento: \$s \(riga \$pl\)|Obbligo: \$s — né pavimento né ⚠️|Statica sufficiente: \$s — \$why \(riga \$wn\)|Obbligo: \$s — ⚠️ senza deroga \(riga \$wn\)|Rischio: riga |Piano di test: \$\{r:-assente\}|Tracciabilità requisiti: \$\{r:-assente\}	1: chiavi e valori di contract, lette da implementation-review-cycle/SKILL.md:83-86, prompt-revisore.md:69
 
 # --- 2. chain_state and the closing line
-scripts/driver.py	" (assente|chiuso|aperto);"	2: chain_state, gemello Python (driver.py:457-461)
-scripts/run-phase.sh	Chiusura: (IMPLEMENTED|NEEDS_VERIFICATION) — 	2: prima riga di chiusura.txt, letta da cycle-state.sh:464 e driver.py:653
-scripts/driver.py	"Chiusura: (IMPLEMENTED|)"	2: lettura del prefisso di chiusura.txt (gemello)
+scripts/driver.py	" (assente|chiuso|aperto|dev-pendente);"	2: chain_state, gemello Python (driver.py:457-461); dev-pendente dalla 1.9.3 (S8, closed exit 5)
+scripts/run-phase.sh	Chiusura: (IMPLEMENTED|NEEDS_VERIFICATION|DEV_PENDING) — 	2: prima riga di chiusura.txt, letta da cycle-state.sh:464 e driver.py:653; DEV_PENDING dalla 1.9.3 (S8)
+scripts/driver.py	"Chiusura: (IMPLEMENTED|DEV_PENDING|)"	2: lettura del prefisso di chiusura.txt (gemello); DEV_PENDING dalla 1.9.3 (S8)
 
 # --- 3. cycle-state lines read by others; first word of Next
 scripts/driver.py	Catena: madre di %d anelli · |Catena: anello %d/%d di %s|Catena: anello \[0-9\]\+/\[0-9\]\+ di |"Catena: anello "|Anelli precedenti: |Base anello: |Diff anello: 	3: gemello Python e lettura del WAIT (driver.py:1339-1343)
@@ -188,6 +189,7 @@ scripts/run-phase.sh	plan-check deviazione exit 	1.9.0 K6c: nome del comando pla
 scripts/maat-config.py	^"(ciclo\.|correzione_test|build_chiusura|opzione)"$|^"ciclo\.correzione_test or ciclo\.build_chiusura => harness >=1\.9 or newer; a boolean"$	1.9.0 K2: chiavi di maat.json ciclo.correzione_test e ciclo.build_chiusura (S14), il comando opzione e la descrizione di S14 nella tabella SEMANTICA (documentazione): uguali in ogni lingua
 scripts/maat-doctor.sh	^"(ciclo|correzione_test)"$	1.9.0 K2: la chiave ciclo.correzione_test di maat.json letta per la riga default_on
 scripts/guard.py	^"li scrivono run-phase\.sh e plan-check\.sh[^"]*"$	1.9.0 K2 (review): già bilingue, tabella MSG it/en: terza parte della voce file_driver (i file del driver nella cartella del run)
+scripts/guard.py	^"non installare nel worktree di ciclo: [^"]*"$	1.9.3 S10: già bilingue, tabella MSG it/en: terza parte della voce install_wt (un'installazione dentro un worktree di ciclo)
 # --- 1.9.0 (K3): literals read by other code that the anti-leak scanner does not flag (a single token), so they
 # cannot be entries of their own (an entry without lines is refused). Frozen all the same: do not translate.
 # scripts/counterproof.sh: the option --senza-mutazione, the keys "senza_mutazione", "intero", "casi", "casi_completo"
@@ -199,3 +201,16 @@ scripts/guard.py	^"li scrivono run-phase\.sh e plan-check\.sh[^"]*"$	1.9.0 K2 (r
 # --- 1.9.0 (K4): the class of a defective-test correction and its register, the report per family
 scripts/driver.py	\.deviazioni-impl|Deviazione accettata: |^"(deviazione-impl|test-difettoso|test-difettoso: )"$	K4: file del run dir scritto da run-phase.sh (log/<label>.deviazioni-impl), regola di classifica, famiglia e prefisso della riga di driver.log letta da run-phase.sh e cycle-report.py: token, uguali in ogni lingua
 scripts/cycle-report.py	\.deviazioni-(test|impl)| Deviazione accettata: |^"(deviazioni|ciclo|correzione_test|deviazioni_accettate|correzione_test_default|test-difettoso|test-difettoso: |dati-test: )"$	K4: file del run dir e chiavi di result.json e di maat.json lette, chiavi e nomi di famiglia del JSON del rapporto (D7)
+
+# --- 1.9.3 (S5): an acceptance test changed by the fix on a finding of the review (rilievo-test)
+scripts/driver.py	\.rt-non-dichiarato"|TEST (CAMBIATO )? *SENZA DICHIARAZIONE	1.9.3 S5: log/<label>.rt-non-dichiarato scritto da run-phase.sh (tg_rilievo) e il prefisso della riga del prompt del fix (come RILIEVO SU TEST DI ACCETTAZIONE): token, uguali in ogni lingua; la coda viene dal catalogo
+scripts/run-phase.sh	\.rt-non-dichiarato|"(rilievo|chiave|severita|riga|testo)"	1.9.3 S5: il file del run dir letto dal driver e le chiavi di test-red/correzioni.json (famiglia rilievo-test, lette dalla review e da plan-check.sh l2): token, uguali in ogni lingua
+scripts/plan-check.sh	^"catena"$	1.9.3 S5: dettaglio della violazione d_assert di corretto --classe rilievo, riletto da run-phase.sh e dalle suite: token, uguale in ogni lingua
+
+# --- 1.9.3 (S4, S7): the files of a ring's review and the classes of the rows of the evidence table
+scripts/driver.py	\.anello"	1.9.3 S4: log/<label>.anello, scritto da run-phase.sh (ring_prompt) e letto da driver.py _codice (RING-BASE-MOVED): nome di file, uguale in ogni lingua
+scripts/run-phase.sh	\.anello(\.prev)?\b|Anelli precedenti: 	1.9.3 S4: log/<label>.anello e .anello.prev (letti da driver.py e dal revisore) e la riga Anelli precedenti: di cycle-state (3, letta)
+scripts/finalize.sh	^"altro"$	1.9.3 S7: classe di classifica_righe (driver, dev:<token>, obbligo, altro), condivisa con S8: token, uguale in ogni lingua
+
+# --- 1.9.3 (S8): DEV_PENDING, the first line of chiusura.txt read by the report
+scripts/cycle-report.py	chiusura\.txt|Chiusura: DEV_PENDING	1.9.3 S8: nome di file del run dir della madre e prefisso della sua prima riga (scritta da run-phase.sh, 2), letti per il campo dev_pendente: uguali in ogni lingua

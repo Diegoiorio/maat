@@ -29,6 +29,12 @@
 #   3. LINKS, never copies or installs, the `collega_nel_worktree` folders of the modules present in the main
 #      tree: junctions on Windows, symlinks elsewhere (worktree-lib.sh, shared with corpus/replay.sh); .git with a
 #      relative gitdir (WSL's git can read it);
+#      Never install inside a cycle worktree. Its dependency folders are links to the main tree's: an install that
+#      succeeds writes into the main tree's dependencies, one that fails can rename the link and leave a real folder
+#      in its place. A new dependency is installed in the main tree (with --ignore-scripts when the post-install step
+#      fails there too, then the framework's prepare step on its own) and committed; then a new cycle worktree from a
+#      base that has it (crea refuses different dependency files). On resume a renamed link (.<name>-*) is a STOP
+#      (1.9.3); stato warns about it;
 #   4. copies the spec and, if present, its run dir `spec-<nome>.run/` (gitignored: the checkout does not bring
 #      them); on resume the worktree's ones win and are not overwritten. A mother spec (a `Figlie:`/`Children:`
 #      line, read as driver.py reads it) brings its rings too, `spec-<figlia>.md` and `spec-<figlia>.run/` from the
@@ -247,12 +253,16 @@ links_left() { # $1 worktree → the leftover links (one per line), from Git Bas
   return 0
 }
 scollega_e_verifica() { # $1 worktree: 0 = no link left; 1 = something left, or check failed (stderr)
-  local wt=$1 left
+  local wt=$1 left x
   unlink_deps "$wt" || return 1
   left=$(links_left "$wt") || { echo "$TAG: $(msg worktree-cycle.check_failed)" >&2; return 1; }
   left=$(printf '%s' "$left" | LC_ALL=C sort -u)
   [ -z "$left" ] && return 0
   echo "$TAG: $(msg worktree-cycle.links_left)" >&2; printf '  %s\n' "$left" >&2
+  # 1.9.3 (S10): a leftover link named .<name>-* is a renamed dependency link: the remedy of retired_link
+  while IFS= read -r x; do
+    [ -n "$x" ] && echo "$TAG: $(msg worktree-cycle-193.retired_link p="${x%%	*}" l="${x#*	}")" >&2
+  done < <(dep_ritirati "$wt")
   return 1
 }
 
@@ -390,6 +400,10 @@ if [ "$CMD" = crea ]; then
     DD=$( { deps_diff "$BASE"; if [ ${#DEP_PS[@]} -gt 0 ]; then git -C "$WT" -c core.quotePath=false diff --name-only HEAD -- "${DEP_PS[@]}"
             git -C "$WT" -c core.quotePath=false ls-files -o --exclude-standard -- "${DEP_PS[@]}"; fi; } | LC_ALL=C sort -u)
     [ -z "$DD" ] || stop "$(msg worktree-cycle.deps_resume dd="$(echo $DD)")"
+    # 1.9.3 (S10): a link to the main tree's dependencies renamed by an install inside the worktree: STOP, no repair
+    # (it would take an rm -rf of a folder)
+    RIT=$(dep_ritirati "$WT" | head -1)
+    [ -z "$RIT" ] || stop "$(msg worktree-cycle-193.retired_link p="${RIT%%	*}" l="${RIT#*	}")"
   fi
 
   # links: the main tree's dependencies, never copied
@@ -517,8 +531,8 @@ if [ "$CMD" = stato ]; then
   if [ -f "$WT/$SPEC_REL" ]; then
     if cmp -s "$WT/$SPEC_REL" "$MAINC/$SPEC_REL"; then r=si; else r=no; fi
     echo "$(msg worktree-cycle.st_spec wt="$(canon "$WT")" rel="$SPEC_REL" r="$r")"
-    CS=$MAAT_SCRIPTS/cycle-state.sh   # the session's plugin, not the harness of the worktree's commit
-    echo "$(msg worktree-cycle.st_cycle c="$( (cd "$WT" && bash "$CS" "$SPEC_REL" 2>&1) | tr -d '\r' | grep -E '^(State|Next):' | tr '\n' ' ')")"
+    CS=$MAAT_SCRIPTS/cycle-state.sh   # the session's plugin, not the harness of the worktree's commit; the worktree is always --no-dev (1.9.3, S8)
+    echo "$(msg worktree-cycle.st_cycle c="$( (cd "$WT" && bash "$CS" "$SPEC_REL" --no-dev 2>&1) | tr -d '\r' | grep -E '^(State|Next):' | tr '\n' ' ')")"
     carica_figlie "$WT/$SPEC_REL"   # the chain's rings (1.6.1), same line each
     for c in ${FIGLIE[@]+"${FIGLIE[@]}"}; do
       crel=$AIW/spec-$c.md
@@ -530,6 +544,10 @@ if [ "$CMD" = stato ]; then
   else
     echo "$(msg worktree-cycle.st_no_spec)"
   fi
+  # 1.9.3 (S10): the diagnosis of a «working tree is not the .post-tree» after an install inside the worktree
+  while IFS= read -r x; do
+    [ -n "$x" ] && echo "$(msg worktree-cycle-193.retired_warn t="$(msg worktree-cycle-193.retired_link p="${x%%	*}" l="${x#*	}")")"
+  done < <(dep_ritirati "$WT")
   RP=$MAAT_SCRIPTS/run-phase.sh
   [ -f "$RP" ] && echo "lock: $( (cd "$WT" && env -u FIC_LOCK -u FIC_PHASE -u FIC_REPO bash "$RP" --lock-status 2>&1) | tr -d '\r')"
   st=$(git -C "$WT" status --porcelain --untracked-files=all)

@@ -482,6 +482,9 @@ def prep(mj, root, tmp, out, senza="0"):
         wtxt(os.path.join(d, "preparati"), "".join(g + "\n" for g in x.get("preparati", [])))
         anche = [mc.norm(a) for a in x.get("copia_anche", []) if rel_ok(mc.norm(a))]
         wtxt(os.path.join(d, "anche"), "".join(a + "\n" for a in anche))
+        # 1.9.3 (S11): a copia_anche that contains radice_pacchetti (".", the root, a parent): refused before any copy
+        cont = [a for a in x.get("copia_anche", []) if mc.sotto(pac, mc.norm(a))]   # ANCHE-CONTIENE
+        wtxt(os.path.join(d, "anche_contiene"), "".join("%s\t%s\n" % (a, pac) for a in cont))
         miss = ""
         if "{python}" in cp["comando"]:
             pys[nm], miss = interprete(mc, cfg, x, root)
@@ -966,6 +969,9 @@ declare -A M_RAD M_PAC M_GRP M_RUN
 for m in "${MODS[@]}"; do
   M_RAD[$m]=$(modv "$m" radice); M_PAC[$m]=$(modv "$m" pacchetti); M_GRP[$m]=$(modv "$m" gruppo); M_RUN[$m]=$(modv "$m" runner)
   miss=$(modv "$m" pymiss); [ -z "$miss" ] || blocked "$miss"
+  # 1.9.3 (S11): a copia_anche that contains the module's radice_pacchetti, before any copy
+  x=$(modv "$m" anche_contiene | head -1)
+  [ -z "$x" ] || blocked "$(msg counterproof-193.anche_contains a="${x%%	*}" module="$m" pkg="${x#*	}")"
 done
 excl_of() {  # <module> -> EX: the core list + the module's collega_nel_worktree folders
   local x
@@ -1301,6 +1307,14 @@ if [ ${#PAR[@]} -gt 0 ]; then
       fic_sync --exclude=.cache --exclude=.vite --exclude=.vitest "$DSTC/$nm/" "$c/$nm/" || blocked "$(msg counterproof.private_nested i="$i" nm="$nm")"
     done <<< "$NESTED"
     ln -s "$DSTC/node_modules" "$c/node_modules" || blocked "$(msg counterproof.private_link i="$i")"
+    # 1.9.3 (S11): the copia_anche folders of the module with copia outside radice_pacchetti, COPIED from the mirror into
+    # each private copy (a symbolic link would not be read-only: the parallel copies would see each other's writes)
+    while IFS= read -r a; do
+      [ -n "$a" ] && [ -d "$MIR/$a" ] || continue
+      case "$a/" in "${M_PAC[$CM]}/"*) continue ;; esac
+      { mkdir -p "$CPD/$i/$a" && fic_sync --delete --checksum --exclude=node_modules "$MIR/$a/" "$CPD/$i/$a/"; } ||   # ANCHE-PRIVATA
+        blocked "$(msg counterproof-193.private_anche a="$a" i="$i")"
+    done < "$TMPD/mod/$CM/anche"
     hashes "$c" "$TMPD/list.$CM" > "$TMPD/copy.$i"
     cmp -s "$TMPD/base.$CM" "$TMPD/copy.$i" || blocked "$(msg counterproof.private_differs i="$i")"
   done

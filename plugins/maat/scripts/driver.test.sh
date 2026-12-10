@@ -24,6 +24,7 @@
 #  12 (1.5.1) the internal readers of cycle-state.sh in the real run-phase.sh: a STOP of its wrapper is a STOP outcome
 #     or a phase not launched, never an OK outcome with state= empty (end of a phase, start and review of a ring, closing)
 #  13 (1.7.0) the size of the cycle
+#  16 (1.9.3, S4) driver.py codice · 17 (1.9.3, S8) DEV_PENDING: --no-dev from the flags, row 12d, the chain (C2-dev)
 #  14, 14b, 15 (1.8.0: classifica, the Open decision types, the resumes): in driver-esiti.test.sh (split off in 1.8.0,
 #     CI: the whole file no longer fitted the per-suite limit of the Windows runner)
 set -uo pipefail
@@ -340,7 +341,7 @@ case "$FAKE_MODE" in
   json-rotto) : > "$d/log/$l.jsonl"; echo x > "$d/log/$l.pre-tree"; echo y > "$d/log/$l.post-tree"
     printf '{"fase":"implement","esito":"FORSE"}\n' > "$d/log/$l.result.json"
     printf 'ESITO FASE implement: OK — fatto\nstate=%s\n' "$(st)" > "$d/log/$l.esito"; exit 0 ;;
-  avanza|nv|nv-ver|nv-vuoto|nv-en)
+  avanza|nv|nv-ver|nv-vuoto|nv-en|nv-promo|nv-rifiutata)
     case "$l" in
       *implement*) : > "$d/log/$l.jsonl"; echo x > "$d/log/$l.pre-tree"; echo y > "$d/log/$l.post-tree"
         printf 'ESITO FASE implement: OK — fatto\nstate=%s\n' "$(st)" > "$d/log/$l.esito" ;;
@@ -354,6 +355,13 @@ case "$FAKE_MODE" in
         # 1.4.0: the lines as finalize.sh writes them in English (the detail follows the language, the prefixes not)
         [ "$FAKE_MODE" = nv-en ] && printf '%s\n' "Finalize: NEEDS_VERIFICATION — snapshot 0123456789ab — tests-x: NOT RUN (declared: no test) — no test in module x, checks green · 2026-10-29T10:00:00Z" \
           "Verification: PARTIAL (finalize.sh: tests-x: NOT RUN (declared: no test) — no test in module x, checks green)" >> "$spec"
+        # 1.9.3 (S7): what finalize.sh does after a review that wrote NEEDS_VERIFICATION: promoted, or refused with its line
+        if [ "$FAKE_MODE" = nv-promo ]; then
+          sed -i 's/^Feature status: NEEDS_VERIFICATION$/Feature status: IMPLEMENTED/' "$spec"
+          printf 'finalize: esito=IMPLEMENTED — promozione da NEEDS_VERIFICATION nella stessa fase: gate x\nexit=0\n' > "$d/log/$l.finalize"
+        fi
+        [ "$FAKE_MODE" = nv-rifiutata ] && printf '%s\n' "Verification: PARTIAL (finalize.sh: tests-y: NOT RUN (--no-dev))" >> "$spec" &&
+          printf 'promozione: no — codice STALE\nfinalize: esito=INVARIATO — x\nexit=4\n' > "$d/log/$l.finalize"
         printf 'ESITO FASE review: OK — finta\nstate=%s\n' "$(st)" > "$d/log/$l.esito" ;;
     esac; exit 0 ;;
 esac
@@ -402,6 +410,12 @@ export MAAT_LINGUA=en; drun nv-en "$SP"; export MAAT_LINGUA=it
 check "  1.4.0: le righe Finalize:/Verification: scritte in inglese, lette in inglese → lo stesso STOP col dettaglio" '[ $rc -eq 1 ] && grep -qF "Driver result: STOP — cycle finished: signature NEEDS_VERIFICATION — to verify: tests-x: NOT RUN (declared: no test) — no test in module x, checks green; the promotion" "$T/run.out" && [ "$(calls)" = 2 ]'
 drun nv-en "$SP"
 check "  e lette in italiano: lo stesso dettaglio" '[ $rc -eq 1 ] && grep -qF "Driver result: STOP — ciclo finito: firma NEEDS_VERIFICATION — da verificare: tests-x: NOT RUN (declared: no test) — no test in module x, checks green; la promozione" "$T/run.out"'
+# 1.9.3 (S7): finalize.sh promotes the NEEDS_VERIFICATION in the same phase → DONE with one review; refused → STOP with
+# its reason (driver-193.nv_not_promoted, from log/<label>.finalize)
+drun nv-promo "$SP"
+check "S7: review NEEDS_VERIFICATION promossa da finalize.sh nella stessa fase → Driver result: DONE, una sola review" '[ $rc -eq 0 ] && grep -q "Driver result: DONE" "$T/run.out" && [ "$(tr "\n" " " < "$FAKE_CALLS")" = "01-implement 02-review " ]'
+drun nv-rifiutata "$SP"
+check "S7: promozione rifiutata → STOP come oggi, con il motivo della riga «promozione: no»" '[ $rc -eq 1 ] && grep -qF "Driver result: STOP — ciclo finito: firma NEEDS_VERIFICATION — da verificare: tests-y: NOT RUN (--no-dev); la promozione a IMPLEMENTED e'"'"' di un'"'"'invocazione successiva, dopo la verifica; nessuna promozione in questa fase: codice STALE" "$T/run.out" && [ "$(calls)" = 2 ]'
 # counterproof (pk09, on a copy): the old reason «riprovare ora troverebbe…» turns the case above red. 1.4.0: the
 # text is in the catalog, so the mutation is made on the catalog of a copy (driver.py + maat_msg.py + lib/messages.tsv)
 NVD="$T/nv-vecchio"; mkdir -p "$NVD/lib"; cp "$DRV" "$NVD/driver.py"; cp "$HERE/maat_paths.py" "$HERE/maat_msg.py" "$NVD/"
@@ -1099,6 +1113,184 @@ if tmut ok 's/^        if not rs.startswith("APPROVED"):  # REVIEW-SOLO-APPROVED
   check "controprova: «review ok» per ogni stato diverso da NEEDS_CHANGES → nessuna escalation (rosso)" 'tg | grep -q " · R 02-review " && ! tg | grep -q " · E5 "'
 else check "controprova review ok: la mutazione si applica" false; fi
 rm -rf "$RT" "$ST" "$FAKE_CALLS"* src/test_t.py src/fuori.py src/n[0-9]*.py; git checkout -q -- src
+
+# --- 16. (1.9.3, S4) `driver.py codice`: the single function of the code (row 13, closed, finalize) ---
+cd "$W" || exit 2
+rev_sec() { # $1 Feature status, $2 snapshot line ("" = none) — review section with Scope src/a.py
+  printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: $1" "Verification: VERIFIED" ${2:+"$2"} \
+    "Review rounds: 1/3 · post-approval NEEDS_CHANGES: 0/1" "" "Scope:" "src/a.py" "" "Excluded:" "" >> "$SP"; }
+snap_now() { echo "Reviewed snapshot: base $(git rev-parse HEAD) · tree $(bash "$FC/review-surface.sh" tree)"; }
+code_next() { drv next "$SP" | tr -d '\r' | sed -n 's/^Code: //p'; }
+code_cmd() { drv codice "$SP" | tr -d '\r' | sed -n 's/^Code: //p'; }
+rm -rf "$RUN"; printf 'due\n' > src/a.py
+spec_approved; rev_sec IMPLEMENTED "$(snap_now)"
+check "S4 codice = Code di next: FRESH" '[ "$(code_next)" = FRESH ] && [ "$(code_cmd)" = FRESH ]'
+printf 'nuovo\n' > src/fuori.py
+check "S4 codice = Code di next: STALE (file fuori manifesto)" '[ "$(code_next)" = STALE ] && [ "$(code_cmd)" = STALE ] && drv codice "$SP" | grep -q "NEW-SURFACE	src/fuori.py"'
+rm -f src/fuori.py
+spec_approved; rev_sec IMPLEMENTED "Reviewed snapshot: base $(git rev-parse HEAD) · tree 0123456789abcdef0123456789abcdef01234567"
+check "S4 codice = Code di next: UNKNOWN (tree assente, nessuna impronta)" '[ "$(code_next)" = UNKNOWN ] && [ "$(code_cmd)" = UNKNOWN ]'
+spec_approved; rev_sec IMPLEMENTED ""
+check "S4 codice = Code di next: LEGACY (nessuno snapshot)" '[ "$(code_next)" = LEGACY ] && [ "$(code_cmd)" = LEGACY ]'
+spec_approved; rev_sec NEEDS_VERIFICATION "$(snap_now)"
+check "S4 stati: NEEDS_VERIFICATION con snapshot fresco → codice FRESH, next resta Code: n/a (riga 12 invariata)" '[ "$(code_cmd)" = FRESH ] && [ "$(code_next)" = n/a ]'
+printf 'nuovo\n' > src/fuori.py
+check "  e un file fuori manifesto cambiato → codice STALE" '[ "$(code_cmd)" = STALE ]'
+rm -f src/fuori.py
+spec_approved; rev_sec DEV_PENDING "$(snap_now)"
+check "S4 stati: DEV_PENDING con snapshot fresco → codice FRESH (e next calcola il codice: Code: FRESH)" '[ "$(code_cmd)" = FRESH ] && [ "$(code_next)" = FRESH ]'
+sed 's/^CODICE_NEXT = ("IMPLEMENTED", "DEV_PENDING")$/CODICE_NEXT = ("IMPLEMENTED",)  # S4-STATI-NEXT/' "$DRV" > "$T/drv-stati-next.py"
+check "controprova stati di next: senza DEV_PENDING (mutazione applicata) la riga Code: torna n/a" 'grep -q S4-STATI-NEXT "$T/drv-stati-next.py" && [ "$("$FIC_PY" "$T/drv-stati-next.py" next "$SP" | tr -d "\r" | sed -n "s/^Code: //p")" = n/a ]'
+spec_approved; rev_sec NEEDS_VERIFICATION "$(snap_now)"
+sed 's/^CODICE_CMD = ("IMPLEMENTED", "NEEDS_VERIFICATION", "DEV_PENDING")$/CODICE_CMD = ("IMPLEMENTED",)  # S4-STATI-CMD/' "$DRV" > "$T/drv-stati-cmd.py"
+check "controprova stati di codice: con la guardia di oggi «solo IMPLEMENTED» il caso NEEDS_VERIFICATION da Code: n/a" 'grep -q S4-STATI-CMD "$T/drv-stati-cmd.py" && [ "$("$FIC_PY" "$T/drv-stati-cmd.py" codice "$SP" | tr -d "\r" | sed -n "s/^Code: //p")" = n/a ]'
+check "S4 codice senza spec: uso, exit 2" '{ drv codice >/dev/null 2>&1; [ $? -eq 2 ]; }'
+git checkout -q -- src
+# a chain of two rings, the review of ring 2 with Excluded: empty (it does not write src/a.py anywhere): DONE, one review
+# per ring, no anti-loop. Fake phases with real trees and a real Reviewed snapshot; the closing writes chiusura.txt.
+cat > "$T/rp-anelli" <<'EOF'
+#!/usr/bin/env bash
+d=$1 l=$2; mkdir -p "$d/log"; echo "$l" >> "$FAKE_CALLS"; spec="${d%.run}.md"
+st() { bash "$FC/cycle-state.sh" "$spec" 2>/dev/null | sed -n 's/^State: //p'; }
+case "$d" in *m-1-a.run) f=src/a.py ;; *) f=src/b.py ;; esac
+case "$l" in
+  *implement*) : > "$d/log/$l.jsonl"; bash "$FC/review-surface.sh" tree > "$d/log/$l.pre-tree"; echo "$l" >> "$f"
+    bash "$FC/review-surface.sh" tree > "$d/log/$l.post-tree"; printf '%s\n' "$f" > "$d/touched.txt"
+    printf 'ESITO FASE implement: OK — fatto\nstate=%s\n' "$(st)" > "$d/log/$l.esito" ;;
+  *review*) : > "$d/log/$l.jsonl"; touch -d '2020-01-01T00:00:00Z' "$d/log/$l.jsonl"
+    sn="base $(git rev-parse HEAD) · tree $(bash "$FC/review-surface.sh" tree)"
+    printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: IMPLEMENTED" \
+      "Finalize: IMPLEMENTED — snapshot $(printf '%s' "$sn" | sha256sum | cut -c1-12) — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      "Verification: VERIFIED" "Reviewed snapshot: $sn" "Review rounds: 1/3 · post-approval NEEDS_CHANGES: 0/1" "" \
+      "Scope:" "$f" "" "Excluded:" "" >> "$spec"
+    printf 'ESITO FASE review: OK — finta\nstate=%s\n' "$(st)" > "$d/log/$l.esito" ;;
+  *chiusura*) cat "${d%/spec-m.run}"/spec-m-*.run/touched.txt > "$d/touched.txt"
+    printf 'Chiusura: IMPLEMENTED — base %s · tree %s · gates PASS · e2e non richiesto · %s\n' "$(git rev-parse HEAD)" \
+      "$(bash "$FC/review-surface.sh" tree)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$d/chiusura.txt"
+    printf 'ESITO FASE chiusura: OK — finta\nstate=%s\n' "$(st)" > "$d/log/$l.esito" ;;
+esac; exit 0
+EOF
+chmod +x "$T/rp-anelli"
+mk_anelli() {
+  mk_catena
+  printf '%s\n' "# Anello 2" "Dipende da: spec-m-1-a" "Interfaccia per: nessuna" "## Requisiti funzionali" "1. RF2 — b" "## Piano di implementazione" \
+    "Plan status: APPROVED" "Test level: std" "Superfici a rischio: nessuna" "### Passi" "1. Modificare \`src/b.py\`." > $CW/spec-m-2-b.md
+  local cur; cur=$(bash "$PC" basis $CW/spec-m-2-b.md | sed -n 's/^Basis: //p')
+  sed -i "s/^Superfici a rischio: .*/&\nApproved basis: $cur/" $CW/spec-m-2-b.md
+}
+arun() { : > "$FAKE_CALLS"; FIC_RUN_PHASE="$T/rp-anelli" FIC_CONTEXT_PACK=- "$FIC_PY" "${ARUN_DRV:-$DRV}" run $CW/spec-m.md > "$T/run.out" 2>&1; rc=$?; }
+mk_anelli; arun
+check "S4: catena di due anelli, review dell'anello 2 con Excluded vuoto → Driver result: DONE, una review per anello, nessun anti-loop" '[ $rc -eq 0 ] && grep -q "Driver result: DONE" "$T/run.out" && [ "$(grep -c review "$FAKE_CALLS")" = 2 ] && ! grep -q anti-loop "$T/run.out"'
+rm -rf $CW/spec-m*.run; git checkout -q -- src; rm -f src/b.py
+sed 's/^\( *\).*# S4-SURFACE-BASE$/\1pass/' "$DRV" > "$T/drv-s4sb.py"
+mk_anelli; ARUN_DRV="$T/drv-s4sb.py" arun
+check "controprova S4: senza --surface-base la stessa catena non arriva a DONE" '! cmp -s "$DRV" "$T/drv-s4sb.py" && [ $rc -ne 0 ] && ! grep -q "Driver result: DONE" "$T/run.out"'
+rm -rf $CW/spec-m*.run $CW/spec-m.md $CW/spec-m-1-a.md $CW/spec-m-2-b.md "$FAKE_CALLS"*; git checkout -q -- src; rm -f src/b.py
+
+# --- 17. (1.9.3, S8) DEV_PENDING: --no-dev from the flags (never the environment), row 12d, the chain (C2-dev) ---
+# Fake phases with real trees and a real Reviewed snapshot: with FIC_NO_DEV=1 the review of FAKE_DEV_RING signs
+# DEV_PENDING (what finalize.sh --no-dev would do), otherwise IMPLEMENTED; the closing asks the real driver.py causa-dev,
+# as run-phase.sh does. FIC_NO_DEV as received is recorded in $FAKE_CALLS.nd.
+cat > "$T/rp-dev" <<'EOF'
+#!/usr/bin/env bash
+d=$1 l=$2; mkdir -p "$d/log"; echo "$l" >> "$FAKE_CALLS"; echo "${FIC_NO_DEV-UNSET}" >> "$FAKE_CALLS.nd"; spec="${d%.run}.md"
+st() { bash "$FC/cycle-state.sh" "$spec" 2>/dev/null | sed -n 's/^State: //p'; }
+case "$d" in *m-2-b.run) f=src/b.py ;; *) f=src/a.py ;; esac
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+case "$l" in
+  *implement*) : > "$d/log/$l.jsonl"; bash "$FC/review-surface.sh" tree > "$d/log/$l.pre-tree"; echo "$l" >> "$f"
+    bash "$FC/review-surface.sh" tree > "$d/log/$l.post-tree"; printf '%s\n' "$f" > "$d/touched.txt"
+    printf 'ESITO FASE implement: OK — fatto\nstate=%s\n' "$(st)" > "$d/log/$l.esito" ;;
+  *review*) : > "$d/log/$l.jsonl"; touch -d '2020-01-01T00:00:00Z' "$d/log/$l.jsonl"
+    sn="base $(git rev-parse HEAD) · tree $(bash "$FC/review-surface.sh" tree)"; fp=$(printf '%s' "$sn" | sha256sum | cut -c1-12)
+    fs=IMPLEMENTED; [ "${FIC_NO_DEV:-}" = 1 ] && [ "$(basename "$d" .run)" = "${FAKE_DEV_RING:-}" ] && fs=DEV_PENDING
+    fz="Finalize: $fs — snapshot $fp — firmato · $now"; [ $fs = DEV_PENDING ] && fz="Finalize: DEV_PENDING — snapshot $fp — firmato · dev: dev:RF1 · $now"
+    sed -i '/^## Review implementazione$/,$d' "$spec"
+    rc=$(bash "$FC/plan-check.sh" basis "$spec" | sed -n 's/^Basis: //p' | grep -o 'spec [0-9a-f]\{12\} · plan [0-9a-f]\{12\}')
+    printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: $fs" "$fz" "Verification: VERIFIED" \
+      "Reviewed snapshot: $sn" "Reviewed contract: $rc" "Review rounds: 1/3 · post-approval NEEDS_CHANGES: 0/1" "" "Scope:" "$f" "" \
+      "Excluded:" "" >> "$spec"
+    printf 'ESITO FASE review: OK — finta\nstate=%s\n' "$(st)" > "$d/log/$l.esito" ;;
+  *chiusura*) cat "${d%/spec-m.run}"/spec-m-*.run/touched.txt > "$d/touched.txt"
+    e2e=$(cat "${d%/spec-m.run}"/spec-m-*.md | sed -n 's/^[[:space:]]*[-*][[:space:]]*\[e2e-locator:[[:space:]]*\([^]]*\)\].*/\1/p' | sort -u | tr '\n' ' ')
+    . "$FC/python.sh"; cz=""; [ "${FIC_NO_DEV:-}" = 1 ] && cz=$("$FIC_PY" "$FC/driver.py" causa-dev "${d%.run}.md" $e2e | tr -d '\r')
+    if [ -n "$cz" ]; then
+      printf 'Chiusura: DEV_PENDING — base %s · tree %s · gates PASS (k) · e2e NOT RUN (--no-dev): %s · dev: %s · %s\n' "$(git rev-parse HEAD)" \
+        "$(bash "$FC/review-surface.sh" tree)" "$(printf '%s\n' "$cz" | sed -n 's/^e2e\t//p')" "$(printf '%s\n' "$cz" | sed -n 's/^dev\t//p')" "$now" > "$d/chiusura.txt"
+    else
+      printf 'Chiusura: IMPLEMENTED — base %s · tree %s · gates PASS · e2e non richiesto · %s\n' "$(git rev-parse HEAD)" \
+        "$(bash "$FC/review-surface.sh" tree)" "$now" > "$d/chiusura.txt"
+    fi
+    printf 'ESITO FASE chiusura: OK — finta\nstate=%s\n' "$(st)" > "$d/log/$l.esito" ;;
+esac; exit 0
+EOF
+chmod +x "$T/rp-dev"
+s8run() { # $1 FAKE_DEV_RING, then the run arguments · rc, $T/run.out, $FAKE_CALLS (labels) and .nd (FIC_NO_DEV received)
+  : > "$FAKE_CALLS"; : > "$FAKE_CALLS.nd"
+  FAKE_DEV_RING=$1 FIC_RUN_PHASE="$T/rp-dev" FIC_CONTEXT_PACK=- "$FIC_PY" "${S8_DRV:-$DRV}" run "${@:2}" > "$T/run.out" 2>&1; rc=$?; }
+cd "$W" || exit 2
+rm -rf "$RUN"; git checkout -q -- src; spec_approved
+s8run spec-x "$SP" -- --no-dev
+check "S8: review che porta a DEV_PENDING con --no-dev → Driver result: DEV_PENDING (exit 5), non STOP, una sola review" '[ $rc -eq 5 ] && grep -q "Driver result: DEV_PENDING — ciclo finito: DEV_PENDING — manca la verifica DEV: DEV pendente (voci: dev:RF1)" "$T/run.out" && grep -q "NON e. IMPLEMENTED: verificare su DEV" "$T/run.out" && [ "$(tr "\n" " " < "$FAKE_CALLS")" = "01-implement 02-review " ]'
+check "  run-phase.sh riceve FIC_NO_DEV=1 dal driver" '[ "$(sort -u "$FAKE_CALLS.nd")" = 1 ]'
+s8run spec-x "$SP" -- --no-dev
+check "S8: rilanciato con --no-dev → nessun lancio, lo stesso esito (idempotente)" '[ $rc -eq 5 ] && grep -q "Driver result: DEV_PENDING" "$T/run.out" && [ "$(calls)" = 0 ]'
+s8run spec-x "$SP" --dry-run
+check "S8: senza --no-dev la riga 12d da' REVIEW (promozione con la verifica DEV)" '[ $rc -eq 0 ] && grep -q "Next: REVIEW — APPROVED + DEV_PENDING con DEV disponibile" "$T/run.out" && grep -q "DRY-RUN — lancerei 03-review" "$T/run.out"'
+check "S8: cycle-state.sh con FIC_NO_DEV=1 ma senza --no-dev → la riga 12d da' REVIEW" 'FIC_NO_DEV=1 bash "$FC/cycle-state.sh" "$SP" | grep -q "^Next: REVIEW — APPROVED + DEV_PENDING"'
+check "S8: cycle-state.sh --no-dev → Next: DEV-PENDING con le voci" 'bash "$FC/cycle-state.sh" "$SP" --no-dev | grep -q "^Next: DEV-PENDING — DEV pendente (voci: dev:RF1)"'
+cp "$SP" "$T/s8-dp.md"; sed -i '/^Finalize: DEV_PENDING/d' "$SP"
+check "S8 12d: DEV_PENDING senza la firma di finalize.sh → REVIEW anche con --no-dev (mai da una riga scritta a mano)" 'bash "$FC/cycle-state.sh" "$SP" --no-dev | grep -q "^Next: REVIEW — "'
+cp "$T/s8-dp.md" "$SP"; printf 'dopo\n' >> src/a.py
+check "S8 12d: codice cambiato dopo la firma → REVIEW come la riga 13" 'bash "$FC/cycle-state.sh" "$SP" --no-dev | grep -q "^Next: REVIEW — codice cambiato"'
+# --no-dev comes from the flags only: FIC_NO_DEV=1 inherited by `run` without --no-dev → run-phase gets it empty
+rm -rf "$RUN"; git checkout -q -- src; spec_approved
+FIC_NO_DEV=1 s8run spec-x "$SP"
+check "S8: FIC_NO_DEV=1 nell'ambiente di run senza --no-dev → run-phase riceve FIC_NO_DEV vuota, nessun DEV_PENDING, DONE" '[ $rc -eq 0 ] && grep -q "Driver result: DONE" "$T/run.out" && [ -z "$(sort -u "$FAKE_CALLS.nd")" ] && ! grep -q DEV_PENDING "$SP"'
+sed 's/^\( *\)no_dev = "--no-dev" in flags   # 1.9.3 (S8).*$/\1no_dev = "--no-dev" in flags or os.environ.get("FIC_NO_DEV") == "1"/' "$DRV" > "$T/drv-s8env.py"
+rm -rf "$RUN"; git checkout -q -- src; spec_approved
+FIC_NO_DEV=1 S8_DRV="$T/drv-s8env.py" s8run spec-x "$SP"
+check "controprova S8: un driver che legge l'ambiente ereditato da' DEV_PENDING (il caso sopra diventa rosso)" '! cmp -s "$DRV" "$T/drv-s8env.py" && [ $rc -eq 5 ] && grep -q DEV_PENDING "$SP"'
+sed 's/^\( *\)env\["FIC_NO_DEV"\] = .*# S8-FIC-NO-DEV$/\1pass/' "$DRV" > "$T/drv-s8inh.py"
+rm -rf "$RUN"; git checkout -q -- src; spec_approved
+FIC_NO_DEV=1 S8_DRV="$T/drv-s8inh.py" s8run spec-x "$SP"
+check "controprova S8: senza FIC_NO_DEV impostata dal driver run-phase eredita 1 (il caso sopra diventa rosso)" '! cmp -s "$DRV" "$T/drv-s8inh.py" && [ "$(sort -u "$FAKE_CALLS.nd")" = 1 ] && [ $rc -ne 0 ]'
+rm -rf "$RUN"; git checkout -q -- src
+# the chain: ring 1 DEV_PENDING with --no-dev → ring 2 starts, the closing DEV_PENDING, the mother DEV_PENDING exit 5
+s8arun() { s8run "$1" $CW/spec-m.md "${@:2}"; }
+mk_anelli   # src/b.py is tracked (section 7): deleting it would be a change outside ring 1's Scope (STALE)
+s8arun spec-m-1-a -- --no-dev
+check "S8 catena --no-dev: anello 1 DEV_PENDING, l'anello 2 parte, chiusura DEV_PENDING, madre DEV_PENDING exit 5" '[ $rc -eq 5 ] && grep -q "Driver result: DEV_PENDING" "$T/run.out" && grep -q "^Chiusura: DEV_PENDING — .* · dev: spec-m-1-a:dev:RF1 · " $CW/spec-m.run/chiusura.txt && [ "$(grep -c review "$FAKE_CALLS")" = 2 ] && [ "$(grep -c chiusura "$FAKE_CALLS")" = 1 ] && ! grep -q "aspetta l.anello 1" "$T/run.out"'
+check "  la madre: chain_state col token dev-pendente e Next: DEV-PENDING (mai DONE)" 'bash "$FC/cycle-state.sh" $CW/spec-m.md --no-dev | grep -q "^Catena: madre di 2 anelli · spec-m-1-a dev-pendente; spec-m-2-b chiuso; Chiusura: DEV_PENDING" && bash "$FC/cycle-state.sh" $CW/spec-m.md --no-dev | grep -q "^Next: DEV-PENDING — catena con DEV pendente (2 anelli; DEV pendente: spec-m-1-a:dev:RF1; e2e: -)"'
+s8arun spec-m-1-a --dry-run
+check "S8 catena senza --no-dev: WAIT sull'anello 1 DEV_PENDING → il driver passa all'anello 1, che va in REVIEW (promozione)" '[ $rc -eq 0 ] && grep -q "passo a spec-m-1-a" "$T/run.out" && grep -q "DRY-RUN — lancerei 03-review" "$T/run.out"'
+sed 's/^    return rc if rc in (0, 5) else 1$/    return 0 if rc in (0, 5) else 1  # S8-CLOSED-0/' "$DRV" > "$T/drv-s8c0.py"
+S8_DRV="$T/drv-s8c0.py" s8arun spec-m-1-a --dry-run
+check "controprova S8: con closed che da' 0 invece di 5 il caso «catena senza --no-dev → WAIT» diventa rosso" 'grep -q S8-CLOSED-0 "$T/drv-s8c0.py" && ! { grep -q "passo a spec-m-1-a" "$T/run.out" && grep -q "DRY-RUN — lancerei 03-review" "$T/run.out"; }'
+# the mother: a chain closed IMPLEMENTED, then ring 2 reviewed again with --no-dev → DEV_PENDING: never DONE
+rm -rf $CW/spec-m*.run; git checkout -q -- src; mk_anelli
+s8arun none
+check "S8 madre (preparazione): catena chiusa, Chiusura: IMPLEMENTED, DONE" '[ $rc -eq 0 ] && grep -q "^Chiusura: IMPLEMENTED" $CW/spec-m.run/chiusura.txt'
+FIC_NO_DEV=1 FAKE_DEV_RING=spec-m-2-b bash "$T/rp-dev" $CW/spec-m-2-b.run 03-review x
+cp $CW/spec-m.run/chiusura.txt "$T/s8-chz-impl"
+check "S8 madre: Chiusura: IMPLEMENTED fresca ma l'anello 2 DEV_PENDING, --no-dev → CHIUSURA, non DONE" 'bash "$FC/cycle-state.sh" $CW/spec-m.md --no-dev | grep -q "^Next: CHIUSURA — chiusura IMPLEMENTED ma un anello e. DEV_PENDING (spec-m-2-b:dev:RF1)"'
+check "  senza --no-dev → WAIT sull'anello 2" 'bash "$FC/cycle-state.sh" $CW/spec-m.md | grep -q "^Next: WAIT — catena: anello 2/2 (spec-m-2-b)"'
+sed 's/^\( *\)if not dev_cz and anelli:   # Chiusura: IMPLEMENTED counts only.*$/\1if False:/' "$DRV" > "$T/drv-s8chz.py"
+check "controprova S8: senza la regola «Chiusura: IMPLEMENTED conta solo se ogni anello da' 0» la madre da' DONE" '! cmp -s "$DRV" "$T/drv-s8chz.py" && "$FIC_PY" "$T/drv-s8chz.py" next $CW/spec-m.md --no-dev | tr -d "\r" | grep -q "^Next: DONE"'
+s8arun none -- --no-dev
+check "S8 madre: il driver con --no-dev rifa' la CHIUSURA una volta (DEV_PENDING), Driver result: DEV_PENDING exit 5, mai DONE" '[ $rc -eq 5 ] && [ "$(grep -c chiusura "$FAKE_CALLS")" = 1 ] && grep -q "^Chiusura: DEV_PENDING" $CW/spec-m.run/chiusura.txt && ! grep -q "Driver result: DONE" "$T/run.out"'
+# every ring IMPLEMENTED and an [e2e-locator: line in a ring, --no-dev → ONE closing, DEV_PENDING (the e2e is DEV)
+s8e2e() { # the chain of section 16, ring 2's plan with one [e2e-locator: line (approved again)
+  rm -rf $CW/spec-m*.run; git checkout -q -- src; mk_anelli
+  sed -i '/^Approved basis:/d; s/^### Passi$/- [e2e-locator: e2e-1-x.spec.ts] la pagina rosso se: il testo manca\n&/' $CW/spec-m-2-b.md
+  local c; c=$(bash "$PC" basis $CW/spec-m-2-b.md | sed -n 's/^Basis: //p'); sed -i "s/^Superfici a rischio: .*/&\nApproved basis: $c/" $CW/spec-m-2-b.md
+}
+s8e2e; s8arun none -- --no-dev
+check "S8 catena IMPLEMENTED con un [e2e-locator:, --no-dev → una sola CHIUSURA (DEV_PENDING, e2e NOT RUN), poi DEV_PENDING exit 5" '[ $rc -eq 5 ] && [ "$(grep -c chiusura "$FAKE_CALLS")" = 1 ] && grep -q "^Chiusura: DEV_PENDING — .* · e2e NOT RUN (--no-dev): e2e-1-x.spec.ts · dev: - · " $CW/spec-m.run/chiusura.txt'
+sed 's/^\( *\)dev, e2e = causa_dev(anelli, _chz_e2e(CDIR_fs, figlie)) if no_dev else ("", "")  # S8-CAUSA-LETTA$/\1dev, e2e = causa_dev(anelli, []) if no_dev else ("", "")/' "$DRV" > "$T/drv-s8e2e.py"
+s8e2e; S8_DRV="$T/drv-s8e2e.py" s8arun none --max-fasi 8 -- --no-dev
+check "controprova S8: senza la clausola e2e di causa_dev in lettura il driver lancia una seconda CHIUSURA" '! cmp -s "$DRV" "$T/drv-s8e2e.py" && [ "$(grep -c chiusura "$FAKE_CALLS")" -ge 2 ]'
+rm -rf $CW/spec-m*.run $CW/spec-m.md $CW/spec-m-1-a.md $CW/spec-m-2-b.md "$FAKE_CALLS"*; git checkout -q -- src; rm -f src/b.py
 
 # Sections 14 and later (1.8.0: classifica, the Open decision types, the resumes, the probes, the test-data
 # deviations): driver-esiti.test.sh, split off for the per-suite limit of the Windows CI.

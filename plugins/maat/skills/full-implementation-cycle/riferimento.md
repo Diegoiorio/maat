@@ -147,7 +147,8 @@ outside the project). It holds:
   the reviewer and do not change), and when the key cannot be computed;
 - `chiusura.txt` — on a chain's **mother** only: the outcome of the closure phase, written by `run-phase.sh`
   (`Chiusura: IMPLEMENTED — base <b> · tree <t> · gates PASS · e2e <…> · <UTC>` or `NEEDS_VERIFICATION —
-  <reason>`); to relaunch a failed closure, rename it `chiusura.txt.visto` (see "Chains");
+  <reason>`; 1.9.3, with `--no-dev`: `DEV_PENDING — … · e2e NOT RUN (--no-dev): <spec…> · dev: <ring>:<tokens>; … ·
+  <UTC>`, never DONE); to relaunch a failed closure, rename it `chiusura.txt.visto` (see "Chains");
 - `counterproof/` — `mutations.json` and one `<id>.json` result per counterproof, written by
   `${CLAUDE_PLUGIN_ROOT}/scripts/counterproof.sh` (see "Counterproofs"). The `cp-run.sh` files and sidecars left in older
   run directories are history: no new cycle uses them;
@@ -181,7 +182,14 @@ halfway, and the cycle's review does not see their files in its diff. Opt-in; wi
   does not bring them; on resume the worktree's win); copies the modules' `preparati` (files written by their
   `preparazione`) from the main tree when their guide file is there (the lint and `vitest-classify` need them:
   without them the lint is `BLOCKED`); checks the worktree's WSL
-  copy `~/fic-mirror-<hash>` (node_modules seeded in hardlinks from `~/fic-mirror`); prints the path (last line);
+  copy `~/fic-mirror-<hash>` (node_modules seeded in hardlinks from `~/fic-mirror`); prints the path (last line).
+  **Never install inside a cycle worktree.** Its dependency folders are links to the main tree's: an install that
+  succeeds writes into the main tree's dependencies, one that fails can rename the link and leave a real folder in its
+  place. A new dependency is installed in the main tree (with `--ignore-scripts` when the post-install step fails
+  there too, then the framework's prepare step on its own) and committed; then a new cycle worktree from a base that
+  has it (`crea` refuses different dependency files). Since 1.9.3 a link renamed that way (`.<name>-*`) is a STOP on
+  resume, a warning in `stato` and named by `rimuovi`; the session guard gives an install run in a cycle worktree
+  its own reason;
 - `stato <name>` — where, branch, the cycle's `State`/`Next` (`cycle-state.sh` on the worktree's spec), lock, changed files;
 - `riporta <name> [--forza]` — spec and run directory back to the main tree's `.claude/.ai-workflow/`, for
   `cycle-report.py` and the user; never the code. The run directory is **aligned**, not merged (full copy next to it,
@@ -202,7 +210,8 @@ The cycle runs the worktree's `driver.py` and `run-phase.sh` with cwd in the wor
 worktree's git dir (`.git/worktrees/<id>/`) and the WSL copy is the worktree's (`~/fic-mirror-<hash>`), so only the
 **local** work of two cycles in two worktrees runs side by side. **The DEV stays shared** (code sync, e2e context): a
 second cycle, or an e2e of the declared remote verification (`verifica_remota` in `.claude/maat.json`) from the main tree, could sync different code onto it and give a false PASS.
-So `--worktree` forces `--no-dev` (the cycle ends at best `NEEDS_VERIFICATION`) and refuses `--with-e2e`; the DEV
+So `--worktree` forces `--no-dev` (the cycle ends at best `NEEDS_VERIFICATION`, or `DEV_PENDING` when only the plan's
+DEV items are missing: not IMPLEMENTED) and refuses `--with-e2e`; the DEV
 verification is done afterwards, from the main tree, on the integrated code. `driver.py` and `run-phase.sh` do not
 change. Integration is the user's: commit in the worktree and merge `fic/<name>`, or `git -C <wt> diff | git apply` in
 the main tree.
@@ -241,7 +250,12 @@ review and `finalize.sh` — no ring closes without its `Finalize: IMPLEMENTED`.
   <mother>`. `run-phase.sh` does it under the code lock: `touched.txt` = union of the rings', `base.txt` = the
   first ring's, gates at level `full` on the final tree; a sub-session only if the rings have
   `[e2e-locator:` lines. It writes `<run-dir>/chiusura.txt`; the mother is `DONE` only with `Chiusura:
-  IMPLEMENTED` on the current code.
+  IMPLEMENTED` on the current code and every ring IMPLEMENTED.
+- **`DEV_PENDING` in a chain (1.9.3, `--no-dev` only).** A ring signed `DEV_PENDING` by `finalize.sh` is closed for
+  the chain (`plan-check.sh closed --dev-pendente` exit 5): ring k+1 starts, and the closing writes `Chiusura:
+  DEV_PENDING` (no e2e sub-session) → `Next: DEV-PENDING`, `Driver result: DEV_PENDING` (exit 5). Without `--no-dev`
+  the same ring is open (`WAIT`): the cycle promotes it first, with the DEV verification. A `Chiusura: IMPLEMENTED`
+  counts only if every ring is IMPLEMENTED.
 - **On ring k>1**: `PLAN` becomes `WAIT` until ring k−1's plan is `APPROVED` (L6: plans run ahead of the
   code); `IMPLEMENT` becomes `WAIT` until ring k−1 is closed. At the start of the ring (no code phase yet) the
   working tree must be ring k−1's last `.post-tree`: otherwise `STOP` (human edits the ring would take as its
@@ -258,7 +272,18 @@ review and `finalize.sh` — no ring closes without its `Finalize: IMPLEMENTED`.
 - **Basis of a ring**: `madre`, `prec` and, once ring k−1 is closed, `interfaccia` join `spec` and `plan`
   (`plan-check.sh basis`). The ring's plan becomes `STALE` — row 6, re-open it with a delta round — when the
   mother changes, ring k−1's plan is re-opened, its real interface differs, or any file the plan cites is in
-  ring k−1's `touched.txt` while the plan was approved before k−1 closed.
+  ring k−1's `touched.txt` while the plan was approved before k−1 closed, **unless** the plan recorded `citati`
+  (approved after k−1's code was reviewed) and the cited and interface files have the same content in k−1's last
+  `.post-tree` (1.9.3). `citati` is written by code, never by the plan author: at the start of every plan phase
+  `run-phase.sh` records ring k−1's state (`plan-check.sh basis --citati-inizio`, `log/<label>.citati-pre`, only
+  with k−1 open and its review already `APPROVED`); at the end of an OK plan phase `plan-check.sh basis
+  --write-citati` appends ` · citati <fp>` to the `Approved basis:` line — the content of every file the plan cites
+  plus k−1's `Interfaccia per:` files — only if every plan label has its start file, k−1 has the same `Reviewed
+  snapshot` at every start and now, and those files did not change during the phase. Otherwise nothing is written
+  (a `citati` of an earlier launch is removed) and the rule above applies. At k−1's closing the content is compared
+  with its last `.post-tree`: different → `STALE (citati: <first cited file in its touched.txt>)`, or `STALE
+  (citati)` when none is in its `touched.txt` or the `.post-tree` is missing. The benefit needs the plan phase of k to start after k−1
+  is reviewed `APPROVED`; a plan written while k−1 is still implementing keeps the rule above.
 
 ## The size of the cycle (1.7.0)
 
@@ -333,9 +358,13 @@ No counter of this skill's own: the review's counters (rounds, post-approval bud
 written in its section and bound the loop across invocations. STOP also on a deviation from the
 plan (not on purely defensive ones, `defensive: `: recorded, judged by the review), a migration to apply, `NEEDS HUMAN DECISION` from either skill, and a `NEEDS_VERIFICATION`
 obtained in this invocation, whatever its cause (a later invocation makes one promotion attempt:
-`cycle-state.sh` row 12) — a `BLOCKED` environment gate (tunnel, WSL timeout), `NOT RUN (--no-dev)`,
+`cycle-state.sh` row 12; 1.9.3: `DEV_PENDING` is not a STOP but its own end, exit 5, and a later invocation without
+`--no-dev` makes the promotion attempt with the DEV verification, row 12d) — a `BLOCKED` environment gate (tunnel, WSL timeout), `NOT RUN (--no-dev)`,
 `NOT RUN (file misto)`, an approval made stale by the freshness check, gate artefacts the user must
-accept. Code is not "fixed" for an environment problem: report the cause and the command.
+accept. Code is not "fixed" for an environment problem: report the cause and the command. Since 1.9.3
+`finalize.sh` promotes it **in the same phase** when the only open rows of the evidence table are gates of the
+driver (format 2 plan, no obligation, no DEV item, same contract and tree, evidence complete, code `FRESH`, no
+blocker/major finding): the cycle goes on to `DONE`; otherwise the STOP says why (`promozione: no — <reason>`).
 
 ## Sub-session permissions — declared, not hidden
 
@@ -375,6 +404,7 @@ uses it (`workers/<fase>.md`, `autore.md`, `revisori.md`, `formato-1.md`, `fresc
 | `PHASE RESULT … STOP` (or `ESITO FASE … STOP`) → STOP; run-phase exits 4/5/6/7 as STOP/WAIT (FIC step 5) | `driver.py run` | `driver.test.sh` §4 |
 | 1.8.0: the class of a STOP (`classifica`: TECNICO as before, UMANO final with its proof, RIPRENDIBILE → `.ripresa` and the relaunch of the same phase); limits per cycle (`ciclo.riprese` per phase type, 3 in all), progress required, the anti-loop key `(word, State, resumes)`; `next` rows R1–R4 (a second invocation after the limit, or after a plan `OK` on `DRAFT`, stops) | `driver.py run`, `cycle-state.sh` rows R1–R4, `maat-config.py valida` (S12) | `driver-esiti.test.sh` §14–15, `cycle-state.test.sh`, `maat-config.test.sh` |
 | `NEEDS_VERIFICATION` obtained in this invocation → STOP (FIC «Resumption», «Termination») | `driver.py run` | `driver.test.sh` §4 |
+| 1.9.3 (S8): `DEV_PENDING` (only with `--no-dev`, signed by `finalize.sh`) → `Driver result: DEV_PENDING`, exit 5, never DONE; a ring's `DEV-PENDING` back to the mother | `driver.py run`, `cycle-state.sh` rows 12d and C2-dev, `finalize.sh --no-dev`, `plan-check.sh closed --dev-pendente` | `driver.test.sh` §17, `finalize.test.sh` §6g, `plan-check.test.sh` |
 | Phase still running (`.running` without `.exit`) → no launch (FIC step 2) | `driver.py run` (exit 4) | `driver.test.sh` §4 |
 | Numbered labels, `--worker=<fase>` phase prompt, forwarded flags (FIC step 4) | `driver.py run` | `driver.test.sh` §4 |
 | Context pack before each phase (FIC step 4.0) | `driver.py run` → `context-pack.sh` | `driver.test.sh` §4, `context-pack.test.sh` |
@@ -421,6 +451,7 @@ uses it (`workers/<fase>.md`, `autore.md`, `revisori.md`, `formato-1.md`, `fresc
 | Eligibility for the gate-only path, EXCLUDED-CHANGED (IRC «Freshness») | `review-surface.sh check` | `test-review-surface.sh` |
 | Classification of lint outside the module's `radice` (IRC Step 2.5) | `test-fast.sh --lint --base` | `test-fast.test.sh` |
 | Execution and outcomes of the counterproofs (FIC «Counterproofs») | `counterproof.sh` | `counterproof.test.sh` |
+| Repository files that the tests read as data outside their module (sources cited by a document, a schema): their folders are declared in the module's `copia_anche`, copied into the counterproof mirror, into every private copy of step 2 and into the copy of `test-fast.sh` (1.9.3); a `copia_anche` that contains `radice_pacchetti` is refused | `counterproof.sh`, `test-fast.sh`, `maat-config.py valida` | `counterproof.test.sh` §13b, `test-fast.test.sh` §34, `maat-config.test.sh` |
 | Counterproofs of a module at the repository root without `copia` (1.8.0, A4): whole-mirror sync without `.git`, the cycles folder, `.fic-*` at any depth and every module's `collega_nel_worktree`; the lock of every module under one deadline; `copia` at the root refused (64) and announced by `maat-doctor` and `maat-config.py valida` | `counterproof.sh`, `maat-doctor.sh`, `maat-config.py` | `counterproof.test.sh` §16c, `maat-doctor.test.sh` §8b, `maat-config.test.sh` |
 | Reading a session transcript (1.8.0): a `Bash` call with its command and result, an `Agent` call with its `subagent_type`, input and result, the count of results of a type, the agents and jobs still open at the close; the main session only (no sidechain) | `transcript.py` | `transcript.test.sh` |
 | Typed `Open decision:` (1.8.0, D3): `cut`, `budget`, `scope`, `proof` checked by the driver on the files and the transcript (a falsified line or a claim about the code without an executed proof → resumable with the decision declassified, key `declassata:`); `recurrence`, `dispute`, `partial`, `spec` not mechanical → final STOP «decisione non verificata da script», flagged by the review prompt and `cycle-report.py` | `driver.py` (`classifica`), `cycle-report.py` | `driver-esiti.test.sh` §14–15, `cycle-report.test.sh` |

@@ -91,11 +91,11 @@ Maat is installed **once for each project** you want to use it in.
 and run these two commands, copying them exactly as they are:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.2 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.3 --scope project
 claude plugin install maat@maat --scope project
 ```
 
-- The first command tells Claude Code **where to get Maat from**: the GitHub repo, at version `v1.9.2` (the part
+- The first command tells Claude Code **where to get Maat from**: the GitHub repo, at version `v1.9.3` (the part
   after `#`). This address is the "source".
 - The second one installs the `maat` plugin from that source.
 - `--scope project` saves the choice in the project's `.claude/settings.json` file. If you commit that file, whoever
@@ -131,7 +131,7 @@ The setup:
 **Check, whenever you want.** From the project folder:
 
 ```bash
-bash ~/.claude/plugins/cache/maat/maat/1.9.2/scripts/maat-doctor.sh
+bash ~/.claude/plugins/cache/maat/maat/1.9.3/scripts/maat-doctor.sh
 ```
 
 The check changes nothing and prints one line per verification:
@@ -187,6 +187,7 @@ hours.
 |---|---|---|
 | `IMPLEMENTED` | Code written, reviewed and verified. | Look at the changes and commit. |
 | `NEEDS_VERIFICATION` | The review is approved, but a required check was not run, for example because the module has no tests. The message says which one. | Run that check yourself, then commit. |
+| `DEV_PENDING` | Since 1.9.3, with `--no-dev` (so with `--worktree`): every local check passed, only the DEV items of the plan are missing (its `[e2e-locator:` and `[dev: <ID>]` lines). **Not** `IMPLEMENTED`: the DEV verification is missing. The message lists the items. | Integrate the code, then run the cycle again from the main tree without `--no-dev`: the DEV verification promotes it, or brings it back to a fix. |
 | `STOP` | Maat stopped because a person is needed, or a technical block. The message says why and what to decide. | Decide, then run the same command again: it resumes from there. Since 1.8.0 a STOP that a script judges resumable does not reach you: see below. |
 
 ### The size of the cycle (since 1.7.0)
@@ -299,15 +300,23 @@ so existing specs, approved plans and cycles keep working; don't translate an ap
 ## Updating to a new version
 
 Maat never updates itself: it stays at the version written in the source. To move to a new version, for example
-`v1.9.2`, from the project folder:
+`v1.9.3`, from the project folder:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.2 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.3 --scope project
 claude plugin update maat@maat --scope project
 ```
 
 Then restart Claude Code and run the check: the version line must say OK. Don't update while a cycle is running. If
 you do, the cycle notices, stops and asks you to confirm.
+
+From 1.9.2 to 1.9.3 no default changes, and one new outcome. With `--worktree` (so `--no-dev`) a cycle whose only
+open checks are the DEV items of its plan (`[e2e-locator:` lines and the new `[dev: <ID>]` items of the test plan)
+ends `DEV_PENDING`, exit 5, instead of `NEEDS_VERIFICATION`: it is never counted as `IMPLEMENTED`, and a chain with a
+`DEV_PENDING` ring never closes as done. A test changed on a finding of the review is accepted with proof, under the
+same switch `ciclo.correzione_test`; for a vitest test any change to the body of the test stops the cycle. The reds
+of vitest are read as vitest prints them, and a ring's code is judged on its code: a chain whose code changed after its
+closing waits instead of closing. The harness fingerprint changes: update between cycles. See `CHANGELOG.md`.
 
 From 1.9.1 to 1.9.2 no default changes. The counterproof of a module without `copia` (a single-root Node project, for
 example) now finds the dependencies in its copy: the copy's `node_modules` holds one read-only link per entry of the
@@ -371,8 +380,8 @@ claude plugin update maat@maat --scope project
 ```
 
 Then restart Claude Code and run the check: the version line must say OK with version 1.5.1. `claude plugin update`
-accepts a lower version (no need to uninstall and install again). To come back to 1.9.2, the same two commands with
-`#v1.9.2`.
+accepts a lower version (no need to uninstall and install again). To come back to 1.9.3, the same two commands with
+`#v1.9.3`.
 
 - **A cycle in progress** stops with «harness changed», as after any change of version, with the remedy of always:
   `bash "<MAAT_ROOT>/scripts/run-phase.sh" --harness-fp > <run dir>/harness.fp`, run from the project folder (on

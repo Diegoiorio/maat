@@ -301,6 +301,14 @@ MSG = {
         "en": ("`{what}`: package installation",
                "core rule (installations)",
                "confirm only if you really mean to install: it changes the environment")},
+    # 1.9.3 (S10): the same rule, with its reason, when the command runs in a cycle worktree (ciclo-worktree.sh)
+    "install_wt": {
+        "it": ("`{what}`: installazione di pacchetti in un worktree di ciclo",
+               "regola del nucleo (installazioni; mai dentro un worktree di ciclo)",
+               "non installare nel worktree di ciclo: le sue cartelle delle dipendenze sono collegamenti a quelle del tree principale, un'installazione riuscita scrive nelle dipendenze del tree principale e una fallita può rinominare il collegamento e lasciare al suo posto una cartella vera; installa nel tree principale (con --ignore-scripts se anche lì fallisce il passo dopo l'installazione, poi il passo di preparazione del framework da solo), fai il commit, poi crea un nuovo worktree di ciclo da una base che lo contiene"),
+        "en": ("`{what}`: package installation in a cycle worktree",
+               "core rule (installations; never inside a cycle worktree)",
+               "never install inside a cycle worktree: its dependency folders are links to the main tree's, an install that succeeds writes into the main tree's dependencies and one that fails can rename the link and leave a real folder in its place; install in the main tree (with --ignore-scripts when the post-install step fails there too, then the framework's prepare step on its own), commit, then create a new cycle worktree from a base that has it")},
     "rm_rf": {
         "it": ("`{what}`: cancellazione ricorsiva forzata",
                "regola del nucleo (rm -rf e Remove-Item -Recurse -Force)",
@@ -728,9 +736,9 @@ def _check_simple(toks, depth):
     if b in ("psql", "pg_restore", "dropdb"):
         deny("db", what=b)
     if b in ("pip", "pip3", "npm", "pnpm", "yarn", "uv") and any(a in ("install", "i", "add", "ci") for a in args):
-        deny("install", what=b + " " + next(a for a in args if a in ("install", "i", "add", "ci")))
+        deny(chiave_install(), what=b + " " + next(a for a in args if a in ("install", "i", "add", "ci")))
     if b.startswith("python") and "-m" in args and any(a in ("pip", "ensurepip") for a in args) and "install" in args:
-        deny("install", what="python -m pip install")
+        deny(chiave_install(), what="python -m pip install")
     if b == "rm":
         flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
         long = {a for a in args if a.startswith("--")}
@@ -885,6 +893,28 @@ def linked_worktree(d):
         return False
     gd, cd = (os.path.normcase(os.path.normpath(x)) for x in lines)
     return gd != cd
+
+
+def chiave_install():
+    """1.9.3 (S10): the reason of an install: install_wt when the command's directory (hook cwd, cd, git -C, as for the
+    git rules) is in a linked worktree whose root holds a cycle marker (<cartelle.lavoro>/spec-*.worktree), otherwise
+    install. Only the text changes: the decision (ask in the main session, deny in a sub-session) is the same."""
+    d = MODE["cwd"]
+    if not d or not linked_worktree(d):
+        return "install"
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
+    try:
+        r = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                           timeout=10, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return "install"
+    top = r.stdout.strip()
+    if r.returncode != 0 or not top:
+        return "install"
+    import glob
+    if glob.glob(os.path.join(top, lavoro(top), "spec-*.worktree")):  # INSTALL-WT
+        return "install_wt"
+    return "install"
 
 
 def plugin_wrapper(p):

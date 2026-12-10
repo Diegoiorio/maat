@@ -304,6 +304,35 @@ tre remoto "$(ask_di "ssh 'a — b'")"
 tre docker "$(ask_di "docker ps")"
 tre db "$(ask_di "psql -c x")"
 tre install "$(ask_di "npm install")"
+# 1.9.3 (S10): an install in a cycle worktree (linked worktree with the marker <cartelle.lavoro>/spec-*.worktree) has its
+# own reason, install_wt; the decision does not change (ask in the main session, denied with FIC_PHASE). A linked
+# worktree without the marker and the main tree keep the reason install. Counterproof: without the branch -> install.
+git -C "$T/main" worktree add -q "$T/wt93" -b wt93 >/dev/null 2>&1
+WT93=$(cd "$T/wt93" && { pwd -W 2>/dev/null || pwd; })
+mkdir -p "$T/wt93/.claude/.ai-workflow" && : > "$T/wt93/.claude/.ai-workflow/spec-x.worktree"
+inst_ok() { # $1 description, $2 reason, $3 expected: wt | base
+  n=$((n + 1))
+  case "$3:$2" in
+    "wt:\`npm install\`: installazione di pacchetti in un worktree di ciclo — regola del nucleo (installazioni; mai dentro un worktree di ciclo) — non installare nel worktree di ciclo"*) ;;
+    "base:\`npm install\`: installazione di pacchetti — "*) ;;
+    *) fail=$((fail + 1)); echo "FAIL [$1] motivo: $2" ;;
+  esac
+}
+m=$(ask_di "npm install" "$WT93"); inst_ok "S10: npm install nel worktree di ciclo -> conferma col motivo install_wt" "$m" wt
+tre install_wt "$m"
+urun ask "$WT93" "npm install"
+m=$(ask_di "cd $WT93 && npm install"); inst_ok "S10: cd nel worktree di ciclo, poi npm install -> install_wt" "$m" wt
+m=$(ujson "npm install" "$WT93" | MAAT_CONFIG="$SSJ" FIC_PHASE=implement "$FIC_PY" "$HERE/guard.py" --universal 2>&1 >/dev/null); rc=$?
+n=$((n + 1)); case "$rc:$m" in "2:"*"in un worktree di ciclo"*) ;; *) fail=$((fail + 1)); echo "FAIL [S10: sotto-sessione nel worktree di ciclo -> negato col motivo install_wt] rc=$rc $m" ;; esac
+m=$(ask_di "npm install" "$WT"); inst_ok "S10: worktree collegato senza marcatore -> motivo install di oggi" "$m" base
+m=$(ask_di "npm install" "$MAIN"); inst_ok "S10: tree principale -> motivo install di oggi" "$m" base
+mkdir -p "$T/gm93"; cp "$HERE"/*.py "$T/gm93/"; cp -r "$HERE/lib" "$T/gm93/"
+sed -i 's/^    if glob.glob(os.path.join(top, lavoro(top), "spec-\*.worktree")):  # INSTALL-WT$/    if False:/' "$T/gm93/guard.py"
+if cmp -s "$HERE/guard.py" "$T/gm93/guard.py"; then n=$((n + 1)); fail=$((fail + 1)); echo "FAIL [controprova S10: la mutazione non si applica]"
+else
+  m=$(ujson "npm install" "$WT93" | MAAT_CONFIG="$SSJ" "$FIC_PY" "$T/gm93/guard.py" --universal 2>/dev/null | motivo)
+  inst_ok "controprova S10: senza il ramo install_wt il worktree di ciclo torna al motivo install (rosso)" "$m" base
+fi
 tre rm_rf "$(ask_di "rm -rf x")"
 tre remove_item "$(ask_di "Remove-Item -Recurse -Force x")"
 tre input "$(printf 'non json' | MAAT_CONFIG="$SSJ" "$FIC_PY" "$HERE/guard.py" --universal 2>/dev/null | motivo)"

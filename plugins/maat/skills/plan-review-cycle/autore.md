@@ -188,7 +188,20 @@ At most 2 such lines; beyond that, one `⚠️` line and the regression watch. T
 level's caps like a `[floor:` line (`plan-check.sh lint` does not count them, the
 `Approved basis:`
 fingerprint freezes them), and downstream each is a required gate: the declared remote verification (`verifica_remota` in `.claude/maat.json`) with `--e2e <spec>` on DEV, so with
-`--no-dev` the feature stops at `NEEDS_VERIFICATION` — on purpose. Measured: unit tests green while the real DOM broke a locator (`spec-partita-iva-unica-context`), and a selector changed at `std` whose e2e never ran (`spec-opzioni-offerta-salvataggio`).
+`--no-dev` the feature stops at `NEEDS_VERIFICATION` — on purpose (since 1.9.3 at `DEV_PENDING` when the DEV items are all that is missing: still not IMPLEMENTED). Measured: unit tests green while the real DOM broke a locator (`spec-partita-iva-unica-context`), and a selector changed at `std` whose e2e never ran (`spec-opzioni-offerta-salvataggio`).
+
+**A check that only DEV can run (1.9.3).** A DB or environment check of the remote verification that no local test
+can make (a row written in the real database, a job run on the DEV host) is one list item of `### Test plan` marked
+with the requirement or the test it verifies:
+
+```text
+- [dev: T3] <what is checked on DEV> red if: <condition>
+```
+
+(Italian `[su-dev: <ID>]`, `rosso se:`.) `<ID>` is a requirement of the spec or a `Tn` of the plan; at most 3 lines,
+each with its `red if:`, outside the caps like `[e2e-locator:` (`plan-check.sh lint`). Use it only for what cannot be
+checked locally: with `--no-dev` it is what keeps the cycle at `DEV_PENDING` instead of `IMPLEMENTED`. An obligation
+(`Obbligo:`) is never a DEV item.
 
 **`/browser-qa` is never prescribed in a plan**, at any level: it is a separate flow, invoked by
 hand when needed (and it stays a mandatory gate only at the porting cutover).
@@ -323,8 +336,13 @@ test`, `azione | tipo | valore` (`aggiunge` / `toglie`, `stringa` / `data-test`,
   with its `red if:`.
 - **mutation** = the counterproof, in `counterproof.sh`'s form, or `—`:
   `` `file` · `symbol` · `search` → `replace` · red if: `text of the error message` ``.
+  For vitest, the text **printed** by the runner (`expected undefined not to be undefined`), never the matcher
+  source (`toBeDefined()`): the counterproof reads the JSON report, where the source does not appear; `lint2` refuses it.
   `(empty)` in place of the replacement removes `search`; `search` must occur **once** in the file
-  *after* the implementation; a `|` is written `\|`, a backtick needs a double-backtick span. File and
+  *after* the implementation; a `|` is written `\|`. A backtick inside a code span: a double-backtick span
+  (``` `` a `b` `` ```); `` \` `` is read as a literal backtick too, with a warning; never in Strings and data-test, the
+  assertion or the mutation (`lint2` refuses it there). A mutation that replaces a backslash: ``` `` \ `` → `/` ```
+  (double-backtick span with spaces: `\`), never `` `\` → `/` `` (the new reading would swallow the next span). File and
   test in the same module of `.claude/maat.json` (a test under the `radice` of the file's module). Which rows
   carry one follows the level (none at `min`, the central gate at `std`, every new case at `full`).
 - `[floor:`, `[e2e-locator:` and `⚠️` lines stay list items under the table, as in format 1; a

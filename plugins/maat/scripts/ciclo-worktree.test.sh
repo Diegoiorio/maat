@@ -127,6 +127,14 @@ check "stato da un worktree collegato → rifiuto (3) col messaggio" '[ $rc -eq 
 check "  stato: .claude/.ai-workflow del worktree invariata" '[ "$(aiw)" = "$aiw0" ]'
 out=$(cw stato uno 2>&1); rc=$?
 check "  controprova: stato dal tree principale → 0" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qx "percorso: $W1"' || printf '%s\n' "$out"
+# 1.9.3 (S8): the worktree is always --no-dev, so stato asks cycle-state.sh with --no-dev (a spy cycle-state.sh in a copy
+# of the plugin, MAAT_ROOT: the session's plugin)
+SPY="$T/plugin-spia"; mkdir -p "$SPY" && cp -r "$ROOT/." "$SPY/"
+printf '#!/usr/bin/env bash\necho "State: 000000000000"; echo "Next: STOP — argomenti: $*"\n' > "$SPY/scripts/cycle-state.sh"
+out=$(MAAT_ROOT=$SPY cw stato uno 2>&1); rc=$?
+check "S8: stato passa --no-dev a cycle-state.sh (il worktree e' sempre --no-dev)" '[ $rc -eq 0 ] && printf "%s\n" "$out" | grep -q "^ciclo: .*Next: STOP — argomenti: .*spec-uno.md --no-dev"'
+printf '%s\n' "$out" | grep -q "argomenti: .*--no-dev" || printf 'S8 stato (rc=%s):\n%s\n' "$rc" "$out" | sed 's/^/    /'
+rm -rf "$SPY"
 # 2en. 1.4.0, English (MAAT_LINGUA=en): crea (resume) and stato, the main output; the last line of crea is still the
 # path, the sub-commands and the marker as they are, no Italian of the catalog
 out=$(MAAT_LINGUA=en cw crea .claude/.ai-workflow/spec-uno.md 2>&1); rc=$?
@@ -817,6 +825,32 @@ check "premessa: mutazione (e) applicata" '[ -z "$m" ]' || echo "  $m"
 r=$(marc_caso "$MP2/worktree-lib.sh" "$T/marc2/proj")
 check "controprova (e): senza la rimozione diretta il worktree senza marcatore resta" \
   'printf "%s\n" "$r" | grep -q "worktree senza marcatore rimasto sul disco"' || printf '  %s\n' "$r"
+unlink_all
+
+# 1.9.3 (S10): an install inside the worktree renamed the link to the main tree's dependencies (.<name>-<random>) and
+# left a real folder in its place: crea (resume) STOPs with retired_link, stato warns, rimuovi names it next to the leftover
+# link. A real folder alone keeps the warning real_dir (exit 0). Counterproof: dep_ritirati that prints nothing -> exit 0.
+S10="$T/s10/proj"; mkrepo "$S10" >/dev/null 2>&1
+out=$( (cd "$S10" && bash "$CW" crea .claude/.ai-workflow/spec-uno.md) 2>&1); rc=$?
+S10W="$(dirname "$(canon "$S10")")/proj-fic-uno"; NMR=modules/app/apps/admin/node_modules
+check "S10: worktree creato, $NMR collegato" '[ $rc -eq 0 ] && [ -L "$S10W/$NMR" ]' || printf '%s\n' "$out"
+mv "$S10W/$NMR" "$S10W/modules/app/apps/admin/.node_modules-abc12" && mkdir "$S10W/$NMR"
+out=$( (cd "$S10" && bash "$CW" crea .claude/.ai-workflow/spec-uno.md) 2>&1); rc=$?
+check "S10: ripresa col collegamento rinominato -> STOP (3) retired_link" '[ $rc -eq 3 ] && printf "%s" "$out" | grep -qF "STOP — $NMR: il collegamento alle dipendenze del tree principale e'"'"' stato rinominato in modules/app/apps/admin/.node_modules-abc12"' || printf '%s\n' "$out"
+out=$( (cd "$S10" && bash "$CW" stato uno) 2>&1); rc=$?
+check "S10: stato -> AVVISO col testo di retired_link" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "AVVISO — $NMR: il collegamento alle dipendenze del tree principale e'"'"' stato rinominato"' || printf '%s\n' "$out"
+cp "$HERE/worktree-lib.sh" "$MU/scripts/worktree-lib.sh"; cp "$CW" "$MU/scripts/ciclo-worktree.sh"
+sed -i 's/^      \[ -L "\$l" \] \&\& printf .*# DEP-RITIRATO$/      :/' "$MU/scripts/worktree-lib.sh"
+if cmp -s "$HERE/worktree-lib.sh" "$MU/scripts/worktree-lib.sh"; then check "controprova S10: la mutazione si applica" false
+else
+  out=$( (cd "$S10" && bash "$MU/scripts/ciclo-worktree.sh" crea .claude/.ai-workflow/spec-uno.md) 2>&1); rc=$?
+  check "controprova S10: senza dep_ritirati la ripresa torna exit 0 col solo AVVISO (rosso)" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -q "cartella vera del worktree"' || printf '%s\n' "$out"
+fi
+out=$( (cd "$S10" && bash "$CW" rimuovi uno --forza) 2>&1); rc=$?
+check "S10: rimuovi -> STOP sul collegamento rimasto, col rimando al collegamento rinominato" '[ $rc -eq 3 ] && printf "%s" "$out" | grep -q "\.node_modules-abc12" && printf "%s" "$out" | grep -qF "rinomina modules/app/apps/admin/.node_modules-abc12 in $NMR"' || printf '%s\n' "$out"
+rmjunction "$S10W/modules/app/apps/admin/.node_modules-abc12"
+out=$( (cd "$S10" && bash "$CW" crea .claude/.ai-workflow/spec-uno.md) 2>&1); rc=$?
+check "S10: solo la cartella vera (nessun collegamento rinominato) -> AVVISO real_dir, exit 0" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -q "AVVISO — $NMR e'"'"' una cartella vera del worktree"' || printf '%s\n' "$out"
 unlink_all
 
 echo "ciclo-worktree.test.sh: $((n - fail))/$n ok"

@@ -345,6 +345,10 @@ printf '%s\n' "$@" > "$d.fin-args"
 EOF
 rrev 62-review "$T/fin-ok"
 check "controprova: finalize che firma (exit 0) → .esito OK, --level dal piano, cycle-state DONE" '[ "$(sed -n 1p "$T/w2/spec-r.run/log/62-review.esito")" = "ESITO FASE x: OK — finto" ] && grep -qx std "$T/w2/spec-r.run.fin-args" && bash "$CS" "$RSP" | grep -q "^Next: DONE"'
+check "S8: senza FIC_NO_DEV finalize non riceve --no-dev" '! grep -qx -- --no-dev "$T/w2/spec-r.run.fin-args"'
+printf '#!/usr/bin/env bash\nfor a; do d=$a; done\nprintf "%%s\\n" "$@" > "$d.fin-args"\nexit 5\n' > "$T/fin-5"
+FIC_NO_DEV=1 rrev 62b-review "$T/fin-5"
+check "S8: FIC_NO_DEV=1 (dal driver) → finalize con --no-dev; il suo exit 5 (DEV_PENDING) e' ammesso, .esito OK" 'grep -qx -- --no-dev "$T/w2/spec-r.run.fin-args" && [ "$(sed -n 1p "$T/w2/spec-r.run/log/62b-review.esito")" = "ESITO FASE x: OK — finto" ]'
 mkdir -p "$T/w"; printf '%s\n' "# X" "## Piano di implementazione" "Plan status: APPROVED" > "$T/w/spec-y.md"
 FAKE_OUT="$T/18" bash "$RP" "$T/w/spec-y.run" 18-plan "$T/prompt.md" 2>/dev/null </dev/null
 check "con la spec accanto, .esito porta lo stato di cycle-state" 'grep -Eq "^state=[0-9a-f]{12}$" "$T/w/spec-y.run/log/18-plan.esito"'
@@ -684,12 +688,46 @@ MAAT_LINGUA=en crun spec-m-2-b 71b-implement; rc=$?
 check "  1.4.0 (f): STOP — catena in inglese ancora riconosciuto da run-phase.sh: exit 7, niente sotto-sessione" '[ $rc -eq 7 ] && [ ! -f "$T/c71b-implement.args" ] && grep -q "^STOP — catena: the working tree .* — phase not launched$" "$CD/spec-m-2-b.run/log/71b-implement.stderr"'
 cp "$T/hfp-it" "$CD/spec-m-2-b.run/harness.fp"
 rm -f "$FIC_REPO/z.py"
+# 1.9.3 (review of S8): the start of a ring reads the table with the driver's --no-dev. With FIC_NO_DEV=1 cycle-state.sh
+# gets --no-dev (ring k DEV_PENDING: the driver says IMPLEMENT, so must run-phase); without it, as before. On a copy of the
+# harness whose cycle-state.sh records its arguments and answers IMPLEMENT only with --no-dev (WAIT — catena otherwise,
+# the ring_impl_wait_dev of the bug). Counterproof: cycle_state_read without --no-dev → exit 7 with FIC_NO_DEV=1 (red).
+HC2="$T/hc2"; mkdir -p "$HC2"; cp -r "$HERE" "$HC2/scripts"; cp -r "$HERE/../schemas" "$HERE/../.claude-plugin" "$HC2/"
+cat > "$HC2/scripts/cycle-state.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$CS_ARGS"
+case " $* " in
+  *" --no-dev "*) printf 'State: s8nd\nNext: IMPLEMENT — anello pronto\n' ;;
+  *) printf 'State: s8nd\nNext: WAIT — catena: l%simplement dell%sanello 2 aspetta la promozione dell%sanello 1 (DEV_PENDING)\n' "'" "'" "'" ;;
+esac
+EOF
+cp "$FIC_REPO/a.py" "$T/a.py-s8nd"; cp "$CD/spec-m-2-b.run/touched.txt" "$T/touched-s8nd" 2>/dev/null || : > "$T/touched-s8nd"
+mv "$CD/spec-m-2-b.run/harness.fp" "$T/hfp-s8nd"   # a copy of the harness: no fingerprint check on these three calls
+c2run() { CS_ARGS="$T/cs-args-$2" FAKE_OUT="$T/c$2" bash "$1" "$CD/spec-m-2-b.run" "$2" "$T/prompt.md" 2>"$T/c$2.err" </dev/null; }
+c2run "$HC2/scripts/run-phase.sh" 71d-implement; rc=$?
+check "S8 (review): senza FIC_NO_DEV la tabella senza --no-dev, WAIT — catena → implement non lanciato (exit 7)" '[ $rc -eq 7 ] && [ ! -f "$T/c71d-implement.args" ] && ! grep -q -- --no-dev "$T/cs-args-71d-implement"'
+sed 's/^\( *\)\[ "\${FIC_NO_DEV:-}" = 1 \] && cs_nd=(--no-dev)   # S8-CS-NODEV$/\1:/' "$RP" > "$HC2/scripts/run-phase-mut.sh"
+if cmp -s "$RP" "$HC2/scripts/run-phase-mut.sh"; then fail=$((fail + 1)); n=$((n + 1)); echo "FAIL: controprova S8-CS-NODEV: la mutazione non si applica"
+else
+  FIC_NO_DEV=1 c2run "$HC2/scripts/run-phase-mut.sh" 71e-implement; rc=$?
+  check "controprova S8 (review): senza --no-dev in cycle_state_read, FIC_NO_DEV=1 e l'anello resta in WAIT (exit 7, il caso sotto sarebbe rosso)" '[ $rc -eq 7 ] && [ ! -f "$T/c71e-implement.args" ] && [ -s "$T/cs-args-71e-implement" ] && ! grep -q -- --no-dev "$T/cs-args-71e-implement"'
+fi
+FIC_NO_DEV=1 c2run "$HC2/scripts/run-phase.sh" 71f-implement; rc=$?
+check "S8 (review): FIC_NO_DEV=1 → cycle-state.sh riceve --no-dev, l'implement dell'anello parte (niente exit 7)" '[ $rc -ne 7 ] && [ -f "$T/c71f-implement.args" ] && grep -q -- "--no-dev" "$T/cs-args-71f-implement"'
+rm -f "$CD/spec-m-2-b.run/log/71d-implement."* "$CD/spec-m-2-b.run/log/71e-implement."* "$CD/spec-m-2-b.run/log/71f-implement."*
+mv "$T/hfp-s8nd" "$CD/spec-m-2-b.run/harness.fp"; cp "$T/a.py-s8nd" "$FIC_REPO/a.py"
+if [ -s "$T/touched-s8nd" ]; then cp "$T/touched-s8nd" "$CD/spec-m-2-b.run/touched.txt"; else rm -f "$CD/spec-m-2-b.run/touched.txt"; fi; rm -rf "$HC2"
 FAKE_TOUCH="$FIC_REPO/a.py" crun spec-m-2-b 72-implement; rc=$?
 check "  controprova: tree uguale al .post-tree dell'anello 1 → l'implement parte" '[ $rc -eq 0 ] && [ -f "$T/c72-implement.args" ]'
 # M1: ring 2's review receives ITS diff, built by the driver from the ring's base (never HEAD)
 printf '#!/usr/bin/env bash\nexit 4\n' > "$T/fin-4"; chmod +x "$T/fin-4"
+printf 'a.py\nc1.py\n' > "$CD/spec-m-1-a.run/touched.txt"   # 1.9.3 (S4): c1.py, a file of ring 1 only (PREV)
 FIC_FINALIZE="$T/fin-4" crun spec-m-2-b 78-review; rc=$?
+printf 'a.py\n' > "$CD/spec-m-1-a.run/touched.txt"
 RDIFF="$CD/spec-m-2-b.run/log/78-review.anello.diff"
+RB78=$(cat "$CD/spec-m-1-a.run/log/02-implement.post-tree")
+check "1.9.3 (S4): il prompt dell'anello 2 chiede --surface-base <base> --prev-file <file> a ogni check" 'grep -qF -- "--surface-base $RB78 --prev-file $CD/spec-m-2-b.run/log/78-review.anello.prev" "$T/c78-review.stdin"'
+check "  .anello.prev = file dell'anello 1 fuori dal touched.txt dell'anello 2; .anello con la base" '[ "$(cat "$CD/spec-m-2-b.run/log/78-review.anello.prev")" = c1.py ] && grep -qx "base=$RB78" "$CD/spec-m-2-b.run/log/78-review.anello"'
 check "M1: review dell'anello 2 → diff dell'anello scritto dal driver, in coda al prompt" '[ $rc -eq 0 ] && [ -s "$RDIFF" ] && grep -q "^DIFF DELL.ANELLO (driver, run-phase.sh): $RDIFF — base anello $(cat "$CD/spec-m-1-a.run/log/02-implement.post-tree")" "$T/c78-review.stdin"'
 check "  a.py toccato da 1 e da 2: il diff ha l'hunk dell'anello 2 e non quello dell'anello 1" 'grep -q "^+toccato" "$RDIFF" && ! grep -Eq "^[-+]anello1" "$RDIFF"'
 check "  controprova del test: dal commit (HEAD) lo stesso file mostra anche l'hunk dell'anello 1" '(cd "$FIC_REPO" && git diff HEAD -- a.py) | grep -q "^+anello1"'
@@ -716,8 +754,47 @@ FAKE_RESULT='{"type":"result","result":"e2e green\nPHASE RESULT chiusura: OK —
 check "  riga inglese «PHASE RESULT chiusura: OK» (1.3.0) → chiusura IMPLEMENTED, .esito PHASE RESULT" 'grep -q "^Chiusura: IMPLEMENTED — .* · e2e OK (e2e-6-goals.spec.ts) · " "$CD/spec-m.run/chiusura.txt" && grep -q "^PHASE RESULT chiusura: OK — catena chiusa" "$CD/spec-m.run/log/75b-chiusura.esito"'
 FAKE_RESULT='{"type":"result","result":"ESITO FASE chiusura: STOP — e2e rosso"}' crun spec-m 76-chiusura
 check "  e2e non riusciti → NEEDS_VERIFICATION" 'grep -q "^Chiusura: NEEDS_VERIFICATION — e2e non riusciti" "$CD/spec-m.run/chiusura.txt"'
+# 1.9.3 (S8): FIC_NO_DEV=1 (the driver's --no-dev) and an [e2e-locator: in a ring → no e2e sub-session, gates green →
+# Chiusura: DEV_PENDING (the cause from driver.py causa-dev), outcome OK; without FIC_NO_DEV the sub-session as above
+FIC_NO_DEV=1 FAKE_RESULT='{"type":"result","result":"ESITO FASE chiusura: OK — e2e PASS"}' crun spec-m 76b-chiusura
+check "S8: FIC_NO_DEV=1 e un [e2e-locator: → nessuna sotto-sessione, Chiusura: DEV_PENDING con e2e NOT RUN (--no-dev), .esito OK" '[ ! -f "$T/c76b-chiusura.args" ] && grep -Eq "^Chiusura: DEV_PENDING — base [0-9a-f]{40} · tree [0-9a-f]{40} · gates PASS .* · e2e NOT RUN \(--no-dev\): e2e-6-goals.spec.ts · dev: - · " "$CD/spec-m.run/chiusura.txt" && grep -q "^PHASE RESULT chiusura: OK — chiusura DEV_PENDING" "$CD/spec-m.run/log/76b-chiusura.esito"'
+FIC_NO_DEV=1 FIC_GATES="$T/gates-fail" crun spec-m 76c-chiusura
+check "  S8: con FIC_NO_DEV=1 i gate rossi danno NEEDS_VERIFICATION come oggi (mai DEV_PENDING)" 'grep -q "^Chiusura: NEEDS_VERIFICATION — gates FAIL" "$CD/spec-m.run/chiusura.txt"'
 rm -f "$CD/spec-m-1-a.run/base.txt"; crun spec-m 77-chiusura
 check "base del primo anello assente → NEEDS_VERIFICATION, nessun gate" 'grep -q "^Chiusura: NEEDS_VERIFICATION — base del primo anello assente" "$CD/spec-m.run/chiusura.txt" && [ ! -f "$T/c77-chiusura.gates-args" ]'
+# 9b. 1.9.3 (S9): plan phase of ring 2 with ring 1 reviewed APPROVED and still open, in a repo of its own: the start file
+#     log/<label>.citati-pre is written BEFORE the subsession (plan-check.sh basis --citati-inizio), the OK phase records
+#     " · citati <fp>" in the Approved basis (--write-citati) and the state= of .esito is the State read AFTER the write
+R9="$T/repo9"; W9="$R9/wf"; mkdir -p "$R9/src" "$W9"
+(cd "$R9" && git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false \
+  && printf 'x1\n' > src/x.py && git add -A && git commit -qm init)
+printf '%s\n' "# M" "Figlie: spec-q-1-a, spec-q-2-b" "## Requisiti funzionali" "1. RF1 — a" "2. RF2 — b" > "$W9/spec-q.md"
+printf '%s\n' "# A" "Dipende da: nessuno" "Interfaccia per: nessuna" "## Piano di implementazione" "Plan status: APPROVED" "Test level: std" \
+  "### Passi" "1. \`src/x.py\`" "## Review implementazione" "Review status: APPROVED" "Feature status: NEEDS_VERIFICATION" \
+  "Reviewed snapshot: base q1 · tree q1" > "$W9/spec-q-1-a.md"
+q9spec() { printf '%s\n' "# B" "Dipende da: spec-q-1-a" "Interfaccia per: nessuna" "## Piano di implementazione" "Plan status: APPROVED" \
+    "Test level: std" "Superfici a rischio: nessuna" "### Passi" "1. Usa \`src/x.py\`." > "$W9/spec-q-2-b.md"
+  local b; b=$(PLAN_CHECK_ROOT="$R9" bash "$HERE/plan-check.sh" basis "$W9/spec-q-2-b.md" | sed -n 's/^Basis: //p')
+  sed -i "s/^Superfici a rischio: .*/&\nApproved basis: $b/" "$W9/spec-q-2-b.md"; rm -rf "$W9/spec-q-2-b.run"; }
+q9state() { FIC_REPO="$R9" PLAN_CHECK_ROOT="$R9" bash "$HERE/cycle-state.sh" "$W9/spec-q-2-b.md" 2>/dev/null | sed -n 's/^State: //p'; }
+q9run() { # $1 run-phase.sh, $2 label
+  FIC_REPO="$R9" PLAN_CHECK_ROOT="$R9" FAKE_OUT="$T/q$2" FAKE_ALTRO="cp '$W9/spec-q-2-b.run/log/$2.citati-pre' '$T/q$2.visto' 2>/dev/null; :" \
+    bash "$1" "$W9/spec-q-2-b.run" "$2" "$T/prompt.md" 2>"$T/q$2.err" </dev/null; }
+q9spec; Q9S0=$(q9state)
+q9run "$RP" 90-plan; rc=$?
+check "S9: fase plan dell'anello 2 → il file d'inizio c'e' gia' quando parte la sotto-sessione" '[ $rc -eq 0 ] && grep -Eq "^snapshot=[0-9a-f]{12}$" "$T/q90-plan.visto" && grep -Eq "^tree=[0-9a-f]{40}$" "$T/q90-plan.visto"'
+check "  fase plan OK → citati registrato in Approved basis" 'grep -Eq "^Approved basis: .* · citati [0-9a-f]{12}$" "$W9/spec-q-2-b.md"'
+check "  state= del .esito = State ricalcolato dopo la scrittura (diverso da quello di prima)" 's=$(sed -n "s/^state=//p" "$W9/spec-q-2-b.run/log/90-plan.esito"); [ -n "$s" ] && [ "$s" = "$(q9state)" ] && [ "$s" != "$Q9S0" ]'
+HC9="$T/hc9"; mkdir -p "$HC9"; cp -r "$HERE" "$HC9/scripts"; cp -r "$HERE/../schemas" "$HERE/../.claude-plugin" "$HC9/"
+sed 's/^      if \[ -f "\$sp_md" \] && \[ "\$(cksum < "\$sp_md" 2>\/dev\/null)" != "\$sp_sum" \]; then cycle_state_read "\$sp_md" || cs_stop; fi   # CITATI-STATO$/      :   # MUTANTE: niente rilettura/' "$RP" > "$HC9/scripts/run-phase.sh"
+if cmp -s "$RP" "$HC9/scripts/run-phase.sh"; then fail=$((fail + 1)); n=$((n + 1)); echo "FAIL: controprova S9 (state=): la mutazione non si applica"
+else
+  q9spec; q9run "$HC9/scripts/run-phase.sh" 91-plan
+  check "controprova S9: senza la rilettura dopo la scrittura state= resta quello di prima (il caso sopra sarebbe rosso)" 'grep -Eq "· citati [0-9a-f]{12}$" "$W9/spec-q-2-b.md" && [ "$(sed -n "s/^state=//p" "$W9/spec-q-2-b.run/log/91-plan.esito")" = "$Q9S0" ]'
+fi
+sed -i 's/^Review status: APPROVED$/Review status: NEEDS_CHANGES/' "$W9/spec-q-1-a.md"; q9spec
+q9run "$RP" 92-plan; rc=$?
+check "S9: anello 1 senza review APPROVED → nessun file d'inizio, nessun citati, la fase esce 0" '[ $rc -eq 0 ] && [ ! -f "$T/q92-plan.visto" ] && [ ! -f "$W9/spec-q-2-b.run/log/92-plan.citati-pre" ] && ! grep -q citati "$W9/spec-q-2-b.md"'
 # 10. test-red phase (harness-pt11): lock, guard scope, driver verification (targeted gates.sh + plan-check.sh
 #    red), closing (stub, test fingerprint in the basis, gen); S3 (test-stage, staging); comparison of the acceptance
 #    tests after implement. Counterproof by mutation (run by hand with RP=<variant>): without

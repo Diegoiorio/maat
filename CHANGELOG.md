@@ -2,6 +2,106 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.9.3 — the reds of vitest read as vitest prints them, a ring's code judged on its code, `DEV_PENDING`
+
+A patch. Three defects of test-red seen on a development benchmark round of 1.9.2 (a STOP on correct reds), plus the
+reports of the user of a sibling harness. No check that guards against a false `IMPLEMENTED` is relaxed; several are
+tightened: the code frame of vitest, a matcher source in a vitest `red if`, a ring's code changed after its closing,
+the promotion of a review that only waited for the driver's gates (fail-closed), and the proofs of a test changed on a
+finding of the review. One new outcome, `DEV_PENDING` (exit 5), with `--no-dev`. The harness fingerprint changes:
+update between cycles.
+
+- **Grouped FAIL headers of vitest share their body.** vitest prints the headers of the tests that fail with the same
+  error one after the other, then one body: the first headers had an empty body and were `rosso_diverso`. Now the
+  consecutive headers without a body share the body that follows; a separator closes the group.
+- **The twin of a proven test in a describe matrix is not a conflict.** A file that runs the same `it` under several
+  `describe` (one per target, the name with a suffix) has red twins that no plan row names. A red block is adopted by
+  the only proven Tn of the same file whose name differs by one consistent substitution on a describe, red on a
+  declared text of Tn in the error, with the same sequence of positions in the test file as a block Tn claims; zero or
+  several candidates stay a conflict. `rossi` prints a `gemello:` line and `rossi.json` has the key `gemelli`.
+- **A backslash-escaped backtick inside a code span of the plan.** Inside a span opened by one backtick, `` \` `` is
+  read as a literal backtick for test names and paths (where a wrong reading fails closed), with a warning; in the
+  assertion and mutation cells and in Strings and data-test the two readings must agree, otherwise a VIOLATION (the
+  double-backtick span is the markdown form). `run-phase.sh` reads the expected texts and the touched files through the
+  new `plan-check.sh attesi` and `toccati` instead of its own regex parsers; the paths of `Interface for:` and of the L6
+  check are read the same way, fenced lines skipped, and a line that cannot be read makes the basis STALE.
+- **The code frame of vitest does not prove a declared text.** The source lines vitest prints around a failure
+  (`NN|` and the cursor line) no longer count as the text of the error: a declared text found only there is
+  `rosso_diverso` with its own reason. The position is still read on the whole body; JUnit (pytest) is unchanged.
+- **A vitest `red if` written as matcher source is refused.** `toBeDefined()`, `toHaveBeenCalledTimes(1)`,
+  `expect(x).toBe(false)` never appear in the report a counterproof reads: `lint2` refuses them, with the text vitest
+  prints when it is known; the matcherHint form (jest-dom, `expect.extend`) is a warning. An assertion cell of a vitest
+  module whose texts are all matcher source is refused too. The comparison of the counterproofs is unchanged.
+- **`copia_anche` in every copy.** The folders a module's tests read as data outside the module are now copied, with
+  `--delete --checksum`, into the copy of `test-fast.sh` and into every private copy of the counterproofs (a copy,
+  not a link: parallel copies never see each other's writes). A `copia_anche` that contains the module's
+  `radice_pacchetti` is refused (`BLOCKED`, and by `maat-config.py valida`).
+- **Never install inside a cycle worktree.** Documented in the reference and in `ciclo-worktree.sh`; a dependency link
+  renamed by an install inside the worktree (`.<name>-*`) is a STOP on resume, a warning in `stato` and named by
+  `rimuovi`; the session guard gives an install in a cycle worktree its own reason (the decision does not change).
+- **The freshness of a ring's code is computed from the code, with the ring's base.** `plan-check.sh closed` called a
+  ring closed on its sign-off alone, while cycle-state compared the code, so the two answers could differ, and a file
+  of a previous ring changed after its closing reached the chain's closing without a review. Now one function
+  (`driver.py codice`) answers for `closed`, cycle-state and the driver: ring k ≥ 2 is checked from the base ring k−1
+  left (`review-surface.sh check --surface-base`); the files of the previous rings are always new surface, whatever
+  list the reviewer chose (`--prev-file`); a superseded ring is judged on the tree it delivered (`--current-tree`); a
+  previous ring signed again after ring k's review gives `RING-BASE-MOVED`. A chain whose code changed after its
+  closing now waits, naming the files and the remedy, instead of closing on its gates alone.
+- **`APPROVED` + `NEEDS_VERIFICATION` promoted in the same phase, without a new review.** A review `APPROVED` whose only
+  open evidence was the driver's own gates ended `NEEDS_VERIFICATION` and asked for another review. Now `finalize.sh`
+  promotes it to `IMPLEMENTED` in the same phase only when every condition holds: a format 2 plan with no DEV item
+  and no obligation, the review's contract equal to the current Basis, the tree unchanged since the review, an
+  evidence table that exists and whose open rows are all gates the driver verifies, the evidence complete, the code
+  `FRESH`, no blocker/major finding. The check must exit 0 and say so explicitly: any error refuses. The reason of a
+  refused promotion is in the driver's line.
+- **L6: the plan of ring k goes STALE at k−1's closing only if the code it cites changed.** A plan approved while
+  ring k−1 was reviewed `APPROVED` but still open went STALE (`touched`) when k−1 closed, even with its files
+  unchanged. Now the plan phase records, by code, the content of every file the plan cites plus k−1's interface files
+  (` · citati <fp>` in the `Approved basis:`), only if k−1 had the same reviewed snapshot at the start of every plan
+  launch and at the end and those files did not change during the phase; at k−1's closing the same files are compared
+  in its last `.post-tree`: equal → no STALE, different → `STALE (citati…)` (stricter than before for a cited file
+  changed by someone else). Without `citati` the rule is the one of 1.9.2.
+- **An acceptance test changed on a finding of the review is accepted with proof, without a STOP.** A fix that corrected
+  a test because the review asked for it stopped on «acceptance tests changed after test-red», with a remedy in several
+  steps by hand. Now the driver maps the blocker/major findings of the last review onto the acceptance tests
+  (`plan-check.sh rilievi-test`, on the tree the review saw) and gives the fix one `RILIEVO SU TEST DI ACCETTAZIONE`
+  line per pair; the fix declares `finding-test: <Tn> — <key> — <why>` (also `rilievo-test: `) and has it judged with
+  the judge file of `plan-check.sh giudizio … --famiglia rilievo-test`. `run-phase.sh` proves it again (R1 the key and
+  Tn recomputed from the review's `result.json`; R2 only the files of the declared tests; R3 `corretto --classe
+  rilievo`: every protected assertion of test-red still there, `raises` with an expected text included, with the same
+  chain of enclosing statements, no new `return`/`continue`/`break` before one, nothing changed outside the test but
+  added imports of new names, and for vitest no change at all to the body of the test (comment and blank lines
+  included: JS is not read reliably enough, any change stops the cycle); R4 red on its assertion on the stubs; R5 green
+  twice and alone; R6 the judge, ACCEPT with every requirement and `Finding: <key>`), then records the fingerprints,
+  `correzioni.json` and the register as for a defective test. A test is corrected at most once per cycle, whatever the
+  family; the same switch `ciclo.correzione_test`; implement cannot use it. Its counterproof is never absorbed (L2), and a broader expected
+  exception or a weakened test that passes on the stubs stays a STOP. A fix that changed the test without declaring it
+  still stops, with a cause that says so, and the next fix gets `TEST CAMBIATO SENZA DICHIARAZIONE` to declare it
+  without redoing it. The cycle report counts the third family.
+- **`--no-dev` (so `--worktree`) with only DEV checks left: the distinct outcome `DEV_PENDING`, not `IMPLEMENTED`.** A
+  ring whose only open evidence was a check on DEV stayed `NEEDS_VERIFICATION` and its chain never closed. The DEV items
+  come from the approved plan only: its `[e2e-locator:` lines and the new `[dev: <ID>]` items of the test plan (at most
+  3, each with `red if:` and an existing ID, `plan-check.sh lint`; `plan-check.sh dev` lists them). With the driver's
+  `--no-dev` (a flag, never the environment: `FIC_NO_DEV` is always set by the driver), `finalize.sh --no-dev` signs
+  `DEV_PENDING` (exit 5) only when the S7 promotion is refused for the DEV items alone: approval not stale (contract,
+  tree, reviewed surface `FRESH`), every local gate and counterproof as for `IMPLEMENTED`, no blocker/major finding,
+  and the open rows only the driver's gates plus exactly one `dev: <token>` row `NOT RUN` per item. The driver ends
+  with `Driver result: DEV_PENDING` (exit 5), says it is not `IMPLEMENTED`, and without `--no-dev` makes the promotion
+  attempt with the DEV verification (row 12d). In a chain a `DEV_PENDING` ring (`plan-check.sh closed --dev-pendente`
+  exit 5) lets the next ring start with `--no-dev` only; the closing writes `Chiusura: DEV_PENDING` without the e2e
+  sub-session, and a mother is never `DONE` while a ring is `DEV_PENDING`, even with an old `Chiusura: IMPLEMENTED`.
+  `cycle-report.py` has the field `dev_pendente` (CSV unchanged); the benchmark records map it to its own outcome.
+
+- **Hardening from the review of 1.9.3.** `comm` always runs with `LC_ALL=C` on data sorted the same way (a locale
+  could hide a file of a previous ring), and a suite checks it; every plugin script is checked for syntax by the
+  suites; `copia_anche` must be a relative path inside the repository (`test-fast.sh` and `maat-config.py valida`).
+  For a test changed on a finding, R3 treats as a guard any code line before a protected assertion that does not end
+  a statement (`;`, `{`, `}`) and is not as in test-red, and any change to the decorators of Tn: fail-closed, so a
+  few correct changes stop and are decided by hand. The promotion of rule 1.4 refuses an empty evidence table or one
+  it does not recognise, and `DEV_PENDING` is never signed after a failed check.
+- **Known limits.** R3 checks only the body of the protected test: a change to helpers, mocks or fixtures outside Tn that
+  makes its assertion trivially true is not detected by the script. The review is the safeguard.
+
 ## 1.9.2 — the counterproof mirror of a single-root Node project gets its node_modules (read-only)
 
 A patch: one counterproof ended `BLOCKED` on a development benchmark round of 1.9.1, in a sandbox without network

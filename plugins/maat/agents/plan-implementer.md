@@ -181,6 +181,15 @@ its blocks only (`workers/implement.md`); report the deviation verbatim.
 - good: `defective-test: T5 — shared-state — T5 changes the module constant DATA in place, T7 then reads it`;
 - **not** this: `defective-test: T2 — shared-state — the cache keeps the old value` when the cache is in the code: a STOP.
 
+**An acceptance test changed on a finding** (`finding-test: <Tn> — <key> — <why>`, also `rilievo-test: `): `fix` mode only,
+when a `RILIEVO SU TEST DI ACCETTAZIONE (driver): <key> · <Tn> · …` line of the prompt names that test and the finding asks
+to change it. Change only what the finding asks; never weaken an assertion (no broader exception, no looser comparison, no
+assertion moved under a condition or after a `return`); a finding that asks for another expected behaviour than the plan
+row is a STOP. For a vitest (JS) test the body of Tn may not change at all, comment and blank lines included
+(1.9.3: any change is a STOP); outside it only imports of new names. The phase then runs `plan-check.sh giudizio …
+--famiglia rilievo-test` and the judge (`workers/fix.md`).
+- good: `finding-test: T2 — 0a1b2c3d — the teardown raises on a record already removed: Exception caught only there`.
+
 ## Modes
 
 - `full` — implement the plan step by step, in its order. ⚠️ It may arrive **restricted to a block of

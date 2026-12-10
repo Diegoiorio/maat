@@ -524,6 +524,38 @@ def harness_of(arg):
     return {"versione": kv["versione"].strip() or "versione ignota", "radice": kv.get("radice", "")}
 
 
+def dev_pending_of(arg):
+    """1.9.3 (S8): the DEV items still to verify, NOT IMPLEMENTED: the tokens of the spec's «Finalize: DEV_PENDING — … ·
+    dev: <tokens> · <UTC>» line and/or the «dev: …» and e2e parts of the mother's «Chiusura: DEV_PENDING» (chiusura.txt);
+    "" for a run dir without them (or a single .jsonl)."""
+    if not os.path.isdir(arg):
+        return ""
+    out = []
+    spec = os.path.normpath(arg)
+    spec = (spec[:-len(".run")] if spec.endswith(".run") else spec) + ".md"
+    try:
+        with open(spec, encoding="utf-8", errors="replace") as fh:
+            rows = fh.read().replace("\r", "").split("\n")
+    except OSError:
+        rows = []
+    on = False
+    for l in rows:
+        on = on or l.startswith(("## Review implementazione", "## Implementation review"))
+        m = re.match(r"Finalize: DEV_PENDING\b.* · dev: (.*?) · [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\s*$", l) if on else None
+        if m:
+            out.append(m.group(1).strip())
+            break
+    try:
+        with open(os.path.join(arg, "chiusura.txt"), encoding="utf-8", errors="replace") as fh:
+            cz = (fh.read().replace("\r", "").split("\n") or [""])[0]
+    except OSError:
+        cz = ""
+    m = re.match(r"Chiusura: DEV_PENDING\b.* · e2e NOT RUN \(--no-dev\): (.*?) · dev: (.*?) · [0-9]{4}-", cz)
+    if m:
+        out += [x for x in (m.group(2).strip(), "e2e: " + m.group(1).strip()) if x not in ("-", "e2e: -")]
+    return "; ".join(out)
+
+
 def size_of(arg):
     """1.7.0: the size of the cycle from <run>/taglia.txt: {"taglia": piccola|piena, "motivo", "escalation": n}; None
     without the file (a cycle older than 1.7, or a single .jsonl). The rule of driver.py (taglia_stato): any line that
@@ -573,7 +605,8 @@ def unverified_of(arg):
 # 1.9.0 (K4): deviations accepted by script and judge, per family, from the files run-phase.sh writes after the judge
 # (log/<label>.deviazioni-test of test-red, log/<label>.deviazioni-impl of implement/fix: «<text>\t<verdict>\t<sha>»);
 # the same verdict rule as driver.py _accettate. Never a STOP: they are counted apart from the stops.
-FAMIGLIE_DEV = (("test-data", ("test-data: ", "dati-test: ")), ("test-difettoso", ("test-difettoso: ", "defective-test: ")))
+FAMIGLIE_DEV = (("test-data", ("test-data: ", "dati-test: ")), ("test-difettoso", ("test-difettoso: ", "defective-test: ")),
+                ("rilievo-test", ("rilievo-test: ", "finding-test: ")))   # 1.9.3 (S5): the third family
 ACCEPT_RX = re.compile(r"ACCEPT\b(?!\s*\|)")
 DEV_ACCETTATA_RIGA = " Deviazione accettata: "   # driver.py (1.9.0, K4): a token, every language
 
@@ -641,7 +674,7 @@ def default_on_of(arg):
     no ciclo.correzione_test in its maat.json, and a "harness" that admits 1.8 (absent, or ">=X.Y" with X.Y <= 1.8)"""
     if not os.path.isdir(arg):
         return False
-    pref = dict(FAMIGLIE_DEV)["test-difettoso"]
+    pref = dict(FAMIGLIE_DEV)["test-difettoso"] + dict(FAMIGLIE_DEV)["rilievo-test"]   # 1.9.3 (S5): the same switch
     entrata = bool(glob.glob(os.path.join(arg, "log", "*.deviazioni-impl")))
     for f in glob.glob(os.path.join(arg, "log", "*-implement.result.json")) + \
             glob.glob(os.path.join(arg, "log", "*-fix.result.json")):
@@ -759,6 +792,7 @@ def analyse_cycle(arg, projects):
         "stops": stops,
         "stops_by_cause": by_cause,
         **({"size": size_of(arg)} if size_of(arg) else {}),
+        **({"dev_pendente": dev_pending_of(arg)} if dev_pending_of(arg) else {}),   # 1.9.3 (S8)
         **({"decisioni_non_verificate": unverified_of(arg)} if unverified_of(arg) else {}),
         **({"deviazioni_accettate": accepted_of(arg)} if accepted_of(arg) else {}),
         **({"correzione_test_default": True} if default_on_of(arg) else {}),
@@ -785,11 +819,17 @@ def print_cycle(c):
     if c.get("size"):   # 1.7.0: the size of the cycle, as the orchestrator's final response says it
         s = c["size"]
         print("   Size: %s (%s · escalation: %d)" % (s["taglia"], s["motivo"], s["escalation"]))
+    if c.get("dev_pendente"):   # 1.9.3 (S8): DEV_PENDING is never IMPLEMENTED
+        print("   " + T("cycle-report-193.dev_pending", tok=c["dev_pendente"]))
     for u in c.get("decisioni_non_verificate") or []:   # 1.8.0 (B10): a STOP the reader must not take as proven
         print("   " + T("cycle-report-180.unverified", fase=u["fase"], t=u["testo"][:200]))
     da = c.get("deviazioni_accettate")
     if da:   # 1.9.0 (K4): per family, never among the STOPs
-        print("   " + T("cycle-report-190.accepted", td=da.get("test-data", 0), dt=da.get("test-difettoso", 0)))
+        if da.get("rilievo-test"):   # 1.9.3 (S5): the line of the three families, that of 1.9.0 otherwise
+            print("   " + T("cycle-report-193.accepted", td=da.get("test-data", 0), dt=da.get("test-difettoso", 0),
+                            rt=da.get("rilievo-test", 0)))
+        else:
+            print("   " + T("cycle-report-190.accepted", td=da.get("test-data", 0), dt=da.get("test-difettoso", 0)))
     if c.get("correzione_test_default"):   # 1.9.0 (K4, K0.1): the project took the new default without choosing it
         print("   " + T("cycle-report-190.default_on"))
     if c["B_s"] is None and c["B_missing_sessions"]:
