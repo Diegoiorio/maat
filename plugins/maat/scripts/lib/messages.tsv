@@ -594,6 +594,8 @@ finalize-193.no_cop	result.json of the review missing or unreadable (--copertura
 finalize-193.finding	blocking finding of the review ({sev}: {t})	rilievo bloccante della review ({sev}: {t})
 finalize-193.promo_failed	the check of the promotion did not answer (exit {rc}: {why})	la verifica della promozione non ha risposto (exit {rc}: {why})
 finalize-193.no_table	evidence table of the review missing or not recognised (header | Gate | Req. | Command / check | Result | Evidence |)	tabella delle evidenze della review assente o non riconosciuta (intestazione | Gate | Req. | Command / check | Result | Evidence |)
+finalize-193.no_rows	evidence table of the review without rows: nothing to classify	tabella delle evidenze della review senza righe: niente da classificare
+finalize-193.table_unknown	a table of the review with a Req. column is not the evidence table ({h}): its rows cannot be classified	una tabella della review con la colonna Req. non e' la tabella delle evidenze ({h}): le sue righe non si possono classificare
 driver-193.nv_not_promoted	; no promotion in this phase: {why}	; nessuna promozione in questa fase: {why}
 
 # --- finalize-193, plan-check-193, cycle-state-193, driver-193, run-phase-193, cycle-report-193 (1.9.3, S8, written by

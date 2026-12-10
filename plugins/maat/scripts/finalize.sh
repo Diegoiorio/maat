@@ -468,6 +468,24 @@ def testa_evidenze(spec):
     return False
 
 
+def tabella_req_ignota(spec):
+    """1.9.3 (review, rule 1.4): the header of the first table of the review section that has a Req. column but is not
+    the evidence table's header ('' if none). Its rows are invisible to righe_evidenze, so they cannot be classified."""
+    lines = leggi(spec)
+    prima = True   # the next «|» line is the first row (the header) of a table
+    for i in review(lines):
+        t = corpo(lines[i]).strip()
+        if not t.startswith("|"):
+            prima = True
+            continue
+        if prima:
+            cells = [_testa(c) for c in t.strip("|").split("|")]
+            if any(re.match(r"(?i)req", c) for c in cells) and not _testa_evidenze([c.strip() for c in t.strip("|").split("|")]):
+                return t
+        prima = False
+    return ""
+
+
 def righe_evidenze(spec):
     """The rows of the review's evidence table (| Gate | Req. | Command / check | Result | Evidence |), 5 cells each."""
     lines = leggi(spec)
@@ -575,6 +593,11 @@ def promuovibile(spec, pd, cop, miss, nfail, cp, req):
         return T("finalize-193.tree")
     if not testa_evidenze(spec):  # PROMO-TABELLA (1.9.3, review: nothing to classify is not «every row a driver gate»)
         return T("finalize-193.no_table")
+    if not righe_evidenze(spec):  # PROMO-VUOTA (1.9.3, review: a header without rows is nothing to classify too)
+        return T("finalize-193.no_rows")
+    ig = tabella_req_ignota(spec)
+    if ig:  # PROMO-ALTRA (1.9.3, review: a table with a Req. column we cannot read is not «every row a driver gate»)
+        return T("finalize-193.table_unknown", h=ig[:200])
     aperte = [(g, c) for g, c in classifica_righe(spec, req, cp == "1") if c != "driver"]  # PROMO-RIGHE
     if aperte:
         return T("finalize-193.row", cell=aperte[0][0], cl=aperte[0][1])
@@ -654,6 +677,9 @@ def dev_pendente(spec, pd, cop, miss, nfail, cp, req):
     if _pd(pd, "dev.rc").strip() != "0" or not voci:  # D2
         return "", T("finalize-193.dev_none")
     tok = sorted(set(voci))
+    ig = tabella_req_ignota(spec)
+    if ig:  # DEV-ALTRA (1.9.3, review): the rows of that table are outside D3, so it is never DEV_PENDING
+        return "", T("finalize-193.table_unknown", h=ig[:200])
     aperte = [r for _g, rq, _cmd, r, _ev in righe_evidenze(spec) if _aperta(rq, r)]   # same rows, same order
     righe = [(g, c, r) for (g, c), r in zip(classifica_righe(spec, req, cp == "1"), aperte)]
     fuori = [(g, c, r) for g, c, r in righe if c != "driver" and not c.startswith("dev:")]  # DEV-D3

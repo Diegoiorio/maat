@@ -438,14 +438,28 @@ M7="$W/mut-s7-vuoto.sh"; sed 's/^\( *\)if \[ \$prc -ne 0 \] || \[ "\$(printf .%s
 if cmp -s "$M7C" "$M7"; then ko "S7 controprova del token: la mutazione non si applica"; else
   fin7 "$M7"; if [ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]; then ok; else ko "S7 controprova: con «motivo vuoto = promuovi» il guasto deve promuovere (il test non discrimina)" "$out"; fi; fi
 # 1.9.3 (review): rule 1.4 with nothing to classify. No evidence-table header recognised (table removed, or a header
-# with fewer columns) → no promotion. Counterproof: without the check of the header the same spec promotes (red).
+# with fewer columns) → no promotion. Counterproof: without the header and rows checks (PROMO-VUOTA covers a missing header too, since round 2) the same spec promotes (red).
 build7; sed -i '/^| Gate | Req\. | Command \/ check | Result | Evidence |$/d' "$S7"; cp "$S7" "$W/s7-prima"
 no7 "S7 1.4: tabella delle evidenze senza intestazione → nessuna promozione" "tabella delle evidenze della review assente o non riconosciuta"
-M7="$W/mut-s7-tabella.sh"; sed 's/^\( *\)if not testa_evidenze(spec):  # PROMO-TABELLA .*$/\1if False:/' "$FZ" > "$M7"
+M7="$W/mut-s7-tabella.sh"; sed -e 's/^\( *\)if not testa_evidenze(spec):  # PROMO-TABELLA .*$/\1if False:/' -e 's/^\( *\)if not righe_evidenze(spec):  # PROMO-VUOTA .*$/\1if False:/' "$FZ" > "$M7"
 if cmp -s "$FZ" "$M7"; then ko "S7 controprova tabella: la mutazione non si applica"; else
   fin7 "$M7"; if [ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]; then ok; else ko "S7 controprova: senza il controllo dell'intestazione la spec senza tabella non promuove (il test non discrimina)" "$out"; fi; fi
 build7; sed -i 's/^| Gate | Req\. | Command \/ check | Result | Evidence |$/| Gate | Req. | Command \/ check | Result |/' "$S7"; cp "$S7" "$W/s7-prima"
 no7 "S7 1.4: intestazione delle evidenze con meno colonne → nessuna promozione" "tabella delle evidenze della review assente o non riconosciuta"
+# 1.9.3 (review, round 2): rule 1.4 fail-closed. A recognised header with zero rows, or another table of the review with a
+# Req. column that is not the evidence table → no promotion (and never DEV_PENDING). Counterproofs: each check off → red.
+build7; sed -i '/^| backend tests (tests-be) |/d; /^| frontend tests |/d; /^| plan: counterproof CP-1 |/d' "$S7"; cp "$S7" "$W/s7-prima"
+no7 "S7 1.4: intestazione delle evidenze senza righe → nessuna promozione" "tabella delle evidenze della review senza righe"
+M7="$W/mut-s7-vuota.sh"; sed 's/^\( *\)if not righe_evidenze(spec):  # PROMO-VUOTA .*$/\1if False:/' "$FZ" > "$M7"
+if cmp -s "$FZ" "$M7"; then ko "S7 controprova tabella vuota: la mutazione non si applica"; else
+  fin7 "$M7"; if [ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]; then ok; else ko "S7 controprova: senza il controllo delle righe la tabella vuota non promuove (il test non discrimina)" "$out"; fi; fi
+ALTRA=$'| Controllo | Req. | Esito |\n|---|---|---|\n| permessi a mano | yes | NOT RUN |\n'
+altra7() { A="$ALTRA" awk '/^<details><summary>Manifest/ { printf "%s", ENVIRON["A"] } { print }' "$S7" > "$S7.n" && mv "$S7.n" "$S7"; cp "$S7" "$W/s7-prima"; }
+build7; altra7
+no7 "S7 1.4: un'altra tabella con la colonna Req. (non riconosciuta) → nessuna promozione" "una tabella della review con la colonna Req\. non e' la tabella delle evidenze \(\| Controllo \| Req\. \| Esito \|\)"
+M7="$W/mut-s7-altra.sh"; sed 's/^\( *\)if ig:  # PROMO-ALTRA .*$/\1if False:/' "$FZ" > "$M7"
+if cmp -s "$FZ" "$M7"; then ko "S7 controprova altra tabella: la mutazione non si applica"; else
+  fin7 "$M7"; if [ $rc -eq 0 ] && [ "$(f7)" = IMPLEMENTED ]; then ok; else ko "S7 controprova: senza il controllo dell'altra tabella la spec non promuove (il test non discrimina)" "$out"; fi; fi
 
 # --- 6g. 1.9.3 (S8): --no-dev, APPROVED + NEEDS_VERIFICATION whose only open rows are the driver's gates and one row
 #     «dev: <token>» NOT RUN for each DEV item of the plan → DEV_PENDING (exit 5); every missing condition leaves the
@@ -554,6 +568,10 @@ if mut8 "$W/mut-s8-rc.sh" 's/^\( *\)print("OK\\t" + tok if tok else .*$/&; sys.e
   if cmp -s "$W/mut-s8-rc.sh" "$W/mut-s8-rc2.sh"; then ko "S8 controprova DEV-RC: la mutazione non si applica"; else
     si8 "S8 controprova DEV-RC: senza il controllo dell'exit il caso «OK poi exit 3» diventa DEV_PENDING" "$W/mut-s8-rc2.sh"; fi
 fi
+# 1.9.3 (review, round 2): an unrecognised table with a Req. column is outside D3 → never DEV_PENDING. Counterproof: off → red.
+build7 "$DL" "$DR"; altra7
+no8 "S8: un'altra tabella con la colonna Req. accanto alla riga dev: → NV resta" "" "una tabella della review con la colonna Req\. non e' la tabella delle evidenze"
+mut8 "$W/mut-s8-altra.sh" 's/^\( *\)if ig:  # DEV-ALTRA .*$/\1if False:/' && si8 "S8 controprova: senza DEV-ALTRA l'altra tabella diventa DEV_PENDING" "$W/mut-s8-altra.sh"
 rm -rf "$W7"
 
 # --- 7. nothing to sign: spec untouched ---
