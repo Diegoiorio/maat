@@ -345,6 +345,10 @@ printf '%s\n' "$@" > "$d.fin-args"
 EOF
 rrev 62-review "$T/fin-ok"
 check "controprova: finalize che firma (exit 0) → .esito OK, --level dal piano, cycle-state DONE" '[ "$(sed -n 1p "$T/w2/spec-r.run/log/62-review.esito")" = "ESITO FASE x: OK — finto" ] && grep -qx std "$T/w2/spec-r.run.fin-args" && bash "$CS" "$RSP" | grep -q "^Next: DONE"'
+check "S8: senza FIC_NO_DEV finalize non riceve --no-dev" '! grep -qx -- --no-dev "$T/w2/spec-r.run.fin-args"'
+printf '#!/usr/bin/env bash\nfor a; do d=$a; done\nprintf "%%s\\n" "$@" > "$d.fin-args"\nexit 5\n' > "$T/fin-5"
+FIC_NO_DEV=1 rrev 62b-review "$T/fin-5"
+check "S8: FIC_NO_DEV=1 (dal driver) → finalize con --no-dev; il suo exit 5 (DEV_PENDING) e' ammesso, .esito OK" 'grep -qx -- --no-dev "$T/w2/spec-r.run.fin-args" && [ "$(sed -n 1p "$T/w2/spec-r.run/log/62b-review.esito")" = "ESITO FASE x: OK — finto" ]'
 mkdir -p "$T/w"; printf '%s\n' "# X" "## Piano di implementazione" "Plan status: APPROVED" > "$T/w/spec-y.md"
 FAKE_OUT="$T/18" bash "$RP" "$T/w/spec-y.run" 18-plan "$T/prompt.md" 2>/dev/null </dev/null
 check "con la spec accanto, .esito porta lo stato di cycle-state" 'grep -Eq "^state=[0-9a-f]{12}$" "$T/w/spec-y.run/log/18-plan.esito"'
@@ -721,6 +725,12 @@ FAKE_RESULT='{"type":"result","result":"e2e green\nPHASE RESULT chiusura: OK —
 check "  riga inglese «PHASE RESULT chiusura: OK» (1.3.0) → chiusura IMPLEMENTED, .esito PHASE RESULT" 'grep -q "^Chiusura: IMPLEMENTED — .* · e2e OK (e2e-6-goals.spec.ts) · " "$CD/spec-m.run/chiusura.txt" && grep -q "^PHASE RESULT chiusura: OK — catena chiusa" "$CD/spec-m.run/log/75b-chiusura.esito"'
 FAKE_RESULT='{"type":"result","result":"ESITO FASE chiusura: STOP — e2e rosso"}' crun spec-m 76-chiusura
 check "  e2e non riusciti → NEEDS_VERIFICATION" 'grep -q "^Chiusura: NEEDS_VERIFICATION — e2e non riusciti" "$CD/spec-m.run/chiusura.txt"'
+# 1.9.3 (S8): FIC_NO_DEV=1 (the driver's --no-dev) and an [e2e-locator: in a ring → no e2e sub-session, gates green →
+# Chiusura: DEV_PENDING (the cause from driver.py causa-dev), outcome OK; without FIC_NO_DEV the sub-session as above
+FIC_NO_DEV=1 FAKE_RESULT='{"type":"result","result":"ESITO FASE chiusura: OK — e2e PASS"}' crun spec-m 76b-chiusura
+check "S8: FIC_NO_DEV=1 e un [e2e-locator: → nessuna sotto-sessione, Chiusura: DEV_PENDING con e2e NOT RUN (--no-dev), .esito OK" '[ ! -f "$T/c76b-chiusura.args" ] && grep -Eq "^Chiusura: DEV_PENDING — base [0-9a-f]{40} · tree [0-9a-f]{40} · gates PASS .* · e2e NOT RUN \(--no-dev\): e2e-6-goals.spec.ts · dev: - · " "$CD/spec-m.run/chiusura.txt" && grep -q "^PHASE RESULT chiusura: OK — chiusura DEV_PENDING" "$CD/spec-m.run/log/76b-chiusura.esito"'
+FIC_NO_DEV=1 FIC_GATES="$T/gates-fail" crun spec-m 76c-chiusura
+check "  S8: con FIC_NO_DEV=1 i gate rossi danno NEEDS_VERIFICATION come oggi (mai DEV_PENDING)" 'grep -q "^Chiusura: NEEDS_VERIFICATION — gates FAIL" "$CD/spec-m.run/chiusura.txt"'
 rm -f "$CD/spec-m-1-a.run/base.txt"; crun spec-m 77-chiusura
 check "base del primo anello assente → NEEDS_VERIFICATION, nessun gate" 'grep -q "^Chiusura: NEEDS_VERIFICATION — base del primo anello assente" "$CD/spec-m.run/chiusura.txt" && [ ! -f "$T/c77-chiusura.gates-args" ]'
 # 9b. 1.9.3 (S9): plan phase of ring 2 with ring 1 reviewed APPROVED and still open, in a repo of its own: the start file

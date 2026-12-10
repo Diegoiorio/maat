@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # cycle-state.sh — the resume table of /full-implementation-cycle, computed and not interpreted.
 #
-#   cycle-state.sh <.claude/.ai-workflow/spec-<name>.md>
+#   cycle-state.sh <.claude/.ai-workflow/spec-<name>.md> [--no-dev]
 #
+# --no-dev (1.9.3, S8): passed to `driver.py next` as a parameter (the environment does not count, FIC_NO_DEV included):
+# rows 12d and C2-dev (DEV-PENDING instead of REVIEW/WAIT/CHIUSURA for an outcome DEV_PENDING).
 # Prints the lines it read and two final lines:
 #   State: <hash12>   fingerprint of the spec's state lines (for the orchestrator's anti-loop guard)
-#   Next: PLAN | IMPLEMENT | REVIEW | FIX | DONE | STOP — <reason>   (chains: also WAIT and CHIUSURA, below)
+#   Next: PLAN | IMPLEMENT | REVIEW | FIX | DONE | STOP — <reason>   (chains: also WAIT and CHIUSURA, below; 1.9.3, S8:
+#         DEV-PENDING with --no-dev — NOT IMPLEMENTED, never DONE)
 # Exit 0 (also for STOP: it is an answer) · 2 usage.
 #
 # Implemented by driver.py (`driver.py next`, function `_cycle_state`; 1.6.0: this script is only its WRAPPER, below).
@@ -89,6 +92,9 @@
 #   11s NEEDS_CHANGES, last implement/fix with a STOP result.json and unchanged state → STOP
 #   11 NEEDS_CHANGES: last implement/fix launched = "fix", outcome OK, unchanged state → REVIEW, otherwise
 #   11b FIX only if n < 3 and k < 1 (Review rounds); budget exhausted or unreadable line → STOP
+#   12d (1.9.3, S8) APPROVED + DEV_PENDING (signed by finalize.sh --no-dev): code FRESH and a fresh "Finalize: DEV_PENDING"
+#      (in every regime) → with --no-dev DEV-PENDING (the items), without REVIEW (promotion with the DEV verification);
+#      signature missing or old, code changed → REVIEW as row 13
 #   12 Feature status NEEDS_VERIFICATION                          → REVIEW (one promotion attempt)
 #   13f new regime, APPROVED + IMPLEMENTED without a "Finalize: IMPLEMENTED" on the current snapshot that is recent
 #       → REVIEW (fail-closed)
@@ -110,6 +116,11 @@
 #      via /dev-verify if the children have [e2e-locator:); "Chiusura: IMPLEMENTED — base <b> · tree <t> …" and
 #      code FRESH (review-surface.sh check on the files of the rings' touched.txt) → DONE, otherwise
 #      CHIUSURA; failed closing → STOP with the recovery. Only this way is the mother IMPLEMENTED.
+#   C2-dev (1.9.3, S8) closed is asked with --dev-pendente: 5 = a ring DEV_PENDING (chain_state " dev-pendente;"),
+#      closed only with --no-dev (C1, C4: otherwise WAIT, the promotion first). "Chiusura: IMPLEMENTED" counts only if
+#      every ring gives 0 (one at 5 → CHIUSURA again). "Chiusura: DEV_PENDING" (run-phase.sh with --no-dev) + code FRESH
+#      + --no-dev + its cause still there (causa_dev: a ring at 5 or the closing's e2e) → DEV-PENDING; the cause gone,
+#      without --no-dev, or code not FRESH → CHIUSURA. Never DONE from a "Chiusura: DEV_PENDING".
 #   C3 ring k>1, towards PLAN: the plan of k-1 is not APPROVED → WAIT (L6: the plan starts once the plan of k-1 is APPROVED)
 #   C4 ring k>1, towards IMPLEMENT: k-1 not closed → WAIT; no code phase of k yet (no .pre-tree)
 #      and working tree different from the last .post-tree of k-1, or .post-tree missing → STOP (human changes that
@@ -129,6 +140,9 @@ set -f
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib/maat-msg.sh"; maat_msg_carica   # messages (1.4.0): the catalog next to this script
+CS_ND=()   # 1.9.3 (S8): --no-dev, before or after the spec, passed to `driver.py next` (never through the environment)
+if [ $# -eq 2 ] && [ "$2" = --no-dev ]; then CS_ND=(--no-dev); set -- "$1"
+elif [ $# -eq 2 ] && [ "$1" = --no-dev ]; then CS_ND=(--no-dev); set -- "$2"; fi
 [ $# -eq 1 ] && [ -f "$1" ] || { echo "$(msg cycle-state.usage script="$0")" >&2; exit 2; }
 . "$HERE/lib/maat-paths.sh" || exit 4   # MAAT_SCRIPTS (plugin) and PROJECT_ROOT (working folder)
 # Language (1.4.0): resolved once and exported, so the driver, plan-check.sh and run-phase.sh read the same one
@@ -146,7 +160,7 @@ if ! . "$HERE/python.sh" 2>/dev/null; then echo "Next: STOP — $(msg cycle-stat
 fic_py_min_ok || { echo "Next: STOP — $(msg cycle-state-engine.python_old v="$FIC_PY_VER" py="$FIC_PY")"; exit 0; }
 # stdout of the driver in dout, its stderr in derr, without a temporary file: the inner substitution sends stderr
 # to fd 3 (the outer capture); its exit code and stdout follow, after a separator
-dres=$( { dout=$("$FIC_PY" "$DRV" next "$1" 2>&3 3>&-); drc=$?; printf '\n\036%s\036%s\036' "$drc" "$dout"; } 3>&1 )
+dres=$( { dout=$("$FIC_PY" "$DRV" next "$1" ${CS_ND[@]+"${CS_ND[@]}"} 2>&3 3>&-); drc=$?; printf '\n\036%s\036%s\036' "$drc" "$dout"; } 3>&1 )
 derr=${dres%%$'\n\036'*}; dres=${dres#*$'\n\036'}; drc=${dres%%$'\036'*}; dout=${dres#*$'\036'}; dout=${dout%$'\036'}
 if [ "$drc" = 0 ] && grep -q '^Next: ' <<< "$dout"; then printf '%s\n' "$dout"; exit 0; fi
 # failed (an exit other than 0, or exit 0 with no Next: line): the whole stderr of the driver (a traceback) goes on to

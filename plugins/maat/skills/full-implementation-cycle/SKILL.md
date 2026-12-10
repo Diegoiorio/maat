@@ -36,7 +36,7 @@ $ARGUMENTS
 
 ## Flags
 
-Forwarded after `--` to every phase: `--tests` and `--no-dev` (with `--no-dev` the cycle stops at `NEEDS_VERIFICATION` — say so at the start). The **size** (1.7.0) is a script's (`plan-check.sh taglia`, `riferimento.md` «The size of the cycle»): a small plan gets one plan-review round, one lane, one code-review round, and escalates to the full flow on a measured cause;
+Forwarded after `--` to every phase: `--tests` and `--no-dev` (with `--no-dev` the cycle stops at `NEEDS_VERIFICATION`, or `DEV_PENDING` — not IMPLEMENTED — when only the plan's DEV items are missing: say so at the start). The **size** (1.7.0) is a script's (`plan-check.sh taglia`, `riferimento.md` «The size of the cycle»): a small plan gets one plan-review round, one lane, one code-review round, and escalates to the full flow on a measured cause;
 `--full` forces the full size, `--light` the small one below the barriers (never both: usage error); `--with-e2e` and `--base=<ref>` reach the review. The level in force: `--tests`, else the plan's `Test level:`.
 `--worktree` is the orchestrator's, never forwarded: the cycle runs in its own worktree `../<repo>-fic-<name>` (branch
 `fic/<name>`, made by `${CLAUDE_PLUGIN_ROOT}/scripts/ciclo-worktree.sh`, not by you); the DEV stays shared, so it forces `--no-dev` and

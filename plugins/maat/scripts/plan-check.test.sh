@@ -3696,6 +3696,60 @@ refute "T9|T4|T5" "dev: niente righe nei recinti, a meta riga o nel changelog" -
 expect 0 "^$" "dev: un piano senza voci DEV non stampa nulla" -- bash "$PC" dev "$T/f2.md"
 expect 1 "nessuna sezione" "dev: spec senza piano = uscita 1" -- bash "$PC" dev "$T/noplan.md"
 
+# ── 1.9.3 (S8): lint of the [dev: <ID>] items (at most 3, each with red if:, an <ID> of the spec or of the plan; outside
+#    the cap like [e2e-locator:), the approval that freezes them, and closed --dev-pendente ──────────────────────────
+sed 's/^1\. Il filtro `status` va applicato\.$/1. RF1 — il filtro `status` va applicato./' "$T/min.md" > "$T/dl0.md"
+sed 's/^- caso 1:.*/&\n- [dev: RF1] la riga filtrata nel DB rosso se: la riga manca/' "$T/dl0.md" > "$T/dl.md"
+expect 0 "lint: OK" "lint (S8): a min, 1 caso + 1 pavimento + 1 [dev: RF1] con rosso se: = pulito, fuori dal tetto" -- bash "$PC" lint "$T/dl.md"
+expect 0 "^dev: dev:RF1 — " "dev (S8): la voce [dev: RF1] del piano di test" -- bash "$PC" dev "$T/dl.md"
+sed 's/^- caso 1:.*/&\n- [su-dev: RF1] la riga filtrata nel DB red if: the row is missing/' "$T/dl0.md" > "$T/dl-it.md"
+expect 0 "lint: OK" "lint (S8): [su-dev: RF1] (italiano) con red if: (inglese) = pulito" -- bash "$PC" lint "$T/dl-it.md"
+sed 's/^- caso 1:.*/&\n- [dev: RF9] la riga filtrata nel DB rosso se: la riga manca/' "$T/dl0.md" > "$T/dl-id.md"
+expect 1 "VIOLAZIONE: riga [0-9]+: \[dev: RF9\]: RF9 non e' ne' un requisito della spec ne' un test \(Tn\) del piano" "lint (S8): [dev: <ID>] con un ID inesistente = VIOLAZIONE" -- bash "$PC" lint "$T/dl-id.md"
+sed 's/^- caso 1:.*/&\n- [dev: RF1] la riga filtrata nel DB/' "$T/dl0.md" > "$T/dl-red.md"
+expect 1 "VIOLAZIONE: riga [0-9]+: \[dev: RF1\] senza «rosso se:»" "lint (S8): [dev: RF1] senza rosso se: = VIOLAZIONE" -- bash "$PC" lint "$T/dl-red.md"
+sed 's/^- caso 1:.*/&\n- [dev: T7] il valore nel DB rosso se: manca\n| T7 | RF1 | `t.py::t` | rosso se: x | — |/' "$T/dl0.md" > "$T/dl-tn.md"
+refute "VIOLAZIONE: .*T7" "lint (S8): [dev: T7] con T7 riga della tabella dei test = ID esistente" -- bash "$PC" lint "$T/dl-tn.md"
+sed 's/^- caso 1:.*/&\n- [dev: RF1] a rosso se: x\n- [dev: RF1] b rosso se: y\n- [dev: RF1] c rosso se: z\n- [dev: RF1] d rosso se: w/' "$T/dl0.md" > "$T/dl4.md"
+expect 1 "VIOLAZIONE: 4 voci \[dev: nel piano di test: al piu' 3" "lint (S8): 4 voci [dev: = VIOLAZIONE" -- bash "$PC" lint "$T/dl4.md"
+expect 1 "VIOLAZIONE: 4 \[dev: items in the test plan: at most 3" "lint (S8): MAAT_LINGUA=en, la parola VIOLAZIONE resta" -- env MAAT_LINGUA=en bash "$PC" lint "$T/dl4.md"
+cp "$T/dl.md" "$T/dl-ap.md"; approve "$T/dl-ap.md"
+expect 0 "^Status: FRESH$" "basis (S8): piano con [dev: RF1] approvato = FRESH" -- bash "$PC" basis "$T/dl-ap.md"
+sed -i 's/^- \[dev: RF1\].*/&\n- [dev: RF1] un altro controllo sul DEV rosso se: x/' "$T/dl-ap.md"
+expect 0 "^Status: STALE \(plan\)$" "basis (S8): una riga [dev: aggiunta dopo l'approvazione = STALE" -- bash "$PC" basis "$T/dl-ap.md"
+# closed --dev-pendente: a spec outside a chain, in its own repository (closed checks the code with driver.py codice)
+G8="$T/devrepo"; mkdir -p "$G8/src" "$G8/wf"
+(cd "$G8" && git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false \
+  && printf 'x1\n' > src/x.py && git add -A && git commit -qm init)
+printf '*\n' > "$G8/wf/.gitignore"
+D8="$G8/wf/spec-dv.md"
+printf '%s\n' "# DV" "## Requisiti funzionali" "1. RF1 — x." "## Piano di implementazione" "Plan status: APPROVED" \
+  "Superfici a rischio: nessuna" "### Piano di test" "- caso 1: \`t.py::t\` rosso se: x" "- [dev: RF1] la riga nel DB rosso se: manca" > "$D8"
+approve "$D8"; printf 'x2\n' > "$G8/src/x.py"
+rev8() { # $1 Feature status, $2 word of the Finalize: line — the review signed on the current working tree
+  local sn c; sn="base $(git -C "$G8" rev-parse HEAD) · tree $(cd "$G8" && bash "$HERE/review-surface.sh" tree)"
+  c=$(bash "$PC" basis "$D8" | sed -n 's/^Basis: //p' | grep -o 'spec [0-9a-f]\{12\} · plan [0-9a-f]\{12\}')
+  sed -i '/^## Review implementazione$/,$d' "$D8"
+  printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: $1" "Reviewed snapshot: $sn" "Reviewed contract: $c" \
+    "Finalize: $2 — snapshot $(printf '%s' "$sn" | sha256sum | cut -c1-12) — gate tests-be · dev: dev:RF1 · $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "" "Scope:" "src/x.py" >> "$D8"
+}
+rev8 DEV_PENDING DEV_PENDING
+expect 1 "^Anello: APERTO — Feature status DEV_PENDING$" "closed (S8): anello DEV_PENDING fresco, senza opzione = aperto (exit 1)" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8"
+expect 5 "^anello chiuso con DEV pendente \(DEV_PENDING: non IMPLEMENTED\)$" "closed --dev-pendente (S8): anello DEV_PENDING fresco = exit 5" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --dev-pendente
+sed -i 's/^Finalize: DEV_PENDING — snapshot [0-9a-f]* — /Finalize: DEV_PENDING — snapshot 000000000000 — /' "$D8"
+expect 1 "^Anello: APERTO — Finalize su un altro snapshot" "closed --dev-pendente (S8): firma DEV_PENDING su un altro snapshot = exit 1" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --dev-pendente
+rev8 DEV_PENDING DEV_PENDING; sed -i 's/^- caso 1: .*/- caso 1: `t.py::t` rosso se: y/' "$D8"
+expect 1 "^Anello: APERTO — contratto della review diverso dalla Basis attuale$" "closed --dev-pendente (S8): piano cambiato dopo la review = exit 1" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --dev-pendente
+sed -i 's/^- caso 1: .*/- caso 1: `t.py::t` rosso se: x/' "$D8"; rev8 DEV_PENDING DEV_PENDING; printf 'x3\n' > "$G8/src/x.py"
+expect 1 "^Anello: APERTO — codice dell'anello STALE dopo la firma" "closed --dev-pendente (S8): codice dell'anello cambiato = exit 1" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --dev-pendente
+printf 'x2\n' > "$G8/src/x.py"; rev8 IMPLEMENTED IMPLEMENTED
+expect 0 "^Anello: CHIUSO$" "closed --dev-pendente (S8): un anello IMPLEMENTED resta chiuso (exit 0)" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --dev-pendente
+expect 2 "uso:" "closed (S8): opzione sconosciuta = uso" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --boh
+# protocol counterproof: with a name that starts with IMPLEMENTED the prefix reader would call the ring closed
+rev8 IMPLEMENTED_DEV_PENDING IMPLEMENTED_DEV_PENDING
+expect 0 "^Anello: CHIUSO$" "controprova di protocollo (S8): col nome IMPLEMENTED_DEV_PENDING closed lo darebbe chiuso (per questo DEV_PENDING)" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8"
+
 # ── usage ────────────────────────────────────────────────────────────────────────────────────────
 expect 2 "uso:" "argomenti sbagliati = uscita 2" -- bash "$PC" boh
 

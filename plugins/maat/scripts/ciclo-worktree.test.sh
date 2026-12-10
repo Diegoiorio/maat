@@ -127,6 +127,14 @@ check "stato da un worktree collegato → rifiuto (3) col messaggio" '[ $rc -eq 
 check "  stato: .claude/.ai-workflow del worktree invariata" '[ "$(aiw)" = "$aiw0" ]'
 out=$(cw stato uno 2>&1); rc=$?
 check "  controprova: stato dal tree principale → 0" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qx "percorso: $W1"' || printf '%s\n' "$out"
+# 1.9.3 (S8): the worktree is always --no-dev, so stato asks cycle-state.sh with --no-dev (a spy cycle-state.sh in a copy
+# of the plugin, MAAT_ROOT: the session's plugin)
+SPY="$T/plugin-spia"; mkdir -p "$SPY" && cp -r "$ROOT/." "$SPY/"
+printf '#!/usr/bin/env bash\necho "State: 000000000000"; echo "Next: STOP — argomenti: $*"\n' > "$SPY/scripts/cycle-state.sh"
+out=$(MAAT_ROOT=$SPY cw stato uno 2>&1); rc=$?
+check "S8: stato passa --no-dev a cycle-state.sh (il worktree e' sempre --no-dev)" '[ $rc -eq 0 ] && printf "%s\n" "$out" | grep -q "^ciclo: .*Next: STOP — argomenti: .*spec-uno.md --no-dev"'
+printf '%s\n' "$out" | grep -q "argomenti: .*--no-dev" || printf 'S8 stato (rc=%s):\n%s\n' "$rc" "$out" | sed 's/^/    /'
+rm -rf "$SPY"
 # 2en. 1.4.0, English (MAAT_LINGUA=en): crea (resume) and stato, the main output; the last line of crea is still the
 # path, the sub-commands and the marker as they are, no Italian of the catalog
 out=$(MAAT_LINGUA=en cw crea .claude/.ai-workflow/spec-uno.md 2>&1); rc=$?

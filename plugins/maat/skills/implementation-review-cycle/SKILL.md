@@ -34,7 +34,7 @@ $ARGUMENTS
   never a file; declare `Review basis: PLAN_ONLY — requirement completeness NOT verified` and «no persistent
   snapshot: freshness and promotion are not available». Level `legacy` (or `--tests`); the pasted gates are the
   plan gates, its `⚠️` lines risk focus, never an obligation.
-- **Flags**: `--no-dev` (no execution gates: at most `NEEDS_VERIFICATION`) · `--with-e2e` (one targeted e2e, an
+- **Flags**: `--no-dev` (no execution gates: at most `NEEDS_VERIFICATION`; one row `dev: <token>` per DEV item, `gate-manuali.md`) · `--with-e2e` (one targeted e2e, an
   optional gate) · `--base=<ref>` (surface against `merge-base <ref> HEAD`) · `--tests=…` wins over the plan's
   level for this invocation (never rewritten) · `--light` → `light.md`.
 
@@ -147,7 +147,7 @@ the scope (`min`/`std`/`legacy`: tests of the touched modules; `full`: plus lint
 | APPROVED | no plan gate, level's suites all `SKIPPED` | `APPROVED` | `IMPLEMENTED` | `VERIFIED (static only — no applicable tests: <paths>)` |
 | APPROVED | any `FAIL` | `NEEDS_CHANGES` | `PLANNED` | `PARTIAL (<failed gate>)` |
 | APPROVED | none failed, some `BLOCKED` / `NOT RUN` | `APPROVED` | `NEEDS_VERIFICATION` | `PARTIAL (<gates>)` |
-| APPROVED | `--no-dev`: without the driver's `VERIFY IN PARALLELO`/`EVIDENZE DEI GATE` lines; under the driver `--no-dev` applies only to rows the driver cannot run (e2e on the remote verification, obligations) | `APPROVED` | `NEEDS_VERIFICATION` | `NOT RUN (--no-dev)` |
+| APPROVED | `--no-dev`: without the driver's `VERIFY IN PARALLELO`/`EVIDENZE DEI GATE` lines; under the driver `--no-dev` applies only to rows the driver cannot run (e2e on the remote verification, obligations); `finalize.sh` may then sign `DEV_PENDING` (1.9.3), never you | `APPROVED` | `NEEDS_VERIFICATION` | `NOT RUN (--no-dev)` |
 | NEEDS_CHANGES | any | `NEEDS_CHANGES` | `PLANNED` | as measured |
 | STOP_HUMAN_DECISION_REQUIRED | any | `NEEDS HUMAN DECISION` | `PLANNED` | as measured |
 

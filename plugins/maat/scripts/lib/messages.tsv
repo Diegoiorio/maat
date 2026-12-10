@@ -596,6 +596,34 @@ finalize-193.promo_failed	the check of the promotion did not answer (exit {rc}: 
 finalize-193.no_table	evidence table of the review missing or not recognised (header | Gate | Req. | Command / check | Result | Evidence |)	tabella delle evidenze della review assente o non riconosciuta (intestazione | Gate | Req. | Command / check | Result | Evidence |)
 driver-193.nv_not_promoted	; no promotion in this phase: {why}	; nessuna promozione in questa fase: {why}
 
+# --- finalize-193, plan-check-193, cycle-state-193, driver-193, run-phase-193, cycle-report-193 (1.9.3, S8, written by
+# hand): --no-dev with only DEV items left (the plan's [e2e-locator: and [dev: <ID>] items), the distinct outcome DEV_PENDING
+finalize-193.dev_pending	DEV pending, NOT IMPLEMENTED (the DEV verification is missing: {tok}): {det}	DEV pendente, NON IMPLEMENTED (manca la verifica DEV: {tok}): {det}
+finalize-193.dev_verif	DEV pending: {tok}	DEV pendente: {tok}
+finalize-193.dev_none	the plan has no DEV item (plan-check.sh dev)	il piano non ha voci DEV (plan-check.sh dev)
+finalize-193.dev_rows	DEV rows different from the DEV items of the plan (one row «dev: <token>» for each item: {why})	righe DEV diverse dalle voci del piano (una riga «dev: <token>» per voce: {why})
+finalize-193.dev_missing	without a row: {tok}	senza riga: {tok}
+finalize-193.dev_repeated	repeated: {tok}	ripetute: {tok}
+finalize-193.dev_row_result	DEV row {cell} with Result {res}: only NOT RUN (--no-dev) stays pending	riga DEV {cell} con Result {res}: resta pendente solo NOT RUN (--no-dev)
+finalize-193.dev_row_unknown	DEV row {cell}: the token {tok} is not a DEV item of the plan	riga DEV {cell}: il token {tok} non e' una voce DEV del piano
+finalize-193.dev_failed	the check of DEV_PENDING did not answer (exit {rc}: {why})	la verifica di DEV_PENDING non ha risposto (exit {rc}: {why})
+plan-check-193.closed_dev	ring closed with DEV pending (DEV_PENDING: not IMPLEMENTED)	anello chiuso con DEV pendente (DEV_PENDING: non IMPLEMENTED)
+plan-check-193.closed_dev_contract	contract of the review different from the current Basis	contratto della review diverso dalla Basis attuale
+plan-check-193.dev_lint_cap	{n} [dev: items in the test plan: at most 3	{n} voci [dev: nel piano di test: al piu' 3
+plan-check-193.dev_lint_red	line {n}: [dev: {id}] without «red if:»: a DEV item says what makes it red	riga {n}: [dev: {id}] senza «rosso se:» (inglese «red if:»): una voce DEV dice che cosa la fa rossa
+plan-check-193.dev_lint_id	line {n}: [dev: {id}]: {id} is neither a requirement of the spec nor a test (Tn) of the plan	riga {n}: [dev: {id}]: {id} non e' ne' un requisito della spec ne' un test (Tn) del piano
+cycle-state-193.dev_pending	DEV pending (items: {tok}): every other evidence is there; NOT IMPLEMENTED — verify on DEV from the main tree, on the integrated code, without --no-dev	DEV pendente (voci: {tok}): ogni altra evidenza c'e'; NON e' IMPLEMENTED — verificare su DEV dal tree principale, sul codice integrato, senza --no-dev
+cycle-state-193.dev_promote	APPROVED + DEV_PENDING with DEV available: one promotion attempt with the DEV verification	APPROVED + DEV_PENDING con DEV disponibile: un tentativo di promozione con la verifica DEV
+cycle-state-193.chain_dev	chain with DEV pending ({n} rings; DEV pending: {dev}; e2e: {e2e}): closing DEV_PENDING on the current code; NOT IMPLEMENTED — verify on DEV from the main tree	catena con DEV pendente ({n} anelli; DEV pendente: {dev}; e2e: {e2e}): chiusura DEV_PENDING sul codice attuale; NON e' IMPLEMENTED — verificare su DEV dal tree principale
+cycle-state-193.chain_redo_dev	closing IMPLEMENTED but a ring is DEV_PENDING ({dev}): the closing is done again	chiusura IMPLEMENTED ma un anello e' DEV_PENDING ({dev}): la chiusura si rifa'
+cycle-state-193.chain_dev_gone	closing DEV_PENDING whose cause is gone ({st}): the closing is done again	chiusura DEV_PENDING senza piu' la sua causa ({st}): la chiusura si rifa'
+cycle-state-193.ring_impl_wait_dev	the implement of ring {k} waits for ring {prev} ({pn}), which is DEV_PENDING: without --no-dev it is promoted first, with the DEV verification	l'implement dell'anello {k} aspetta l'anello {prev} ({pn}), che e' DEV_PENDING: senza --no-dev si promuove prima, con la verifica DEV
+driver-193.dev_done	cycle finished: DEV_PENDING — the DEV verification is missing: {what}; NOT IMPLEMENTED: verify on DEV from the main tree, on the integrated code	ciclo finito: DEV_PENDING — manca la verifica DEV: {what}; NON e' IMPLEMENTED: verificare su DEV dal tree principale, sul codice integrato
+driver-193.usage_causa_dev	usage: driver.py causa-dev <mother spec-<name>.md> [<e2e spec> ...]	uso: driver.py causa-dev <madre spec-<name>.md> [<spec e2e> ...]
+run-phase-193.chz_dev_fail	the cause of a DEV_PENDING closing cannot be computed (driver.py causa-dev exit {rc})	la causa di una chiusura DEV_PENDING non si calcola (driver.py causa-dev exit {rc})
+run-phase-193.chz_dev	closing DEV_PENDING: gates PASS on the final tree; e2e NOT RUN (--no-dev): {e2e}; DEV pending: {dev} — NOT IMPLEMENTED	chiusura DEV_PENDING: gate PASS sull'albero finale; e2e NOT RUN (--no-dev): {e2e}; DEV pendente: {dev} — NON IMPLEMENTED
+cycle-report-193.dev_pending	DEV pending: {tok} — not IMPLEMENTED	DEV pendente: {tok} — non IMPLEMENTED
+
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
 run-phase.hfp_nc	harness fingerprint not computable	impronta del harness non calcolabile

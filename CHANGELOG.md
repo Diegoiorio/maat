@@ -60,6 +60,19 @@ frame of vitest, a matcher source in a vitest `red if`). The harness fingerprint
   exception or a weakened test that passes on the stubs stays a STOP. A fix that changed the test without declaring it
   still stops, with a cause that says so, and the next fix gets `TEST CAMBIATO SENZA DICHIARAZIONE` to declare it
   without redoing it. The cycle report counts the third family.
+- **`--no-dev` (so `--worktree`) with only DEV checks left: the distinct outcome `DEV_PENDING`, not `IMPLEMENTED`.** A
+  ring whose only open evidence was a check on DEV stayed `NEEDS_VERIFICATION` and its chain never closed. The DEV items
+  come from the approved plan only: its `[e2e-locator:` lines and the new `[dev: <ID>]` items of the test plan (at most
+  3, each with `red if:` and an existing ID, `plan-check.sh lint`; `plan-check.sh dev` lists them). With the driver's
+  `--no-dev` (a flag, never the environment: `FIC_NO_DEV` is always set by the driver), `finalize.sh --no-dev` signs
+  `DEV_PENDING` (exit 5) only when the S7 promotion is refused for the DEV items alone: approval not stale (contract,
+  tree, reviewed surface `FRESH`), every local gate and counterproof as for `IMPLEMENTED`, no blocker/major finding,
+  and the open rows only the driver's gates plus exactly one `dev: <token>` row `NOT RUN` per item. The driver ends
+  with `Driver result: DEV_PENDING` (exit 5), says it is not `IMPLEMENTED`, and without `--no-dev` makes the promotion
+  attempt with the DEV verification (row 12d). In a chain a `DEV_PENDING` ring (`plan-check.sh closed --dev-pendente`
+  exit 5) lets the next ring start with `--no-dev` only; the closing writes `Chiusura: DEV_PENDING` without the e2e
+  sub-session, and a mother is never `DONE` while a ring is `DEV_PENDING`, even with an old `Chiusura: IMPLEMENTED`.
+  `cycle-report.py` has the field `dev_pendente` (CSV unchanged); the benchmark records map it to its own outcome.
 
 ## 1.9.2 — the counterproof mirror of a single-root Node project gets its node_modules (read-only)
 
