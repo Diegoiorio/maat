@@ -345,6 +345,11 @@ else
   out=$(env LC_ALL="$LOC" bash "$SCRIPT" check --base "$B5" --tree "$T7" --paths-file "$R5/.git/scope-m" --surface-base "$P7" --prev-file "$R5/.git/prev-m" 2>&1)
   if has "$out" '^Status: STALE$' && has "$out" $'^  NEW-SURFACE\tm/a.py$'; then ok "--prev-file con LC_ALL=$LOC e percorsi misti (m/a.py, m/B.py): il file dell'anello 1 in Scope cambiato dopo la base → NEW-SURFACE"
   else ko "--prev-file con LC_ALL=$LOC: atteso STALE con NEW-SURFACE m/a.py" "$out"; fi
+  # 1.9.3 (CI): the counterproof needs a locale where comm itself, on C-sorted input, misses the match; a sort that puts
+  # a before B is not enough (on the Ubuntu runner comm in such a locale still matched m/a.py). Without one: SKIPPED.
+  if ! LC_ALL="$LOC" comm -23 <(printf 'm/B.py\nm/a.py\n') <(printf 'm/a.py\n') 2>/dev/null | grep -qx 'm/a.py'; then
+    echo "  SKIPPED controprova locale: comm nel locale $LOC trova m/a.py anche su input in ordine C (il mutante qui non sbaglia)"
+  else
   MUT7=$(mktemp -d) || exit 2; trap 'rm -rf "$WORK" "$PF" "${XFILE:-}" "$R5" "$MUT7"' EXIT
   cp -r "$HERE/lib" "$MUT7/lib"; sed 's/LC_ALL=C comm /comm /g' "$SCRIPT" > "$MUT7/review-surface.sh"
   if cmp -s "$SCRIPT" "$MUT7/review-surface.sh"; then ko "controprova locale: la mutazione (comm senza LC_ALL=C) non si applica"
@@ -353,6 +358,7 @@ else
     # a positive marker of a normal run too (1.9.3, review): a mutant that crashes loses m/a.py as well, and proves nothing
     if has "$out" '^Status: (FRESH|STALE)$' && ! has "$out" $'^  NEW-SURFACE\tm/a.py$'; then ok "  controprova: comm senza LC_ALL=C nel locale $LOC perde m/a.py (rosso), con la riga Status di un run normale"
     else ko "controprova locale: il mutante vede ancora m/a.py, o non ha dato un esito normale (Status:)" "$out"; fi
+  fi
   fi
   rm -rf m
 fi
