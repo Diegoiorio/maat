@@ -2179,8 +2179,8 @@ s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = ev
   : > "$dir/log/$label.dif-files"; : > "$tmp"
   local devs=(); mapfile -t devs < <(grep -v '^$' "$f")   # read once: the proofs below must not consume it
   for d in ${devs[@]+"${devs[@]}"}; do   # FORMA, CLASSE, UNA-VOLTA: before any proof
-    case "$d" in rilievo-test:*|finding-test:*) x=rilievo-test ;; *) x=test-difettoso ;; esac
-    x=$(s2py forma "$d") || { msg run-phase-190.form fam="$x" d="$d"; return; }
+    local dfam; case "$d" in rilievo-test:*|finding-test:*) dfam=rilievo-test ;; *) dfam=test-difettoso ;; esac   # not in x: x takes the output of forma
+    x=$(s2py forma "$d") || { msg run-phase-190.form fam="$dfam" d="$d"; return; }
     tn=${x%%	*}; cl=${x#*	}
     case "$d" in
       rilievo-test:*|finding-test:*)   # 1.9.3 (S5): a finding exists only for the fix (implement: STOP); cl = its key
