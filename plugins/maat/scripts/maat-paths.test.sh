@@ -10,7 +10,7 @@
 # 3 FIC_DRIVER_ROOT stays the harness root · 4 layout G (worktree-lib.sh finds fic-mirror.sh in scripts/) ·
 # 5 lock in the repo's .git · 6 lock of the worktree, not of FIC_REPO (run-phase.sh --lock-status and ciclo-worktree.sh
 # rimuovi, with the two counterproofs) · 7 mutual exclusion with the internal harness (lock with the same name) · 8 snapshot of
-# MAAT_ROOT · 9 anti-layout search.
+# MAAT_ROOT · 9 anti-layout search · 10 comm and join only with LC_ALL=C (1.9.3, review).
 # The «internal» harness of section 7 is run-phase.sh of the faithful pk02 copy (commit $INTERNO_REF of this
 # repo): the lock from the script location (git -C "$HERE").
 set -uo pipefail
@@ -313,5 +313,29 @@ muta "$PA/scripts/worktree-lib.sh" 'WTLIB_TEST=$MAAT_SCRIPTS' 'WTLIB_TEST=$(cd "
 c1=$(antistruttura "$PA" | grep -c .)
 check "  controprova: rimettere \$WTLIB_DIR/../test in worktree-lib.sh ⇒ una riga in piu'" '[ "$c1" -eq $((c0 + 1)) ]' "prima $c0, dopo $c1"
 
+
+# --- 10. (1.9.3, review) comm and join only in the C locale. Their input is sorted with LC_ALL=C; in a UTF-8 locale of the
+# caller they would compare in another order (a lost line, a line counted twice). Every comm/join used as a command in the
+# bash part (before #__PYTHON__) of scripts/*.sh, tests and comments aside, has LC_ALL=C right before it. Counterproofs on a
+# copy: LC_ALL=C taken away from one comm of review-surface.sh ⇒ one line more; a bare join added ⇒ one line more.
+senza_c() { # $1 a scripts/ folder → «file:line:text» of each comm/join without LC_ALL=C right before it
+  (cd "$1" && for f in *.sh; do
+     case $f in *.test.sh|test-review-surface.sh) continue ;; esac
+     sed '/^#__PYTHON__$/,$d' "$f" | awk -v f="$f" '{ print f ":" NR ":" $0 }'
+   done | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
+        | sed -E 's/LC_ALL=C[[:space:]]+(comm|join)([[:space:]]|$)/LC_ALL=C \1_C\2/g' \
+        | grep -E '(^[^:]+:[0-9]+:|[^[:alnum:]_.$-])(comm|join)([[:space:]]|$)')
+}
+L0=$(senza_c "$HERE"); l0=$(printf '%s' "$L0" | grep -c .)
+check "comm/join: zero righe senza LC_ALL=C negli script del plugin" '[ "$l0" -eq 0 ]' "$l0 righe: $(printf '%s\n' "$L0" | head -15)"
+nc=$(cd "$HERE" && cat review-surface.sh run-phase.sh test-fast.sh | grep -cE 'LC_ALL=C (comm|join) ')
+check "  e il controllo vede davvero i comm con LC_ALL=C (almeno 5 in review-surface, run-phase, test-fast)" '[ "$nc" -ge 5 ]' "$nc"
+PC10="$T/mut comm/scripts"; copia "$HERE" "$PC10"
+sed -i 's/known=$(LC_ALL=C comm -23 /known=$(comm -23 /' "$PC10/review-surface.sh"
+l1=$(senza_c "$PC10" | grep -c .)
+check "  controprova: un comm di review-surface.sh senza LC_ALL=C ⇒ una riga in piu' (rosso)" '[ "$l1" -eq $((l0 + 1)) ]' "prima $l0, dopo $l1"
+printf '%s\n' 'j=$(join -t, "$a" "$b")' >> "$PC10/review-surface.sh"
+l2=$(senza_c "$PC10" | grep -c .)
+check "  controprova: un join nudo aggiunto ⇒ un'altra riga (rosso)" '[ "$l2" -eq $((l0 + 2)) ]' "prima $l0, dopo $l2"
 echo "maat-paths.test.sh: $((n - fail))/$n ok"
 [ $fail -eq 0 ]
