@@ -3389,6 +3389,27 @@ if mutpc s5grd 's/^    if any(len(x) > 3 and x\[3\] for x in pn):  # GUARDIA-RIG
   expect 0 "^trasformazione: " "controprova S5: senza la regola della riga prima «if (c) void 0; else» passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-ifvo.ts" --run-dir "$S5RUN"
   expect 0 "^trasformazione: " "controprova S5: senza la regola della riga prima la funzione freccia passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-arr.ts" --run-dir "$S5RUN"
 else echo "FAIL [controprova S5 guard: la mutazione non si applica]"; fail=$((fail+1)); fi
+# round 3 of the review: regex literals are not masked (LITERAL masks only quote and backtick strings), so a regex can fool
+# the comment strip and the brace count of R3. A changed line of Tn with a / outside the strings is d_assert
+# (BARRA-FUORI-STRINGHE). The shapes of the review (a regex after ( or { or ;) already stop earlier, in js_corpo (d_outside
+# regex or unclosed): kept as regressions. A regex after ) is read as a division by js_corpo and passed R3 before (c').
+sost "$T/s5-old.ts" "$T/s5-rxa.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (/[;//]/.test(esito.errore ?? ''))\n    expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_(assert|outside): " "S5 corretto rilievo vitest: (a) «if (/[;//]/.test(…))» senza graffe = STOP" -- krc "$T/s5-rxa.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-rxb.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito.errore === undefined) { /}/;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n  }\n"
+expect 1 "^violazione d_(assert|outside): " "S5 corretto rilievo vitest: (b) «{ /}/;» con la graffa nella regex = STOP" -- krc "$T/s5-rxb.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-rxl.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  out: { if (esito.errore === undefined) break out; /}/;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n  }\n"
+expect 1 "^violazione d_(assert|outside): " "S5 corretto rilievo vitest: (b) variante col blocco etichettato e break = STOP" -- krc "$T/s5-rxl.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-rxc.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  /[//]/; if (esito.errore === undefined) return;\n  esito.visto = true;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_(assert|outside): " "S5 corretto rilievo vitest: (c) il return dopo «/[//]/;» = STOP" -- krc "$T/s5-rxc.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-rxd.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito) /x\\//.test(''); if (esito.errore === undefined) return;\n  esito.visto = true;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: riga cambiata con / fuori dalle stringhe: non leggibile$" "S5 corretto rilievo vitest: (c') una regex dopo ) letta come divisione nasconde il return = d_assert" -- krc "$T/s5-rxd.ts" "$T/s5-old.ts" T3
+# accepted false positive (fail-closed, a STOP to look at by hand): a changed line with a division is not readable either
+sost "$T/s5-old.ts" "$T/s5-div.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  const r = esito.a / esito.b;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: riga cambiata con / fuori dalle stringhe: non leggibile$" "S5 corretto rilievo vitest: falso positivo accettato, una divisione in una riga cambiata = STOP" -- krc "$T/s5-div.ts" "$T/s5-old.ts" T3
+if mutpc s5bar 's/^        if wb:  # BARRA-FUORI-STRINGHE$/        if False:/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza la regola della / fuori dalle stringhe la regex dopo ) passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5bar/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-rxd.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: " "controprova S5: senza la regola della / fuori dalle stringhe la divisione passa" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5bar/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-div.ts" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 barra: la mutazione non si applica]"; fail=$((fail+1)); fi
 if mutpc s5blc 's/^\( *\)inb, c0 = True, c0\[:j\]  # BLOCCO-APERTO$/\1pass/'; then
   expect 0 "^trasformazione: " "controprova S5: senza lo stato del commento a blocco la riga commentata conta come presente (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5blc/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-blc.ts" --run-dir "$S5RUN"
 else echo "FAIL [controprova S5 commento a blocco: la mutazione non si applica]"; fail=$((fail+1)); fi

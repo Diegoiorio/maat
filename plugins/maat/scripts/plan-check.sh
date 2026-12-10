@@ -4950,6 +4950,29 @@ def rif_js(corpo, attesi):
     return asserzioni, prima
 
 
+def barre_js(vecchio, nuovo):
+    """1.9.3 (review of S5, round 3), fail-closed (BARRA-FUORI-STRINGHE): regex literals are not masked, so the comment
+    strip and the brace count can be fooled by them. A line of the corrected body of Tn that is not byte-identical to a
+    line of the body in test-red and holds a / outside the masked string literals (a regex, a division, a comment after
+    code) is not readable: "" none, otherwise the reason. Pure comment lines pass: // at the start, or /* or * at the
+    start with no code after a */ (a line */ alone too)"""
+    righe = set(vecchio.split("\n"))
+    for l in nuovo.split("\n"):
+        s = l.strip()
+        if s.startswith("*/"):
+            puro = s == "*/"
+        elif s.startswith(("/*", "*")):
+            k = s.find("*/", 2 if s.startswith("/*") else 1)
+            puro = k < 0 or k == len(s) - 2
+        else:
+            puro = s.startswith("//")
+        if l in righe or puro:
+            continue
+        if "/" in LITERAL.sub("\x22\x22", l):
+            return "riga cambiata con / fuori dalle stringhe: non leggibile"
+    return ""
+
+
 def catene_js(corpo, attesi, rif=None):
     """the protected lines of a JS body (protetti_js) with the chain of the blocks that hold them (the kind of the line
     that opened each brace: if, for, try, …, callback, block) and whether the line before guards them (guardia_js, read
@@ -5027,6 +5050,9 @@ def rilievo_r3(T, nome, so, sn, attesi, v, fine):
         if w:
             v("d_outside", "%s (%s)" % (T["path"], w))
         pn, sn_ = catene_js(sn[bn[0]:bn[1]], attesi, so[bo[0]:bo[1]])
+        wb = barre_js(so[bo[0]:bo[1]], sn[bn[0]:bn[1]])
+        if wb:  # BARRA-FUORI-STRINGHE
+            v("d_assert", wb)
         w = includi(po, pn, so_, sn_)
         if w:
             v("d_assert", w)
