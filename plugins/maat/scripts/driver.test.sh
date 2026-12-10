@@ -1258,7 +1258,7 @@ check "controprova S8: senza FIC_NO_DEV impostata dal driver run-phase eredita 1
 rm -rf "$RUN"; git checkout -q -- src
 # the chain: ring 1 DEV_PENDING with --no-dev → ring 2 starts, the closing DEV_PENDING, the mother DEV_PENDING exit 5
 s8arun() { s8run "$1" $CW/spec-m.md "${@:2}"; }
-mk_anelli; rm -f src/b.py
+mk_anelli   # src/b.py is tracked (section 7): deleting it would be a change outside ring 1's Scope (STALE)
 s8arun spec-m-1-a -- --no-dev
 check "S8 catena --no-dev: anello 1 DEV_PENDING, l'anello 2 parte, chiusura DEV_PENDING, madre DEV_PENDING exit 5" '[ $rc -eq 5 ] && grep -q "Driver result: DEV_PENDING" "$T/run.out" && grep -q "^Chiusura: DEV_PENDING — .* · dev: spec-m-1-a:dev:RF1 · " $CW/spec-m.run/chiusura.txt && [ "$(grep -c review "$FAKE_CALLS")" = 2 ] && [ "$(grep -c chiusura "$FAKE_CALLS")" = 1 ] && ! grep -q "aspetta l.anello 1" "$T/run.out"'
 check "  la madre: chain_state col token dev-pendente e Next: DEV-PENDING (mai DONE)" 'bash "$FC/cycle-state.sh" $CW/spec-m.md --no-dev | grep -q "^Catena: madre di 2 anelli · spec-m-1-a dev-pendente; spec-m-2-b chiuso; Chiusura: DEV_PENDING" && bash "$FC/cycle-state.sh" $CW/spec-m.md --no-dev | grep -q "^Next: DEV-PENDING — catena con DEV pendente (2 anelli; DEV pendente: spec-m-1-a:dev:RF1; e2e: -)"'
@@ -1268,7 +1268,7 @@ sed 's/^    return rc if rc in (0, 5) else 1$/    return 0 if rc in (0, 5) else 
 S8_DRV="$T/drv-s8c0.py" s8arun spec-m-1-a --dry-run
 check "controprova S8: con closed che da' 0 invece di 5 il caso «catena senza --no-dev → WAIT» diventa rosso" 'grep -q S8-CLOSED-0 "$T/drv-s8c0.py" && ! { grep -q "passo a spec-m-1-a" "$T/run.out" && grep -q "DRY-RUN — lancerei 03-review" "$T/run.out"; }'
 # the mother: a chain closed IMPLEMENTED, then ring 2 reviewed again with --no-dev → DEV_PENDING: never DONE
-rm -rf $CW/spec-m*.run; git checkout -q -- src; mk_anelli; rm -f src/b.py
+rm -rf $CW/spec-m*.run; git checkout -q -- src; mk_anelli
 s8arun none
 check "S8 madre (preparazione): catena chiusa, Chiusura: IMPLEMENTED, DONE" '[ $rc -eq 0 ] && grep -q "^Chiusura: IMPLEMENTED" $CW/spec-m.run/chiusura.txt'
 FIC_NO_DEV=1 FAKE_DEV_RING=spec-m-2-b bash "$T/rp-dev" $CW/spec-m-2-b.run 03-review x
@@ -1281,7 +1281,7 @@ s8arun none -- --no-dev
 check "S8 madre: il driver con --no-dev rifa' la CHIUSURA una volta (DEV_PENDING), Driver result: DEV_PENDING exit 5, mai DONE" '[ $rc -eq 5 ] && [ "$(grep -c chiusura "$FAKE_CALLS")" = 1 ] && grep -q "^Chiusura: DEV_PENDING" $CW/spec-m.run/chiusura.txt && ! grep -q "Driver result: DONE" "$T/run.out"'
 # every ring IMPLEMENTED and an [e2e-locator: line in a ring, --no-dev → ONE closing, DEV_PENDING (the e2e is DEV)
 s8e2e() { # the chain of section 16, ring 2's plan with one [e2e-locator: line (approved again)
-  rm -rf $CW/spec-m*.run; git checkout -q -- src; mk_anelli; rm -f src/b.py
+  rm -rf $CW/spec-m*.run; git checkout -q -- src; mk_anelli
   sed -i '/^Approved basis:/d; s/^### Passi$/- [e2e-locator: e2e-1-x.spec.ts] la pagina rosso se: il testo manca\n&/' $CW/spec-m-2-b.md
   local c; c=$(bash "$PC" basis $CW/spec-m-2-b.md | sed -n 's/^Basis: //p'); sed -i "s/^Superfici a rischio: .*/&\nApproved basis: $c/" $CW/spec-m-2-b.md
 }
