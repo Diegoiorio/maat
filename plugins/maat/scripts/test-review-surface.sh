@@ -350,7 +350,9 @@ else
   if cmp -s "$SCRIPT" "$MUT7/review-surface.sh"; then ko "controprova locale: la mutazione (comm senza LC_ALL=C) non si applica"
   else
     out=$(env LC_ALL="$LOC" bash "$MUT7/review-surface.sh" check --base "$B5" --tree "$T7" --paths-file "$R5/.git/scope-m" --surface-base "$P7" --prev-file "$R5/.git/prev-m" 2>&1)
-    if ! has "$out" $'^  NEW-SURFACE\tm/a.py$'; then ok "  controprova: comm senza LC_ALL=C nel locale $LOC perde m/a.py (rosso)"; else ko "controprova locale: il mutante vede ancora m/a.py" "$out"; fi
+    # a positive marker of a normal run too (1.9.3, review): a mutant that crashes loses m/a.py as well, and proves nothing
+    if has "$out" '^Status: (FRESH|STALE)$' && ! has "$out" $'^  NEW-SURFACE\tm/a.py$'; then ok "  controprova: comm senza LC_ALL=C nel locale $LOC perde m/a.py (rosso), con la riga Status di un run normale"
+    else ko "controprova locale: il mutante vede ancora m/a.py, o non ha dato un esito normale (Status:)" "$out"; fi
   fi
   rm -rf m
 fi
