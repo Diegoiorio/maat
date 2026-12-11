@@ -3500,10 +3500,16 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
         return "; ".join("%s: %s" % (t, tests[t]["asserzione"][:100]) for t in ids)
     # 1.8.1 (R2): confl keeps every conflict line as before; csuite the conflicts of a suite (JUnit, vitest) with their
     # identity, the text before \u00ab \u2014 \u00bb, computed only here. Static and vitest-summary conflicts have no identity.
-    confl, csuite = [], []
-    def suite_c(cid, testo):
+    confl, csuite, confl_acc = [], [], []
+    def suite_c(cid, testo, acc=False):
         confl.append(testo)
         csuite.append({"id": cid, "testo": testo})
+        if acc:   # 1.9.4 (D): the red is in a test file of the plan (an acceptance file): no acceptance test claims it
+            confl_acc.append(testo)
+    def parte_c():   # 1.9.4 (D): the part of the summary for the first conflict
+        acc = confl[0] in confl_acc  # SUITE-ACC
+        return (_msg.T("plan-check-194.red_sum_unattributed") if acc else _msg.T("plan-check.red_sum_conflict")) + ": " + confl[0]
+    piano_fs = {tests[t]["path"] for t in M["order"] if tests[t]["path"]}
     def sotto_rad(g, x):
         return (rad[g] + "/" if rad[g] else "") + x
     # 1.8.1 (R4): \u00abdid not run \u2026 the package failed before this test ran\u00bb (go-junit, for a package that fell) is shown
@@ -3539,7 +3545,8 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
                 n = piegati.get(pacchetto(c["cn"]), 0) if c["cn"] and caduto.get(pacchetto(c["cn"])) is c else 0
                 cid = "%s::%s" % (c["cn"] or ("(" + _msg.T("plan-check.red_collection_case") + ")"), c["nm"])
                 suite_c(cid, "%s \u2014 %s%s <-> %s" % (cid, (_msg.T("plan-check-181.red_not_run_n", n=n) + " ") if n else "",
-                                                       nrm("\n".join(c["bad"]))[:200], related(*fs)))
+                                                       nrm("\n".join(c["bad"]))[:200], related(*fs)),
+                        acc=any(x in piano_fs for x in fs))
     # 1.9.3 (N2-b): the twin of a proven Tn (a describe matrix of the test file: the same code run twice) is not a
     # conflict: the only Tn proven in the same file whose name differs by one substitution on a describe, red on a
     # declared text of Tn in the error (not in the code frame), with the same sequence of positions as a block that
@@ -3587,7 +3594,8 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
                     continue
             if b["own"] is None:
                 cid = "%s%s" % (b["file"], " > " + " > ".join(b["segs"]) if b["segs"] else " (file)")
-                suite_c(cid, "%s \u2014 %s <-> %s" % (cid, nrm("\n".join(b["body"]))[:200], related(sotto_rad(g, b["file"]))))
+                suite_c(cid, "%s \u2014 %s <-> %s" % (cid, nrm("\n".join(b["body"]))[:200], related(sotto_rad(g, b["file"]))),
+                        acc=sotto_rad(g, b["file"]) in piano_fs)
     adds = []
     for tb in tables(M["sec"].get("Stringhe e data-test", [])):
         for n, c in tb["rows"]:
@@ -3658,12 +3666,12 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
             (_msg.T("plan-check-194.red_more", n=len(bad) - 5) if len(bad) > 5 else "")
         parts = [head]
         if confl:
-            parts.append(_msg.T("plan-check.red_sum_conflict") + ": " + confl[0])
+            parts.append(parte_c())
         esito, riass = "STOP", "; ".join(parts)
     elif bad or confl:
         parts = [_msg.T("plan-check.red_sum_bad") + ": " + ", ".join("%s %s" % (t, out[t][0]) for t in bad)] if bad else []
         if confl:
-            parts.append(_msg.T("plan-check.red_sum_conflict") + ": " + confl[0])
+            parts.append(parte_c())
         esito, riass = "STOP", "; ".join(parts)
     else:
         esito, riass = "OK", _msg.T("plan-check.red_sum_ok", n=len(out), k=len(M["order"]))

@@ -633,6 +633,7 @@ plan-check-194.red_unattributed	no case of the log is attributed to «{name}» (
 plan-check-194.red_more	 (+{n} more)	 (+{n} altri)
 plan-check-194.red_variant	variant {cid}: {why}	variante {cid}: {why}
 plan-check-194.red_variant_green	the variant {green} is green on the base while {red} is red: the plan name covers every variant; name the red one as vitest prints it («{file}::{example}»)	la variante {green} è verde sulla base mentre {red} è rossa: il nome del piano copre tutte le varianti; nomina quella rossa come la stampa vitest («{file}::{example}»)
+plan-check-194.red_sum_unattributed	unattributed red (no acceptance test claims it)	rosso non attribuito (nessun test di accettazione lo reclama)
 
 # --- run-phase-194 (1.9.4, written by hand): a green Tn of a vitest deviation is seen in a whole-file run of the counterproof (C)
 run-phase-194.green_unseen	{tn} is not seen green {where} ({e}): the vitest log never lists the cases of a green file; a whole-file run of the counterproof must show a case of {tn} passing	{tn} non si vede verde {where} ({e}): il log di vitest non elenca mai i casi di un file verde; un lancio del file intero con la controprova deve mostrare un caso di {tn} che passa

@@ -3972,6 +3972,23 @@ expect 0 "^rosso T2: dimostrato modules/app/apps/admin/tests/b.test.ts:5 " "1.9.
 expect 0 "^rossi: esito=OK" "1.9.4 (vi) forma del record: esito OK" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
 refute "^(conflitto|gemello):" "1.9.4 (vi) forma del record: nessun conflitto, nessun gemello" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
 
+# ── 1.9.4 (D): the summary of a red no acceptance test claims, in a test file of the plan: «unattributed red», not
+#    «conflict with the existing suite» (conflitti and conflitti_suite of rossi.json unchanged) ─────────────────────────
+ev93 "$T/ev94-d" "$(vtl 2 "$(vtb 'somma > vale due' "$AS2" "$L7")
+" "$(vtb 'somma > vale tre' "$AS2" "$L7")
+")"
+expect 1 "^rossi: esito=STOP — rosso non attribuito \(nessun test di accettazione lo reclama\): tests/a.test.ts > somma > vale tre — " "1.9.4 D: un rosso non reclamato nel file nuovo del piano accanto a T1 dimostrato = «rosso non attribuito» nel riassunto" -- r93 "$T/a94.md" --evidence "$T/ev94-d" --run-dir "$T/d94.run"
+expect 1 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 D: T1 resta dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-d" --run-dir "$T/d94.run"
+expect 1 "^conflitto: tests/a.test.ts > somma > vale tre — " "1.9.4 D: la riga conflitto: resta" -- r93 "$T/a94.md" --evidence "$T/ev94-d" --run-dir "$T/d94.run"
+expect 0 '^1 tests/a.test.ts > somma > vale tre$' "1.9.4 D: rossi.json conflitti_suite invariato (l identita del blocco)" -- "$FIC_PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(len(d["conflitti"]), " ".join(x["id"] for x in d["conflitti_suite"]))' "$T/d94.run/test-red/rossi.json"
+ev93 "$T/ev94-d2" "$(vtl 2 "$(vtb 'somma > vale due' "$AS2" "$L7")
+" "$(printf '%s\n' ' FAIL  tests/b.test.ts > altro > resta uno' "$AS2" ' ❯ tests/b.test.ts:4:15' "$VSEP[x/x]$VSEP")
+")"
+expect 1 "^rossi: esito=STOP — conflitto con la suite esistente: tests/b.test.ts > altro > resta uno — " "1.9.4 D: un rosso in un file esistente non del piano = «conflitto con la suite esistente» invariato" -- r93 "$T/a94.md" --evidence "$T/ev94-d2" --run-dir "$T/d94.run"
+if mutpc sacc 's/^\( *\)acc = confl\[0\] in confl_acc  # SUITE-ACC$/\1acc = False  # SUITE-ACC/'; then
+  expect 1 "^rossi: esito=STOP — conflitto con la suite esistente: tests/a.test.ts > somma > vale tre — " "controprova 1.9.4 D: senza SUITE-ACC il rosso nel file del piano torna «conflitto con la suite esistente» (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-sacc/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-d" --run-dir "$T/d94.run"
+else echo "FAIL [controprova 1.9.4 D: la mutazione non si applica]"; fail=$((fail+1)); fi
+
 # ── 1.9.3 (S2): lint2 refuses a vitest red if written as the source of the matcher ─────────────────────────────────
 s2m93() { # <file> <red if of the mutation>: T1 with a vitest counterproof
   spec93 "$F93" 'rosso se: la somma' "\`modules/app/apps/admin/utils/somma.ts\` · \`somma\` · \`return 0\` → \`return 1\` · rosso se: \`$2\`" > "$1"
