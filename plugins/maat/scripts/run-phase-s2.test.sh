@@ -508,8 +508,8 @@ cat > "$T/cp-s2" <<'EOF'
 # counterproof.sh --senza-mutazione <mutations.json>: <id>.json with the esito of S2_CP_<id> (default verde); a voce
 # «intero» (vitest, the whole file): «casi» from the it('…') of the file in PROJECT_ROOT (a victim rosso while the old
 # polluter is there), minus S2_CPSENZA_<id>, and «casi_completo» (S2_CPC_<id>=false: false); 1.9.4: each case with
-# «segmenti» [<name>] (S2_CPSEG_<id>=no: none) and «file_fallito» false (S2_CPFF_<id>=true or assente). <id> with every
-# character outside [A-Za-z0-9] as «_» (ta-T1 -> S2_CPSENZA_ta_T1)
+# «segmenti» [<name>] (S2_CPSEG_<id>=no: none) and «file_fallito» false (S2_CPFF_<id>=true or assente); the cases
+# named in S2_CPSALTA_<id> «saltato». <id> with every character outside [A-Za-z0-9] as «_» (ta-T1 -> S2_CPSENZA_ta_T1)
 [ "$1" = --senza-mutazione ] || exit 64
 d=$(dirname "$2")
 "$FIC_PY" - "$2" "$d" "$FAKE_OUT.cp-s2" <<'PY'
@@ -521,7 +521,8 @@ for e in json.load(open(sys.argv[1], encoding="utf-8")):
         src = open(os.path.join(os.environ["PROJECT_ROOT"], e["test"]["percorso"]), encoding="utf-8").read()
         old = re.search(r"^  const d = DATI$", src, re.M) is not None
         senza = os.environ.get("S2_CPSENZA_" + k, "").split()
-        r["casi"] = [{"test_id": n, "esito": "rosso" if old and n.startswith("vittima") else "verde"}
+        salta = os.environ.get("S2_CPSALTA_" + k, "").split()
+        r["casi"] = [{"test_id": n, "esito": "saltato" if n in salta else ("rosso" if old and n.startswith("vittima") else "verde")}
                      for n in re.findall(r"^it\('([^']+)'", src, re.M) if n not in senza]
         if os.environ.get("S2_CPSEG_" + k) != "no":   # 1.9.4 (C): the it(...) are at the first level
             for c in r["casi"]:
@@ -772,7 +773,7 @@ TAB=$'\t'
 if mrp_mut "s/^      \"verde${TAB}1${TAB}\"\\*\"|verde${TAB}1${TAB}\"\\*) vic=/      \"verde${TAB}\"?\"${TAB}\"*\"|verde${TAB}\"?\"${TAB}\"*) vic=/"; then
   s2x c8 "${VIT[@]}" S2_CPC_f1_1=false -- "$DEVV" "" "" "$MRP"
   # 1.9.4: the incomplete file then stops at VISTO-FASE (the new Tn seen in the same runs), past the victim check
-  check "controprova S2 vitest: senza la condizione «file completo» il caso «casi_completo false» passa la vittima (rosso)" 'se1 c8 | grep -q "^PHASE RESULT implement: \(OK\|STOP — T1 non si vede verde nel suo file sull.albero della fase (incompleto)\)"' "$(se1 c8)"
+  check "controprova S2 vitest: senza la condizione «file completo» il caso «casi_completo false» passa la vittima (rosso)" 'se1 c8 | grep -q "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull.albero della fase (incompleto): "' "$(se1 c8)"
 else check "controprova vitest file completo: la mutazione si applica" false; fi
 cp "$RP" "$MRP"
 if mrp_mut 's/ and d.get("esito") in ("verde", "rosso")$//'; then
@@ -789,10 +790,10 @@ s2k vc "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull
 s2k ve "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull'albero A (fallito)" "1.9.4 C (v-e): file_fallito vero → STOP green_unseen (fallito)" "${VIT[@]}" S2_CPFF_ta_T1=true -- "$DEVV"
 s2k ve2 "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull'albero A (fallito)" "1.9.4 C (v-e): record senza file_fallito (assente = fallito) → STOP green_unseen (fallito)" "${VIT[@]}" S2_CPFF_ta_T1=assente -- "$DEVV"
 s2k vi "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull'albero A (incompleto)" "1.9.4 C: casi_completo falso sull albero A → STOP green_unseen (incompleto)" "${VIT[@]}" S2_CPC_ta_T1=false -- "$DEVV"
-s2x vg "${VIT[@]}" S2_CP_ta_T1=rosso_raccolta -- "$DEVV"
-check "1.9.4 C (v-e'): guardia, un altro caso del file saltato (esito rosso_raccolta, file_fallito falso) → nessuno STOP da VISTO-A, OK" '[ "$(se1 vg)" = "PHASE RESULT implement: OK — fatto" ]' "$(se1 vg)"
+s2x vg "${VIT[@]}" S2_CP_ta_T1=rosso_raccolta S2_CPSALTA_ta_T1=vittima -- "$DEVV"
+check "1.9.4 C (v-e'): guardia, un altro caso del file saltato (esito rosso_raccolta, file_fallito falso) → nessuno STOP da VISTO-A, OK" '[ "$(se1 vg)" = "PHASE RESULT implement: OK — fatto" ] && grep -q "\"vittima\", \"esito\": \"saltato\"" "$TRUN2/log/vg-implement.ta-T1/ta-T1.json"' "$(se1 vg)"
 if mrp_mut 's/^    elif d.get("file_fallito") is not False:  # VISTO-FILE$/    elif d.get("file_fallito") is not False or d.get("esito") not in ("verde", "rosso"):  # VISTO-FILE/'; then
-  s2x cg "${VIT[@]}" S2_CP_ta_T1=rosso_raccolta -- "$DEVV" "" "" "$MRP"
+  s2x cg "${VIT[@]}" S2_CP_ta_T1=rosso_raccolta S2_CPSALTA_ta_T1=vittima -- "$DEVV" "" "" "$MRP"
   check "controprova 1.9.4 C (v-e'): VISTO che chiede l esito del file in verde/rosso → STOP green_unseen sul file con un caso saltato (rosso)" 'se1 cg | grep -q "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull.albero A (fallito)"' "$(se1 cg)"
 else check "controprova 1.9.4 C (v-e'): la mutazione si applica" false; fi
 cp "$RP" "$MRP"
