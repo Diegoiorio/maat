@@ -91,6 +91,7 @@ exec 9>&- 2>/dev/null
 echo "cwd=$PWD args=$*" >> "$FAKE_LOG.all"
 echo "cache=${FIC_VITE_CACHE_DIR:-}" >> "$FAKE_LOG.all"
 echo "allow=${FIC_VITE_FS_ALLOW:-}" >> "$FAKE_LOG.all"
+echo "maat=${NOMI_TEST_PY:-}|${MAAT_MSG_PY:-}|${MAAT_CONFIG_PY:-}" >> "$FAKE_LOG.all"   # 1.9.4 (review 3)
 if flock -n "$FAKE_LOCKFILE" true; then echo "lock=libero" >> "$FAKE_LOG.all"; else echo "lock=occupato" >> "$FAKE_LOG.all"; fi
 # FAKE_LOCKDIR: is the fallback lock (mkdir, without flock) present during the run?
 [ -z "${FAKE_LOCKDIR:-}" ] || { if [ -d "$FAKE_LOCKDIR" ]; then echo lockdir=presente; else echo lockdir=assente; fi; } >> "$FAKE_LOG.all"
@@ -524,7 +525,9 @@ m=$(mut_cp dopo-fork 'import sys
 t = open(sys.argv[1]).read()
 a = """   echo "$BASHPID" >> "$TMPD/runpgids"   # REGISTRA
    [ -d "$TMPD" ] && [ ! -e "$TMPD/fine" ] || exit 143   # FINE
-   exec env ${allow:+"FIC_VITE_CACHE_DIR=$cache" "FIC_VITE_FS_ALLOW=$allow"} timeout -k 10 "$RUN_TIMEOUT" bash -c "$line") > "$w/log" 2>&1 &
+   # 1.9.4 (review 3): the variables of maat itself never reach the tests (a test could tell the two runs apart);
+   # FIC_VITE_* stay (the private cacheDir of the copy) and so does PROJECT_ROOT (the root the caller gives)
+   exec env -u NOMI_TEST_PY -u MAAT_MSG_PY -u MAAT_CONFIG_PY ${allow:+"FIC_VITE_CACHE_DIR=$cache" "FIC_VITE_FS_ALLOW=$allow"} timeout -k 10 "$RUN_TIMEOUT" bash -c "$line") > "$w/log" 2>&1 &
 """
 b = """   env ${allow:+"FIC_VITE_CACHE_DIR=$cache" "FIC_VITE_FS_ALLOW=$allow"} timeout -k 10 "$RUN_TIMEOUT" bash -c "$line" &
    sleep "${FAKE_KILL_DELAY_REGISTRA:-0}"; echo $! >> "$TMPD/runpgids"; wait $!) > "$w/log" 2>&1 &
@@ -533,6 +536,16 @@ open(sys.argv[2], "w").write(t.replace(a, b, 1))')
 check "controprova: premessa, la registrazione dopo il fork (com era in 1.7) applicata" '[ -n "$m" ] && grep -q "echo \$! >> \"\$TMPD/runpgids\"" "$m"'
 check_par "controprova: registrazione dopo il fork, con il ritardo → superstiti o copia residua: il caso 11c è rosso" '[ -n "$m" ] && ! caso_registra "$m"'
 pulisci11
+
+# 1.9.4 (review 3): the variables of maat itself (NOMI_TEST_PY, MAAT_MSG_PY, MAAT_CONFIG_PY) never reach the runner of
+# the tests: a test that reads them would exist in one run and not in the other (the gates do not export them)
+cpr "$(mj ev3.json "[$(entry EV1 $V/src.ts 'x = 1' 'x = 2 // ROSSO')]")"
+check "1.9.4 review 3: il runner dei test non vede NOMI_TEST_PY, MAAT_MSG_PY, MAAT_CONFIG_PY" 'grep -q "^maat=" "$FAKE_LOG.all" && ! grep "^maat=" "$FAKE_LOG.all" | grep -qv "^maat=||$"' || grep "^maat=" "$FAKE_LOG.all"
+m=$(mut_cp envu 'import sys
+t = open(sys.argv[1]).read()
+open(sys.argv[2], "w").write(t.replace("exec env -u NOMI_TEST_PY -u MAAT_MSG_PY -u MAAT_CONFIG_PY ", "exec env ", 1))')
+[ -z "$m" ] || CPX="$m" cpr "$(mj ev3.json "[$(entry EV1 $V/src.ts 'x = 1' 'x = 2 // ROSSO')]")"
+check "controprova 1.9.4 review 3: senza env -u il runner vede le variabili di maat (rosso)" '[ -n "$m" ] && grep "^maat=" "$FAKE_LOG.all" | grep -qv "^maat=||$"'
 
 # 11d. (1.8.0, C1) a burst of TERM (FAKE_KILL_RAFFICA: 200 signals after the first, as from the two runs of 11b at the
 #      same moment) does not cut cleanup short: the handler exits once. Step 1 (the mirror file restored by cleanup)
@@ -1451,6 +1464,12 @@ for st in passed skipped todo; do
   vtrep "$T/vr-a1$st.json" "[$(vlit $st), $(vab a failed), $(vab b failed)]" '"numFailedTestSuites": 0'
   check "1.9.4 review 2 (A1): il letterale «vale due» $st accanto alla matrice a/b rossa -> mai rosso_asserzione" '[ "$(cpu "$CP" "$T/vr-a1$st.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" != rosso_asserzione ]' || cpu "$CP" "$T/vr-a1$st.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
 done
+# 1.9.4 (review 3, R2): a title that holds « > » («a > vale due», passed) is the literal test of «vale due» at the level of the
+# string: no matrix, the literal is the named test, green (before: rosso_asserzione on the variants a and b)
+vtrep "$T/vr-r2.json" "[$(vcase '|somma' 'a > vale due' passed), $(vab a failed), $(vab b failed)]" '"numFailedTestSuites": 0'
+check "1.9.4 review 3 (R2): «a > vale due» passato accanto alle varianti a e b rosse -> verde (mai rosso_asserzione)" '[ "$(cpu "$CP" "$T/vr-r2.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = verde ]' || cpu "$CP" "$T/vr-r2.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+sed 's/ or NT\.letterale(tid, segs) or \\$/ or \\/' "$CP" > "$T/cp-vls.sh"
+check "controprova 1.9.4 review 3: vitest_mio senza il letterale sulla stringa non vede «a > vale due» (rosso)" '! cmp -s "$CP" "$T/cp-vls.sh" && [ "$(cpu "$T/cp-vls.sh" "$T/vr-r2.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" != verde ]'
 sed 's/^    if any(a.get("status") != "failed" for a in vt):  # OGNI-VARIANTE-ROSSA$/    if False:  # OGNI-VARIANTE-ROSSA/' "$CP" > "$T/cp-ovr.sh"
 check "controprova 1.9.4 review 2: senza OGNI-VARIANTE-ROSSA la variante c passata diventa rosso_asserzione (rosso)" '! cmp -s "$CP" "$T/cp-ovr.sh" && [ "$(cpu "$T/cp-ovr.sh" "$T/vr-a8.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_asserzione ]'
 # 1.9.4 (C): a whole vitest file gives every case its segmenti and the record file_fallito (FILE-STESSO-FALLITO): an

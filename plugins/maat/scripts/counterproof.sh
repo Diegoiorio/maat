@@ -609,7 +609,9 @@ def vitest_mio(a, tid, varianti=True):
     segs = (a.get("ancestorTitles") or []) + [a.get("title") or ""]
     if not varianti and NT.variante(tid, segs) is not None:
         return False
-    return tid == a.get("fullName") or NT.relazione(tid, None, NT.SEP_VITEST, segmenti=segs, varianti=varianti) in ("uguale", "discendente")
+    # 1.9.4 (review 3): also the literal at the level of the string (a title that holds " > ", NT.letterale)
+    return tid == a.get("fullName") or NT.letterale(tid, segs) or \
+        NT.relazione(tid, None, NT.SEP_VITEST, segmenti=segs, varianti=varianti) in ("uguale", "discendente")
 
 def segmenti_vt(a):
     return (a.get("ancestorTitles") or []) + [a.get("title") or ""]
@@ -1183,7 +1185,9 @@ run_cmd() {
    chiudi_lock
    echo "$BASHPID" >> "$TMPD/runpgids"   # REGISTRA
    [ -d "$TMPD" ] && [ ! -e "$TMPD/fine" ] || exit 143   # FINE
-   exec env ${allow:+"FIC_VITE_CACHE_DIR=$cache" "FIC_VITE_FS_ALLOW=$allow"} timeout -k 10 "$RUN_TIMEOUT" bash -c "$line") > "$w/log" 2>&1 &
+   # 1.9.4 (review 3): the variables of maat itself never reach the tests (a test could tell the two runs apart);
+   # FIC_VITE_* stay (the private cacheDir of the copy) and so does PROJECT_ROOT (the root the caller gives)
+   exec env -u NOMI_TEST_PY -u MAAT_MSG_PY -u MAAT_CONFIG_PY ${allow:+"FIC_VITE_CACHE_DIR=$cache" "FIC_VITE_FS_ALLOW=$allow"} timeout -k 10 "$RUN_TIMEOUT" bash -c "$line") > "$w/log" 2>&1 &
   wait $!
 }
 

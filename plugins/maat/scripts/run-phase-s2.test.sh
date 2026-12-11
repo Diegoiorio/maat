@@ -1095,12 +1095,13 @@ printf '%s\n' ' ❯ tests/fmtp.test.ts  (3 tests | 2 failed) 5ms' '   ❯ tests/
   "$VS Failed Tests 2 $VS" ' FAIL  tests/fmtp.test.ts > somma > a > uno (a)' "AssertionError: expected '' to be '1 prelievo fallito' // Object.is equality" \
   ' ❯ tests/fmtp.test.ts:9:20' "$VS[1/2]$VS" ' FAIL  tests/fmtp.test.ts > somma > b > uno (b)' "AssertionError: expected '' to be '1 prelievo fallito' // Object.is equality" \
   ' ❯ tests/fmtp.test.ts:12:20' "$VS[2/2]$VS" '      Tests  2 failed | 1 passed (3)' > "$T/vtm.log"
-vcasi() { # <file> <esito of the literal «uno»: verde|saltato|-> → the casi of the matrix, both variants red
+vcasi() { # <file> <esito of the literal «uno»: verde|saltato|-> → the casi of the matrix, both variants red, 3 cases
   "$FIC_PY" -c 'import json, sys
 c = [{"test_id": " somma a uno (a)", "nome": "uno (a)", "esito": "rosso", "segmenti": ["", "somma", "a", "uno (a)"], "messaggio": "x"},
      {"test_id": " somma b uno (b)", "nome": "uno (b)", "esito": "rosso", "segmenti": ["", "somma", "b", "uno (b)"], "messaggio": "x"}]
-if sys.argv[2] != "-":
-    c.insert(0, {"test_id": " somma uno", "nome": "uno", "esito": sys.argv[2], "segmenti": ["", "somma", "uno"], "messaggio": ""})
+# 1.9.4 (review 3): the third test the log declares («3 tests»): the literal «uno» in the given state, or another green
+n = "uno" if sys.argv[2] != "-" else "altro"
+c.insert(0, {"test_id": " somma " + n, "nome": n, "esito": sys.argv[2] if n == "uno" else "verde", "segmenti": ["", "somma", n], "messaggio": ""})
 json.dump(c, open(sys.argv[1], "w", encoding="utf-8"))' "$1" "$2"
 }
 vcasi "$T/vtm-ok.json" -; vcasi "$T/vtm-lit.json" verde
@@ -1118,6 +1119,10 @@ vtm 22-test-red "$T/vtm-lit.json"
 check "1.9.4 review 2 (A1): il letterale «uno» passato nel record del file intero → test-red STOP, mai dimostrato" 'r2e 22-test-red | grep -q "^PHASE RESULT test-red: STOP — " && [ -n "$(r2t)" ] && [ "$(r2t)" != dimostrato ]' "$(r2e 22-test-red)"
 vtm 23-test-red "$T/vtm-ok.json" "$T/non-esiste"
 check "1.9.4 review 2: il lancio del file intero non da un record → STOP (varianti non reclamate), AVVISO" 'r2e 23-test-red | grep -q "^PHASE RESULT test-red: STOP — " && grep -q "^AVVISO: il lancio del file intero di $V_TF per le varianti di una matrice di describe non è utilizzabile" "$TRUN2/log/23-test-red.esito"' "$(r2e 23-test-red) $(grep AVVISO "$TRUN2/log/23-test-red.esito" 2>&1)"
+# 1.9.4 (review 3, R1): a record of 2 cases while the log of the gates declares 3 tests (a case of the gates run only) → STOP
+"$FIC_PY" -c 'import json, sys; c = json.load(open(sys.argv[1], encoding="utf-8")); json.dump(c[1:], open(sys.argv[2], "w", encoding="utf-8"))' "$T/vtm-ok.json" "$T/vtm-r1.json"
+vtm 25-test-red "$T/vtm-r1.json"
+check "1.9.4 review 3 (R1): record del file intero con 2 casi, il log dei gate ne dichiara 3 → test-red STOP, mai dimostrato" 'r2e 25-test-red | grep -q "^PHASE RESULT test-red: STOP — " && [ -n "$(r2t)" ] && [ "$(r2t)" != dimostrato ]' "$(r2e 25-test-red)"
 if mrp_mut 's/^      INTERO_ARG=(); \[ \$rc -eq 1 \] \&\& intero_rossi .*# 1.9.4 (review 2): INTERO$/      INTERO_ARG=()/'; then
   vtm 24-test-red "$T/vtm-ok.json" "" "$MRP"
   check "controprova 1.9.4 review 2: senza il lancio del file intero (INTERO) la matrice resta STOP (rosso)" 'r2e 24-test-red | grep -q "^PHASE RESULT test-red: STOP — "' "$(r2e 24-test-red)"

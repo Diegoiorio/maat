@@ -3303,7 +3303,7 @@ def carica_intero(d):
             _INTERO[t["percorso"]] = rec
 
 
-def intero_vt(T, leaf_vt):
+def intero_vt(T, leaf_vt, raw, blocks, trel):
     """1.9.4 (review 2): the text log of vitest never prints a green, skipped or todo case, so it cannot prove a variant
     claim (B). The claim holds only on the record of a whole-file run of the counterproof on the same tree (JSON
     report, every case in every state): complete, no error of the file itself, no case that is the literal test of the
@@ -3321,7 +3321,16 @@ def intero_vt(T, leaf_vt):
                        for c in casi):  # INTERO-USABILE
         return None
     segs = [[x.strip() for x in c["segmenti"] if isinstance(x, str) and x.strip()] for c in casi]
-    if any(nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=x, varianti=False) == "uguale" for x in segs):  # LETTERALE-JSON
+    if any(nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=x, varianti=False) == "uguale" or nt.letterale(T["name"], x) for x in segs):  # LETTERALE-JSON
+        return None
+    # 1.9.4 (review 3): the record and the log of the gates are two runs (another environment): the record speaks for
+    # the run of the gates only if the log declares the same number of tests for the file and its FAIL blocks are the
+    # red cases of the record, no more and no less (INTERO-LOG)
+    if albero_vt(raw, trel)[1] != len(casi):  # INTERO-CONTEGGIO
+        return None
+    fb = [b["segs"] for b in blocks if b["file"] == trel]
+    if any(not s for s in fb) or {" > ".join(nt.dividi(" > ".join(s), nt.SEP_VITEST)) for s in fb} != \
+            {" > ".join(nt.dividi(" > ".join(x), nt.SEP_VITEST)) for x, c in zip(segs, casi) if c["esito"] == "rosso"}:  # INTERO-ROSSI
         return None
     if len({nt.variante(leaf_vt, x) for x in segs} - {None}) < 2:  # MATRICE-JSON
         return None
@@ -3431,7 +3440,7 @@ def leggi_esiti(M, root, ev):
             leaf_vt = nomi().foglia(T["name"], nomi().SEP_VITEST)
             var = matrice_vt(T, _VT_RAW.get(g, ""), blocks, trel, leaf_vt) if T["name"] else True   # 1.9.4 (review)
             if var and T["name"]:   # 1.9.4 (review 2): the claim only on the whole-file JSON (INTERO)
-                _INTERO_VAR[tid] = intero_vt(T, leaf_vt)
+                _INTERO_VAR[tid] = intero_vt(T, leaf_vt, _VT_RAW.get(g, ""), blocks, trel)
                 var = _INTERO_VAR[tid] is not None
             _VARIANTI[tid] = var
             for b in blocks:

@@ -110,6 +110,16 @@ def variante(nome_piano, segmenti):
     return _variante(P, [x.strip() for x in segmenti or [] if x.strip()])
 
 
+def letterale(nome_piano, segmenti):
+    """1.9.4 (review 3): whether a vitest case (its segments, ancestors + title) is the literal test of nome_piano at the
+    level of the string, as the text log prints it: the segments joined by " > " and split again (a title may hold
+    " > " itself, a JSON report keeps it in one segment), equal to the plan name or ending with " > " + the plan name.
+    Never by substring without the separator"""
+    P = dividi(nome_piano or "", SEP_VITEST)
+    S = dividi(" > ".join(x for x in segmenti or [] if isinstance(x, str)), SEP_VITEST)
+    return bool(P) and len(S) >= len(P) and S[len(S) - len(P):] == P  # LETTERALE-STRINGA
+
+
 def varianti_file(nome_piano, casi):
     """1.9.4 (review): the distinct variants of nome_piano among the cases of ONE file (casi: the vitest segments of each
     case known), or None when one of them is the literal test (`uguale` without the variant rule: a case whose title is
@@ -118,7 +128,7 @@ def varianti_file(nome_piano, casi):
     vs = set()
     leaf = dividi(nome_piano or "", SEP_VITEST)[-1:] or [""]
     for s in casi:
-        if relazione(nome_piano, None, SEP_VITEST, segmenti=s, varianti=False) == "uguale":  # LETTERALE
+        if relazione(nome_piano, None, SEP_VITEST, segmenti=s, varianti=False) == "uguale" or letterale(nome_piano, s):  # LETTERALE
             return None
         v = variante(leaf[0], s)
         if v is not None:
