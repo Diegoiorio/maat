@@ -3950,6 +3950,14 @@ else echo "FAIL [controprova 1.9.4 OGNI-VARIANTE: la mutazione non si applica]";
 if mutpc vv 's/^\( *\)if nomi().variante(T\["name"\], s) or .*  # VARIANTE-VERDE$/\1if False:/'; then
   expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa: senza VARIANTE-VERDE (i-d) torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vv/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
 else echo "FAIL [controprova 1.9.4 VARIANTE-VERDE: la mutazione non si applica]"; fail=$((fail+1)); fi
+# the green variant printed with its describes («✓ somma > due > vale due (due)»): the multi-segment branch of VARIANTE-VERDE
+ev93 "$T/ev94-vvm" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   ✓ somma > due > vale due (due) 1ms' \
+  ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:7 — la variante somma > due > vale due \(due\) è verde " "1.9.4 B-severa (review): ✓ somma > due > vale due (due) con i describe nell albero = variante_verde (ramo a piu segmenti)" -- r93 "$T/a94.md" --evidence "$T/ev94-vvm" --run-dir "$T/b94.run"
+if mutpc vvm 's/^\( *\)if nomi().variante(T\["name"\], s) or (len(s) == 1/\1if (len(s) == 1/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa (review): senza il ramo a piu segmenti di VARIANTE-VERDE la variante verde coi describe torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vvm/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-vvm" --run-dir "$T/b94.run"
+  expect 1 "^rosso T1: variante_verde " "controprova 1.9.4 B-severa (review): il mutante tiene il ramo di sola foglia ((i-d) resta variante_verde)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vvm/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
+else echo "FAIL [controprova 1.9.4 VARIANTE-VERDE a piu segmenti: la mutazione non si applica]"; fail=$((fail+1)); fi
 # ── 1.9.4 (vi): the shape of a benchmark record, generic names: two test files of the plan, a describe matrix uno/due
 #    with names of the leaf only and grouped headers (T1), a T in a file without a matrix (T2). Each T proven, no conflict ─
 spec93 "$F94" 'rosso se: `expected 1 to be 2`' '—' "| T2 | RF1 | \`modules/app/apps/admin/tests/b.test.ts::somma > vale tre\` (nuovo) | rosso se: \`expected 1 to be 2\` | — |" |
