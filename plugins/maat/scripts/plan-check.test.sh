@@ -3838,7 +3838,11 @@ expect 1 "^rosso T1: nome_non_attribuito — nessun caso del log è attribuito a
 expect 1 "^rossi: esito=STOP — T1: nessun caso del log è attribuito a «vale due»" "1.9.4 A (ii-a): il riassunto comincia col rimedio" -- r93 "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
 refute "^conflitto:" "1.9.4 A (ii-a): il blocco preso in carico non e' un conflitto" -- r93 "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
 expect 0 '^\{"T1": \["tests/a.test.ts > somma > uno > vale due \(x\)"\]\}$' "1.9.4 A (ii-a): rossi.json non_attribuiti = {T1: [cid]}" -- "$FIC_PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["non_attribuiti"]))' "$T/a94.run/test-red/rossi.json"
-expect 1 "^rosso T1: nome_non_attribuito — .*rossi nel suo file con nomi simili: tests/a.test.ts > somma > uno > vale due \(uno\); tests/a.test.ts > somma > due > vale due \(due\) — .*«modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(uno\)»" "1.9.4 A (ii-b): matrice uno/due con intestazioni raggruppate, nome di sola foglia = nome_non_attribuito con due cid" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/a94.run"
+# (ii-b) with B switched off: a copy of nomi_test.py without RELAZIONE-VARIANTE (NOMI_TEST_PY)
+sed '/^    if segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE$/,+1d' "$HERE/nomi_test.py" > "$T/nomi-senza-b.py"
+NT_SENZA_B=$(cygpath -m "$T/nomi-senza-b.py" 2>/dev/null || printf '%s' "$T/nomi-senza-b.py")
+cmp -s "$HERE/nomi_test.py" "$T/nomi-senza-b.py" && { echo "FAIL [1.9.4: la copia di nomi_test.py senza RELAZIONE-VARIANTE non e' cambiata]"; fail=$((fail+1)); }
+expect 1 "^rosso T1: nome_non_attribuito — .*rossi nel suo file con nomi simili: tests/a.test.ts > somma > uno > vale due \(uno\); tests/a.test.ts > somma > due > vale due \(due\) — .*«modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(uno\)»" "1.9.4 A (ii-b): matrice uno/due con intestazioni raggruppate, nome di sola foglia, B spento = nome_non_attribuito con due cid" -- env NOMI_TEST_PY="$NT_SENZA_B" bash "$PC" rossi "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/a94.run"
 spec93 '`modules/app/apps/admin/tests/a.test.ts::somma > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/a94-c.md"
 ev93 "$T/ev94-ic" "$(vtl 1 "$(vtb 'altro > vale due' "$AS2" "$L7")
 ")"
@@ -3897,6 +3901,19 @@ if mutpc nna 's/^\( *\)if out\[tid\]\[0\] == "verde":  # NOME-NON-ATTRIBUITO.*$/
   expect 1 "^rosso T1: verde " "controprova 1.9.4 A: senza NOME-NON-ATTRIBUITO (ii-a) torna verde (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-nna/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
   expect 1 "^conflitto: tests/a.test.ts > somma > uno > vale due \(x\) — " "controprova 1.9.4 A: senza NOME-NON-ATTRIBUITO il blocco torna un conflitto (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-nna/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
 else echo "FAIL [controprova 1.9.4 A: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# ── 1.9.4 (B): the source title of an `it` run by a describe matrix (one describe per target, the title with the suffix
+#    « (<target>)») is `uguale` to each printed variant «… > uno > vale due (uno)» ──────────────────────────────────────
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B (i): nome di sola foglia, matrice uno/due con intestazioni raggruppate = dimostrato (1.9.3: verde + conflitti)" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/b94.run"
+expect 0 "^rossi: esito=OK" "1.9.4 B (i): esito OK" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/b94.run"
+refute "^(conflitto|gemello):" "1.9.4 B (i): nessun conflitto, nessun gemello (le varianti sono di T1)" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 B: relazione senza RELAZIONE-VARIANTE (NOMI_TEST_PY) = (i) torna STOP (rosso)" -- env NOMI_TEST_PY="$NT_SENZA_B" bash "$PC" rossi "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/b94.run"
+VT_PRJ2=$(printf '%s\n' ' ❯ |web| tests/a.test.ts  (1 test | 1 failed) 5ms' ' ❯ |node| tests/a.test.ts  (1 test | 1 failed) 5ms' \
+  ' FAIL  |web| tests/a.test.ts > somma > vale due' "$AS2" "$L7" "$VSEP[1/2]$VSEP" \
+  ' FAIL  |node| tests/a.test.ts > somma > vale due' "$AS2" "$L7" "$VSEP[2/2]$VSEP" '      Tests  2 failed (2)')
+ev93 "$T/ev94-prj" "$VT_PRJ2"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B (i-e): progetti veri |web| e |node| con nome di sola foglia = due target come prima, dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-prj" --run-dir "$T/b94.run"
+refute "^(conflitto|gemello):" "1.9.4 B (i-e): progetti veri, nessun conflitto ne' gemello" -- r93 "$T/a94.md" --evidence "$T/ev94-prj" --run-dir "$T/b94.run"
 
 # ── 1.9.3 (S2): lint2 refuses a vitest red if written as the source of the matcher ─────────────────────────────────
 s2m93() { # <file> <red if of the mutation>: T1 with a vitest counterproof

@@ -1370,5 +1370,52 @@ else
   check "  controprova (b): voci col punto collegate -> la node_modules della sorgente cambia (le cache finiscono li)" '[ "$(nm_tree)" != "$NT0" ] && [ -L "$NM/.vite" ]'
 fi
 
+# 1.9.4: the Python of counterproof.sh (the PY block) loaded as it is, its functions called on synthetic JSON reports of
+# vitest. cpu <copy of counterproof.sh> <report JSON> classify <trel> <name> [assertion] → the esito of classify_vitest ·
+# … intero <trel> → «<esito> casi_completo=<b> file_fallito=<b> <test_id>=<segmenti joined by |>…» of casi_vitest_file
+cat > "$T/cp_unit.py" <<'EOF'
+import json, os, sys
+src, rep, fn = sys.argv[1:4]
+args = sys.argv[4:]
+g = {"__name__": "cp_unit"}
+sys.argv = ["counterproof", "-"]   # the dispatch at the end of the block matches no command
+exec(compile(open(src, encoding="utf-8").read(), src, "exec"), g)
+if fn == "classify":
+    print(g["classify_vitest"](rep, args[0], args[1], args[2] if len(args) > 2 else None)[0])
+else:
+    r = g["casi_vitest_file"](rep, args[0])
+    ff = r[5] if len(r) > 5 else "assente"
+    print("%s casi_completo=%s file_fallito=%s %s" % (r[0], r[4], ff, " ".join("%s=%s" % (c["test_id"], "|".join(c.get("segmenti") or ["-"])) for c in r[3])))
+EOF
+cpu() { # <counterproof.sh> <report> <fn> <args…>
+  local s=$1; shift
+  sed -n "/^PY='$/,/^'$/p" "$s" | sed '1d;$d' > "$T/cp_py.py"
+  MAAT_MSG_PY="$HERE/maat_msg.py" NOMI_TEST_PY="${CPU_NOMI:-$HERE/nomi_test.py}" python3 "$T/cp_unit.py" "$T/cp_py.py" "$@" 2>&1 | tr -d '\r'
+}
+vtrep() { # <file> <json of the assertionResults> [extra keys of the report, json without braces] [status of the file] [message]
+  python3 - "$@" <<'PY'
+import json, sys
+p, a = sys.argv[1], json.loads(sys.argv[2])
+extra = json.loads("{" + (sys.argv[3] if len(sys.argv) > 3 else "") + "}")
+st = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else ("failed" if any(x["status"] == "failed" for x in a) else "passed")
+d = {"numTotalTests": len(a), "success": st == "passed",
+     "testResults": [{"name": "/x/tests/a.test.ts", "status": st, "message": sys.argv[5] if len(sys.argv) > 5 else "", "assertionResults": a}]}
+d.update(extra)
+json.dump(d, open(p, "w"))
+PY
+}
+vcase() { # <ancestors joined by |> <title> <status> [failure message]: one assertionResult
+  python3 -c 'import json,sys; a=[x for x in sys.argv[1].split("|") if x]; m=sys.argv[4:] ; print(json.dumps({"ancestorTitles": a, "fullName": " ".join(a + [sys.argv[2]]), "title": sys.argv[2], "status": sys.argv[3], "failureMessages": m}))' "$@"
+}
+# 1.9.4 (B): the source title of an `it` of a describe matrix claims its variants in the JSON report too (vitest_mio)
+vtrep "$T/vb-ok.json" "[$(vcase 'm|web' 'foo (web)' passed), $(vcase 'm|node' 'foo (node)' passed)]"
+check "1.9.4 B: nome foo, varianti foo (web) e foo (node) passate -> verde (1.9.3: rosso_raccolta)" '[ "$(cpu "$CP" "$T/vb-ok.json" classify tests/a.test.ts foo)" = verde ]' || cpu "$CP" "$T/vb-ok.json" classify tests/a.test.ts foo
+vtrep "$T/vb-red.json" "[$(vcase 'm|web' 'foo (web)' failed 'AssertionError: expected 2 to be 1'), $(vcase 'm|node' 'foo (node)' passed)]"
+check "1.9.4 B: una variante rossa sul testo -> rosso_asserzione" '[ "$(cpu "$CP" "$T/vb-red.json" classify tests/a.test.ts foo "expected 2 to be 1")" = rosso_asserzione ]' || cpu "$CP" "$T/vb-red.json" classify tests/a.test.ts foo "expected 2 to be 1"
+vtrep "$T/vb-x.json" "[$(vcase 'm' 'foo (x)' passed)]"
+check "1.9.4 B: nome foo e solo foo (x) (x non e un describe del caso) -> rosso_raccolta" '[ "$(cpu "$CP" "$T/vb-x.json" classify tests/a.test.ts foo)" = rosso_raccolta ]' || cpu "$CP" "$T/vb-x.json" classify tests/a.test.ts foo
+sed '/^    if segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE$/,+1d' "$HERE/nomi_test.py" > "$T/nomi-senza-variante.py"
+check "controprova 1.9.4 B: nomi_test.py senza RELAZIONE-VARIANTE -> le varianti passate tornano rosso_raccolta (rosso)" '! cmp -s "$HERE/nomi_test.py" "$T/nomi-senza-variante.py" && [ "$(CPU_NOMI="$T/nomi-senza-variante.py" cpu "$CP" "$T/vb-ok.json" classify tests/a.test.ts foo)" = rosso_raccolta ]'
+
 echo "counterproof.test.sh: $((n - fail))/$n ok"
 [ $fail -eq 0 ]

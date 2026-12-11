@@ -53,6 +53,12 @@ antenato	a.test.ts	describe > it > deep	-	describe|it
 altro	a.test.ts	parse	-	parse empty
 altro	a.test.ts	parse	-	suite|parse empty
 altro	a.test.ts	describe	-	other|it
+uguale	a.test.ts	foo	-	m|web|foo (web)
+altro	a.test.ts	foo	-	m|x|foo (y)
+altro	a.test.ts	foo	-	foo (web)
+uguale	a.test.ts	m > web > foo	-	m|web|foo (web)
+altro	a.test.ts	m > foo	-	m|web|foo (web)
+altro	tests/test_core.py	foo	tests/test_core.py::m::web::foo (web)
 uguale	t/x.foo	grp/caso	t/x.foo::grp/caso		/
 discendente	t/x.foo	grp	t/x.foo::grp/caso		/
 altro	t/x.foo	grp	t/x.foo::grp/caso
@@ -93,6 +99,12 @@ for t in ("./decode.go:12:3: undefined: MaxDepth", "x.Foo undefined (type T has 
     print("simbolo\t%s\t%s" % (r[0] if r else "-", t))
 r = nt.simbolo_mancante("MYERR: nope", ["MYERR"])
 print("simbolo\t%s\textra" % (r[0] if r else "-"))
+for piano, segs in (("foo", ["m", "web", "foo (web)"]), ("m > web > foo", ["m", "web", "foo (web)"]), ("foo", ["m", "x", "foo (y)"]),
+                    ("m > foo", ["m", "web", "foo (web)"])):
+    try:
+        print("variante\t%s\t%s" % (nt.variante(piano, segs), piano))
+    except AttributeError:
+        print("variante\tASSENTE\t%s" % piano)
 EOF
 
 esegui() { "$FIC_PY" "$(nat "$T/drv.py")" "$(nat "$1")" "$(nat "$T/casi.tsv")" > "$T/out" 2>&1; }
@@ -115,6 +127,8 @@ check "SIMBOLO_MANCANTE: Go undefined e has no field or method" '[ "$(printf "%s
 check "SIMBOLO_MANCANTE: Rust E0425, TS export e TS2305, Python import e attributo, Java" 'printf "%s\n" "$o" | grep -q "^simbolo	rust	error\[E0425\]" && [ "$(printf "%s\n" "$o" | grep -c "^simbolo	ts	")" = 2 ] && [ "$(printf "%s\n" "$o" | grep -c "^simbolo	python	")" = 2 ] && printf "%s\n" "$o" | grep -q "^simbolo	java	"'
 check "SIMBOLO_MANCANTE: un errore di sintassi qualunque e un asserto non combaciano" 'printf "%s\n" "$o" | grep -qx "simbolo	-	SyntaxError: invalid syntax" && printf "%s\n" "$o" | grep -qx "simbolo	-	assert 2 == 1"'
 check "SIMBOLO_MANCANTE: le regex in più (maat.json) estendono la tabella" 'printf "%s\n" "$o" | grep -qx "simbolo	maat.json	extra"'
+check "variante (1.9.4, B): foo su m > web > foo (web) = web; il nome intero sceglie la stessa variante" 'printf "%s\n" "$o" | grep -qx "variante	web	foo" && printf "%s\n" "$o" | grep -qx "variante	web	m > web > foo"'
+check "variante (1.9.4, B): suffisso che non e un describe del caso, o describe esterno senza quello della variante = None" 'printf "%s\n" "$o" | grep -qx "variante	None	foo" && printf "%s\n" "$o" | grep -qx "variante	None	m > foo"'
 
 # counterproof: relazione reduced to equality -> the descendant and ancestor cases are red
 cp "$NT" "$T/mut.py"
@@ -133,6 +147,10 @@ check "controprova: relazione ridotta all uguaglianza -> i casi discendente e an
 sed 's/^        if fuori:$/        if False:/' "$NT" > "$T/mut2.py"
 esegui "$T/mut2.py"
 check "controprova: separatori senza il controllo dei valori dichiarati -> nessun rifiuto (rosso)" '! cmp -s "$NT" "$T/mut2.py" && ! tr -d "\r" < "$T/out" | grep -q "^sepko	rifiutato	"'
+# counterproof (1.9.4, B): relazione without RELAZIONE-VARIANTE -> the variant of the matrix is «altro» again
+sed '/^    if segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE$/,+1d' "$NT" > "$T/mut3.py"
+esegui "$T/mut3.py"
+check "controprova (1.9.4, B): relazione senza RELAZIONE-VARIANTE -> foo su m > web > foo (web) torna altro (rosso)" '! cmp -s "$NT" "$T/mut3.py" && tr -d "\r" < "$T/out" | grep -q "^NO	uguale	altro	uguale | a.test.ts | foo | - | m|web|foo (web)$"'
 
 echo "nomi_test.test.sh: $pass ok, $fail falliti"
 [ "$fail" = 0 ]

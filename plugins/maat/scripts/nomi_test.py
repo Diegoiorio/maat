@@ -12,7 +12,9 @@ case of the report (a JUnit testcase, a vitest test) stands to the test the plan
   that does not follow its language.
 - With `segmenti` (vitest: ancestorTitles + title, or the segments of a FAIL block) the case is that structured
   chain, never a string split on spaces: "parse" is not the parent of "parse empty". The plan name is split on " > "
-  (the separators passed); the full -t name ("describe it", joined by a space) is still `uguale`.
+  (the separators passed); the full -t name ("describe it", joined by a space) is still `uguale`. `uguale` also for the
+  variant of a describe matrix (1.9.4, B): the title `foo` of the plan and the case `… > web > foo (web)` when `web` is
+  a describe of the case (variante()).
 - `uguale`: the levels of the plan are the last levels of the case (the plan may omit the file and the classes);
   `discendente`: they are a run of levels of the case, not at its end (the case is a subtest, a parameter, a method of
   the class the plan names); `antenato`: the case ends with the first levels of the plan, not all of them (an adapter
@@ -75,6 +77,8 @@ def relazione(nome_piano, nome_caso, separatori, segmenti=None):
         return "uguale"
     if segmenti is not None and (nome_piano or "").strip() in {" ".join(C[k:]) for k in range(m)}:
         return "uguale"   # the full -t name of vitest, joined by a space: equality only
+    if segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE
+        return "uguale"
     for k in range(0, m - n):   # RELAZIONE-DISCENDENTE
         if C[k:k + n] == P:
             return "discendente"
@@ -82,6 +86,28 @@ def relazione(nome_piano, nome_caso, separatori, segmenti=None):
         if C[m - j:] == P[:j]:
             return "antenato"
     return "altro"
+
+
+def _variante(P, C):
+    """1.9.4 (B): the describe v of the case C that the plan name P selects as a variant of a describe matrix (a helper
+    that runs the same `it` under one describe per target, the title with the suffix « (<target>)»), or None. The levels
+    of P before its last are the levels of C just before its last (none when the plan gives the bare title), and the
+    last level of C is the last of P plus « (<v>)», with v a non-empty level of C before its last"""
+    if len(C) < 2 or not P:
+        return None
+    k = len(P) - 1
+    if k > len(C) - 1 or C[len(C) - 1 - k:len(C) - 1] != P[:-1]:
+        return None
+    for v in C[:-1]:
+        if v and C[-1] == P[-1] + " (" + v + ")":
+            return v
+    return None
+
+
+def variante(nome_piano, segmenti):
+    """1.9.4 (B): _variante of the plan name (split on SEP_VITEST) and the vitest segments of a case"""
+    P = dividi(nome_piano or "", SEP_VITEST)
+    return _variante(P, [x.strip() for x in segmenti or [] if x.strip()])
 
 
 def foglia(nome_piano, separatori):
