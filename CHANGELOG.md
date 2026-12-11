@@ -29,7 +29,12 @@ vitest deviation must be seen. One new outcome of test-red for a name, `nome_non
   and `rossi` reads its JSON (`--intero`; `rossi.json`: `intero_richiesto`). The claim holds only on a complete record
   with at least two variants and no case that is the literal test of the name in any state, and every variant of the
   name must be red there: one passed, skipped or todo is `variante_verde`. No record (no counterproof command, a
-  crash, a timeout, an error of the file) = no claim, STOP; `esiti` never claims variants. The counterproof judges a
+  crash, a timeout, an error of the file) = no claim, STOP; `esiti` never claims variants. The record and the log of
+  the gates are two runs: the record counts only if the log declares the same number of tests for the file and its
+  FAIL blocks are the red cases of the record, and the counterproof keeps its own variables (`NOMI_TEST_PY`,
+  `MAAT_MSG_PY`, `MAAT_CONFIG_PY`) out of the tests it runs. A case is the literal test of the name at the level of
+  the string too: its titles joined by « > » equal to the name or ending with « > » + the name (a title that holds
+  « > » itself). The counterproof judges a
   name that claims variants the same way: one variant passed is green, never a proof on the red ones.
 - **«Green» in the proofs of a vitest deviation only when seen.** The vitest log never lists the cases of a green
   file, so a `defective-test` / `finding-test` deviation on a vitest file read its «green» from an absence. Now the
