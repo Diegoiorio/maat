@@ -627,6 +627,13 @@ def classify_vitest(report, trel, tid, asserz):
     var = NT.matrice(tid, [segmenti_vt(a) for a in fr.get("assertionResults", [])])   # 1.9.4 (review): MATRICE
     targets = [a for a in fr.get("assertionResults", []) if vitest_mio(a, tid, var)]
     failed = [a for a in targets if a.get("status") == "failed"]
+    # 1.9.4 (review 2): a name that claims the variants of a matrix says they are all red: one variant passed is a
+    # green, one skipped or todo is not run, never a proof on the red ones (OGNI-VARIANTE-ROSSA)
+    vt = [a for a in targets if NT.variante(tid, segmenti_vt(a)) is not None]
+    if any(a.get("status") != "failed" for a in vt):  # OGNI-VARIANTE-ROSSA
+        if any(a.get("status") == "passed" for a in vt):
+            return "verde", T("counterproof.stays_green"), ""
+        return "rosso_raccolta", T("counterproof.not_run_named"), ""
     if failed:
         msg = norm("\n".join(x for a in failed for x in (a.get("failureMessages") or [])))
         return red(msg, asserz, IMPORT_JS)
@@ -696,6 +703,23 @@ def classify_pytest(report, trel, tid, asserz, rc, radp, seps):
         return "verde", T("counterproof.stays_green"), ""
     return "rosso_raccolta", T("counterproof.not_run_named"), ""
 
+def suite_fallite(rep, fr):
+    # 1.9.4 (review 2): numFailedTestSuites of a whole-file run against the suites its red cases explain. vitest 4
+    # counts the file and every describe around a red case (a red case alone: 1 + its describes); vitest 1.6 counts
+    # none of them (a red case alone: 0) and 1 for a failed hook. Any other count is a suite that failed by itself
+    # (an afterAll, a hook), also next to a red case (SUITE-FALLITE). Not visible: a hook of a describe that already
+    # holds a red case under vitest 4, and one next to a red case at the top level under vitest 1.6
+    n = rep.get("numFailedTestSuites")
+    if not isinstance(n, int) or n <= 0:
+        return False
+    pre = set()
+    for a in fr.get("assertionResults", []):
+        if a.get("status") == "failed":
+            anc = [x for x in (a.get("ancestorTitles") or []) if x]
+            pre.update(tuple(anc[:i]) for i in range(1, len(anc) + 1))
+            pre.add(())
+    return n != len(pre)  # SUITE-FALLITE
+
 def casi_vitest_file(report, trel):
     # 1.9.0 (K3 bis): a whole file without a name filter, every case of the JSON report with its outcome;
     # (esito, motivo, msg, casi, completo). Complete = the report declares numTotalTests and lists as many cases.
@@ -727,10 +751,10 @@ def casi_vitest_file(report, trel):
     fallito = fr.get("status") == "failed" or bool(fmsg) or rep.get("success") is False \
         or bool(rep.get("numFailedTestSuites")) or bool(rep.get("numRuntimeErrorTestSuites"))  # FILE-FALLITO
     # 1.9.4 (C): an error of the file itself, never a red case alone (a red case alone makes the run failed: success
-    # false, file status failed; vitest 1.6 leaves numFailedTestSuites at 0): a message of the file, a runtime error,
-    # a failed suite (numFailedTestSuites: an afterAll or a hook, also next to a red case; review), or the run failed
-    # with no case failed (an unhandled error of vitest with every case passed)
-    file_fallito = bool(fmsg) or bool(rep.get("numRuntimeErrorTestSuites")) or bool(rep.get("numFailedTestSuites")) or (fallito and not any(c["esito"] == "rosso" for c in casi))  # FILE-STESSO-FALLITO
+    # false, file status failed): a message of the file, a runtime error, a failed suite no red case explains
+    # (suite_fallite: an afterAll or a hook, also next to a red case; review), or the run failed with no case failed
+    # (an unhandled error of vitest with every case passed)
+    file_fallito = bool(fmsg) or bool(rep.get("numRuntimeErrorTestSuites")) or suite_fallite(rep, fr) or (fallito and not any(c["esito"] == "rosso" for c in casi))  # FILE-STESSO-FALLITO
     return esito_file(casi, completo, (fmsg or "status=%s" % fr.get("status")) if fallito else None, IMPORT_JS) \
         + (file_fallito,)
 

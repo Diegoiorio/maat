@@ -1416,7 +1416,10 @@ vcase() { # <ancestors joined by |> <title> <status> [failure message]: one asse
 vtrep "$T/vb-ok.json" "[$(vcase 'm|web' 'foo (web)' passed), $(vcase 'm|node' 'foo (node)' passed)]"
 check "1.9.4 B: nome foo, varianti foo (web) e foo (node) passate -> verde (1.9.3: rosso_raccolta)" '[ "$(cpu "$CP" "$T/vb-ok.json" classify tests/a.test.ts foo)" = verde ]' || cpu "$CP" "$T/vb-ok.json" classify tests/a.test.ts foo
 vtrep "$T/vb-red.json" "[$(vcase 'm|web' 'foo (web)' failed 'AssertionError: expected 2 to be 1'), $(vcase 'm|node' 'foo (node)' passed)]"
-check "1.9.4 B: una variante rossa sul testo -> rosso_asserzione" '[ "$(cpu "$CP" "$T/vb-red.json" classify tests/a.test.ts foo "expected 2 to be 1")" = rosso_asserzione ]' || cpu "$CP" "$T/vb-red.json" classify tests/a.test.ts foo "expected 2 to be 1"
+# 1.9.4 (review 2): one variant red and the other passed is green, never a proof on the red one (OGNI-VARIANTE-ROSSA)
+check "1.9.4 B: una variante rossa sul testo, l altra passata -> verde" '[ "$(cpu "$CP" "$T/vb-red.json" classify tests/a.test.ts foo "expected 2 to be 1")" = verde ]' || cpu "$CP" "$T/vb-red.json" classify tests/a.test.ts foo "expected 2 to be 1"
+vtrep "$T/vb-red2.json" "[$(vcase 'm|web' 'foo (web)' failed 'AssertionError: expected 2 to be 1'), $(vcase 'm|node' 'foo (node)' failed 'AssertionError: expected 2 to be 1')]"
+check "1.9.4 B: ogni variante rossa sul testo -> rosso_asserzione" '[ "$(cpu "$CP" "$T/vb-red2.json" classify tests/a.test.ts foo "expected 2 to be 1")" = rosso_asserzione ]' || cpu "$CP" "$T/vb-red2.json" classify tests/a.test.ts foo "expected 2 to be 1"
 vtrep "$T/vb-x.json" "[$(vcase 'm' 'foo (x)' passed)]"
 check "1.9.4 B: nome foo e solo foo (x) (x non e un describe del caso) -> rosso_raccolta" '[ "$(cpu "$CP" "$T/vb-x.json" classify tests/a.test.ts foo)" = rosso_raccolta ]' || cpu "$CP" "$T/vb-x.json" classify tests/a.test.ts foo
 sed '/^    if varianti and segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE$/,+1d' "$HERE/nomi_test.py" > "$T/nomi-senza-variante.py"
@@ -1431,6 +1434,25 @@ vtrep "$T/vb-una.json" "[$(vcase 'somma' 'vale due (somma)' failed 'AssertionErr
 check "1.9.4 review: una sola variante «vale due (somma)» (nessuna matrice) -> rosso_raccolta, non la si reclama" '[ "$(cpu "$CP" "$T/vb-una.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_raccolta ]' || cpu "$CP" "$T/vb-una.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
 sed 's/^    var = NT.matrice(.*  # 1.9.4 (review): MATRICE$/    var = True/' "$CP" > "$T/cp-matr.sh"
 check "controprova 1.9.4 review: senza la guardia MATRICE il test letterale «vale due (somma)» rosso diventa rosso_asserzione (rosso)" '! cmp -s "$CP" "$T/cp-matr.sh" && [ "$(cpu "$T/cp-matr.sh" "$T/vb-lit.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_asserzione ]'
+# 1.9.4 (review 2): a name that claims the variants of a matrix says they are all red: in the shape of real vitest
+# 1.6.1 reports (the leading empty ancestor), a variant passed = verde, skipped or todo = rosso_raccolta, never a proof
+# on the red ones (OGNI-VARIANTE-ROSSA); the literal test in any state = no variant claimed (MATRICE)
+vab() { printf '{"ancestorTitles": ["", "somma", "%s"], "fullName": " somma %s vale due (%s)", "title": "vale due (%s)", "status": "%s", "failureMessages": [%s]}' "$1" "$1" "$1" "$1" "$2" "$([ "$2" = failed ] && echo '"AssertionError: expected 1 to be 2 // Object.is equality"')"; }
+vlit() { printf '{"ancestorTitles": ["", "somma"], "fullName": " somma vale due", "title": "vale due", "status": "%s", "failureMessages": []}' "$1"; }
+vtrep "$T/vr-ab.json" "[$(vab a failed), $(vab b failed)]" '"numFailedTestSuites": 0'
+check "1.9.4 review 2: matrice a/b, ogni variante rossa sul testo -> rosso_asserzione" '[ "$(cpu "$CP" "$T/vr-ab.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_asserzione ]' || cpu "$CP" "$T/vr-ab.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+vtrep "$T/vr-a8.json" "[$(vab a failed), $(vab b failed), $(vab c passed)]" '"numFailedTestSuites": 0'
+check "1.9.4 review 2 (A8): la variante c passata accanto ad a e b rosse -> verde (mai rosso_asserzione)" '[ "$(cpu "$CP" "$T/vr-a8.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = verde ]' || cpu "$CP" "$T/vr-a8.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+for st in skipped todo; do
+  vtrep "$T/vr-a8$st.json" "[$(vab a failed), $(vab b failed), $(vab c $st)]" '"numFailedTestSuites": 0'
+  check "1.9.4 review 2 (A8): la variante c $st -> rosso_raccolta (non eseguita, mai rosso_asserzione)" '[ "$(cpu "$CP" "$T/vr-a8$st.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_raccolta ]' || cpu "$CP" "$T/vr-a8$st.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+done
+for st in passed skipped todo; do
+  vtrep "$T/vr-a1$st.json" "[$(vlit $st), $(vab a failed), $(vab b failed)]" '"numFailedTestSuites": 0'
+  check "1.9.4 review 2 (A1): il letterale «vale due» $st accanto alla matrice a/b rossa -> mai rosso_asserzione" '[ "$(cpu "$CP" "$T/vr-a1$st.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" != rosso_asserzione ]' || cpu "$CP" "$T/vr-a1$st.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+done
+sed 's/^    if any(a.get("status") != "failed" for a in vt):  # OGNI-VARIANTE-ROSSA$/    if False:  # OGNI-VARIANTE-ROSSA/' "$CP" > "$T/cp-ovr.sh"
+check "controprova 1.9.4 review 2: senza OGNI-VARIANTE-ROSSA la variante c passata diventa rosso_asserzione (rosso)" '! cmp -s "$CP" "$T/cp-ovr.sh" && [ "$(cpu "$T/cp-ovr.sh" "$T/vr-a8.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_asserzione ]'
 # 1.9.4 (C): a whole vitest file gives every case its segmenti and the record file_fallito (FILE-STESSO-FALLITO): an
 # error of the file itself, never a red case alone (a red case already makes the run failed in the JSON of vitest)
 vtrep "$T/vc-caso.json" "[$(vcase 'somma' 'vale uno' failed 'AssertionError: x'), $(vcase '' 'altro' passed)]" '"numFailedTestSuites": 0'
@@ -1445,8 +1467,18 @@ check "1.9.4 C: ogni caso passato e success false (Unhandled Errors di vitest) -
 # the file in numFailedTestSuites (1; 0 when only a case is red)
 vtrep "$T/vc-afterred.json" "[$(vcase 'm' 'foo' passed), $(vcase 'm' 'victim' failed 'AssertionError: x')]" '"numFailedTestSuites": 1'
 check "1.9.4 review: errore di afterAll accanto a un caso rosso (numFailedTestSuites 1, messaggio vuoto) -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-afterred.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]' || cpu "$CP" "$T/vc-afterred.json" intero tests/a.test.ts
-sed 's/ or bool(rep.get("numFailedTestSuites"))//' "$CP" > "$T/cp-nfts.sh"
+sed 's/ or suite_fallite(rep, fr)//' "$CP" > "$T/cp-nfts.sh"
 check "controprova 1.9.4 review: file_fallito senza numFailedTestSuites -> l errore di afterAll accanto al rosso torna file_fallito False (rosso)" '! cmp -s "$CP" "$T/cp-nfts.sh" && [ "$(cpu "$T/cp-nfts.sh" "$T/vc-afterred.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=False ]'
+# 1.9.4 (review 2): vitest 4 counts in numFailedTestSuites the file and every describe around a red case (a real run of
+# vitest 4.1: one red case in describe m = 2, four red cases in describes p > web and p > node = 4): no error of the file
+vtrep "$T/vc-v4.json" "[$(vcase 'm' 'foo' passed), $(vcase 'm' 'victim' failed 'AssertionError: x')]" '"numFailedTestSuites": 2'
+check "1.9.4 review 2: vitest 4, un caso rosso nel describe m (numFailedTestSuites 2 = file + m) -> file_fallito False" '[ "$(cpu "$CP" "$T/vc-v4.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=False ]' || cpu "$CP" "$T/vc-v4.json" intero tests/a.test.ts
+vtrep "$T/vc-v4m.json" "[$(vcase 'p|web' 'a (web)' failed 'AssertionError: x'), $(vcase 'p|web' 'b (web)' failed 'AssertionError: x'), $(vcase 'p|node' 'a (node)' failed 'AssertionError: x'), $(vcase 'p|node' 'b (node)' failed 'AssertionError: x')]" '"numFailedTestSuites": 4'
+check "1.9.4 review 2: vitest 4, matrice p > web / p > node tutta rossa (numFailedTestSuites 4) -> file_fallito False" '[ "$(cpu "$CP" "$T/vc-v4m.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=False ]' || cpu "$CP" "$T/vc-v4m.json" intero tests/a.test.ts
+vtrep "$T/vc-v4h.json" "[$(vcase 'm' 'foo' failed 'AssertionError: x'), $(vcase 'h' 'bar' passed)]" '"numFailedTestSuites": 3'
+check "1.9.4 review 2: vitest 4, una suite fallita in piu (un hook del describe h, senza casi rossi) -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-v4h.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]' || cpu "$CP" "$T/vc-v4h.json" intero tests/a.test.ts
+sed 's/^    return n != len(pre)  # SUITE-FALLITE$/    return True  # SUITE-FALLITE/' "$CP" > "$T/cp-sfal.sh"
+check "controprova 1.9.4 review 2: senza il confronto SUITE-FALLITE un caso rosso di vitest 4 da file_fallito True (rosso)" '! cmp -s "$CP" "$T/cp-sfal.sh" && [ "$(cpu "$T/cp-sfal.sh" "$T/vc-v4.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]'
 sed 's/^    file_fallito = .*  # FILE-STESSO-FALLITO$/    file_fallito = fallito  # FILE-STESSO-FALLITO/' "$CP" > "$T/cp-ffall.sh"
 check "controprova 1.9.4 C: file_fallito = fallito -> il caso rosso da file_fallito True (rosso)" 'grep -q "^    file_fallito = fallito  # FILE-STESSO-FALLITO$" "$T/cp-ffall.sh" && [ "$(cpu "$T/cp-ffall.sh" "$T/vc-caso.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]'
 
