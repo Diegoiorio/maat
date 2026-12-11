@@ -1804,6 +1804,10 @@ gia_corretto() { # $1 = Tn
 #                                      casi_completo, and the file itself verde or rosso); a case absent → «absent»
 #                                      (never green)
 #   cp <id.json>                     → the esito of a counterproof result, «-» unreadable
+#   visto <id.json> <name>           → 1.9.4 (C): «verde» only if the whole-file result (vitest) is complete, has no
+#                                      error of the file itself (file_fallito false; absent = failed) and every case
+#                                      claimed by <name> is verde; else absent · incompleto · fallito · the first other
+#                                      esito of a claimed case · «-» unreadable
 #   (1.9.3, N2-c.4: the expected texts of a Tn and the paths of «### File toccati» come from plan-check.sh attesi and
 #   toccati, the parser of the plan: no second reading here)
 S2_PY='
@@ -1865,8 +1869,31 @@ elif a[0] == "caso":
         print("%s\t%d\t%s" % (c.get("esito"), comp, " ".join(str(c.get("riga_errore") or c.get("messaggio") or "").split())[:300]))
 elif a[0] == "cp":
     print((jl(a[1]) or {}).get("esito") or "-")
+elif a[0] == "visto":
+    # 1.9.4 (C, VISTO): the vitest log never lists the cases of a green file, so a green Tn is seen in the whole-file
+    # result of the counterproof: the file ran (casi_completo, no error of the file itself; never its esito: other
+    # cases skipped are a file that ran) and every case claimed by the name of the plan (as vitest_mio) is verde
+    import importlib.util
+    s = importlib.util.spec_from_file_location("nomi_test", os.environ["NOMI_TEST_PY"])
+    nt = importlib.util.module_from_spec(s); s.loader.exec_module(nt)
+    d = jl(a[1])
+    casi = d.get("casi") if isinstance(d, dict) else None
+    if not isinstance(casi, list) or "casi_completo" not in d:
+        print("-")
+    elif d.get("casi_completo") is not True:
+        print("incompleto")
+    elif d.get("file_fallito") is not False:  # VISTO-FILE
+        print("fallito")
+    elif not casi or not all(isinstance(c.get("segmenti"), list) for c in casi):
+        print("absent")
+    else:
+        mio = [c for c in casi if c.get("test_id") == a[2]
+               or nt.relazione(a[2], None, nt.SEP_VITEST, segmenti=c["segmenti"]) in ("uguale", "discendente")]
+        nv = [c.get("esito") or "-" for c in mio if c.get("esito") != "verde"]
+        print("absent" if not mio else nv[0] if nv else "verde")
 '
-s2py() { MAAT_CONFIG_PY="$MAAT_SCRIPTS/maat-config.py" PROJECT_ROOT=$FIC_REPO "$FIC_PY" -c "$S2_PY" "$@" 2>>"$err" | tr -d '\r'; }
+s2py() { MAAT_CONFIG_PY="$MAAT_SCRIPTS/maat-config.py" NOMI_TEST_PY="$MAAT_SCRIPTS/nomi_test.py" PROJECT_ROOT=$FIC_REPO \
+  "$FIC_PY" -c "$S2_PY" "$@" 2>>"$err" | tr -d '\r'; }
 # the proof worktrees of this phase, one per line in log/<label>.prova-wt (the subshells add to it): removed at the end,
 # on a STOP and on a signal (trap in s2_prove)
 s2_pulisci() { local w
@@ -1926,7 +1953,8 @@ s2_file() { # $1 = class or family (messages), $2 = Tn → prints the cause of a
 }
 s2_una() { # $1 = Tn, $2 = class, $3 = deviation, $4 = evidence of the phase, $5 = file of the judge inputs (one path per line)
   local tn=$1 cl=$2 d=$3 ev=$4 inl=$5 path nome rn oldf pt cur out rc k tr why w x e1 e2 r1 a1 a2 tnid v vs vcp p1 p2
-  local pd="$dir/log/$label.dif-$tn" attesi
+  local pd="$dir/log/$label.dif-$tn" attesi vf1 vf2
+  : > "$pd.visti"   # 1.9.4 (C): the JSON files VISTO reads in THIS call, one per line: they enter the sha of the proofs
   IFS=$'\t' read -r path nome < <(s2py info "$TR/rossi.json" "$tn") || true
   [ -n "${path:-}" ] && [ -n "${nome:-}" ] || { msg run-phase-190.d_proof c="$cl" tn="$tn" why="rossi.json"; return; }
   rn=$(s2py runner "$path")
@@ -1985,7 +2013,12 @@ s2_una() { # $1 = Tn, $2 = class, $3 = deviation, $4 = evidence of the phase, $5
     done
     msg run-phase-190.d_proof c="$cl" tn="$tn" why="A: $e1, $e2"; return
   fi
-  # D5: the new Tn green in its file on the gates of the phase (K0.4) and on a second round in the tree of the phase
+  if [ "$rn" = vitest ]; then   # 1.9.4 (C): the text log never lists a green file: the old Tn seen green in a whole-file
+    # run on tree A ($w is still tree A here); ta-<Tn>: one folder per Tn of the phase
+    x=$(s2_cp "ta-$tn" "$w" "$path" "" vitest) && printf '%s\n' "$x" >> "$pd.visti" && e1=$(s2py visto "$x" "$nome") || e1="counterproof exit"
+    [ "$e1" = verde ] || { msg run-phase-194.green_unseen tn="$tn" where="$(msg run-phase-194.where_a)" e="$e1"; return; }   # VISTO-A
+  fi
+  # D5:the new Tn green in its file on the gates of the phase (K0.4) and on a second round in the tree of the phase
   rm -f "$pd.fase.esiti.json"
   bash "$PC" esiti "$SPEC_F" --evidence "$ev" --out "$pd.fase.esiti.json" --run-dir "$dir" > "$pd.fase.esiti" 2>>"$err" ||
     { msg run-phase-190.not_green tn="$tn" e="plan-check esiti exit $?"; return; }   # ESITI-FASE
@@ -1998,13 +2031,13 @@ s2_una() { # $1 = Tn, $2 = class, $3 = deviation, $4 = evidence of the phase, $5
   local vic="" vwhy="" vnew1 vnew2 valone j=0 n4="" tnsolo
   [ ${#vs[@]} -gt 3 ] && n4=" ($(msg run-phase-190.why_more))"
   for v in "${vs[@]:0:3}"; do
-    j=$((j + 1))
+    j=$((j + 1)); vf1=""; vf2=""
     vcp=$(s2_cp "v$j" "$w" "$path" "$v" "$rn") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_cp v="$v")"; return; }
     valone=$(s2py cp "$vcp")
     [ "$valone" = verde ] || { vwhy="$v: $valone"; continue; }   # V-DA-SOLO: red alone too = a defect of the code
     if [ "$rn" = vitest ]; then   # the text log does not list an all-green file: two runs of the whole file
-      x=$(s2_cp "f1-$j" "$FIC_REPO" "$path" "" "$rn") && vnew1=$(s2py caso "$x" "$path" "$v") || vnew1="absent	0	"
-      x=$(s2_cp "f2-$j" "$FIC_REPO" "$path" "" "$rn") && vnew2=$(s2py caso "$x" "$path" "$v") || vnew2="absent	0	"
+      x=$(s2_cp "f1-$j" "$FIC_REPO" "$path" "" "$rn") && vf1=$x && vnew1=$(s2py caso "$x" "$path" "$v") || vnew1="absent	0	"
+      x=$(s2_cp "f2-$j" "$FIC_REPO" "$path" "" "$rn") && vf2=$x && vnew2=$(s2py caso "$x" "$path" "$v") || vnew2="absent	0	"
     else
       vnew1=$(s2py caso "$pd.fase.esiti.json" "$path" "$v"); vnew2=$(s2py caso "$pd.verde2.esiti.json" "$path" "$v")
     fi
@@ -2014,7 +2047,17 @@ s2_una() { # $1 = Tn, $2 = class, $3 = deviation, $4 = evidence of the phase, $5
     vwhy="$v: ${vnew1%%	*}, ${vnew2%%	*}"
   done
   [ -n "$vic" ] || { msg run-phase-190.d_victim tn="$tn" why="${vwhy:-$(msg run-phase-190.why_none)}$n4"; return; }
-  # D3 (b) 3: the new Tn green alone (the tree of the phase, mirror copy) — and in its file, above (D5)
+  if [ "$rn" = vitest ]; then   # 1.9.4 (C): the new Tn seen green in the two whole-file runs of the chosen victim (no run
+    # more). The folders f1-<j>, f2-<j> are per victim, not per Tn: copied into the files of THIS Tn, so that another
+    # deviation of the phase cannot overwrite them before the sha of its proofs
+    { [ -n "$vf1" ] && [ -n "$vf2" ] && cp "$vf1" "$pd.f1.json" && cp "$vf2" "$pd.f2.json" &&
+      printf '%s\n%s\n' "$pd.f1.json" "$pd.f2.json" >> "$pd.visti"; } 2>>"$err" || { vf1=""; vf2=""; }
+    e1="counterproof exit"; e2=$e1
+    [ -n "$vf1" ] && e1=$(s2py visto "$pd.f1.json" "$nome") && e2=$(s2py visto "$pd.f2.json" "$nome")
+    x=$e1; [ "$e1" = verde ] && x=$e2
+    [ "$x" = verde ] || { msg run-phase-194.green_unseen tn="$tn" where="$(msg run-phase-194.where_fase)" e="$x"; return; }   # VISTO-FASE
+  fi
+  # D3 (b) 3:the new Tn green alone (the tree of the phase, mirror copy) — and in its file, above (D5)
   x=$(s2_cp tn "$FIC_REPO" "$path" "$tnid" "$rn") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_cp v="$tn")"; return; }
   tnsolo=$(s2py cp "$x")
   [ "$tnsolo" = verde ] || { msg run-phase-190.not_green tn="$tn" e="$tnsolo"; return; }   # TN-DA-SOLO
@@ -2079,8 +2122,9 @@ rt_albero() { # $1 = review label → the .pre-tree of the first fix after it (t
 }
 s2_rilievo() { # $1 = Tn, $2 = key of the finding, $3 = deviation, $4 = evidence of the phase, $5 = file of the judge inputs
   # (written here: the blocks and the declared text). R1-R6 in this order; the first that fails prints the STOP cause
-  local tn=$1 k=$2 d=$3 ev=$4 inl=$5 path nome rn rv alb oldf pt out rc x tr w p1 p2 tnid tnsolo
+  local tn=$1 k=$2 d=$3 ev=$4 inl=$5 path nome rn rv alb oldf pt out rc x tr w p1 p2 tnid tnsolo vv
   local pd="$dir/log/$label.dif-$tn"
+  : > "$pd.visti"   # 1.9.4 (C): the JSON files VISTO reads in THIS call (as s2_una)
   IFS=$'\t' read -r path nome < <(s2py info "$TR/rossi.json" "$tn") || true
   [ -n "${path:-}" ] && [ -n "${nome:-}" ] || { msg run-phase-190.d_proof c=rilievo-test tn="$tn" why="rossi.json"; return; }
   rn=$(s2py runner "$path")
@@ -2124,6 +2168,10 @@ s2_rilievo() { # $1 = Tn, $2 = key of the finding, $3 = deviation, $4 = evidence
   s2_gate .verde2 "$FIC_REPO" "$path" "$pd" || { msg run-phase-190.not_green tn="$tn" e="$(msg run-phase-190.why_gates n=verde2)"; return; }
   p1=$(s2py esito "$pd.fase.esiti.json" "$tn"); p2=$(s2py esito "$pd.verde2.esiti.json" "$tn")
   [ "${p1%%	*}" = verde ] && [ "${p2%%	*}" = verde ] || { msg run-phase-190.not_green tn="$tn" e="${p1%%	*}, ${p2%%	*}"; return; }
+  if [ "$rn" = vitest ]; then   # 1.9.4 (C): the new Tn seen green in a whole-file run on the tree of the phase (tf-<Tn>)
+    x=$(s2_cp "tf-$tn" "$FIC_REPO" "$path" "" vitest) && printf '%s\n' "$x" >> "$pd.visti" && vv=$(s2py visto "$x" "$nome") || vv="counterproof exit"
+    [ "$vv" = verde ] || { msg run-phase-194.green_unseen tn="$tn" where="$(msg run-phase-194.where_fase)" e="$vv"; return; }   # VISTO-R5
+  fi
   tnid=$nome; [ "$rn" = pytest ] && tnid="$path::$nome"
   x=$(s2_cp tn "$FIC_REPO" "$path" "$tnid" "$rn") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_cp v="$tn")"; return; }
   tnsolo=$(s2py cp "$x")
@@ -2242,11 +2290,14 @@ s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = ev
     fi
     vd=$(tr -d '\r' < "$dir/log/$label.dif$g.result" | sed -n 's/^[ \t>*_`-]*Deviation verdict:[ \t*_`]*//p' | tail -1 | sed 's/[ \t*_`]*$//')
     pd="$dir/log/$label.dif-$tn"   # the sha of the proofs of THIS deviation (its files, s2_gate)
+    # 1.9.4 (C, Decision 13): and the JSON files VISTO read for it, as listed in its .visti (never a path rebuilt or «if it
+    # exists»): empty for pytest, the sha of 1.9.3
+    local vj=(); [ -f "$pd.visti" ] && mapfile -t vj < <(grep -v '^$' "$pd.visti")
     if [ "$fam" = rilievo-test ]; then   # 1.9.3 (S5): its proofs (no tree A, no victim)
-      sha=$(cat "$pd.corretto" "$pd.diff" "$pd.prova-b.esiti.json" "$pd.verde2.esiti.json" 2>>"$err" | sha256sum | cut -c1-64)
+      sha=$(cat "$pd.corretto" "$pd.diff" "$pd.prova-b.esiti.json" "$pd.verde2.esiti.json" ${vj[@]+"${vj[@]}"} 2>>"$err" | sha256sum | cut -c1-64)
     else
     sha=$(cat "$pd.corretto" "$pd.diff" "$pd.prova-a.esiti.json" "$pd.prova-a2.esiti.json" "$pd.prova-b.esiti.json" \
-          "$pd.verde2.esiti.json" 2>>"$err" | sha256sum | cut -c1-64)
+          "$pd.verde2.esiti.json" ${vj[@]+"${vj[@]}"} 2>>"$err" | sha256sum | cut -c1-64)
     fi
     printf '%s\t%s\t%s\n' "$d" "$vd" "$sha" >> "$tmp"
   done

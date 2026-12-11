@@ -43,6 +43,9 @@
 #   a case is red; the file itself failed (afterAll, a hook, an unhandled error, file status failed; pytest: an error
 #   outside every testcase) or a case skipped -> rosso_raccolta (rosso_import for an import error); verde only if every
 #   case is verde, the count holds and the file did not fail (spec 1.9.0, interface (a), amendment of 23/11).
+#   1.9.4 (C), vitest only: every case adds "segmenti" (ancestorTitles + title), and <id>.json adds "file_fallito":
+#   true for an error of the file itself (a message of the file, a runtime error, or the run failed with no case
+#   failed), false when only cases are red; true when the report cannot be read.
 # - "assorbita": true (L2: NEW file, red at the base with a proven stub, green afterwards) -> the mutation is NOT
 #   run: <id>.json with outcome "assorbita" (counterproof ASSORBITA, reason), no runner. It does not enter the counts
 #   (prove=<n>/<tot> counts only those run); the last line adds "assorbite=<n>". Absorbed only -> exit 0 without
@@ -693,28 +696,35 @@ def casi_vitest_file(report, trel):
         with open(report, encoding="utf-8") as fh:
             rep = json.load(fh)
     except Exception:
-        return "bloccato", T("counterproof.no_json_report"), "", [], False
+        return "bloccato", T("counterproof.no_json_report"), "", [], False, True
     files = [r for r in rep.get("testResults", []) if (r.get("name") or "").replace("\\", "/").endswith("/" + trel)]
     if len(files) != 1:
-        return "rosso_raccolta", T("counterproof.not_collected"), "", [], False
+        return "rosso_raccolta", T("counterproof.not_collected"), "", [], False, True
     fr = files[0]
     casi = []
     for a in fr.get("assertionResults", []):
         st = a.get("status")
         e = "verde" if st == "passed" else "rosso" if st == "failed" else "saltato"
+        # 1.9.4 (C): the structured chain of the case (ancestorTitles + title), read by run-phase.sh (S2_PY visto)
         casi.append({"test_id": a.get("fullName") or "", "nome": a.get("title") or "", "esito": e,
+                     "segmenti": list(a.get("ancestorTitles") or []) + [a.get("title") or ""],
                      "messaggio": norm("\n".join(a.get("failureMessages") or []))[:4000]})
     fmsg = norm(fr.get("message") or "")
     if fr.get("status") == "failed" and fmsg and not casi:
         e, m, msg = suite_red(fmsg, IMPORT_JS)
-        return e, m, msg, casi, False
+        return e, m, msg, casi, False, True
     tot = rep.get("numTotalTests")
     completo = isinstance(tot, int) and tot == len(casi) and len(rep.get("testResults", [])) == 1
     # the file itself failed (afterAll, a hook, an unhandled error: file status failed, a file message, the run not a
     # success) while its cases are listed: never green (spec 1.9.0, interface (a), amendment of 23/11)
     fallito = fr.get("status") == "failed" or bool(fmsg) or rep.get("success") is False \
         or bool(rep.get("numFailedTestSuites")) or bool(rep.get("numRuntimeErrorTestSuites"))  # FILE-FALLITO
-    return esito_file(casi, completo, (fmsg or "status=%s" % fr.get("status")) if fallito else None, IMPORT_JS)
+    # 1.9.4 (C): an error of the file itself, never a red case alone (a red case already makes the run failed:
+    # success false, status failed, numFailedTestSuites): a message of the file, a runtime error, or the run failed
+    # with no case failed (an unhandled error of vitest with every case passed)
+    file_fallito = bool(fmsg) or bool(rep.get("numRuntimeErrorTestSuites")) or (fallito and not any(c["esito"] == "rosso" for c in casi))  # FILE-STESSO-FALLITO
+    return esito_file(casi, completo, (fmsg or "status=%s" % fr.get("status")) if fallito else None, IMPORT_JS) \
+        + (file_fallito,)
 
 
 def casi_pytest_file(report, trel, tp, rc):
@@ -798,7 +808,7 @@ def result(d, out, report, rc, ms, log, cmd, why):
     m0 = entries[0]
     nomut = os.path.exists(os.path.join(d, "nomut")) and rtxt(os.path.join(d, "nomut")) == "1"
     intero = os.path.exists(os.path.join(d, "intero")) and rtxt(os.path.join(d, "intero")) == "1"
-    casi, completo = [], False
+    casi, completo, ffile = [], False, None
     rs0 = m0.get("rosso_se") or {}   # a whole file (intero) names no test
     tid, asserz = rs0.get("test_id", ""), None if nomut else rs0["asserzione"]
     if nomut and not why and runner not in ("vitest", "pytest"):   # 1.9.0 (K3): no report, no outcome to read
@@ -808,7 +818,7 @@ def result(d, out, report, rc, ms, log, cmd, why):
     elif rc == 124 or rc == 137:
         esito, motivo, msg = "bloccato", T("counterproof.timeout"), ""
     elif intero and runner == "vitest":   # 1.9.0 (K3): the whole file, every case of the report
-        esito, motivo, msg, casi, completo = casi_vitest_file(report, trel)
+        esito, motivo, msg, casi, completo, ffile = casi_vitest_file(report, trel)
     elif intero and runner == "pytest":
         esito, motivo, msg, casi, completo = casi_pytest_file(report, trel, rtxt(os.path.join(d, "tpath")), rc)
     elif runner == "vitest":
@@ -844,6 +854,8 @@ def result(d, out, report, rc, ms, log, cmd, why):
             rec["senza_mutazione"] = True
         if intero:   # 1.9.0 (K3): every case of the file and whether the list is the whole report
             rec.update({"intero": True, "casi": casi, "casi_completo": bool(completo)})
+            if runner == "vitest":   # 1.9.4 (C): an error of the file itself; absent for pytest; not computed: true
+                rec["file_fallito"] = True if ffile is None else bool(ffile)
         wjson_out(out, rec)
     print(cp, esito, len(ids), ",".join(ids), "--", motivo)
 

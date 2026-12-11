@@ -1187,17 +1187,21 @@ check "1.9.0 intero senza --senza-mutazione -> exit 64" '[ "$(rc)" = 64 ] && [ !
 FIC_CP_PARALLEL=1 cprs "$NF1"
 check "1.9.0 intero: file tutto verde -> verde, ogni caso elencato con il suo esito, completo, exit 0" '[ "$(rc)" = 0 ] && [ "$(field NFV esito)" = verde ] && [ "$(field NFV intero)" = True ] && [ "$(casi NFV)" = "somma vale uno=verde | altro resta verde=verde True" ]' || casi NFV
 check "  nessun filtro sul nome (-t vuoto)" 'grep -q -- "a.test.ts -t  --reporter" "$FAKE_LOG.all"'
+check "1.9.4 C: intero vitest verde -> file_fallito False nel record" '[ "$(field NFV file_fallito)" = False ]' || field NFV file_fallito
 echo 'export const x = 2 // ROSSO' > "$AD/src.ts"
 FIC_CP_PARALLEL=1 cprs "$NF1"
 cp "$T/src.ts.bak" "$AD/src.ts"
 check "1.9.0 intero: un caso rosso -> rosso, il caso rosso e quello verde elencati, completo" '[ "$(rc)" = 0 ] && [ "$(field NFV esito)" = rosso ] && [ "$(casi NFV)" = "somma vale uno=rosso | altro resta verde=verde True" ]' || casi NFV
+check "1.9.4 C: intero vitest con un caso rosso -> file_fallito False (il rosso e del caso, non del file)" '[ "$(field NFV file_fallito)" = False ]' || field NFV file_fallito
 FAKE_NO_REPORT=1 FIC_CP_PARALLEL=1 cprs "$NF1"
 check "1.9.0 intero: report assente -> bloccato (mai verde), exit 2" '[ "$(rc)" = 2 ] && [ "$(field NFV esito)" = bloccato ] && [ "$(casi NFV)" = " False" ]' || casi NFV
+check "1.9.4 C: intero vitest senza report -> file_fallito True" '[ "$(field NFV file_fallito)" = True ]' || field NFV file_fallito
 FAKE_NUMTOT=3 FIC_CP_PARALLEL=1 cprs "$NF1"
 check "1.9.0 intero: il report dichiara 3 casi, ne elenca 2 -> bloccato, casi_completo falso" '[ "$(rc)" = 2 ] && [ "$(field NFV esito)" = bloccato ] && [ "$(field NFV casi_completo)" = False ]' || casi NFV
 NF2=$(mj nf2.json "[$(nm_file NFP modules/api/tests/test_core.py)]")
 FIC_CP_PARALLEL=1 cprs "$NF2"
 check "1.9.0 intero: pytest file verde -> verde, test_id <percorso>::<nome> come esiti, completo" '[ "$(rc)" = 0 ] && [ "$(field NFP esito)" = verde ] && [ "$(casi NFP)" = "modules/api/tests/test_core.py::test_uno=verde True" ] && grep -q "args=-B -m pytest tests/test_core.py -p" "$FAKE_LOG.all"' || casi NFP
+check "1.9.4 C: intero pytest -> nessuna chiave file_fallito, nessun segmenti nei casi" 'python3 -c "import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r[\"esito\"] == \"verde\" and \"file_fallito\" not in r and all(\"segmenti\" not in c for c in r[\"casi\"]) else 1)" "$OUT/NFP.json"'
 FAKE_PY_CLASS=tests.test_core.TestUno FIC_CP_PARALLEL=1 cprs "$NF2"
 check "  pytest: classe -> <percorso>::TestUno::<nome>" '[ "$(casi NFP)" = "modules/api/tests/test_core.py::TestUno::test_uno=verde True" ]' || casi NFP
 FAKE_PY_TESTS=2 FIC_CP_PARALLEL=1 cprs "$NF2"
@@ -1207,6 +1211,7 @@ check "  pytest: il report dichiara 2 casi, ne elenca 1 -> bloccato" '[ "$(rc)" 
 # not collected (wrong name), report missing -> not verde, exit 2. Counterproof (d): the file-level check taken out.
 FAKE_FILE_FAIL=1 FIC_CP_PARALLEL=1 cprs "$NF1"
 check "1.9.0 intero: il file fallisce fuori dai casi (afterAll) con ogni caso passato -> rosso_raccolta, mai verde, exit 2" '[ "$(rc)" = 2 ] && [ "$(field NFV esito)" = rosso_raccolta ] && [ "$(casi NFV)" = "somma vale uno=verde | altro resta verde=verde True" ] && field NFV messaggio | grep -q "afterAll"' || casi NFV
+check "1.9.4 C: intero vitest, afterAll fallito con ogni caso passato -> file_fallito True" '[ "$(field NFV file_fallito)" = True ]' || field NFV file_fallito
 FAKE_PY_SUITE_ERR=1 FIC_CP_PARALLEL=1 cprs "$NF2"
 check "1.9.0 intero: pytest con un errore fuori da ogni testcase -> rosso_raccolta" '[ "$(rc)" = 2 ] && [ "$(field NFP esito)" = rosso_raccolta ]' || casi NFP
 FAKE_PY_SKIP=1 FIC_CP_PARALLEL=1 cprs "$NF2"
@@ -1416,6 +1421,18 @@ vtrep "$T/vb-x.json" "[$(vcase 'm' 'foo (x)' passed)]"
 check "1.9.4 B: nome foo e solo foo (x) (x non e un describe del caso) -> rosso_raccolta" '[ "$(cpu "$CP" "$T/vb-x.json" classify tests/a.test.ts foo)" = rosso_raccolta ]' || cpu "$CP" "$T/vb-x.json" classify tests/a.test.ts foo
 sed '/^    if segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE$/,+1d' "$HERE/nomi_test.py" > "$T/nomi-senza-variante.py"
 check "controprova 1.9.4 B: nomi_test.py senza RELAZIONE-VARIANTE -> le varianti passate tornano rosso_raccolta (rosso)" '! cmp -s "$HERE/nomi_test.py" "$T/nomi-senza-variante.py" && [ "$(CPU_NOMI="$T/nomi-senza-variante.py" cpu "$CP" "$T/vb-ok.json" classify tests/a.test.ts foo)" = rosso_raccolta ]'
+# 1.9.4 (C): a whole vitest file gives every case its segmenti and the record file_fallito (FILE-STESSO-FALLITO): an
+# error of the file itself, never a red case alone (a red case already makes the run failed in the JSON of vitest)
+vtrep "$T/vc-caso.json" "[$(vcase 'somma' 'vale uno' failed 'AssertionError: x'), $(vcase '' 'altro' passed)]" '"numFailedTestSuites": 1'
+check "1.9.4 C: un caso rosso (success false, status failed, numFailedTestSuites 1, nessun messaggio del file) -> file_fallito False, segmenti" '[ "$(cpu "$CP" "$T/vc-caso.json" intero tests/a.test.ts)" = "rosso casi_completo=True file_fallito=False somma vale uno=somma|vale uno altro=altro" ]' || cpu "$CP" "$T/vc-caso.json" intero tests/a.test.ts
+vtrep "$T/vc-after.json" "[$(vcase 'somma' 'vale uno' passed)]" '"numFailedTestSuites": 1' failed 'Error: afterAll hook failed'
+check "1.9.4 C: messaggio di afterAll con ogni caso passato -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-after.json" intero tests/a.test.ts)" = "rosso_raccolta casi_completo=True file_fallito=True somma vale uno=somma|vale uno" ]' || cpu "$CP" "$T/vc-after.json" intero tests/a.test.ts
+vtrep "$T/vc-rt.json" "[$(vcase 'somma' 'vale uno' passed)]" '"numRuntimeErrorTestSuites": 1'
+check "1.9.4 C: numRuntimeErrorTestSuites 1 -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-rt.json" intero tests/a.test.ts | cut -d" " -f1-3)" = "rosso_raccolta casi_completo=True file_fallito=True" ]' || cpu "$CP" "$T/vc-rt.json" intero tests/a.test.ts
+vtrep "$T/vc-unh.json" "[$(vcase 'somma' 'vale uno' passed)]" '"success": false'
+check "1.9.4 C: ogni caso passato e success false (Unhandled Errors di vitest) -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-unh.json" intero tests/a.test.ts | cut -d" " -f1-3)" = "rosso_raccolta casi_completo=True file_fallito=True" ]' || cpu "$CP" "$T/vc-unh.json" intero tests/a.test.ts
+sed 's/^    file_fallito = .*  # FILE-STESSO-FALLITO$/    file_fallito = fallito  # FILE-STESSO-FALLITO/' "$CP" > "$T/cp-ffall.sh"
+check "controprova 1.9.4 C: file_fallito = fallito -> il caso rosso da file_fallito True (rosso)" 'grep -q "^    file_fallito = fallito  # FILE-STESSO-FALLITO$" "$T/cp-ffall.sh" && [ "$(cpu "$T/cp-ffall.sh" "$T/vc-caso.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]'
 
 echo "counterproof.test.sh: $((n - fail))/$n ok"
 [ $fail -eq 0 ]

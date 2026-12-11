@@ -507,7 +507,9 @@ cat > "$T/cp-s2" <<'EOF'
 #!/usr/bin/env bash
 # counterproof.sh --senza-mutazione <mutations.json>: <id>.json with the esito of S2_CP_<id> (default verde); a voce
 # «intero» (vitest, the whole file): «casi» from the it('…') of the file in PROJECT_ROOT (a victim rosso while the old
-# polluter is there), minus S2_CPSENZA_<id>, and «casi_completo» (S2_CPC_<id>=false: false)
+# polluter is there), minus S2_CPSENZA_<id>, and «casi_completo» (S2_CPC_<id>=false: false); 1.9.4: each case with
+# «segmenti» [<name>] (S2_CPSEG_<id>=no: none) and «file_fallito» false (S2_CPFF_<id>=true or assente). <id> with every
+# character outside [A-Za-z0-9] as «_» (ta-T1 -> S2_CPSENZA_ta_T1)
 [ "$1" = --senza-mutazione ] || exit 64
 d=$(dirname "$2")
 "$FIC_PY" - "$2" "$d" "$FAKE_OUT.cp-s2" <<'PY'
@@ -521,7 +523,13 @@ for e in json.load(open(sys.argv[1], encoding="utf-8")):
         senza = os.environ.get("S2_CPSENZA_" + k, "").split()
         r["casi"] = [{"test_id": n, "esito": "rosso" if old and n.startswith("vittima") else "verde"}
                      for n in re.findall(r"^it\('([^']+)'", src, re.M) if n not in senza]
+        if os.environ.get("S2_CPSEG_" + k) != "no":   # 1.9.4 (C): the it(...) are at the first level
+            for c in r["casi"]:
+                c["segmenti"] = [c["test_id"]]
         r["casi_completo"] = os.environ.get("S2_CPC_" + k, "true") == "true"
+        ff = os.environ.get("S2_CPFF_" + k, "false")   # 1.9.4 (C): true, false, assente (the key left out)
+        if ff != "assente":
+            r["file_fallito"] = ff == "true"
         if "S2_CP_" + k not in os.environ and any(c["esito"] == "rosso" for c in r["casi"]):
             r["esito"] = "rosso"
     json.dump(r, open(os.path.join(sys.argv[2], e["id"] + ".json"), "w"))
@@ -752,19 +760,54 @@ DEVV="test-difettoso: T1 — stato-condiviso — DATI resta modificato per vitti
 s2x v1 "${VIT[@]}" -- "$DEVV"
 check "S2 verde (vitest, stato-condiviso, structuredClone, modulo senza preparati): OK, V verde nel file nuovo da due lanci del file intero" '[ "$(se1 v1)" = "PHASE RESULT implement: OK — fatto" ] && grep -q "^v1 $TW/fic-prova-v1-implement-a-[^ ]* vittima$" "$T/v1.cp-s2" && grep -q "^f1-1 $RW intero$" "$T/v1.cp-s2" && grep -q "^f2-1 $RW intero$" "$T/v1.cp-s2" && nowt' "$(se1 v1)"
 check "  correzioni.json: la vittima vitest «vittima», structuredClone, gli esiti misurati" '"$FIC_PY" -c "import json,sys; d=json.load(open(sys.argv[1], encoding=\"utf-8\"))[\"T1\"]; v=d[\"vittima\"]; assert v[\"test_id\"] == \"vittima\" and d[\"trasformazione\"].endswith(\"structuredClone\") and v[\"nel_file_con_tn_nuovo\"] == [\"verde\", \"verde\"] and v[\"nel_file_con_tn_vecchio\"] == [\"rosso\", \"rosso\"]" "$TRUN2/test-red/correzioni.json"'
+# 1.9.4 (C): the old Tn seen green in a whole-file run on tree A (ta-T1), the new one in the two runs of the victim; the
+# JSON files VISTO read (listed in .visti, the f1/f2 copied into the files of T1) enter the sha of the proofs
+V1P="$TRUN2/log/v1-implement.dif-T1"
+check "  1.9.4 C: un lancio del file intero sull albero A (ta-T1) nel registro delle controprove finte" 'grep -q "^ta-T1 $TW/fic-prova-v1-implement-a-[^ ]* intero$" "$T/v1.cp-s2"' "$(cat "$T/v1.cp-s2")"
+check "  1.9.4 C: .visti elenca ta-T1.json e le copie f1/f2 di T1; lo sha del registro comprende quei file" '[ "$(grep -c . "$V1P.visti")" = 3 ] && grep -q "/v1-implement\.ta-T1/ta-T1\.json$" "$V1P.visti" && grep -qxF "$V1P.f1.json" "$V1P.visti" && grep -qxF "$V1P.f2.json" "$V1P.visti" && s=$(cat "$V1P.corretto" "$V1P.diff" "$V1P.prova-a.esiti.json" "$V1P.prova-a2.esiti.json" "$V1P.prova-b.esiti.json" "$V1P.verde2.esiti.json" $(cat "$V1P.visti") | sha256sum | cut -c1-64) && grep -q "	$s$" "$TRUN2/log/v1-implement.deviazioni-impl"' "$(cat "$V1P.visti" 2>&1)"
 s2k v2 "^PHASE RESULT implement: STOP — nessuna vittima di T1 .*vittima: absent" "S2 vitest: V assente dal file intero (counterproof) → STOP d_victim" "${VIT[@]}" S2_CPSENZA_f1_1=vittima -- "$DEVV"
 s2k v3 "^PHASE RESULT implement: STOP — nessuna vittima di T1 .*vittima: verde, verde" "S2 vitest: casi_completo false → STOP d_victim (V verde ma il file non è completo)" "${VIT[@]}" S2_CPC_f1_1=false -- "$DEVV"
 s2k v4 "^PHASE RESULT implement: STOP — nessuna vittima di T1 .*vittima: verde, verde" "S2 vitest: file intero rosso_raccolta (afterAll fallito, casi tutti verdi) → STOP d_victim" "${VIT[@]}" S2_CP_f1_1=rosso_raccolta -- "$DEVV"
 TAB=$'\t'
 if mrp_mut "s/^      \"verde${TAB}1${TAB}\"\\*\"|verde${TAB}1${TAB}\"\\*) vic=/      \"verde${TAB}\"?\"${TAB}\"*\"|verde${TAB}\"?\"${TAB}\"*) vic=/"; then
   s2x c8 "${VIT[@]}" S2_CPC_f1_1=false -- "$DEVV" "" "" "$MRP"
-  check "controprova S2 vitest: senza la condizione «file completo» il caso «casi_completo false» passa (rosso)" 'se1 c8 | grep -q "^PHASE RESULT implement: OK"' "$(se1 c8)"
+  # 1.9.4: the incomplete file then stops at VISTO-FASE (the new Tn seen in the same runs), past the victim check
+  check "controprova S2 vitest: senza la condizione «file completo» il caso «casi_completo false» passa la vittima (rosso)" 'se1 c8 | grep -q "^PHASE RESULT implement: \(OK\|STOP — T1 non si vede verde nel suo file sull.albero della fase (incompleto)\)"' "$(se1 c8)"
 else check "controprova vitest file completo: la mutazione si applica" false; fi
 cp "$RP" "$MRP"
 if mrp_mut 's/ and d.get("esito") in ("verde", "rosso")$//'; then
   s2x c9 "${VIT[@]}" S2_CP_f1_1=rosso_raccolta -- "$DEVV" "" "" "$MRP"
   check "controprova S2 vitest: senza la condizione «file intero eseguito» il caso rosso_raccolta passa (rosso)" 'se1 c9 | grep -q "^PHASE RESULT implement: OK"' "$(se1 c9)"
 else check "controprova vitest file intero eseguito: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
+# 1.9.4 (C): «verde» only if seen. The vitest log never lists the cases of a green file: D3-A (the old Tn on tree A, a
+# whole-file run ta-T1), D5 (the new Tn in the two whole-file runs of the victim) and R5 of s2_rilievo (tf-T1) read the
+# whole-file result of the counterproof: complete, no error of the file itself, every case of Tn verde
+s2k va "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull'albero A (absent)" "1.9.4 C (v-a): D3-A, T1 assente dal file intero sull albero A → STOP green_unseen (1.9.3: OK)" "${VIT[@]}" S2_CPSENZA_ta_T1=uno -- "$DEVV"
+s2k vb "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull'albero della fase (absent)" "1.9.4 C (v-b): D5, T1 assente dal primo lancio del file intero della vittima → STOP green_unseen" "${VIT[@]}" S2_CPSENZA_f1_1=uno -- "$DEVV"
+s2k vc "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull'albero A (absent)" "1.9.4 C (v-c): casi senza segmenti (una controprova vecchia) → absent, STOP (fail-closed)" "${VIT[@]}" S2_CPSEG_ta_T1=no -- "$DEVV"
+s2k ve "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull'albero A (fallito)" "1.9.4 C (v-e): file_fallito vero → STOP green_unseen (fallito)" "${VIT[@]}" S2_CPFF_ta_T1=true -- "$DEVV"
+s2k ve2 "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull'albero A (fallito)" "1.9.4 C (v-e): record senza file_fallito (assente = fallito) → STOP green_unseen (fallito)" "${VIT[@]}" S2_CPFF_ta_T1=assente -- "$DEVV"
+s2k vi "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull'albero A (incompleto)" "1.9.4 C: casi_completo falso sull albero A → STOP green_unseen (incompleto)" "${VIT[@]}" S2_CPC_ta_T1=false -- "$DEVV"
+s2x vg "${VIT[@]}" S2_CP_ta_T1=rosso_raccolta -- "$DEVV"
+check "1.9.4 C (v-e'): guardia, un altro caso del file saltato (esito rosso_raccolta, file_fallito falso) → nessuno STOP da VISTO-A, OK" '[ "$(se1 vg)" = "PHASE RESULT implement: OK — fatto" ]' "$(se1 vg)"
+if mrp_mut 's/^    elif d.get("file_fallito") is not False:  # VISTO-FILE$/    elif d.get("file_fallito") is not False or d.get("esito") not in ("verde", "rosso"):  # VISTO-FILE/'; then
+  s2x cg "${VIT[@]}" S2_CP_ta_T1=rosso_raccolta -- "$DEVV" "" "" "$MRP"
+  check "controprova 1.9.4 C (v-e'): VISTO che chiede l esito del file in verde/rosso → STOP green_unseen sul file con un caso saltato (rosso)" 'se1 cg | grep -q "^PHASE RESULT implement: STOP — T1 non si vede verde nel suo file sull.albero A (fallito)"' "$(se1 cg)"
+else check "controprova 1.9.4 C (v-e'): la mutazione si applica" false; fi
+cp "$RP" "$MRP"
+# the sha of the proofs: only the files VISTO read in this call; a ta JSON of another Tn left in the run dir does not enter
+s2x vs "${VIT[@]}" -- "$DEVV" "" 'mkdir -p "$TRUN2/log/vs-implement.ta-T9" && printf "{\"casi\": []}\n" > "$TRUN2/log/vs-implement.ta-T9/ta-T9.json"'
+VSP="$TRUN2/log/vs-implement.dif-T1"
+check "1.9.4 C: un ta-T9.json lasciato nella cartella non entra nello sha (solo i file di .visti)" '[ "$(se1 vs)" = "PHASE RESULT implement: OK — fatto" ] && [ -f "$TRUN2/log/vs-implement.ta-T9/ta-T9.json" ] && ! grep -q T9 "$VSP.visti" && s=$(cat "$VSP.corretto" "$VSP.diff" "$VSP.prova-a.esiti.json" "$VSP.prova-a2.esiti.json" "$VSP.prova-b.esiti.json" "$VSP.verde2.esiti.json" $(cat "$VSP.visti") | sha256sum | cut -c1-64) && grep -q "	$s$" "$TRUN2/log/vs-implement.deviazioni-impl"' "$(se1 vs)"
+check "1.9.4 C: pytest, nessun file in .visti (lo sha di 1.9.3)" '[ ! -s "$TRUN2/log/b1-implement.dif-T1.visti" ]'
+# controprova C (a part, R5 after its fixture below): the checks marked VISTO-A and VISTO-FASE taken out
+if mrp_mut 's/^.*# VISTO-A$/    :/; s/^.*# VISTO-FASE$/    :/; s/^.*# VISTO-R5$/    :/'; then
+  s2x cva "${VIT[@]}" S2_CPSENZA_ta_T1=uno -- "$DEVV" "" "" "$MRP"
+  check "controprova 1.9.4 C: senza VISTO-A il caso (v-a) torna OK (rosso)" '[ "$(se1 cva)" = "PHASE RESULT implement: OK — fatto" ]' "$(se1 cva)"
+  s2x cvb "${VIT[@]}" S2_CPSENZA_f1_1=uno -- "$DEVV" "" "" "$MRP"
+  check "controprova 1.9.4 C: senza VISTO-FASE il caso (v-b) torna OK (rosso)" '[ "$(se1 cvb)" = "PHASE RESULT implement: OK — fatto" ]' "$(se1 cvb)"
+else check "controprova 1.9.4 C: la mutazione si applica" false; fi
 cp "$RP" "$MRP"
 # rilievo 2: plan-check.sh deviazione exits 2 with a traceback and no «Deviazione: STOP — » line (a wrapper in the copy of
 # the plugin $HC; both phases with $MRP); the session leaves a stale .ingressi and correzione.json in the run dir
@@ -1001,6 +1044,37 @@ if mrp_mut 's/^  { \[ -n "\$alb" \] && bash "\$PC" rilievi-test .*# R1-COLLEGAME
   rtrev 8 "" "$MRP"; rtfix 14-fix "$T/rt-a.py" "$(rtd "$RTKC")" pieno "$MRP"
   check "controprova S5: senza R1 la chiave di un rilievo su un altro file passa e torna OK (il caso rt_link sarebbe rosso)" '[ "$(re1 14-fix)" = "PHASE RESULT fix: OK — fatto" ]' "$(re1 14-fix)"
 else check "controprova S5 R1: la mutazione si applica" false; fi
+cp "$RP" "$MRP"; rm -rf "$FIC_LOCK"
+# 1.9.4 (C, v-d): R5 of s2_rilievo for vitest. The vitest fixture of section 14 (VIT): test-red with s2v-new.ts (T1 = uno,
+# red on its text on the stub), a major finding on line 9 (the expect in the body of uno, so R1 links it), the fix adds
+# only an import of a new name (corretto --classe rilievo for vitest admits only that) and the code
+sed "2a import { pulisci } from '../src/pulizia'" "$T/s2v-new.ts" > "$T/s2v-imp.ts"
+rtrevv() { # [run-phase]: test-red of the vitest fixture, then 13-review with its finding; RTVK = the key of the finding
+  ( for a in "${VIT[@]}"; do export "$a"; done
+    S2_RED_CMD="bash $T/s2-scrivi.sh \"\$FIC_REPO/$V_CO\" stub \"\$FIC_REPO/$V_TF\" $T/s2v-new.ts" s2red 11-test-red "${1:-}" >/dev/null )
+  "$FIC_PY" -c 'import json, sys
+json.dump({"fase": "review", "esito": "OK", "motivo": "x", "deviazioni": [], "bloccato_su": "nessuno", "file": [], "gate_interni": [],
+           "finding": [{"severita": "major", "file": sys.argv[2], "riga": 9, "testo": "uno: lo stato condiviso resta nel modulo, serve la pulizia"}]},
+          open(sys.argv[1], "w", encoding="utf-8"))' "$TRUN2/log/13-review.result.json" "$V_TF"
+  RTVK=$("$FIC_PY" -c 'import hashlib, json, sys; print(hashlib.sha256(json.dumps(json.load(open(sys.argv[1], encoding="utf-8"))["finding"][0], sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:8])' "$TRUN2/log/13-review.result.json" | tr -d '\r')
+}
+rtfixv() { # <label> [run-phase]: the fix with the import and the code, declared as rilievo-test (env: the fake counterproof)
+  local dv; dv=$(rtd "$RTVK" "uno: la pulizia dello stato condiviso, solo un import in piu")
+  ( for a in "${VIT[@]}"; do export "$a"; done
+    FAKE_OUT="$T/rt-$1" FIC_GATES="$T/gates-s2" FIC_COUNTERPROOF="$T/cp-s2" \
+      FAKE_CMD="bash $T/s2-scrivi.sh \"\$FIC_REPO/$V_CO\" impl \"\$FIC_REPO/$V_TF\" $T/s2v-imp.ts" \
+      FAKE_JUDGE="bash \"$T/giudice-rt.sh\" pieno \"$dv\" T1 $RTVK" FAKE_RESULT="$(fixres "[\"$dv\"]")" \
+      bash "${2:-$RP}" "$TRUN2" "$1" "$T/prompt.md" 2>"$T/rt-$1.err" </dev/null )
+  true
+}
+rtrevv; rtfixv 14-fix
+check "1.9.4 C (v-d): rilievo-test vitest, T1 visto verde nel file intero sull albero della fase → PHASE RESULT fix: OK, tf-T1 intero" '[ "$(re1 14-fix)" = "PHASE RESULT fix: OK — fatto" ] && grep -q "^tf-T1 $RW intero$" "$T/rt-14-fix.cp-s2" && grep -q "/14-fix\.tf-T1/tf-T1\.json$" "$TRUN2/log/14-fix.dif-T1.visti"' "$(re1 14-fix)"
+rtrevv; S2_CPSENZA_tf_T1=uno rtfixv 14-fix
+check "1.9.4 C (v-d): T1 assente dal file intero della fase (R5) → STOP green_unseen (1.9.3: OK)" 're1 14-fix | grep -q "^PHASE RESULT fix: STOP — T1 non si vede verde nel suo file sull.albero della fase (absent): " && [ ! -f "$TRUN2/log/14-fix.deviazioni-impl" ]' "$(re1 14-fix)"
+if mrp_mut 's/^.*# VISTO-A$/    :/; s/^.*# VISTO-FASE$/    :/; s/^.*# VISTO-R5$/    :/'; then
+  rtrevv "$MRP"; S2_CPSENZA_tf_T1=uno rtfixv 14-fix "$MRP"
+  check "controprova 1.9.4 C: senza VISTO-R5 il caso (v-d) torna OK (rosso)" '[ "$(re1 14-fix)" = "PHASE RESULT fix: OK — fatto" ]' "$(re1 14-fix)"
+else check "controprova 1.9.4 C R5: la mutazione si applica" false; fi
 cp "$RP" "$MRP"; rm -rf "$FIC_LOCK"
 
 echo "run-phase-s2.test.sh: $((n - fail))/$n ok"
