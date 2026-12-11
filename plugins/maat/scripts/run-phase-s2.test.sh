@@ -479,6 +479,10 @@ if ju and not noev:
     open(os.path.join(ev, "tests-be.junit.xml"), "w", encoding="utf-8").write(
         '<?xml version="1.0"?><testsuites><testsuite name="pytest">%s</testsuite></testsuites>\n' % "".join(junit(r, n, s) for r, cs in ju for n, s in cs))
     json.dump({"gate": "tests-be", "esito": "FAIL" if ko["be"] else "PASS", "report": "tests-be.junit.xml", "motivo": ""}, open(os.path.join(ev, "tests-be.json"), "w"))
+if vt and not noev and os.environ.get("S2_VTLOG"):   # 1.9.4 (review 2): the vitest log given whole (a describe matrix)
+    open(os.path.join(ev, "tests-fe.log"), "w", encoding="utf-8").write(open(os.environ["S2_VTLOG"], encoding="utf-8").read())
+    json.dump({"gate": "tests-fe", "esito": "FAIL", "report": "tests-fe.log", "motivo": ""}, open(os.path.join(ev, "tests-fe.json"), "w"))
+    sys.exit(1)
 if vt and not noev:
     L, B, tot = [], [], 0
     for rel, cs in vt:
@@ -509,7 +513,8 @@ cat > "$T/cp-s2" <<'EOF'
 # «intero» (vitest, the whole file): «casi» from the it('…') of the file in PROJECT_ROOT (a victim rosso while the old
 # polluter is there), minus S2_CPSENZA_<id>, and «casi_completo» (S2_CPC_<id>=false: false); 1.9.4: each case with
 # «segmenti» [<name>] (S2_CPSEG_<id>=no: none) and «file_fallito» false (S2_CPFF_<id>=true or assente); the cases
-# named in S2_CPSALTA_<id> «saltato». <id> with every character outside [A-Za-z0-9] as «_» (ta-T1 -> S2_CPSENZA_ta_T1)
+# named in S2_CPSALTA_<id> «saltato». <id> with every character outside [A-Za-z0-9] as «_» (ta-T1 -> S2_CPSENZA_ta_T1). 1.9.4 (review 2): S2_CPCASI_<id>, a JSON file
+# with the «casi» of a whole file (a describe matrix)
 [ "$1" = --senza-mutazione ] || exit 64
 d=$(dirname "$2")
 "$FIC_PY" - "$2" "$d" "$FAKE_OUT.cp-s2" <<'PY'
@@ -518,6 +523,7 @@ for e in json.load(open(sys.argv[1], encoding="utf-8")):
     k = re.sub(r"[^A-Za-z0-9]", "_", e["id"])
     r = {"id": e["id"], "esito": os.environ.get("S2_CP_" + k, "verde"), "senza_mutazione": True}
     if e.get("intero"):
+        r.update(intero=True, test=e["test"])   # as the real one: the record carries its entry (dict(entry))
         src = open(os.path.join(os.environ["PROJECT_ROOT"], e["test"]["percorso"]), encoding="utf-8").read()
         old = re.search(r"^  const d = DATI$", src, re.M) is not None
         senza = os.environ.get("S2_CPSENZA_" + k, "").split()
@@ -527,6 +533,8 @@ for e in json.load(open(sys.argv[1], encoding="utf-8")):
         if os.environ.get("S2_CPSEG_" + k) != "no":   # 1.9.4 (C): the it(...) are at the first level
             for c in r["casi"]:
                 c["segmenti"] = [c["test_id"]]
+        if os.environ.get("S2_CPCASI_" + k):
+            r["casi"] = json.load(open(os.environ["S2_CPCASI_" + k], encoding="utf-8"))
         r["casi_completo"] = os.environ.get("S2_CPC_" + k, "true") == "true"
         ff = os.environ.get("S2_CPFF_" + k, "false")   # 1.9.4 (C): true, false, assente (the key left out)
         if ff != "assente":
@@ -1076,6 +1084,44 @@ if mrp_mut 's/^.*# VISTO-A$/    :/; s/^.*# VISTO-FASE$/    :/; s/^.*# VISTO-R5$/
   rtrevv "$MRP"; S2_CPSENZA_tf_T1=uno rtfixv 14-fix "$MRP"
   check "controprova 1.9.4 C: senza VISTO-R5 il caso (v-d) torna OK (rosso)" '[ "$(re1 14-fix)" = "PHASE RESULT fix: OK — fatto" ]' "$(re1 14-fix)"
 else check "controprova 1.9.4 C R5: la mutazione si applica" false; fi
+cp "$RP" "$MRP"; rm -rf "$FIC_LOCK"
+
+# 1.9.4 (review 2): test-red with a describe matrix in the vitest log (variants «uno (a)», «uno (b)» of T1 «uno»): rossi
+# lists the file in intero_richiesto, run-phase runs the whole file with the counterproof (s2_cp, id intero-1) and calls
+# rossi again with --intero on the same evidence. The record decides: every variant red = OK; the literal «uno» passed
+# (never in the text log) or a run without a record = STOP
+VS='⎯⎯⎯⎯⎯⎯⎯'
+printf '%s\n' ' ❯ tests/fmtp.test.ts  (3 tests | 2 failed) 5ms' '   ❯ tests/fmtp.test.ts > somma > a > uno (a)' '   ❯ tests/fmtp.test.ts > somma > b > uno (b)' \
+  "$VS Failed Tests 2 $VS" ' FAIL  tests/fmtp.test.ts > somma > a > uno (a)' "AssertionError: expected '' to be '1 prelievo fallito' // Object.is equality" \
+  ' ❯ tests/fmtp.test.ts:9:20' "$VS[1/2]$VS" ' FAIL  tests/fmtp.test.ts > somma > b > uno (b)' "AssertionError: expected '' to be '1 prelievo fallito' // Object.is equality" \
+  ' ❯ tests/fmtp.test.ts:12:20' "$VS[2/2]$VS" '      Tests  2 failed | 1 passed (3)' > "$T/vtm.log"
+vcasi() { # <file> <esito of the literal «uno»: verde|saltato|-> → the casi of the matrix, both variants red
+  "$FIC_PY" -c 'import json, sys
+c = [{"test_id": " somma a uno (a)", "nome": "uno (a)", "esito": "rosso", "segmenti": ["", "somma", "a", "uno (a)"], "messaggio": "x"},
+     {"test_id": " somma b uno (b)", "nome": "uno (b)", "esito": "rosso", "segmenti": ["", "somma", "b", "uno (b)"], "messaggio": "x"}]
+if sys.argv[2] != "-":
+    c.insert(0, {"test_id": " somma uno", "nome": "uno", "esito": sys.argv[2], "segmenti": ["", "somma", "uno"], "messaggio": ""})
+json.dump(c, open(sys.argv[1], "w", encoding="utf-8"))' "$1" "$2"
+}
+vcasi "$T/vtm-ok.json" -; vcasi "$T/vtm-lit.json" verde
+vtm() { # <label> <casi file> [counterproof] [run-phase]: test-red of the vitest fixture with the matrix log
+  ( for a in "${VIT[@]}"; do export "$a"; done
+    FIC_COUNTERPROOF="${3:-$T/cp-s2}" S2_VTLOG="$T/vtm.log" S2_CPCASI_intero_1="$2" s2red "$1" "${4:-}" >/dev/null )
+}
+r2e() { sed -n 1p "$TRUN2/log/$1.esito"; }
+r2t() { # the esito of T1 in test-red/rossi.json (an indented JSON: never a grep on one line)
+  "$FIC_PY" -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["test"]["T1"]["esito"])' "$TRUN2/test-red/rossi.json" 2>/dev/null
+}
+vtm 21-test-red "$T/vtm-ok.json"
+check "1.9.4 review 2: matrice nel log, record del file intero con ogni variante rossa → test-red OK, T1 dimostrato" 'r2e 21-test-red | grep -q ": OK" && grep -q "^intero-1 $RW intero$" "$T/21-test-red.cp-s2" && [ "$(r2t)" = dimostrato ] && [ -f "$TRUN2/log/21-test-red.intero/intero-1.json" ]' "$(r2e 21-test-red) $(r2t) $(cat "$T/21-test-red.cp-s2" 2>&1)"
+vtm 22-test-red "$T/vtm-lit.json"
+check "1.9.4 review 2 (A1): il letterale «uno» passato nel record del file intero → test-red STOP, mai dimostrato" 'r2e 22-test-red | grep -q "^PHASE RESULT test-red: STOP — " && [ -n "$(r2t)" ] && [ "$(r2t)" != dimostrato ]' "$(r2e 22-test-red)"
+vtm 23-test-red "$T/vtm-ok.json" "$T/non-esiste"
+check "1.9.4 review 2: il lancio del file intero non da un record → STOP (varianti non reclamate), AVVISO" 'r2e 23-test-red | grep -q "^PHASE RESULT test-red: STOP — " && grep -q "^AVVISO: il lancio del file intero di $V_TF per le varianti di una matrice di describe non è utilizzabile" "$TRUN2/log/23-test-red.esito"' "$(r2e 23-test-red) $(grep AVVISO "$TRUN2/log/23-test-red.esito" 2>&1)"
+if mrp_mut 's/^      INTERO_ARG=(); \[ \$rc -eq 1 \] \&\& intero_rossi .*# 1.9.4 (review 2): INTERO$/      INTERO_ARG=()/'; then
+  vtm 24-test-red "$T/vtm-ok.json" "" "$MRP"
+  check "controprova 1.9.4 review 2: senza il lancio del file intero (INTERO) la matrice resta STOP (rosso)" 'r2e 24-test-red | grep -q "^PHASE RESULT test-red: STOP — "' "$(r2e 24-test-red)"
+else check "controprova 1.9.4 review 2 INTERO: la mutazione si applica" false; fi
 cp "$RP" "$MRP"; rm -rf "$FIC_LOCK"
 
 echo "run-phase-s2.test.sh: $((n - fail))/$n ok"

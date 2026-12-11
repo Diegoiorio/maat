@@ -109,7 +109,8 @@ for piano, segs in (("foo", ["m", "web", "foo (web)"]), ("m > web > foo", ["m", 
 for k, piano, casi in (("due", "foo", [["m", "web", "foo (web)"], ["m", "node", "foo (node)"]]),
                        ("letterale", "foo", [["m", "foo"], ["m", "web", "foo (web)"], ["m", "node", "foo (node)"]]),
                        ("una", "foo", [["m", "foo (m)"]]),
-                       ("pieno", "m > foo", [["m", "foo"], ["m", "web", "foo (web)"], ["m", "node", "foo (node)"]])):
+                       ("pieno", "m > foo", [["m", "foo"], ["m", "web", "foo (web)"], ["m", "node", "foo (node)"]]),
+                       ("sceglie", "web > foo", [["m", "web", "foo (web)"], ["m", "node", "foo (node)"]])):
     try:
         print("matrice\t%s\t%s" % (k, nt.matrice(piano, casi)))
     except AttributeError:
@@ -140,6 +141,7 @@ check "variante (1.9.4, B): foo su m > web > foo (web) = web; il nome intero sce
 check "variante (1.9.4, B): suffisso che non e un describe del caso, o describe esterno senza quello della variante = None" 'printf "%s\n" "$o" | grep -qx "variante	None	foo" && printf "%s\n" "$o" | grep -qx "variante	None	m > foo"'
 check "matrice (1.9.4, review): due varianti e nessun caso letterale = vera" 'printf "%s\n" "$o" | grep -qx "matrice	due	True"'
 check "matrice (1.9.4, review): il caso letterale nel file (foo accanto alle varianti) = falsa" 'printf "%s\n" "$o" | grep -qx "matrice	letterale	False" && printf "%s\n" "$o" | grep -qx "matrice	pieno	False"'
+check "matrice (1.9.4, review 2): il nome che sceglie la variante web col suo describe vede la matrice della foglia = vera" 'printf "%s\n" "$o" | grep -qx "matrice	sceglie	True"'
 check "matrice (1.9.4, review): una sola variante (un describe con «foo (m)») = falsa" 'printf "%s\n" "$o" | grep -qx "matrice	una	False"'
 
 # counterproof: relazione reduced to equality -> the descendant and ancestor cases are red
@@ -170,6 +172,9 @@ check "controprova (1.9.4, review): senza LETTERALE il file con il caso foo torn
 sed 's/^    return vs is not None and len(vs) >= 2  # MATRICE$/    return vs is not None  # MATRICE/' "$NT" > "$T/mut5.py"
 esegui "$T/mut5.py"
 check "controprova (1.9.4, review): senza le due varianti un describe solo con foo (m) torna una matrice (rosso)" '! cmp -s "$NT" "$T/mut5.py" && tr -d "\r" < "$T/out" | grep -qx "matrice	una	True"'
+sed 's/^        v = variante(leaf\[0\], s)$/        v = variante(nome_piano, s)/' "$NT" > "$T/mut6.py"
+esegui "$T/mut6.py"
+check "controprova (1.9.4, review 2): con le varianti del nome intero il nome che sceglie la variante non vede la matrice (rosso)" '! cmp -s "$NT" "$T/mut6.py" && tr -d "\r" < "$T/out" | grep -qx "matrice	sceglie	False"'
 
 echo "nomi_test.test.sh: $pass ok, $fail falliti"
 [ "$fail" = 0 ]

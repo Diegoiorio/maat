@@ -3902,12 +3902,33 @@ if mutpc nna 's/^\( *\)if out\[tid\]\[0\] == "verde":  # NOME-NON-ATTRIBUITO.*$/
   expect 1 "^conflitto: tests/a.test.ts > somma > uno > vale due \(x\) — " "controprova 1.9.4 A: senza NOME-NON-ATTRIBUITO il blocco torna un conflitto (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-nna/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
 else echo "FAIL [controprova 1.9.4 A: la mutazione non si applica]"; fail=$((fail+1)); fi
 
+# 1.9.4 (review 2): vti <dir> <test file under the module> <case>…: the record of a whole-file run of the counterproof
+# (counterproof.sh --senza-mutazione, an «intero» entry) as rossi --intero reads it; <case> = «<segments joined by |>=
+# <verde|rosso|saltato>», the segments as the JSON report of vitest gives them (ancestorTitles, a leading empty one, title)
+vti() { local d=$1 f=$2; shift 2; mkdir -p "$d"; "$FIC_PY" - "$d/intero-${f//\//_}.json" "modules/app/apps/admin/$f" "$@" <<'PY'
+import json, sys
+casi = []
+for a in sys.argv[3:]:
+    s, e = a.rsplit("=", 1)
+    seg = s.split("|")
+    casi.append({"test_id": " ".join(seg).strip(), "nome": seg[-1], "esito": e, "segmenti": seg, "messaggio": ""})
+json.dump({"id": "intero-1", "file": sys.argv[2], "intero": True, "test": {"percorso": sys.argv[2]}, "esito": "rosso",
+           "controprova": "-", "senza_mutazione": True, "casi": casi, "casi_completo": True, "file_fallito": False},
+          open(sys.argv[1], "w", encoding="utf-8"))
+PY
+}
+# the matrix uno/due of the log VT_GRP, every variant red (and another green case of the file)
+vti "$T/int-grp" tests/a.test.ts '|somma|uno|vale due (uno)=rosso' '|somma|due|vale due (due)=rosso' '|somma|altro=verde'
+vti "$T/int-calc" tests/a.test.ts '|somma|uno|calc|vale due (uno)=rosso' '|somma|due|calc|vale due (due)=rosso'
+vti "$T/int-dp" tests/a.test.ts '|uno|vale due (uno)=rosso' '|due|vale due (due)=rosso'
+vti "$T/int-x" tests/a.test.ts '|somma|vale due (somma)=rosso' '|x|vale due (x)=rosso'
+
 # ── 1.9.4 (B): the source title of an `it` run by a describe matrix (one describe per target, the title with the suffix
 #    « (<target>)») is `uguale` to each printed variant «… > uno > vale due (uno)» ──────────────────────────────────────
-expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B (i): nome di sola foglia, matrice uno/due con intestazioni raggruppate = dimostrato (1.9.3: verde + conflitti)" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/b94.run"
-expect 0 "^rossi: esito=OK" "1.9.4 B (i): esito OK" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/b94.run"
-refute "^(conflitto|gemello):" "1.9.4 B (i): nessun conflitto, nessun gemello (le varianti sono di T1)" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/b94.run"
-expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 B: relazione senza RELAZIONE-VARIANTE (NOMI_TEST_PY) = (i) torna STOP (rosso)" -- env NOMI_TEST_PY="$NT_SENZA_B" bash "$PC" rossi "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/b94.run"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B (i): nome di sola foglia, matrice uno/due con intestazioni raggruppate = dimostrato (1.9.3: verde + conflitti)" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
+expect 0 "^rossi: esito=OK" "1.9.4 B (i): esito OK" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
+refute "^(conflitto|gemello):" "1.9.4 B (i): nessun conflitto, nessun gemello (le varianti sono di T1)" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 B: relazione senza RELAZIONE-VARIANTE (NOMI_TEST_PY) = (i) torna STOP (rosso)" -- env NOMI_TEST_PY="$NT_SENZA_B" bash "$PC" rossi "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
 VT_PRJ2=$(printf '%s\n' ' ❯ |web| tests/a.test.ts  (1 test | 1 failed) 5ms' ' ❯ |node| tests/a.test.ts  (1 test | 1 failed) 5ms' \
   ' FAIL  |web| tests/a.test.ts > somma > vale due' "$AS2" "$L7" "$VSEP[1/2]$VSEP" \
   ' FAIL  |node| tests/a.test.ts > somma > vale due' "$AS2" "$L7" "$VSEP[2/2]$VSEP" '      Tests  2 failed (2)')
@@ -3920,43 +3941,43 @@ refute "^(conflitto|gemello):" "1.9.4 B (i-e): progetti veri, nessun conflitto n
 ev93 "$T/ev94-ib" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7")
 " "$(vtb 'somma > due > vale due (due)' 'TypeError: f is not a function' "$L7")
 ")"
-expect 1 "^rosso T1: rosso_diverso modules/app/apps/admin/tests/a.test.ts:7 — variante tests/a.test.ts > somma > due > vale due \(due\): " "1.9.4 B-severa (i-b): la variante due rossa per un TypeError = rosso_diverso col motivo della variante" -- r93 "$T/a94.md" --evidence "$T/ev94-ib" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: rosso_diverso modules/app/apps/admin/tests/a.test.ts:7 — variante tests/a.test.ts > somma > due > vale due \(due\): " "1.9.4 B-severa (i-b): la variante due rossa per un TypeError = rosso_diverso col motivo della variante" -- r93 "$T/a94.md" --evidence "$T/ev94-ib" --intero "$T/int-grp" --run-dir "$T/b94.run"
 ev93 "$T/ev94-ic2" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7")
 " "$(vtb 'somma > due > vale due (due)' "$AS2")
 ")"
-expect 1 "^rosso T1: rosso_senza_asserzione — variante tests/a.test.ts > somma > due > vale due \(due\): " "1.9.4 B-severa (i-c): la variante due senza la posizione nel file del test = rosso_senza_asserzione sulla variante" -- r93 "$T/a94.md" --evidence "$T/ev94-ic2" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: rosso_senza_asserzione — variante tests/a.test.ts > somma > due > vale due \(due\): " "1.9.4 B-severa (i-c): la variante due senza la posizione nel file del test = rosso_senza_asserzione sulla variante" -- r93 "$T/a94.md" --evidence "$T/ev94-ic2" --intero "$T/int-grp" --run-dir "$T/b94.run"
 ev93 "$T/ev94-idv" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   × vale due (uno) 2ms' '   ✓ vale due (due) 1ms' \
   ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
-expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:7 — la variante vale due \(due\) è verde sulla base mentre tests/a.test.ts > somma > uno > vale due \(uno\) è rossa: .*«modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(uno\)»" "1.9.4 B-severa (i-d): solo la variante uno rossa, ✓ vale due (due) nell'albero = variante_verde" -- r93 "$T/a94.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
-expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B-severa (i-d): lo stesso log col nome intero della variante uno = dimostrato (N2-b invariato)" -- r93 "$T/n2b.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:7 — la variante vale due \(due\) è verde sulla base mentre tests/a.test.ts > somma > uno > vale due \(uno\) è rossa: .*«modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(uno\)»" "1.9.4 B-severa (i-d): solo la variante uno rossa, ✓ vale due (due) nell'albero = variante_verde" -- r93 "$T/a94.md" --evidence "$T/ev94-idv" --intero "$T/int-grp" --run-dir "$T/b94.run"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B-severa (i-d): lo stesso log col nome intero della variante uno = dimostrato (N2-b invariato)" -- r93 "$T/n2b.md" --evidence "$T/ev94-idv" --intero "$T/int-grp" --run-dir "$T/b94.run"
 spec93 '`modules/app/apps/admin/tests/a.test.ts::calc > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/b94-f.md"
 ev93 "$T/ev94-if" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   × vale due (uno) 2ms' '   ✓ vale due (due) 1ms' \
   ' FAIL  tests/a.test.ts > somma > uno > calc > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
-expect 1 "^rosso T1: variante_verde " "1.9.4 B-severa (i-f): nome con describe (calc > vale due), ✓ vale due (due) = variante_verde (la foglia vitest)" -- r93 "$T/b94-f.md" --evidence "$T/ev94-if" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: variante_verde " "1.9.4 B-severa (i-f): nome con describe (calc > vale due), ✓ vale due (due) = variante_verde (la foglia vitest)" -- r93 "$T/b94-f.md" --evidence "$T/ev94-if" --intero "$T/int-calc" --run-dir "$T/b94.run"
 if mutpc fgl '/# VARIANTE-VERDE$/s/re\.escape(leaf_vt)/re.escape(leaf)/'; then
-  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa (i-f): VARIANTE-VERDE con la foglia del file («calc > vale due») = dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-fgl/plan-check.sh" rossi "$T/b94-f.md" --evidence "$T/ev94-if" --run-dir "$T/b94.run"
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa (i-f): VARIANTE-VERDE con la foglia del file («calc > vale due») = dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-fgl/plan-check.sh" rossi "$T/b94-f.md" --evidence "$T/ev94-if" --intero "$T/int-calc" --run-dir "$T/b94.run"
 else echo "FAIL [controprova 1.9.4 B-severa foglia vitest: la mutazione non si applica]"; fail=$((fail+1)); fi
 bash "$PC" esiti "$T/a94.md" --evidence "$T/ev94-ib" --out "$T/b94-ig.json" > /dev/null 2>&1
-expect 0 "^rosso_diverso \|TypeError: f is not a function\|$" "1.9.4 B-severa (i-g): esiti, riga_errore della variante che decide (due), non quella di uno" -- "$FIC_PY" -c 'import json,sys; t=json.load(open(sys.argv[1],encoding="utf-8"))["test"]["T1"]; print(t["esito"], "|%s|" % t["riga_errore"])' "$T/b94-ig.json"
+expect 0 "^nome_non_attribuito \|\|$" "1.9.4 B-severa (i-g), review 2: esiti non legge il JSON del file intero, le varianti non si reclamano (nome_non_attribuito, mai dimostrato)" -- "$FIC_PY" -c 'import json,sys; t=json.load(open(sys.argv[1],encoding="utf-8"))["test"]["T1"]; print(t["esito"], "|%s|" % t["riga_errore"])' "$T/b94-ig.json"
 spec93 '`modules/app/apps/admin/tests/a.test.ts::uno > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/b94-h.md"
-expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B-severa (i-h): il nome sceglie la variante uno col suo describe, ✓ vale due (due) = dimostrato (NOME-SCEGLIE-VARIANTE)" -- r93 "$T/b94-h.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
-expect 1 "^rosso T1: variante_verde " "1.9.4 B-severa (i-f): col salto, calc non e' il describe della variante = resta variante_verde" -- r93 "$T/b94-f.md" --evidence "$T/ev94-if" --run-dir "$T/b94.run"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B-severa (i-h): il nome sceglie la variante uno col suo describe, ✓ vale due (due) = dimostrato (NOME-SCEGLIE-VARIANTE)" -- r93 "$T/b94-h.md" --evidence "$T/ev94-idv" --intero "$T/int-grp" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: variante_verde " "1.9.4 B-severa (i-f): col salto, calc non e' il describe della variante = resta variante_verde" -- r93 "$T/b94-f.md" --evidence "$T/ev94-if" --intero "$T/int-calc" --run-dir "$T/b94.run"
 if mutpc salto 's/^\( *\)if out\[tid\]\[0\] == "dimostrato" and not sceglie:  # NOME-SCEGLIE-VARIANTE$/\1if out[tid][0] == "dimostrato":/'; then
-  expect 1 "^rosso T1: variante_verde " "controprova 1.9.4 B-severa (i-h): senza il salto il nome che sceglie la variante diventa variante_verde (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-salto/plan-check.sh" rossi "$T/b94-h.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
+  expect 1 "^rosso T1: variante_verde " "controprova 1.9.4 B-severa (i-h): senza il salto il nome che sceglie la variante diventa variante_verde (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-salto/plan-check.sh" rossi "$T/b94-h.md" --evidence "$T/ev94-idv" --intero "$T/int-grp" --run-dir "$T/b94.run"
 else echo "FAIL [controprova 1.9.4 B-severa salto: la mutazione non si applica]"; fail=$((fail+1)); fi
 if mutpc ogv 's/^\( *\)if any(nomi().variante(.*  # OGNI-VARIANTE$/\1if False:/'; then
-  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa: senza OGNI-VARIANTE (i-b) torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ogv/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ib" --run-dir "$T/b94.run"
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa: senza OGNI-VARIANTE (i-b) torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ogv/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ib" --intero "$T/int-grp" --run-dir "$T/b94.run"
 else echo "FAIL [controprova 1.9.4 OGNI-VARIANTE: la mutazione non si applica]"; fail=$((fail+1)); fi
 if mutpc vv 's/^\( *\)if nomi().variante(T\["name"\], s) or .*  # VARIANTE-VERDE$/\1if False:/'; then
-  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa: senza VARIANTE-VERDE (i-d) torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vv/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa: senza VARIANTE-VERDE (i-d) torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vv/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --intero "$T/int-grp" --run-dir "$T/b94.run"
 else echo "FAIL [controprova 1.9.4 VARIANTE-VERDE: la mutazione non si applica]"; fail=$((fail+1)); fi
 # the green variant printed with its describes («✓ somma > due > vale due (due)»): the multi-segment branch of VARIANTE-VERDE
 ev93 "$T/ev94-vvm" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   ✓ somma > due > vale due (due) 1ms' \
   ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
-expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:7 — la variante somma > due > vale due \(due\) è verde " "1.9.4 B-severa (review): ✓ somma > due > vale due (due) con i describe nell albero = variante_verde (ramo a piu segmenti)" -- r93 "$T/a94.md" --evidence "$T/ev94-vvm" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:7 — la variante somma > due > vale due \(due\) è verde " "1.9.4 B-severa (review): ✓ somma > due > vale due (due) con i describe nell albero = variante_verde (ramo a piu segmenti)" -- r93 "$T/a94.md" --evidence "$T/ev94-vvm" --intero "$T/int-grp" --run-dir "$T/b94.run"
 if mutpc vvm 's/^\( *\)if nomi().variante(T\["name"\], s) or (len(s) == 1/\1if (len(s) == 1/'; then
-  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa (review): senza il ramo a piu segmenti di VARIANTE-VERDE la variante verde coi describe torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vvm/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-vvm" --run-dir "$T/b94.run"
-  expect 1 "^rosso T1: variante_verde " "controprova 1.9.4 B-severa (review): il mutante tiene il ramo di sola foglia ((i-d) resta variante_verde)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vvm/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa (review): senza il ramo a piu segmenti di VARIANTE-VERDE la variante verde coi describe torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vvm/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-vvm" --intero "$T/int-grp" --run-dir "$T/b94.run"
+  expect 1 "^rosso T1: variante_verde " "controprova 1.9.4 B-severa (review): il mutante tiene il ramo di sola foglia ((i-d) resta variante_verde)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vvm/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --intero "$T/int-grp" --run-dir "$T/b94.run"
 else echo "FAIL [controprova 1.9.4 VARIANTE-VERDE a piu segmenti: la mutazione non si applica]"; fail=$((fail+1)); fi
 # ── 1.9.4 (vi): the shape of a benchmark record, generic names: two test files of the plan, a describe matrix uno/due
 #    with names of the leaf only and grouped headers (T1), a T in a file without a matrix (T2). Each T proven, no conflict ─
@@ -3975,10 +3996,10 @@ $AS2
  ❯ tests/b.test.ts:5:15
 $VSEP[2/3]$VSEP
       Tests  3 failed | 1 passed (4)"
-expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 (vi) forma del record: T1 di sola foglia sulla matrice uno/due raggruppata = dimostrato" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
-expect 0 "^rosso T2: dimostrato modules/app/apps/admin/tests/b.test.ts:5 " "1.9.4 (vi) forma del record: T2 nel file senza matrice = dimostrato" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
-expect 0 "^rossi: esito=OK" "1.9.4 (vi) forma del record: esito OK" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
-refute "^(conflitto|gemello):" "1.9.4 (vi) forma del record: nessun conflitto, nessun gemello" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 (vi) forma del record: T1 di sola foglia sulla matrice uno/due raggruppata = dimostrato" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --intero "$T/int-grp" --run-dir "$T/m94.run"
+expect 0 "^rosso T2: dimostrato modules/app/apps/admin/tests/b.test.ts:5 " "1.9.4 (vi) forma del record: T2 nel file senza matrice = dimostrato" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --intero "$T/int-grp" --run-dir "$T/m94.run"
+expect 0 "^rossi: esito=OK" "1.9.4 (vi) forma del record: esito OK" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --intero "$T/int-grp" --run-dir "$T/m94.run"
+refute "^(conflitto|gemello):" "1.9.4 (vi) forma del record: nessun conflitto, nessun gemello" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --intero "$T/int-grp" --run-dir "$T/m94.run"
 
 # ── 1.9.4 (review): B only on a describe matrix. A literal test of the plan name in the file (a FAIL block or a line of
 #    the tree) or a single variant = no variant claimed: «vale due (somma)» under describe somma is another test ────────
@@ -4002,21 +4023,73 @@ ev93 "$T/ev94-lit4" "$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 3 failed)
 expect 1 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 review (MAJOR): il test letterale rosso accanto alla matrice = T1 dimostrato sul letterale, le varianti non sono sue" -- r93 "$T/a94.md" --evidence "$T/ev94-lit4" --run-dir "$T/r94.run"
 expect 1 "^conflitto: tests/a.test.ts > somma > uno > vale due \(uno\) — " "1.9.4 review (MAJOR): accanto al letterale la variante rossa e' un conflitto, non di T1" -- r93 "$T/a94.md" --evidence "$T/ev94-lit4" --run-dir "$T/r94.run"
 if mutpc mvt 's/^\( *\)var = matrice_vt(.*$/\1var = True/'; then
-  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza la guardia della matrice il test letterale «vale due (somma)» torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mvt/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-lit" --run-dir "$T/r94.run"
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza la guardia della matrice il test letterale «vale due (somma)» torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mvt/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-lit" --intero "$T/int-x" --run-dir "$T/r94.run"
 else echo "FAIL [controprova 1.9.4 review guardia: la mutazione non si applica]"; fail=$((fail+1)); fi
 if mutpc mvn 's/^    return len(vs) >= 2  # MATRICE-VT$/    return True/'; then
-  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza le due varianti (MATRICE-VT) una sola variante torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mvn/plan-check.sh" rossi "$T/a94-c.md" --evidence "$T/ev94-lit" --run-dir "$T/r94.run"
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza le due varianti (MATRICE-VT) una sola variante torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mvn/plan-check.sh" rossi "$T/a94-c.md" --evidence "$T/ev94-lit" --intero "$T/int-x" --run-dir "$T/r94.run"
 else echo "FAIL [controprova 1.9.4 review MATRICE-VT: la mutazione non si applica]"; fail=$((fail+1)); fi
 if mutpc mla 's/^\( *\)if vs is None or any(len(x) == 1 and x\[0\] == leaf_vt for x in casi):  # LETTERALE-ALBERO$/\1if vs is None:/'; then
-  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza LETTERALE-ALBERO la matrice col letterale verde torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mla/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-lit3" --run-dir "$T/r94.run"
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza LETTERALE-ALBERO la matrice col letterale verde torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mla/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-lit3" --intero "$T/int-grp" --run-dir "$T/r94.run"
 else echo "FAIL [controprova 1.9.4 review LETTERALE-ALBERO: la mutazione non si applica]"; fail=$((fail+1)); fi
 # the describe the plan names is the describe of the variant (C[:-1] == P[:-1]): no choice, the green variant counts
 ev93 "$T/ev94-dp" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   × vale due (uno) 2ms' '   ✓ vale due (due) 1ms' \
   ' FAIL  tests/a.test.ts > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
-expect 1 "^rosso T1: variante_verde " "1.9.4 review (MAJOR): il piano «uno > vale due» nomina il describe della variante uno, ✓ vale due (due) = variante_verde" -- r93 "$T/b94-h.md" --evidence "$T/ev94-dp" --run-dir "$T/r94.run"
+expect 1 "^rosso T1: variante_verde " "1.9.4 review (MAJOR): il piano «uno > vale due» nomina il describe della variante uno, ✓ vale due (due) = variante_verde" -- r93 "$T/b94-h.md" --evidence "$T/ev94-dp" --intero "$T/int-dp" --run-dir "$T/r94.run"
 if mutpc mdp 's/^\( *\)and not any(b\["segs"\]\[:-1\] == pre for b in rb)   # DESCRIBE-DEL-PIANO.*$/\1and True/'; then
-  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza DESCRIBE-DEL-PIANO il describe del piano diventa una scelta, dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mdp/plan-check.sh" rossi "$T/b94-h.md" --evidence "$T/ev94-dp" --run-dir "$T/r94.run"
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza DESCRIBE-DEL-PIANO il describe del piano diventa una scelta, dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mdp/plan-check.sh" rossi "$T/b94-h.md" --evidence "$T/ev94-dp" --intero "$T/int-dp" --run-dir "$T/r94.run"
 else echo "FAIL [controprova 1.9.4 review DESCRIBE-DEL-PIANO: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# ── 1.9.4 (review 2): the text log of vitest (CI) never prints a green, skipped or todo case: a variant claim needs the
+#    whole-file record of the counterproof (rossi --intero). The logs in the shape of real vitest 1.6.1 runs ───────────
+VT_A1=$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 2 failed) 14ms' '   ❯ tests/a.test.ts > somma > a > vale due (a)' \
+  '     → expected 1 to be 2 // Object.is equality' '   ❯ tests/a.test.ts > somma > b > vale due (b)' '     → expected 1 to be 2 // Object.is equality' \
+  "$VSEP Failed Tests 2 $VSEP" ' FAIL  tests/a.test.ts > somma > a > vale due (a)' "$AS2" ' ❯ tests/a.test.ts:4:72' "$VSEP[1/2]$VSEP" \
+  ' FAIL  tests/a.test.ts > somma > b > vale due (b)' "$AS2" ' ❯ tests/a.test.ts:5:72' "$VSEP[2/2]$VSEP" ' Test Files  1 failed (1)' \
+  '      Tests  2 failed | 1 passed (3)')
+ev93 "$T/ev94-a1" "$VT_A1"
+expect 1 "^rossi: esito=STOP" "1.9.4 review 2: matrice a/b nel log senza il record del file intero = STOP (le varianti non si reclamano)" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run"
+expect 0 '^\["modules/app/apps/admin/tests/a.test.ts"\]$' "1.9.4 review 2: rossi.json intero_richiesto elenca il file della matrice" -- "$FIC_PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["intero_richiesto"]))' "$T/i94.run/test-red/rossi.json"
+r93 "$T/a94.md" --evidence "$T/ev94-ivb" --run-dir "$T/i94b.run" > /dev/null 2>&1
+expect 0 '^\[\]$' "1.9.4 review 2: nessuna matrice nel log = intero_richiesto vuoto" -- "$FIC_PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["intero_richiesto"]))' "$T/i94b.run/test-red/rossi.json"
+vti "$T/int-ab" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso'
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:4 " "1.9.4 review 2: la matrice a/b col record del file intero, ogni variante rossa = dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-ab"
+# A1: the literal test «vale due» passed, skipped or todo in the JSON (never in the text log) = no claim, STOP
+for lt in verde saltato; do
+  vti "$T/int-a1-$lt" tests/a.test.ts "|somma|vale due=$lt" '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso'
+  for rv in a94 a94-c; do
+    expect 1 "^rossi: esito=STOP" "1.9.4 review 2 (A1): il test letterale «vale due» $lt nel JSON del file intero, piano $rv = STOP" -- r93 "$T/$rv.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a1-$lt"
+    refute "^rosso T1: dimostrato" "1.9.4 review 2 (A1): letterale $lt, piano $rv: mai dimostrato" -- r93 "$T/$rv.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a1-$lt"
+  done
+done
+if mutpc ilt 's/^\( *\)if any(nt.relazione(T\["name"\], .*  # LETTERALE-JSON$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 2: senza LETTERALE-JSON il letterale verde nascosto torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ilt/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a1-verde"
+else echo "FAIL [controprova 1.9.4 review 2 LETTERALE-JSON: la mutazione non si applica]"; fail=$((fail+1)); fi
+# A8: a third variant (c) green or skipped in the JSON, never printed by the text log = variante_verde
+for vc in verde saltato; do
+  vti "$T/int-a8-$vc" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso' "|somma|c|vale due (c)=$vc"
+done
+expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:4 — la variante somma > c > vale due \(c\) è verde sulla base mentre tests/a.test.ts > somma > a > vale due \(a\) è rossa" "1.9.4 review 2 (A8): la variante c verde nel JSON (il log non la stampa) = variante_verde" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a8-verde"
+expect 1 "^rosso T1: variante_verde .*la variante somma > c > vale due \(c\) è saltata o todo nel lancio del file intero" "1.9.4 review 2 (A8): la variante c saltata o todo nel JSON = variante_verde" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a8-saltato"
+if mutpc ovr 's/^\( *\)if e != "rosso":  # OGNI-VARIANTE-ROSSA$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 2: senza OGNI-VARIANTE-ROSSA la variante c verde torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ovr/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a8-verde"
+else echo "FAIL [controprova 1.9.4 review 2 OGNI-VARIANTE-ROSSA: la mutazione non si applica]"; fail=$((fail+1)); fi
+# a single variant in the JSON (the log shows two) = no claim; a record not complete or with an error of the file = no claim
+vti "$T/int-uno" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|altro=verde'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 2: una sola variante nel JSON del file intero = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-uno"
+if mutpc imj 's/^    if len({nt.variante(leaf_vt, x) for x in segs} - {None}) < 2:  # MATRICE-JSON$/    if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 2: senza MATRICE-JSON una sola variante nel JSON torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-imj/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-uno"
+else echo "FAIL [controprova 1.9.4 review 2 MATRICE-JSON: la mutazione non si applica]"; fail=$((fail+1)); fi
+for k in casi_completo file_fallito; do
+  mkdir -p "$T/int-$k"
+  "$FIC_PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); d[sys.argv[3]] = sys.argv[3] == "file_fallito"; json.dump(d, open(sys.argv[2],"w",encoding="utf-8"))' "$T/int-ab/intero-tests_a.test.ts.json" "$T/int-$k/intero-1.json" "$k"
+  expect 1 "^rossi: esito=STOP" "1.9.4 review 2: record del file intero con $k sfavorevole = STOP (le varianti non si reclamano)" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-$k"
+done
+if mutpc ius 's/^    if rec.get("casi_completo") is not True or rec.get("file_fallito") is not False or /    if /'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 2: senza INTERO-USABILE il record incompleto torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ius/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-casi_completo"
+else echo "FAIL [controprova 1.9.4 review 2 INTERO-USABILE: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc ich 's/^\( *\)_INTERO_VAR\[tid\] = intero_vt(T, leaf_vt)$/\1_INTERO_VAR[tid] = []/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 2: senza il record (INTERO) la matrice del solo log torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ich/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run"
+else echo "FAIL [controprova 1.9.4 review 2 INTERO: la mutazione non si applica]"; fail=$((fail+1)); fi
 
 # ── 1.9.4 (D): the summary of a red no acceptance test claims, in a test file of the plan: «unattributed red», not
 #    «conflict with the existing suite» (conflitti and conflitti_suite of rossi.json unchanged) ─────────────────────────

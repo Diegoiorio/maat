@@ -113,12 +113,14 @@ def variante(nome_piano, segmenti):
 def varianti_file(nome_piano, casi):
     """1.9.4 (review): the distinct variants of nome_piano among the cases of ONE file (casi: the vitest segments of each
     case known), or None when one of them is the literal test (`uguale` without the variant rule: a case whose title is
-    the plan title itself, so the plan names a real test, judged on its own as in 1.9.3)"""
+    the plan title itself, so the plan names a real test, judged on its own as in 1.9.3). 1.9.4 (review 2): the
+    variants of the leaf of the name, so a name that selects one variant with its describe sees the whole matrix"""
     vs = set()
+    leaf = dividi(nome_piano or "", SEP_VITEST)[-1:] or [""]
     for s in casi:
         if relazione(nome_piano, None, SEP_VITEST, segmenti=s, varianti=False) == "uguale":  # LETTERALE
             return None
-        v = variante(nome_piano, s)
+        v = variante(leaf[0], s)
         if v is not None:
             vs.add(v)
     return vs

@@ -3275,17 +3275,57 @@ def accept_span(root, T):
     return found[0] if len(found) == 1 else None   # two tests with that name: ambiguous, no exclusion
 
 
-def cmd_rossi(M, root, run, ev, inst=""):
+def cmd_rossi(M, root, run, ev, inst="", intero=""):
     """Verifica del driver sulla base con stub (evidenza di gates.sh in <ev>): ogni test di accettazione rosso
     sulla sua asserzione, nessuna suite esistente in conflitto. Scrive <run>/test-red/rossi.json.
     Uscita 0 OK (tutti dimostrati) - 1 STOP - 3 BLOCKED (evidenza assente o gate BLOCKED)."""
     tests = M["tests"]
+    carica_intero(intero)
     out, _rerr, blocked, gates, fmt, rad, rep = leggi_esiti(M, root, ev)
     return rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, rep)
 
 
 _VT_RAW = {}
 _VARIANTI = {}   # 1.9.4 (review): {Tn: whether its name may claim variants} (leggi_esiti, read again by padri)
+_INTERO = {}     # 1.9.4 (review 2): {test file of the plan: the <id>.json of its whole-file run} (rossi --intero)
+_INTERO_CHIESTO = []   # 1.9.4 (review 2): the test files whose variants need that record (rossi.json intero_richiesto)
+_INTERO_VAR = {}   # 1.9.4 (review 2): {Tn: [(segments, outcome)] of the cases of its file that are variants of its name}
+
+
+def carica_intero(d):
+    """1.9.4 (review 2): the records of the whole-file runs of the counterproof in the folder d, by test file"""
+    if not d or not os.path.isdir(d):
+        return
+    for f in sorted(os.listdir(d)):
+        rec = jload(os.path.join(d, f)) if f.endswith(".json") else None
+        t = rec.get("test") if isinstance(rec, dict) and rec.get("intero") is True else None
+        if isinstance(t, dict) and isinstance(t.get("percorso"), str):
+            _INTERO[t["percorso"]] = rec
+
+
+def intero_vt(T, leaf_vt):
+    """1.9.4 (review 2): the text log of vitest never prints a green, skipped or todo case, so it cannot prove a variant
+    claim (B). The claim holds only on the record of a whole-file run of the counterproof on the same tree (JSON
+    report, every case in every state): complete, no error of the file itself, no case that is the literal test of the
+    name in any state (LETTERALE-JSON), at least two distinct variants of the leaf (MATRICE-JSON). Returns the cases of
+    the file that are variants of the name, [(segments, verde|rosso|saltato)], or None: no claim (fail-closed)"""
+    nt = nomi()
+    rec = _INTERO.get(T["path"])
+    if rec is None:   # INTERO-CHIESTO
+        if T["path"] not in _INTERO_CHIESTO:
+            _INTERO_CHIESTO.append(T["path"])
+        return None
+    casi = rec.get("casi")
+    if rec.get("casi_completo") is not True or rec.get("file_fallito") is not False or not isinstance(casi, list) or not casi \
+            or not all(isinstance(c, dict) and isinstance(c.get("segmenti"), list) and c.get("esito") in ("verde", "rosso", "saltato")
+                       for c in casi):  # INTERO-USABILE
+        return None
+    segs = [[x.strip() for x in c["segmenti"] if isinstance(x, str) and x.strip()] for c in casi]
+    if any(nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=x, varianti=False) == "uguale" for x in segs):  # LETTERALE-JSON
+        return None
+    if len({nt.variante(leaf_vt, x) for x in segs} - {None}) < 2:  # MATRICE-JSON
+        return None
+    return [(x, c["esito"]) for x, c in zip(segs, casi) if nt.variante(T["name"], x) is not None]
 
 
 def leggi_esiti(M, root, ev):
@@ -3390,6 +3430,9 @@ def leggi_esiti(M, root, ev):
             failed, suite = [], []
             leaf_vt = nomi().foglia(T["name"], nomi().SEP_VITEST)
             var = matrice_vt(T, _VT_RAW.get(g, ""), blocks, trel, leaf_vt) if T["name"] else True   # 1.9.4 (review)
+            if var and T["name"]:   # 1.9.4 (review 2): the claim only on the whole-file JSON (INTERO)
+                _INTERO_VAR[tid] = intero_vt(T, leaf_vt)
+                var = _INTERO_VAR[tid] is not None
             _VARIANTI[tid] = var
             for b in blocks:
                 k = vt_claim(T, b, trel, var)
@@ -3424,6 +3467,15 @@ def leggi_esiti(M, root, ev):
                             err_v = riga_vt(b["body"])
                             break
                     rb = [b for b in tb if nomi().variante(T["name"], b["segs"])]
+                    # 1.9.4 (review 2): every variant of the name in the whole-file JSON is red: a passed, skipped or
+                    # todo one (never printed by the text log) is variante_verde (OGNI-VARIANTE-ROSSA)
+                    for s, e in (_INTERO_VAR.get(tid) or []) if out[tid][0] == "dimostrato" and rb else []:
+                        if e != "rosso":  # OGNI-VARIANTE-ROSSA
+                            kw = {"green": " > ".join(s), "red": "%s > %s" % (rb[0]["file"], " > ".join(rb[0]["segs"])),
+                                  "file": T["path"], "example": " > ".join(rb[0]["segs"])}
+                            why = _msg.T("plan-check-194.red_variant_green", **kw) if e == "verde" else _msg.T("plan-check-194.red_variant_skipped", **kw)
+                            out[tid] = ("variante_verde", why, out[tid][2], out[tid][3])
+                            break
                     pre = nomi().dividi(T["name"], nomi().SEP_VITEST)[:-1]
                     sceglie = all(nomi().variante(T["name"], b["segs"]) in pre for b in rb) \
                         and not any(b["segs"][:-1] == pre for b in rb)   # DESCRIBE-DEL-PIANO: the describe of the plan is no choice
@@ -3689,6 +3741,7 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
     jsave(os.path.join(run, "test-red", "rossi.json"), {
         "esito": esito, "riassunto": riass, "evidence": ev, "conflitti": confl,
         "conflitti_suite": csuite, "instabili": instabili, "gemelli": gemelli, "non_attribuiti": non_attr,
+        "intero_richiesto": list(_INTERO_CHIESTO),
         "test": {t: dict({"esito": v[0], "motivo": v[1], "messaggio": v[2][:4000], "posizione": v[3],
                           "file": tests[t]["path"], "nome": tests[t]["name"]}, **({"sonda": sv[t]} if t in sv else {}),
                          **({"simbolo": simboli[t]} if t in simboli and v[0] == "rosso_simbolo" else {}))
@@ -5280,7 +5333,8 @@ elif cmd == "esiti":
 elif cmd == "corretto":   # 1.9.0 (K1): root tid classe vecchio nuovo run
     sys.exit(cmd_corretto(M, sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7]))
 elif cmd == "rossi":
-    sys.exit(cmd_rossi(M, sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else ""))
+    sys.exit(cmd_rossi(M, sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else "",
+                       sys.argv[6] if len(sys.argv) > 6 else ""))
 elif cmd == "l2":
     sys.exit(cmd_l2(M, sys.argv[2], sys.argv[3], sys.argv[4]))
 if cmd == "lint2":
@@ -5373,15 +5427,19 @@ cmd_gen() {
 #          plan = conflict. Writes <d>/test-red/rossi.json. Exit 0 OK · 1 STOP · 3 BLOCKED.
 #          1.8.1: --instabili <file> (one identity per line, the «id» of conflitti_suite in rossi.json): a suite
 #          conflict listed there is printed «instabile: …», goes into rossi.json «instabili» and weighs nothing
+#          1.9.4 (review 2): --intero <dir> (the <id>.json of whole-file runs of the counterproof, --senza-mutazione):
+#          a vitest name claims the variants of a describe matrix only on the record of its file there; the files
+#          that would need one go into rossi.json «intero_richiesto» (run-phase.sh runs them and calls rossi again)
 #   l2     <spec> [--run-dir <d>]          for finalize.sh: "L2 <id>: OK | NO — <motivo>" of the mutations on new
 #          files, on the current code (stub = exported symbols, every symbol in a test, tests fingerprint FRESH)
 cmd_f2x() {
-  local sub=$1 spec="" run="" ev="" dif="" inst="" tn=""; shift
+  local sub=$1 spec="" run="" ev="" dif="" inst="" tn="" intero=""; shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --run-dir) [ $# -ge 2 ] || die_usage; run="$2"; shift 2 ;;
       --evidence) [ "$sub" = rossi ] && [ $# -ge 2 ] || die_usage; ev="$2"; shift 2 ;;
       --instabili) [ "$sub" = rossi ] && [ $# -ge 2 ] && [ -f "$2" ] || die_usage; inst="$2"; shift 2 ;;
+      --intero) [ "$sub" = rossi ] && [ $# -ge 2 ] && [ -d "$2" ] || die_usage; intero="$2"; shift 2 ;;   # 1.9.4 (review 2)
       --diff) { [ "$sub" = stubs ] || [ "$sub" = additivo ]; } && [ $# -ge 2 ] && [ -f "$2" ] || die_usage; dif="$2"; shift 2 ;;
       -*) die_usage ;;
       *) if [ -z "$spec" ]; then spec="$1"
@@ -5405,7 +5463,8 @@ cmd_f2x() {
     stubs) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" stubs "$root" "$run" ${dif:+"$dif"} ;;
     additivo) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" additivo "$root" "$dif" ;;
     rossi) [ -z "$inst" ] || inst=$(maat_cygm "$inst" 2>/dev/null || printf '%s' "$inst")
-      printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" rossi "$root" "$run" "$ev" ${inst:+"$inst"} ;;
+      [ -z "$intero" ] || intero=$(maat_cygm "$intero" 2>/dev/null || printf '%s' "$intero")
+      printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" rossi "$root" "$run" "$ev" "$inst" "$intero" ;;
     l2)
       ts=$(cmd_basis "$spec" | sed -n 's/^Tests status: //p')
       printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" l2 "$root" "$run" "${ts:-ASSENTE}" ;;

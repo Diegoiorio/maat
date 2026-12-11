@@ -1386,19 +1386,40 @@ secondo_giro() {
   if [ -z "$ev2" ] || [ "$ev2" = - ] || grep -q '^gates: esito=BLOCKED' "$g2"; then
     giro1_resta "$(msg run-phase-181.r2_no_evidence)"; return 0
   fi
-  bash "$PC" rossi "$SPEC_F" --evidence "$ev2" --run-dir "$dir" > "$r2" 2>&1; rc2=$?
+  bash "$PC" rossi "$SPEC_F" --evidence "$ev2" --run-dir "$dir" ${INTERO_ARG[@]+"${INTERO_ARG[@]}"} > "$r2" 2>&1; rc2=$?
   [ $rc2 -le 1 ] || { giro1_resta "$(msg run-phase-181.r2_no_evidence)"; return 0; }
   cmp=$("$FIC_PY" -c "$RED2_PY" confronta "$dir/log/$label.rossi1.json" "$TR/rossi.json" "$u" 2>>"$err" | tr -d '\r')
   case $cmp in "P "[0-9]*) ;; *) giro1_resta "$(msg run-phase-181.r2_differ)"; return 0 ;; esac
   cp -f "$g2" "$g"
   if [ "$cmp" = "P 0" ]; then
-    bash "$PC" rossi "$SPEC_F" --evidence "$ev2" --run-dir "$dir" --instabili "$u" > "$ro" 2>&1; rc=$?
+    bash "$PC" rossi "$SPEC_F" --evidence "$ev2" --run-dir "$dir" --instabili "$u" ${INTERO_ARG[@]+"${INTERO_ARG[@]}"} > "$ro" 2>&1; rc=$?
     while IFS= read -r id; do
       [ -n "$id" ] && avviso "AVVISO: $(msg run-phase-181.unstable id="$id")"
     done < "$u"
   else
     cp -f "$r2" "$ro"; rc=$rc2; conf=" $(msg run-phase-181.confirmed)"   # CONFERMATO-DUE-GIRI
   fi
+}
+# 1.9.4 (review 2): a vitest name claims the variants of a describe matrix only on the whole-file JSON of its test file
+# (plan-check.sh rossi --intero): the text log never prints a green, skipped or todo case. The files rossi.json lists
+# in intero_richiesto run once with the counterproof (s2_cp, the whole-file run of VISTO), then rossi again on the same
+# evidence; INTERO_ARG goes to the second round too. A run that gives no record leaves the variants unclaimed (STOP)
+INTERO_ARG=()
+intero_rossi() { # $1 = evidence, $2 = output of rossi → rossi again with --intero, sets rc
+  local fl f n=0 j idir="$dir/log/$label.intero"
+  fl=$("$FIC_PY" -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+print("\n".join(x for x in d.get("intero_richiesto") or [] if isinstance(x, str)))' "$TR/rossi.json" 2>>"$err" | tr -d '\r')
+  [ -n "$fl" ] || return 0
+  rm -rf "$idir"; mkdir -p "$idir"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    n=$((n + 1))
+    if j=$(s2_cp "intero-$n" "$FIC_REPO" "$f" "" vitest) && [ -f "$j" ]; then cp -f "$j" "$idir/"   # INTERO-RUN
+    else avviso "AVVISO: $(msg run-phase-194.intero_failed file="$f" why="counterproof.sh: $(tail -1 "$dir/log/$label.intero-$n.out" 2>/dev/null)")"; fi
+  done <<< "$fl"
+  INTERO_ARG=(--intero "$idir")
+  bash "$PC" rossi "$SPEC_F" --evidence "$1" --run-dir "$dir" "${INTERO_ARG[@]}" > "$2" 2>&1; rc=$?
 }
 # --- driver verification for test-red (harness-pt11, see TEST-RED PHASE): prints the final outcome of the phase ---
 verify_red() { # $1 = outcome of the subsession (ESITO line, possibly originale=)
@@ -1503,6 +1524,7 @@ verify_red() { # $1 = outcome of the subsession (ESITO line, possibly originale=
     if [ -z "$ev" ] || [ "$ev" = - ]; then why="$(msg run-phase.red_no_evidence rc="$rc" label="$label")"
     else
       bash "$PC" rossi "$SPEC_F" --evidence "$ev" --run-dir "$dir" > "$ro" 2>&1; rc=$?
+      INTERO_ARG=(); [ $rc -eq 1 ] && intero_rossi "$ev" "$ro"   # 1.9.4 (review 2): INTERO
       # 1.8.0 (B11, D3): the probes of rossi. limite_dimostrato: the STOP says the limit is proven (exit as every
       # STOP: classifica reads the class UMANO from rossi.json); sonda_smentita: not a STOP, an AVVISO (the review sees it)
       local lim sm
