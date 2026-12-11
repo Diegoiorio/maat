@@ -312,7 +312,8 @@ you do, the cycle notices, stops and asks you to confirm.
 
 From 1.9.3 to 1.9.4 no default changes. A vitest test named by the source title of its `it` covers its variants (an
 `it` run once per target by a describe matrix, the title with the suffix ` (<target>)`): each variant must be red on
-the declared text. A name that matches no case of the log but looks like reds of its file is the STOP
+the declared text, as the JSON of one more whole-file run of the counterproof at test-red shows (the text log never
+prints a green, skipped or todo case). A name that matches no case of the log but looks like reds of its file is the STOP
 `nome_non_attribuito`, with the name to write. The harness fingerprint changes: update between cycles. See
 `CHANGELOG.md`.
 

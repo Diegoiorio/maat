@@ -23,14 +23,21 @@ vitest deviation must be seen. One new outcome of test-red for a name, `nome_non
   counterproof (`nomi_test.relazione`, with the structured chain of the case only). The name covers every variant, so
   each must be red on the declared text with its position (the first that is not decides the outcome, with its error
   line), and a variant green on the base, listed in the tree of the file, is `variante_verde` (STOP, with the name of
-  the red variant to write) — unless the name already selects the variant with its describe.
+  the red variant to write) — unless the name already selects the variant with its describe. The claim needs the
+  whole file: the text log of vitest never prints a green, skipped or todo case, so at the closing of test-red the
+  driver runs each test file with such a claim once more, whole, with the counterproof (the run of the proofs below),
+  and `rossi` reads its JSON (`--intero`; `rossi.json`: `intero_richiesto`). The claim holds only on a complete record
+  with at least two variants and no case that is the literal test of the name in any state, and every variant of the
+  name must be red there: one passed, skipped or todo is `variante_verde`. No record (no counterproof command, a
+  crash, a timeout, an error of the file) = no claim, STOP; `esiti` never claims variants. The counterproof judges a
+  name that claims variants the same way: one variant passed is green, never a proof on the red ones.
 - **«Green» in the proofs of a vitest deviation only when seen.** The vitest log never lists the cases of a green
   file, so a `defective-test` / `finding-test` deviation on a vitest file read its «green» from an absence. Now the
   counterproof runs the whole file and the green is read from its JSON: the old Tn on tree A, the new Tn in the two
   runs of the victim, the corrected Tn of a `finding-test`; the run must be complete, with no error of the file
   itself, and every case of Tn `verde`, otherwise STOP «not seen green». The whole-file result of `counterproof.sh`
   gives every vitest case its `segmenti` and the record a `file_fallito` (an error of the file itself, never a red
-  case alone). The JSON files read enter the sha of the proofs of that deviation (pytest unchanged).
+  case alone: a failed suite no red case explains, as vitest 1.6 and vitest 4 count them). The JSON files read enter the sha of the proofs of that deviation (pytest unchanged).
 - **The summary of an unattributed red in a test file of the plan.** A red no acceptance test claims, in a test file
   of the plan, is summed up as «unattributed red (no acceptance test claims it)» instead of «conflict with the
   existing suite»; the `conflitto:` lines and `rossi.json` are unchanged.
