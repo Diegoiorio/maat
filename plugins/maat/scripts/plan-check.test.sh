@@ -3915,6 +3915,42 @@ ev93 "$T/ev94-prj" "$VT_PRJ2"
 expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B (i-e): progetti veri |web| e |node| con nome di sola foglia = due target come prima, dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-prj" --run-dir "$T/b94.run"
 refute "^(conflitto|gemello):" "1.9.4 B (i-e): progetti veri, nessun conflitto ne' gemello" -- r93 "$T/a94.md" --evidence "$T/ev94-prj" --run-dir "$T/b94.run"
 
+# ── 1.9.4 (B-severa): a name that claims the variants covers them all: each variant proven on its own (OGNI-VARIANTE),
+#    a variant green on the base listed by the tree of the file = variante_verde (VARIANTE-VERDE) ─────────────────────
+ev93 "$T/ev94-ib" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7")
+" "$(vtb 'somma > due > vale due (due)' 'TypeError: f is not a function' "$L7")
+")"
+expect 1 "^rosso T1: rosso_diverso modules/app/apps/admin/tests/a.test.ts:7 — variante tests/a.test.ts > somma > due > vale due \(due\): " "1.9.4 B-severa (i-b): la variante due rossa per un TypeError = rosso_diverso col motivo della variante" -- r93 "$T/a94.md" --evidence "$T/ev94-ib" --run-dir "$T/b94.run"
+ev93 "$T/ev94-ic2" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7")
+" "$(vtb 'somma > due > vale due (due)' "$AS2")
+")"
+expect 1 "^rosso T1: rosso_senza_asserzione — variante tests/a.test.ts > somma > due > vale due \(due\): " "1.9.4 B-severa (i-c): la variante due senza la posizione nel file del test = rosso_senza_asserzione sulla variante" -- r93 "$T/a94.md" --evidence "$T/ev94-ic2" --run-dir "$T/b94.run"
+ev93 "$T/ev94-idv" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   × vale due (uno) 2ms' '   ✓ vale due (due) 1ms' \
+  ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:7 — la variante vale due \(due\) è verde sulla base mentre tests/a.test.ts > somma > uno > vale due \(uno\) è rossa: .*«modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(uno\)»" "1.9.4 B-severa (i-d): solo la variante uno rossa, ✓ vale due (due) nell'albero = variante_verde" -- r93 "$T/a94.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B-severa (i-d): lo stesso log col nome intero della variante uno = dimostrato (N2-b invariato)" -- r93 "$T/n2b.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::calc > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/b94-f.md"
+ev93 "$T/ev94-if" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   × vale due (uno) 2ms' '   ✓ vale due (due) 1ms' \
+  ' FAIL  tests/a.test.ts > somma > uno > calc > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: variante_verde " "1.9.4 B-severa (i-f): nome con describe (calc > vale due), ✓ vale due (due) = variante_verde (la foglia vitest)" -- r93 "$T/b94-f.md" --evidence "$T/ev94-if" --run-dir "$T/b94.run"
+if mutpc fgl '/# VARIANTE-VERDE$/s/re\.escape(leaf_vt)/re.escape(leaf)/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa (i-f): VARIANTE-VERDE con la foglia del file («calc > vale due») = dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-fgl/plan-check.sh" rossi "$T/b94-f.md" --evidence "$T/ev94-if" --run-dir "$T/b94.run"
+else echo "FAIL [controprova 1.9.4 B-severa foglia vitest: la mutazione non si applica]"; fail=$((fail+1)); fi
+bash "$PC" esiti "$T/a94.md" --evidence "$T/ev94-ib" --out "$T/b94-ig.json" > /dev/null 2>&1
+expect 0 "^rosso_diverso \|TypeError: f is not a function\|$" "1.9.4 B-severa (i-g): esiti, riga_errore della variante che decide (due), non quella di uno" -- "$FIC_PY" -c 'import json,sys; t=json.load(open(sys.argv[1],encoding="utf-8"))["test"]["T1"]; print(t["esito"], "|%s|" % t["riga_errore"])' "$T/b94-ig.json"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::uno > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/b94-h.md"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B-severa (i-h): il nome sceglie la variante uno col suo describe, ✓ vale due (due) = dimostrato (NOME-SCEGLIE-VARIANTE)" -- r93 "$T/b94-h.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: variante_verde " "1.9.4 B-severa (i-f): col salto, calc non e' il describe della variante = resta variante_verde" -- r93 "$T/b94-f.md" --evidence "$T/ev94-if" --run-dir "$T/b94.run"
+if mutpc salto 's/ and not all(nomi().variante(T\["name"\], b\["segs"\]) in pre for b in rb):  # NOME-SCEGLIE-VARIANTE$/:  # NOME-SCEGLIE-VARIANTE/'; then
+  expect 1 "^rosso T1: variante_verde " "controprova 1.9.4 B-severa (i-h): senza il salto il nome che sceglie la variante diventa variante_verde (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-salto/plan-check.sh" rossi "$T/b94-h.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
+else echo "FAIL [controprova 1.9.4 B-severa salto: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc ogv 's/^\( *\)if any(nomi().variante(.*  # OGNI-VARIANTE$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa: senza OGNI-VARIANTE (i-b) torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ogv/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ib" --run-dir "$T/b94.run"
+else echo "FAIL [controprova 1.9.4 OGNI-VARIANTE: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc vv 's/^\( *\)if nomi().variante(T\["name"\], s) or .*  # VARIANTE-VERDE$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa: senza VARIANTE-VERDE (i-d) torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vv/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
+else echo "FAIL [controprova 1.9.4 VARIANTE-VERDE: la mutazione non si applica]"; fail=$((fail+1)); fi
+
 # ── 1.9.3 (S2): lint2 refuses a vitest red if written as the source of the matcher ─────────────────────────────────
 s2m93() { # <file> <red if of the mutation>: T1 with a vitest counterproof
   spec93 "$F93" 'rosso se: la somma' "\`modules/app/apps/admin/utils/somma.ts\` · \`somma\` · \`return 0\` → \`return 1\` · rosso se: \`$2\`" > "$1"

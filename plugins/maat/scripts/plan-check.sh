@@ -3347,6 +3347,7 @@ def leggi_esiti(M, root, ev):
         leaf = nomi().foglia(T["name"], seps)
         anc_bad, anc_pass, has_t = [], False, False
         errs, anc_err = [], []   # 1.9.0 (K1): riga_errore of the failures, parallel to failed and anc_bad
+        err_v, tb = None, []   # 1.9.4 (B-severa): the riga_errore of the variant that decides; the target blocks of T
         if fmt[g] == "junit":
             failed, suite, ran, passed = [], [], False, False
             for c in rep[g]:
@@ -3390,6 +3391,7 @@ def leggi_esiti(M, root, ev):
                     failed.append("\n".join(b["body"]))
                     errs.append(riga_vt(b["body"]))
                     b["own"] = tid
+                    tb.append(b)
                 elif k == "antenato":
                     anc_bad.append("\n".join(b["body"]))
                     anc_err.append(riga_vt(b["body"]))
@@ -3402,11 +3404,33 @@ def leggi_esiti(M, root, ev):
                 failed, errs = [x for x, _e in sel], [e for _x, e in sel]
             ran = trel in ran_files or any(b["file"] == trel for b in blocks)
             out[tid] = verdict(T, failed, suite, ran, ran and not failed and not suite, IMPORT_JS, trel, cornice=True)
+            leaf_vt = nomi().foglia(T["name"], nomi().SEP_VITEST)
+            # 1.9.4 (B-severa): a plan name that claims the variants of a describe matrix covers them all, so it says they
+            # are all red: each variant block must be proven on its own (OGNI-VARIANTE: the first one that is not decides,
+            # with its riga_errore), and a variant green on the base, listed by the tree of the file, is variante_verde
+            # (VARIANTE-VERDE), unless the name already selects the variant with its describe (NOME-SCEGLIE-VARIANTE)
+            if out[tid][0] == "dimostrato":
+                if any(nomi().variante(T["name"], b["segs"]) for b in tb):  # OGNI-VARIANTE
+                    for b in tb:
+                        v1 = verdict(T, ["\n".join(b["body"])], [], True, False, IMPORT_JS, trel, cornice=True)
+                        if v1[0] != "dimostrato":
+                            out[tid] = (v1[0], _msg.T("plan-check-194.red_variant", cid="%s > %s" % (b["file"], " > ".join(b["segs"])),
+                                                      why=v1[1]), v1[2], v1[3])
+                            err_v = riga_vt(b["body"])
+                            break
+                    rb = [b for b in tb if nomi().variante(T["name"], b["segs"])]
+                    pre = nomi().dividi(T["name"], nomi().SEP_VITEST)[:-1]
+                    if out[tid][0] == "dimostrato" and not all(nomi().variante(T["name"], b["segs"]) in pre for b in rb):  # NOME-SCEGLIE-VARIANTE
+                        for s in verdi_vt(_VT_RAW.get(g, ""), trel):
+                            if nomi().variante(T["name"], s) or (len(s) == 1 and re.fullmatch(re.escape(leaf_vt) + r" \((.+)\)", s[0])):  # VARIANTE-VERDE
+                                out[tid] = ("variante_verde", _msg.T("plan-check-194.red_variant_green", green=" > ".join(s),
+                                                                     red="%s > %s" % (rb[0]["file"], " > ".join(rb[0]["segs"])),
+                                                                     file=T["path"], example=" > ".join(rb[0]["segs"])), out[tid][2], out[tid][3])
+                                break
             # 1.9.4 (A): a green T (no block of its own, its file ran) whose name no case of the log carries, while its file
             # has reds no T claims whose last segment is the vitest leaf of the name, or «<leaf> (<something>)»: the name
             # is not the one vitest prints. Pending until every T has claimed its blocks (DOPO-TUTTI, below). A green line
             # of the tree of the file with that name (VERDE-NELL-ALBERO) keeps it green: the test exists and passes.
-            leaf_vt = nomi().foglia(T["name"], nomi().SEP_VITEST)
             if out[tid][0] == "verde":  # NOME-NON-ATTRIBUITO
                 nt = nomi()
                 vis = any(nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=s) == "uguale" or (len(s) == 1 and s[0] == leaf_vt)
@@ -3416,7 +3440,7 @@ def leggi_esiti(M, root, ev):
                 if q and not vis:  # VERDE-NELL-ALBERO
                     attesa.append((tid, q))
         # 1.9.0 (K1): the riga_errore of the first failure; empty when not recognized (the caller stops: not verifiable)
-        rerr[tid] = errs[0] if failed and errs else ""
+        rerr[tid] = err_v if err_v is not None else (errs[0] if failed and errs else "")
     for tid, q in attesa:   # DOPO-TUTTI: a block claimed by a later T is not a hint
         q = [b for b in q if b["own"] is None]  # DOPO-TUTTI
         if not q:

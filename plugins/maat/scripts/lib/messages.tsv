@@ -631,6 +631,8 @@ cycle-report-193.dev_pending	DEV pending: {tok} — not IMPLEMENTED	DEV pendente
 # --- plan-check-194 (1.9.4, written by hand): the names of vitest tests in test-red (A: a name no case of the log carries, B: the variants of a describe matrix, D: the summary of an unattributed red)
 plan-check-194.red_unattributed	no case of the log is attributed to «{name}» (neither a red nor a listed green); reds in its file with similar names: {cids}{more} — if the test is one of them, name it as vitest prints it: «{file}::{example}»	nessun caso del log è attribuito a «{name}» (né un rosso né un verde elencato); rossi nel suo file con nomi simili: {cids}{more} — se il test è uno di questi, nominalo come lo stampa vitest: «{file}::{example}»
 plan-check-194.red_more	 (+{n} more)	 (+{n} altri)
+plan-check-194.red_variant	variant {cid}: {why}	variante {cid}: {why}
+plan-check-194.red_variant_green	the variant {green} is green on the base while {red} is red: the plan name covers every variant; name the red one as vitest prints it («{file}::{example}»)	la variante {green} è verde sulla base mentre {red} è rossa: il nome del piano copre tutte le varianti; nomina quella rossa come la stampa vitest («{file}::{example}»)
 
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
