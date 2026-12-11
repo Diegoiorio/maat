@@ -3950,6 +3950,27 @@ else echo "FAIL [controprova 1.9.4 OGNI-VARIANTE: la mutazione non si applica]";
 if mutpc vv 's/^\( *\)if nomi().variante(T\["name"\], s) or .*  # VARIANTE-VERDE$/\1if False:/'; then
   expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa: senza VARIANTE-VERDE (i-d) torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vv/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
 else echo "FAIL [controprova 1.9.4 VARIANTE-VERDE: la mutazione non si applica]"; fail=$((fail+1)); fi
+# ── 1.9.4 (vi): the shape of a benchmark record, generic names: two test files of the plan, a describe matrix uno/due
+#    with names of the leaf only and grouped headers (T1), a T in a file without a matrix (T2). Each T proven, no conflict ─
+spec93 "$F94" 'rosso se: `expected 1 to be 2`' '—' "| T2 | RF1 | \`modules/app/apps/admin/tests/b.test.ts::somma > vale tre\` (nuovo) | rosso se: \`expected 1 to be 2\` | — |" |
+  sed 's#^- `modules/app/apps/admin/tests/a.test.ts` (nuovo)$#&\n- `modules/app/apps/admin/tests/b.test.ts` (nuovo)#' > "$T/m94.md"
+ev93 "$T/ev94-m" " ❯ tests/a.test.ts  (3 tests | 2 failed) 5ms
+ ❯ tests/b.test.ts  (1 test | 1 failed) 3ms
+$VSEP Failed Tests 3 $VSEP
+ FAIL  tests/a.test.ts > somma > uno > vale due (uno)
+ FAIL  tests/a.test.ts > somma > due > vale due (due)
+$AS2
+$L7
+$VSEP[1/3]$VSEP
+ FAIL  tests/b.test.ts > somma > vale tre
+$AS2
+ ❯ tests/b.test.ts:5:15
+$VSEP[2/3]$VSEP
+      Tests  3 failed | 1 passed (4)"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 (vi) forma del record: T1 di sola foglia sulla matrice uno/due raggruppata = dimostrato" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
+expect 0 "^rosso T2: dimostrato modules/app/apps/admin/tests/b.test.ts:5 " "1.9.4 (vi) forma del record: T2 nel file senza matrice = dimostrato" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
+expect 0 "^rossi: esito=OK" "1.9.4 (vi) forma del record: esito OK" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
+refute "^(conflitto|gemello):" "1.9.4 (vi) forma del record: nessun conflitto, nessun gemello" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
 
 # ── 1.9.3 (S2): lint2 refuses a vitest red if written as the source of the matcher ─────────────────────────────────
 s2m93() { # <file> <red if of the mutation>: T1 with a vitest counterproof
