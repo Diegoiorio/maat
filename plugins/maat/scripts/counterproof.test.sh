@@ -1433,14 +1433,20 @@ sed 's/^    var = NT.matrice(.*  # 1.9.4 (review): MATRICE$/    var = True/' "$C
 check "controprova 1.9.4 review: senza la guardia MATRICE il test letterale «vale due (somma)» rosso diventa rosso_asserzione (rosso)" '! cmp -s "$CP" "$T/cp-matr.sh" && [ "$(cpu "$T/cp-matr.sh" "$T/vb-lit.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_asserzione ]'
 # 1.9.4 (C): a whole vitest file gives every case its segmenti and the record file_fallito (FILE-STESSO-FALLITO): an
 # error of the file itself, never a red case alone (a red case already makes the run failed in the JSON of vitest)
-vtrep "$T/vc-caso.json" "[$(vcase 'somma' 'vale uno' failed 'AssertionError: x'), $(vcase '' 'altro' passed)]" '"numFailedTestSuites": 1'
-check "1.9.4 C: un caso rosso (success false, status failed, numFailedTestSuites 1, nessun messaggio del file) -> file_fallito False, segmenti" '[ "$(cpu "$CP" "$T/vc-caso.json" intero tests/a.test.ts)" = "rosso casi_completo=True file_fallito=False somma vale uno=somma|vale uno altro=altro" ]' || cpu "$CP" "$T/vc-caso.json" intero tests/a.test.ts
+vtrep "$T/vc-caso.json" "[$(vcase 'somma' 'vale uno' failed 'AssertionError: x'), $(vcase '' 'altro' passed)]" '"numFailedTestSuites": 0'
+check "1.9.4 C: un caso rosso (success false, status failed, numFailedTestSuites 0 come vitest 1.6.1, nessun messaggio del file) -> file_fallito False, segmenti" '[ "$(cpu "$CP" "$T/vc-caso.json" intero tests/a.test.ts)" = "rosso casi_completo=True file_fallito=False somma vale uno=somma|vale uno altro=altro" ]' || cpu "$CP" "$T/vc-caso.json" intero tests/a.test.ts
 vtrep "$T/vc-after.json" "[$(vcase 'somma' 'vale uno' passed)]" '"numFailedTestSuites": 1' failed 'Error: afterAll hook failed'
 check "1.9.4 C: messaggio di afterAll con ogni caso passato -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-after.json" intero tests/a.test.ts)" = "rosso_raccolta casi_completo=True file_fallito=True somma vale uno=somma|vale uno" ]' || cpu "$CP" "$T/vc-after.json" intero tests/a.test.ts
 vtrep "$T/vc-rt.json" "[$(vcase 'somma' 'vale uno' passed)]" '"numRuntimeErrorTestSuites": 1'
 check "1.9.4 C: numRuntimeErrorTestSuites 1 -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-rt.json" intero tests/a.test.ts | cut -d" " -f1-3)" = "rosso_raccolta casi_completo=True file_fallito=True" ]' || cpu "$CP" "$T/vc-rt.json" intero tests/a.test.ts
 vtrep "$T/vc-unh.json" "[$(vcase 'somma' 'vale uno' passed)]" '"success": false'
 check "1.9.4 C: ogni caso passato e success false (Unhandled Errors di vitest) -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-unh.json" intero tests/a.test.ts | cut -d" " -f1-3)" = "rosso_raccolta casi_completo=True file_fallito=True" ]' || cpu "$CP" "$T/vc-unh.json" intero tests/a.test.ts
+# 1.9.4 (review): an afterAll error next to a red case: vitest 1.6.1 leaves the message of the file empty and counts
+# the file in numFailedTestSuites (1; 0 when only a case is red)
+vtrep "$T/vc-afterred.json" "[$(vcase 'm' 'foo' passed), $(vcase 'm' 'victim' failed 'AssertionError: x')]" '"numFailedTestSuites": 1'
+check "1.9.4 review: errore di afterAll accanto a un caso rosso (numFailedTestSuites 1, messaggio vuoto) -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-afterred.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]' || cpu "$CP" "$T/vc-afterred.json" intero tests/a.test.ts
+sed 's/ or bool(rep.get("numFailedTestSuites"))//' "$CP" > "$T/cp-nfts.sh"
+check "controprova 1.9.4 review: file_fallito senza numFailedTestSuites -> l errore di afterAll accanto al rosso torna file_fallito False (rosso)" '! cmp -s "$CP" "$T/cp-nfts.sh" && [ "$(cpu "$T/cp-nfts.sh" "$T/vc-afterred.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=False ]'
 sed 's/^    file_fallito = .*  # FILE-STESSO-FALLITO$/    file_fallito = fallito  # FILE-STESSO-FALLITO/' "$CP" > "$T/cp-ffall.sh"
 check "controprova 1.9.4 C: file_fallito = fallito -> il caso rosso da file_fallito True (rosso)" 'grep -q "^    file_fallito = fallito  # FILE-STESSO-FALLITO$" "$T/cp-ffall.sh" && [ "$(cpu "$T/cp-ffall.sh" "$T/vc-caso.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]'
 

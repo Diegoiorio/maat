@@ -726,10 +726,11 @@ def casi_vitest_file(report, trel):
     # success) while its cases are listed: never green (spec 1.9.0, interface (a), amendment of 23/11)
     fallito = fr.get("status") == "failed" or bool(fmsg) or rep.get("success") is False \
         or bool(rep.get("numFailedTestSuites")) or bool(rep.get("numRuntimeErrorTestSuites"))  # FILE-FALLITO
-    # 1.9.4 (C): an error of the file itself, never a red case alone (a red case already makes the run failed:
-    # success false, status failed, numFailedTestSuites): a message of the file, a runtime error, or the run failed
+    # 1.9.4 (C): an error of the file itself, never a red case alone (a red case alone makes the run failed: success
+    # false, file status failed; vitest 1.6 leaves numFailedTestSuites at 0): a message of the file, a runtime error,
+    # a failed suite (numFailedTestSuites: an afterAll or a hook, also next to a red case; review), or the run failed
     # with no case failed (an unhandled error of vitest with every case passed)
-    file_fallito = bool(fmsg) or bool(rep.get("numRuntimeErrorTestSuites")) or (fallito and not any(c["esito"] == "rosso" for c in casi))  # FILE-STESSO-FALLITO
+    file_fallito = bool(fmsg) or bool(rep.get("numRuntimeErrorTestSuites")) or bool(rep.get("numFailedTestSuites")) or (fallito and not any(c["esito"] == "rosso" for c in casi))  # FILE-STESSO-FALLITO
     return esito_file(casi, completo, (fmsg or "status=%s" % fr.get("status")) if fallito else None, IMPORT_JS) \
         + (file_fallito,)
 
