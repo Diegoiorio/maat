@@ -628,6 +628,10 @@ run-phase-193.chz_dev_fail	the cause of a DEV_PENDING closing cannot be computed
 run-phase-193.chz_dev	closing DEV_PENDING: gates PASS on the final tree; e2e NOT RUN (--no-dev): {e2e}; DEV pending: {dev} — NOT IMPLEMENTED	chiusura DEV_PENDING: gate PASS sull'albero finale; e2e NOT RUN (--no-dev): {e2e}; DEV pendente: {dev} — NON IMPLEMENTED
 cycle-report-193.dev_pending	DEV pending: {tok} — not IMPLEMENTED	DEV pendente: {tok} — non IMPLEMENTED
 
+# --- plan-check-194 (1.9.4, written by hand): the names of vitest tests in test-red (A: a name no case of the log carries, B: the variants of a describe matrix, D: the summary of an unattributed red)
+plan-check-194.red_unattributed	no case of the log is attributed to «{name}» (neither a red nor a listed green); reds in its file with similar names: {cids}{more} — if the test is one of them, name it as vitest prints it: «{file}::{example}»	nessun caso del log è attribuito a «{name}» (né un rosso né un verde elencato); rossi nel suo file con nomi simili: {cids}{more} — se il test è uno di questi, nominalo come lo stampa vitest: «{file}::{example}»
+plan-check-194.red_more	 (+{n} more)	 (+{n} altri)
+
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
 run-phase.hfp_nc	harness fingerprint not computable	impronta del harness non calcolabile

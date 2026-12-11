@@ -3318,7 +3318,7 @@ def leggi_esiti(M, root, ev):
                 rep[g] = False
         else:
             rep[g] = False   # report none: the outcomes of the single tests cannot be read
-    out, blocked = {}, []
+    out, blocked, attesa = {}, [], []
     if not M["order"]:
         print("AVVISO: " + _msg.T("plan-check.red_no_rows"))
     for tid in M["order"]:
@@ -3402,8 +3402,33 @@ def leggi_esiti(M, root, ev):
                 failed, errs = [x for x, _e in sel], [e for _x, e in sel]
             ran = trel in ran_files or any(b["file"] == trel for b in blocks)
             out[tid] = verdict(T, failed, suite, ran, ran and not failed and not suite, IMPORT_JS, trel, cornice=True)
+            # 1.9.4 (A): a green T (no block of its own, its file ran) whose name no case of the log carries, while its file
+            # has reds no T claims whose last segment is the vitest leaf of the name, or «<leaf> (<something>)»: the name
+            # is not the one vitest prints. Pending until every T has claimed its blocks (DOPO-TUTTI, below). A green line
+            # of the tree of the file with that name (VERDE-NELL-ALBERO) keeps it green: the test exists and passes.
+            leaf_vt = nomi().foglia(T["name"], nomi().SEP_VITEST)
+            if out[tid][0] == "verde":  # NOME-NON-ATTRIBUITO
+                nt = nomi()
+                vis = any(nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=s) == "uguale" or (len(s) == 1 and s[0] == leaf_vt)
+                          for s in verdi_vt(_VT_RAW.get(g, ""), trel))
+                q = [b for b in blocks if b["file"] == trel and b["segs"] and b["own"] is None
+                     and simile_vt(b["segs"][-1], leaf_vt)]  # SIMILE-FOGLIA-VT
+                if q and not vis:  # VERDE-NELL-ALBERO
+                    attesa.append((tid, q))
         # 1.9.0 (K1): the riga_errore of the first failure; empty when not recognized (the caller stops: not verifiable)
         rerr[tid] = errs[0] if failed and errs else ""
+    for tid, q in attesa:   # DOPO-TUTTI: a block claimed by a later T is not a hint
+        q = [b for b in q if b["own"] is None]  # DOPO-TUTTI
+        if not q:
+            continue
+        T = tests[tid]
+        cid = ["%s > %s" % (b["file"], " > ".join(b["segs"])) for b in q]
+        out[tid] = ("nome_non_attribuito", _msg.T("plan-check-194.red_unattributed", name=T["name"], cids="; ".join(cid[:3]),
+                                                  more=_msg.T("plan-check-194.red_more", n=len(cid) - 3) if len(cid) > 3 else "",
+                                                  file=T["path"], example=" > ".join(q[0]["segs"])), "", None)
+        rerr[tid] = ""
+        for b in q:
+            b["own"], b["quasi"] = tid, True
     return out, rerr, blocked, gates, fmt, rad, rep
 
 
@@ -3589,8 +3614,28 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
     for x in instabili:
         print("instabile: " + x["testo"])
     bad = [t for t in M["order"] if t in out and out[t][0] not in ("dimostrato", "sonda_smentita")]
+    # 1.9.4 (A): the blocks taken by a nome_non_attribuito, {Tn: [cid…]} in the order of the log
+    non_attr = {}
+    for g in [x for x in gates if fmt[x] == "vitest"]:
+        for b in ((rep.get(g) or [[]])[0] or []):
+            if b.get("quasi"):
+                non_attr.setdefault(b["own"], []).append("%s > %s" % (b["file"], " > ".join(b["segs"])))
+    nna = [t for t in bad if out[t][0] == "nome_non_attribuito"]
     if blocked:
         esito, riass = "BLOCKED", _msg.T("plan-check.red_sum_blocked") + ": " + "; ".join(blocked)
+    elif nna:   # 1.9.4 (A): the remedy first (the cause of the driver is cut at 300 characters), then at most 5 T
+        t0 = tests[nna[0]]
+        q0 = non_attr.get(nna[0]) or ["-"]
+        rim = _msg.T("plan-check-194.red_unattributed", name=t0["name"], cids=q0[0],
+                     more=_msg.T("plan-check-194.red_more", n=len(q0) - 1) if len(q0) > 1 else "", file=t0["path"],
+                     example=q0[0].split(" > ", 1)[1] if " > " in q0[0] else q0[0])
+        head = "%s: %s" % (nna[0], rim[:200]) + " · " + _msg.T("plan-check.red_sum_bad") + ": " + \
+            ", ".join("%s %s" % (t, out[t][0]) for t in bad[:5]) + \
+            (_msg.T("plan-check-194.red_more", n=len(bad) - 5) if len(bad) > 5 else "")
+        parts = [head]
+        if confl:
+            parts.append(_msg.T("plan-check.red_sum_conflict") + ": " + confl[0])
+        esito, riass = "STOP", "; ".join(parts)
     elif bad or confl:
         parts = [_msg.T("plan-check.red_sum_bad") + ": " + ", ".join("%s %s" % (t, out[t][0]) for t in bad)] if bad else []
         if confl:
@@ -3604,7 +3649,7 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
     # «sonda» (B11): the valid probe of a row, {decisione, affermazione, atteso, riga}: the review prompt shows the claim
     jsave(os.path.join(run, "test-red", "rossi.json"), {
         "esito": esito, "riassunto": riass, "evidence": ev, "conflitti": confl,
-        "conflitti_suite": csuite, "instabili": instabili, "gemelli": gemelli,
+        "conflitti_suite": csuite, "instabili": instabili, "gemelli": gemelli, "non_attribuiti": non_attr,
         "test": {t: dict({"esito": v[0], "motivo": v[1], "messaggio": v[2][:4000], "posizione": v[3],
                           "file": tests[t]["path"], "nome": tests[t]["name"]}, **({"sonda": sv[t]} if t in sv else {}),
                          **({"simbolo": simboli[t]} if t in simboli and v[0] == "rosso_simbolo" else {}))
@@ -3646,13 +3691,50 @@ VT_FILE = re.compile(r"^(\s*)(?:✓|❯|×|↓)\s+(?:\|[^|]*\|\s+)?(\S+)\s")
 VT_CASE = re.compile(r"^(\s*)(✓|×|↓)\s+(.*?)(?:\s+[0-9]+(?:\.[0-9]+)?\s*m?s)?\s*$")
 
 
+def albero_vt(raw, trel):
+    """1.9.4: the tree the default reporter prints under the file trel (relative to the root of the module), the one
+    reading shared by casi_vitest, verdi_vt and the checks of leggi_esiti: [(segments, verde|rosso|saltato)] in the order
+    of the log, and n, the number of tests the reporter declares for the file («(3 tests | 1 failed)»), None when absent.
+    vitest prints the tree only for a file with a red; an all-green file has one line (and its slow tests)"""
+    n_file, out = None, []
+    cur, ind = None, 0
+    for l in ANSI.sub("", raw or "").split("\n"):
+        if FAILH.match(l) or SEPL.search(l):
+            cur = None
+            continue
+        f = VT_FILE.match(l + " ")
+        if f and len(f.group(1)) <= 2 and ("/" in f.group(2) or f.group(2).endswith(ACC_JS_EXT)):
+            cur, ind = f.group(2).lstrip("./"), len(f.group(1))
+            k = re.search(r"\(([0-9]+) tests?\b", l)
+            if cur == trel and k:
+                n_file = int(k.group(1))
+            continue
+        m = VT_CASE.match(l)
+        if cur == trel and m and len(m.group(1)) > ind and m.group(3):
+            out.append(([x.strip() for x in m.group(3).split(" > ")], {"✓": "verde", "×": "rosso", "↓": "saltato"}[m.group(2)]))
+        elif m is None and l.strip() and cur is not None and len(l) - len(l.lstrip()) <= ind:
+            cur = None
+    return out, n_file
+
+
+def verdi_vt(raw, trel):
+    """1.9.4: the segments of every green line («✓») of the tree of the file trel in the vitest log (albero_vt)"""
+    return [s for s, e in albero_vt(raw, trel)[0] if e == "verde"]
+
+
+def simile_vt(s, f):
+    """1.9.4 (A): the last segment s of a FAIL block is «similar» to the vitest leaf f of a plan name: equal, or f with a
+    parenthesised suffix «f (<something>)» (the variant suffix of a describe matrix, the parameter of it.each). Never a
+    prefix with a space (1.8.0, D1-bis: «parse» is not the parent of «parse empty»)"""
+    return s == f or re.fullmatch(re.escape(f) + r" \(.+\)", s) is not None  # SIMILE
+
+
 def casi_vitest(T, raw, blocks):
     """1.9.0 (K1): the cases of the vitest log in the file of T, in the order of the log: the tree the reporter prints
     under the file (verde, rosso, saltato) and the FAIL blocks (rosso, with their riga_errore); test_id the full name
     (the titles joined by a space, as -t), the plan name for a case uguale to an acceptance test of that file. Returns
     (cases, n): n the number of tests the reporter declares for the file («(3 tests | 1 failed)»), None when absent"""
     trel = rel_radice(modulo(T["path"])[0], T["path"])
-    n_file = None
     nt = nomi()
     seen, out = {}, []
     def add(segs, es, rerr):
@@ -3668,23 +3750,9 @@ def casi_vitest(T, raw, blocks):
                 break
         seen[k] = {"test_id": tid, "nome": k, "esito": es, "riga_errore": rerr}
         out.append(seen[k])
-    cur, ind = None, 0
-    for l in ANSI.sub("", raw or "").split("\n"):
-        if FAILH.match(l) or SEPL.search(l):
-            cur = None
-            continue
-        f = VT_FILE.match(l + " ")
-        if f and len(f.group(1)) <= 2 and ("/" in f.group(2) or f.group(2).endswith(ACC_JS_EXT)):
-            cur, ind = f.group(2).lstrip("./"), len(f.group(1))
-            k = re.search(r"\(([0-9]+) tests?\b", l)
-            if cur == trel and k:
-                n_file = int(k.group(1))
-            continue
-        m = VT_CASE.match(l)
-        if cur == trel and m and len(m.group(1)) > ind and m.group(3):
-            add([x.strip() for x in m.group(3).split(" > ")], {"✓": "verde", "×": "rosso", "↓": "saltato"}[m.group(2)], "")
-        elif m is None and l.strip() and cur is not None and len(l) - len(l.lstrip()) <= ind:
-            cur = None
+    albero, n_file = albero_vt(raw, trel)
+    for segs, es in albero:
+        add(segs, es, "")
     for b in blocks:
         if b["file"] == trel and b["segs"] is not None:
             add(b["segs"], "rosso", riga_vt(b["body"]))
@@ -3721,7 +3789,7 @@ def cmd_esiti(M, root, ev, outp):
         es, why, msg, pos = out.get(tid, ("non_eseguito", _msg.T("plan-check.red_gate_unusable"), "", None))
         d["test"][tid] = {"esito": es, "motivo": why, "messaggio": msg[:4000], "posizione": pos,
                           "file": tests[tid]["path"], "nome": tests[tid]["name"],
-                          "riga_errore": "" if es in ("verde", "rosso_raccolta") else rerr.get(tid, "")}
+                          "riga_errore": "" if es in ("verde", "rosso_raccolta", "nome_non_attribuito") else rerr.get(tid, "")}
     _TESTS_FILE.clear()
     for tid in M["order"]:
         _TESTS_FILE.setdefault(tests[tid]["path"], []).append(tests[tid])

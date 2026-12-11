@@ -3828,6 +3828,76 @@ if mutpc n2d 's/^        msg = senza_cornice(raw) if cornice else nrm(raw)  # CO
   expect 0 "^rosso T1: dimostrato " "controprova N2-d: con nrm del corpo intero il testo della cornice torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2d/plan-check.sh" rossi "$T/n2d-src.md" --evidence "$T/ev93-fr" --run-dir "$T/n2d.run"
 else echo "FAIL [controprova N2-d: la mutazione non si applica]"; fail=$((fail+1)); fi
 
+# ── 1.9.4 (A): a vitest name that no case of the log carries, next to similar reds of its file no T claims (the last
+#    segment equal to the vitest leaf of the name, or «<leaf> (<something>)") = nome_non_attribuito, with the name to write ──
+F94='`modules/app/apps/admin/tests/a.test.ts::vale due` (nuovo)'
+spec93 "$F94" 'rosso se: `expected 1 to be 2`' '—' > "$T/a94.md"
+ev93 "$T/ev94-ia" "$(vtl 1 "$(vtb 'somma > uno > vale due (x)' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: nome_non_attribuito — nessun caso del log è attribuito a «vale due» .*rossi nel suo file con nomi simili: tests/a.test.ts > somma > uno > vale due \(x\) — se il test è uno di questi, nominalo come lo stampa vitest: «modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(x\)»" "1.9.4 A (ii-a): it.each (x non e' un describe), nome di sola foglia = nome_non_attribuito col nome da scrivere (1.9.3: verde)" -- r93 "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
+expect 1 "^rossi: esito=STOP — T1: nessun caso del log è attribuito a «vale due»" "1.9.4 A (ii-a): il riassunto comincia col rimedio" -- r93 "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
+refute "^conflitto:" "1.9.4 A (ii-a): il blocco preso in carico non e' un conflitto" -- r93 "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
+expect 0 '^\{"T1": \["tests/a.test.ts > somma > uno > vale due \(x\)"\]\}$' "1.9.4 A (ii-a): rossi.json non_attribuiti = {T1: [cid]}" -- "$FIC_PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["non_attribuiti"]))' "$T/a94.run/test-red/rossi.json"
+expect 1 "^rosso T1: nome_non_attribuito — .*rossi nel suo file con nomi simili: tests/a.test.ts > somma > uno > vale due \(uno\); tests/a.test.ts > somma > due > vale due \(due\) — .*«modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(uno\)»" "1.9.4 A (ii-b): matrice uno/due con intestazioni raggruppate, nome di sola foglia = nome_non_attribuito con due cid" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/a94.run"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::somma > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/a94-c.md"
+ev93 "$T/ev94-ic" "$(vtl 1 "$(vtb 'altro > vale due' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: nome_non_attribuito — .*«modules/app/apps/admin/tests/a.test.ts::altro > vale due»" "1.9.4 A (ii-c): la stessa foglia in un altro describe, senza la riga verde = nome_non_attribuito (la foglia vitest, non quella del file)" -- r93 "$T/a94-c.md" --evidence "$T/ev94-ic" --run-dir "$T/a94.run"
+if mutpc fva 's/simile_vt(b\["segs"\]\[-1\], leaf_vt)\]  # SIMILE-FOGLIA-VT$/simile_vt(b["segs"][-1], leaf)]  # SIMILE-FOGLIA-VT/'; then
+  expect 1 "^rosso T1: verde " "controprova 1.9.4 A (ii-c): con la foglia del file («somma > vale due») A non scatta (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-fva/plan-check.sh" rossi "$T/a94-c.md" --evidence "$T/ev94-ic" --run-dir "$T/a94.run"
+else echo "FAIL [controprova 1.9.4 A foglia vitest: la mutazione non si applica]"; fail=$((fail+1)); fi
+spec93 '`modules/app/apps/admin/tests/a.test.ts::pathname > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/a94-d.md"
+ev93 "$T/ev94-id" "$(vtl 2 "$(vth 'pathname > uno > vale due (uno)')
+" "$(vtb 'pathname > due > vale due (due)' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: nome_non_attribuito — .*«modules/app/apps/admin/tests/a.test.ts::pathname > uno > vale due \(uno\)»" "1.9.4 A (ii-d): describe esterno senza quello della variante (forma esclusa da B) = nome_non_attribuito col nome da scrivere" -- r93 "$T/a94-d.md" --evidence "$T/ev94-id" --run-dir "$T/a94.run"
+bash "$PC" esiti "$T/a94.md" --evidence "$T/ev94-ia" --out "$T/a94-es.json" > "$T/a94-es.out" 2>&1
+expect 0 "^esito T1: nome_non_attribuito$" "1.9.4 A (iii): esiti = nome_non_attribuito, mai verde" -- cat "$T/a94-es.out"
+expect 0 "^nome_non_attribuito \|\|$" "1.9.4 A (iii): esiti JSON esito nome_non_attribuito e riga_errore vuota" -- "$FIC_PY" -c 'import json,sys; t=json.load(open(sys.argv[1],encoding="utf-8"))["test"]["T1"]; print(t["esito"], "|%s|" % t["riga_errore"])' "$T/a94-es.json"
+ev93 "$T/ev94-iva" "$(printf '%s\n' ' ✓ tests/a.test.ts  (1 test) 5ms' '      Tests  1 passed (1)')"
+expect 1 "^rosso T1: verde " "1.9.4 A (iv-a): nessun blocco FAIL nel file = verde (STOP red_green), invariato" -- r93 "$T/a94.md" --evidence "$T/ev94-iva" --run-dir "$T/a94.run"
+# the guards of the strictness of A: green with and without A, red with their mutant
+ev93 "$T/ev94-ivb" "$(vtl 1 "$(vtb 'somma > vale tre' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: verde " "1.9.4 A (iv-b): un rosso estraneo nello stesso file = T1 verde" -- r93 "$T/a94.md" --evidence "$T/ev94-ivb" --run-dir "$T/a94.run"
+expect 1 "^conflitto: tests/a.test.ts > somma > vale tre — " "1.9.4 A (iv-b): il rosso estraneo resta un conflitto" -- r93 "$T/a94.md" --evidence "$T/ev94-ivb" --run-dir "$T/a94.run"
+if mutpc simt 's/^    return s == f or re.fullmatch(.*  # SIMILE$/    return True/'; then
+  expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 A (iv-b): con simile sempre vero il rosso estraneo diventa nome_non_attribuito (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-simt/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ivb" --run-dir "$T/a94.run"
+else echo "FAIL [controprova 1.9.4 A simile: la mutazione non si applica]"; fail=$((fail+1)); fi
+ev93 "$T/ev94-ivc" "$(vtl 1 "$(vtb 'somma > vale due volte' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: verde " "1.9.4 A (iv-c): un prefisso con lo spazio (vale due volte) non e' simile = T1 verde (D1-bis)" -- r93 "$T/a94.md" --evidence "$T/ev94-ivc" --run-dir "$T/a94.run"
+expect 1 "^conflitto: tests/a.test.ts > somma > vale due volte — " "1.9.4 A (iv-c): il prefisso resta un conflitto" -- r93 "$T/a94.md" --evidence "$T/ev94-ivc" --run-dir "$T/a94.run"
+if mutpc simp 's/^    return s == f or re.fullmatch(.*  # SIMILE$/    return s == f or s.startswith(f + " ")/'; then
+  expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 A (iv-c): con la forma della proposta (prefisso + spazio) il prefisso diventa nome_non_attribuito (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-simp/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ivc" --run-dir "$T/a94.run"
+else echo "FAIL [controprova 1.9.4 A prefisso: la mutazione non si applica]"; fail=$((fail+1)); fi
+spec93 "$F94" 'rosso se: `expected 1 to be 2`' '—' "| T2 | RF1 | \`modules/app/apps/admin/tests/a.test.ts::somma > vale due (x)\` (nuovo) | rosso se: \`expected 1 to be 2\` | — |" > "$T/a94-ivd.md"
+ev93 "$T/ev94-ivd" "$(vtl 1 "$(vtb 'somma > vale due (x)' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: verde " "1.9.4 A (iv-d): il blocco simile reclamato da un T successivo = T1 resta verde" -- r93 "$T/a94-ivd.md" --evidence "$T/ev94-ivd" --run-dir "$T/a94.run"
+expect 1 "^rosso T2: dimostrato " "1.9.4 A (iv-d): T2 dimostrato sul suo blocco" -- r93 "$T/a94-ivd.md" --evidence "$T/ev94-ivd" --run-dir "$T/a94.run"
+if mutpc dt '/^        q = \[b for b in q if b\["own"\] is None\]  # DOPO-TUTTI$/d'; then
+  expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 A (iv-d): A valutato al momento di T1 (senza DOPO-TUTTI) prende il blocco di T2 (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-dt/plan-check.sh" rossi "$T/a94-ivd.md" --evidence "$T/ev94-ivd" --run-dir "$T/a94.run"
+else echo "FAIL [controprova 1.9.4 A DOPO-TUTTI: la mutazione non si applica]"; fail=$((fail+1)); fi
+spec93 '`modules/app/apps/admin/tests/a.test.ts::a > works` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/a94-ivf.md"
+ev93 "$T/ev94-ivf" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   ✓ works 1ms' '   × works 2ms' \
+  ' FAIL  tests/a.test.ts > b > works' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: verde " "1.9.4 A (iv-f): T1 verde nell'albero del file (✓ works) accanto a un rosso estraneo b > works = resta verde" -- r93 "$T/a94-ivf.md" --evidence "$T/ev94-ivf" --run-dir "$T/a94.run"
+expect 0 "^1$" "1.9.4 A (iv-f): il rosso estraneo b > works resta un conflitto (uno)" -- bash -c 'bash "$1" rossi "$2" --evidence "$3" --run-dir "$4" | grep -c "^conflitto: tests/a.test.ts > b > works — "' _ "$PC" "$T/a94-ivf.md" "$T/ev94-ivf" "$T/a94.run"
+refute "nominalo" "1.9.4 A (iv-f): nessun rimedio verso il rosso estraneo" -- r93 "$T/a94-ivf.md" --evidence "$T/ev94-ivf" --run-dir "$T/a94.run"
+expect 0 "^esito T1: verde$" "1.9.4 A (iv-f'): lo stesso log come ingresso di D3-A: esiti = verde" -- bash "$PC" esiti "$T/a94-ivf.md" --evidence "$T/ev94-ivf" --out "$T/a94-ivf.json"
+if mutpc fvt 's/^                if q and not vis:  # VERDE-NELL-ALBERO$/                if q:/'; then
+  expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 A (iv-f): senza VERDE-NELL-ALBERO il T verde diventa nome_non_attribuito col rimedio sbagliato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-fvt/plan-check.sh" rossi "$T/a94-ivf.md" --evidence "$T/ev94-ivf" --run-dir "$T/a94.run"
+  expect 0 "^esito T1: nome_non_attribuito$" "controprova 1.9.4 A (iv-f'): senza VERDE-NELL-ALBERO esiti da' nome_non_attribuito (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-fvt/plan-check.sh" esiti "$T/a94-ivf.md" --evidence "$T/ev94-ivf" --out "$T/a94-ivf.json"
+else echo "FAIL [controprova 1.9.4 A VERDE-NELL-ALBERO: la mutazione non si applica]"; fail=$((fail+1)); fi
+{ spec93 "$F94" 'rosso se: `expected 1 to be 2`' '—'; printf '%s\n' "- ⚠️ Rischio da verificare in test-red: la somma non regge — sonda: T1 — decisione: $KR — se vera: «TroppoProfondo»"; } > "$T/a94-sonda.md"
+regrip2 "$T/a94-s.run" $KR
+expect 1 "^rosso T1: nome_non_attribuito " "1.9.4 A (iv-e): riga con sonda valida e nome non attribuito = nome_non_attribuito (STOP), non sonda_smentita" -- r93 "$T/a94-sonda.md" --evidence "$T/ev94-ia" --run-dir "$T/a94-s.run"
+if mutpc nna 's/^\( *\)if out\[tid\]\[0\] == "verde":  # NOME-NON-ATTRIBUITO.*$/\1if False:/'; then
+  expect 1 "^rosso T1: verde " "controprova 1.9.4 A: senza NOME-NON-ATTRIBUITO (ii-a) torna verde (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-nna/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
+  expect 1 "^conflitto: tests/a.test.ts > somma > uno > vale due \(x\) — " "controprova 1.9.4 A: senza NOME-NON-ATTRIBUITO il blocco torna un conflitto (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-nna/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
+else echo "FAIL [controprova 1.9.4 A: la mutazione non si applica]"; fail=$((fail+1)); fi
+
 # ── 1.9.3 (S2): lint2 refuses a vitest red if written as the source of the matcher ─────────────────────────────────
 s2m93() { # <file> <red if of the mutation>: T1 with a vitest counterproof
   spec93 "$F93" 'rosso se: la somma' "\`modules/app/apps/admin/utils/somma.ts\` · \`somma\` · \`return 0\` → \`return 1\` · rosso se: \`$2\`" > "$1"
