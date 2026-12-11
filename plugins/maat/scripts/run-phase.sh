@@ -1887,8 +1887,9 @@ elif a[0] == "visto":
     elif not casi or not all(isinstance(c.get("segmenti"), list) for c in casi):
         print("absent")
     else:
-        mio = [c for c in casi if c.get("test_id") == a[2]
-               or nt.relazione(a[2], None, nt.SEP_VITEST, segmenti=c["segmenti"]) in ("uguale", "discendente")]
+        var = nt.matrice(a[2], [c["segmenti"] for c in casi])   # 1.9.4 (review): variants only in a matrix, as vitest_mio
+        mio = [c for c in casi if (var or nt.variante(a[2], c["segmenti"]) is None) and (c.get("test_id") == a[2]
+               or nt.relazione(a[2], None, nt.SEP_VITEST, segmenti=c["segmenti"], varianti=var) in ("uguale", "discendente"))]
         nv = [c.get("esito") or "-" for c in mio if c.get("esito") != "verde"]
         print("absent" if not mio else nv[0] if nv else "verde")
 '

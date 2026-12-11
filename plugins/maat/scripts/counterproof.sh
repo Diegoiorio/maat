@@ -600,13 +600,19 @@ def apply(path, cf, sf):
         except PermissionError:
             pass
 
-def vitest_mio(a, tid):
+def vitest_mio(a, tid, varianti=True):
     # 1.8.0 (D1-bis): the test is the named one or one of its descendants (a `describe` named by the plan), by the
     # structured chain ancestorTitles + title (nomi_test.relazione): the title, every suffix of the chain joined by
     # " > " as in FAILs or by a space as in the full -t name; never a prefix with a space ("parse" is not the parent
-    # of "parse empty"), never by substring
+    # of "parse empty"), never by substring. 1.9.4 (review): the variants of a describe matrix only when the cases of
+    # the file are a matrix (nomi_test.matrice); otherwise a case shaped as a variant is never the named test
     segs = (a.get("ancestorTitles") or []) + [a.get("title") or ""]
-    return tid == a.get("fullName") or NT.relazione(tid, None, NT.SEP_VITEST, segmenti=segs) in ("uguale", "discendente")
+    if not varianti and NT.variante(tid, segs) is not None:
+        return False
+    return tid == a.get("fullName") or NT.relazione(tid, None, NT.SEP_VITEST, segmenti=segs, varianti=varianti) in ("uguale", "discendente")
+
+def segmenti_vt(a):
+    return (a.get("ancestorTitles") or []) + [a.get("title") or ""]
 
 def classify_vitest(report, trel, tid, asserz):
     try:
@@ -618,7 +624,8 @@ def classify_vitest(report, trel, tid, asserz):
     if not files:
         return "rosso_raccolta", T("counterproof.not_collected"), ""
     fr = files[0]
-    targets = [a for a in fr.get("assertionResults", []) if vitest_mio(a, tid)]
+    var = NT.matrice(tid, [segmenti_vt(a) for a in fr.get("assertionResults", [])])   # 1.9.4 (review): MATRICE
+    targets = [a for a in fr.get("assertionResults", []) if vitest_mio(a, tid, var)]
     failed = [a for a in targets if a.get("status") == "failed"]
     if failed:
         msg = norm("\n".join(x for a in failed for x in (a.get("failureMessages") or [])))

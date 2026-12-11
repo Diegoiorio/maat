@@ -3839,7 +3839,7 @@ expect 1 "^rossi: esito=STOP — T1: nessun caso del log è attribuito a «vale 
 refute "^conflitto:" "1.9.4 A (ii-a): il blocco preso in carico non e' un conflitto" -- r93 "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
 expect 0 '^\{"T1": \["tests/a.test.ts > somma > uno > vale due \(x\)"\]\}$' "1.9.4 A (ii-a): rossi.json non_attribuiti = {T1: [cid]}" -- "$FIC_PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["non_attribuiti"]))' "$T/a94.run/test-red/rossi.json"
 # (ii-b) with B switched off: a copy of nomi_test.py without RELAZIONE-VARIANTE (NOMI_TEST_PY)
-sed '/^    if segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE$/,+1d' "$HERE/nomi_test.py" > "$T/nomi-senza-b.py"
+sed '/^    if varianti and segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE$/,+1d' "$HERE/nomi_test.py" > "$T/nomi-senza-b.py"
 NT_SENZA_B=$(cygpath -m "$T/nomi-senza-b.py" 2>/dev/null || printf '%s' "$T/nomi-senza-b.py")
 cmp -s "$HERE/nomi_test.py" "$T/nomi-senza-b.py" && { echo "FAIL [1.9.4: la copia di nomi_test.py senza RELAZIONE-VARIANTE non e' cambiata]"; fail=$((fail+1)); }
 expect 1 "^rosso T1: nome_non_attribuito — .*rossi nel suo file con nomi simili: tests/a.test.ts > somma > uno > vale due \(uno\); tests/a.test.ts > somma > due > vale due \(due\) — .*«modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(uno\)»" "1.9.4 A (ii-b): matrice uno/due con intestazioni raggruppate, nome di sola foglia, B spento = nome_non_attribuito con due cid" -- env NOMI_TEST_PY="$NT_SENZA_B" bash "$PC" rossi "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/a94.run"
@@ -3941,7 +3941,7 @@ expect 0 "^rosso_diverso \|TypeError: f is not a function\|$" "1.9.4 B-severa (i
 spec93 '`modules/app/apps/admin/tests/a.test.ts::uno > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/b94-h.md"
 expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B-severa (i-h): il nome sceglie la variante uno col suo describe, ✓ vale due (due) = dimostrato (NOME-SCEGLIE-VARIANTE)" -- r93 "$T/b94-h.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
 expect 1 "^rosso T1: variante_verde " "1.9.4 B-severa (i-f): col salto, calc non e' il describe della variante = resta variante_verde" -- r93 "$T/b94-f.md" --evidence "$T/ev94-if" --run-dir "$T/b94.run"
-if mutpc salto 's/ and not all(nomi().variante(T\["name"\], b\["segs"\]) in pre for b in rb):  # NOME-SCEGLIE-VARIANTE$/:  # NOME-SCEGLIE-VARIANTE/'; then
+if mutpc salto 's/^\( *\)if out\[tid\]\[0\] == "dimostrato" and not sceglie:  # NOME-SCEGLIE-VARIANTE$/\1if out[tid][0] == "dimostrato":/'; then
   expect 1 "^rosso T1: variante_verde " "controprova 1.9.4 B-severa (i-h): senza il salto il nome che sceglie la variante diventa variante_verde (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-salto/plan-check.sh" rossi "$T/b94-h.md" --evidence "$T/ev94-idv" --run-dir "$T/b94.run"
 else echo "FAIL [controprova 1.9.4 B-severa salto: la mutazione non si applica]"; fail=$((fail+1)); fi
 if mutpc ogv 's/^\( *\)if any(nomi().variante(.*  # OGNI-VARIANTE$/\1if False:/'; then
@@ -3971,6 +3971,44 @@ expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.
 expect 0 "^rosso T2: dimostrato modules/app/apps/admin/tests/b.test.ts:5 " "1.9.4 (vi) forma del record: T2 nel file senza matrice = dimostrato" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
 expect 0 "^rossi: esito=OK" "1.9.4 (vi) forma del record: esito OK" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
 refute "^(conflitto|gemello):" "1.9.4 (vi) forma del record: nessun conflitto, nessun gemello" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --run-dir "$T/m94.run"
+
+# ── 1.9.4 (review): B only on a describe matrix. A literal test of the plan name in the file (a FAIL block or a line of
+#    the tree) or a single variant = no variant claimed: «vale due (somma)» under describe somma is another test ────────
+ev93 "$T/ev94-lit" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 12ms' '   ❯ tests/a.test.ts > somma > vale due (somma)' \
+  '     → expected 1 to be 2 // Object.is equality' ' FAIL  tests/a.test.ts > somma > vale due (somma)' "$AS2" ' ❯ tests/a.test.ts:1:113' \
+  "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+for rv in a94 a94-c; do
+  expect 1 "^rossi: esito=STOP" "1.9.4 review (MAJOR): «vale due» verde e «vale due (somma)» rosso sotto describe somma, piano $rv = STOP" -- r93 "$T/$rv.md" --evidence "$T/ev94-lit" --run-dir "$T/r94.run"
+  refute "^rosso T1: dimostrato" "1.9.4 review (MAJOR): piano $rv, il test letterale «vale due (somma)» non e' una variante del nome (mai dimostrato)" -- r93 "$T/$rv.md" --evidence "$T/ev94-lit" --run-dir "$T/r94.run"
+done
+ev93 "$T/ev94-lit2" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   ✓ vale due 1ms' '   × vale due > vale due (vale due) 2ms' \
+  ' FAIL  tests/a.test.ts > vale due > vale due (vale due)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: verde " "1.9.4 review (MAJOR): describe «vale due» con «vale due (vale due)» rosso e ✓ vale due nell'albero = verde (STOP)" -- r93 "$T/a94.md" --evidence "$T/ev94-lit2" --run-dir "$T/r94.run"
+ev93 "$T/ev94-lit3" "$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 2 failed) 5ms' '   ✓ vale due 1ms' '   × vale due (uno) 2ms' '   × vale due (due) 2ms' \
+  ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' ' FAIL  tests/a.test.ts > somma > due > vale due (due)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" \
+  '      Tests  2 failed | 1 passed (3)')"
+expect 1 "^rosso T1: verde " "1.9.4 review (MAJOR): matrice uno/due e il test letterale ✓ vale due nell'albero = T1 giudicato sul letterale, verde (STOP)" -- r93 "$T/a94.md" --evidence "$T/ev94-lit3" --run-dir "$T/r94.run"
+ev93 "$T/ev94-lit4" "$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 3 failed) 5ms' ' FAIL  tests/a.test.ts > somma > vale due' "$AS2" "$L7" "$VSEP[1/2]$VSEP" \
+  ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' ' FAIL  tests/a.test.ts > somma > due > vale due (due)' 'TypeError: f is not a function' \
+  "$L7" "$VSEP[2/2]$VSEP" '      Tests  3 failed (3)')"
+expect 1 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 review (MAJOR): il test letterale rosso accanto alla matrice = T1 dimostrato sul letterale, le varianti non sono sue" -- r93 "$T/a94.md" --evidence "$T/ev94-lit4" --run-dir "$T/r94.run"
+expect 1 "^conflitto: tests/a.test.ts > somma > uno > vale due \(uno\) — " "1.9.4 review (MAJOR): accanto al letterale la variante rossa e' un conflitto, non di T1" -- r93 "$T/a94.md" --evidence "$T/ev94-lit4" --run-dir "$T/r94.run"
+if mutpc mvt 's/^\( *\)var = matrice_vt(.*$/\1var = True/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza la guardia della matrice il test letterale «vale due (somma)» torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mvt/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-lit" --run-dir "$T/r94.run"
+else echo "FAIL [controprova 1.9.4 review guardia: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc mvn 's/^    return len(vs) >= 2  # MATRICE-VT$/    return True/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza le due varianti (MATRICE-VT) una sola variante torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mvn/plan-check.sh" rossi "$T/a94-c.md" --evidence "$T/ev94-lit" --run-dir "$T/r94.run"
+else echo "FAIL [controprova 1.9.4 review MATRICE-VT: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc mla 's/^\( *\)if vs is None or any(len(x) == 1 and x\[0\] == leaf_vt for x in casi):  # LETTERALE-ALBERO$/\1if vs is None:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza LETTERALE-ALBERO la matrice col letterale verde torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mla/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-lit3" --run-dir "$T/r94.run"
+else echo "FAIL [controprova 1.9.4 review LETTERALE-ALBERO: la mutazione non si applica]"; fail=$((fail+1)); fi
+# the describe the plan names is the describe of the variant (C[:-1] == P[:-1]): no choice, the green variant counts
+ev93 "$T/ev94-dp" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   × vale due (uno) 2ms' '   ✓ vale due (due) 1ms' \
+  ' FAIL  tests/a.test.ts > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: variante_verde " "1.9.4 review (MAJOR): il piano «uno > vale due» nomina il describe della variante uno, ✓ vale due (due) = variante_verde" -- r93 "$T/b94-h.md" --evidence "$T/ev94-dp" --run-dir "$T/r94.run"
+if mutpc mdp 's/^\( *\)and not any(b\["segs"\]\[:-1\] == pre for b in rb)   # DESCRIBE-DEL-PIANO.*$/\1and True/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza DESCRIBE-DEL-PIANO il describe del piano diventa una scelta, dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mdp/plan-check.sh" rossi "$T/b94-h.md" --evidence "$T/ev94-dp" --run-dir "$T/r94.run"
+else echo "FAIL [controprova 1.9.4 review DESCRIBE-DEL-PIANO: la mutazione non si applica]"; fail=$((fail+1)); fi
 
 # ── 1.9.4 (D): the summary of a red no acceptance test claims, in a test file of the plan: «unattributed red», not
 #    «conflict with the existing suite» (conflitti and conflitti_suite of rossi.json unchanged) ─────────────────────────

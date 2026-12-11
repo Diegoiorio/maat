@@ -3136,7 +3136,7 @@ def vitest_blocks(text):
     return blocks, ran
 
 
-def vt_claim(T, b, trel):
+def vt_claim(T, b, trel, varianti=True):
     if b["file"] != trel:
         return None
     if b["segs"] is None:
@@ -3146,7 +3146,9 @@ def vt_claim(T, b, trel):
     # the plan may name the test as vitest prints it ("describe > it") or with the full -t name ("describe it");
     # 1.8.0 (D1-bis): a `describe` named by the plan claims its tests (the structured chain, never a prefix with a space)
     nt = nomi()
-    rel = nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=b["segs"])
+    if not varianti and nt.variante(T["name"], b["segs"]) is not None:   # 1.9.4 (review): not a matrix, not a variant
+        return "file"
+    rel = nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=b["segs"], varianti=varianti)
     return {"uguale": "target", "discendente": "target", "antenato": "antenato"}.get(rel, "file")
 
 
@@ -3263,7 +3265,7 @@ def accept_span(root, T):
             if d and dj < ind and ACC_JS_DESCRIBE.search(lines[j][:d.start(1)]):
                 segs.insert(0, d.group(1)[1:-1])
                 ind = dj
-        if nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=segs) == "uguale":
+        if nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=segs, varianti=False) == "uguale":   # a source title never has the suffix
             end = len(lines)
             for j in range(i + 1, len(lines)):
                 if ACC_JS_CALL.search(lines[j]) and not COMMENT.match(lines[j]):
@@ -3283,6 +3285,7 @@ def cmd_rossi(M, root, run, ev, inst=""):
 
 
 _VT_RAW = {}
+_VARIANTI = {}   # 1.9.4 (review): {Tn: whether its name may claim variants} (leggi_esiti, read again by padri)
 
 
 def leggi_esiti(M, root, ev):
@@ -3385,8 +3388,11 @@ def leggi_esiti(M, root, ev):
         else:
             blocks, ran_files = rep[g]
             failed, suite = [], []
+            leaf_vt = nomi().foglia(T["name"], nomi().SEP_VITEST)
+            var = matrice_vt(T, _VT_RAW.get(g, ""), blocks, trel, leaf_vt) if T["name"] else True   # 1.9.4 (review)
+            _VARIANTI[tid] = var
             for b in blocks:
-                k = vt_claim(T, b, trel)
+                k = vt_claim(T, b, trel, var)
                 if k == "target":
                     failed.append("\n".join(b["body"]))
                     errs.append(riga_vt(b["body"]))
@@ -3404,7 +3410,6 @@ def leggi_esiti(M, root, ev):
                 failed, errs = [x for x, _e in sel], [e for _x, e in sel]
             ran = trel in ran_files or any(b["file"] == trel for b in blocks)
             out[tid] = verdict(T, failed, suite, ran, ran and not failed and not suite, IMPORT_JS, trel, cornice=True)
-            leaf_vt = nomi().foglia(T["name"], nomi().SEP_VITEST)
             # 1.9.4 (B-severa): a plan name that claims the variants of a describe matrix covers them all, so it says they
             # are all red: each variant block must be proven on its own (OGNI-VARIANTE: the first one that is not decides,
             # with its riga_errore), and a variant green on the base, listed by the tree of the file, is variante_verde
@@ -3420,7 +3425,9 @@ def leggi_esiti(M, root, ev):
                             break
                     rb = [b for b in tb if nomi().variante(T["name"], b["segs"])]
                     pre = nomi().dividi(T["name"], nomi().SEP_VITEST)[:-1]
-                    if out[tid][0] == "dimostrato" and not all(nomi().variante(T["name"], b["segs"]) in pre for b in rb):  # NOME-SCEGLIE-VARIANTE
+                    sceglie = all(nomi().variante(T["name"], b["segs"]) in pre for b in rb) \
+                        and not any(b["segs"][:-1] == pre for b in rb)   # DESCRIBE-DEL-PIANO: the describe of the plan is no choice
+                    if out[tid][0] == "dimostrato" and not sceglie:  # NOME-SCEGLIE-VARIANTE
                         for s in verdi_vt(_VT_RAW.get(g, ""), trel):
                             if nomi().variante(T["name"], s) or (len(s) == 1 and re.fullmatch(re.escape(leaf_vt) + r" \((.+)\)", s[0])):  # VARIANTE-VERDE
                                 out[tid] = ("variante_verde", _msg.T("plan-check-194.red_variant_green", green=" > ".join(s),
@@ -3571,7 +3578,7 @@ def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, re
             if not any(nrm(x) in sc for x in testi_attesi(T)):
                 continue
             cb = cornici(raw, trel)
-            if cb and any(o["own"] == tid and vt_claim(T, o, trel) == "target"
+            if cb and any(o["own"] == tid and vt_claim(T, o, trel, _VARIANTI.get(tid, True)) == "target"
                           and cornici("\n".join(o["body"]), trel) == cb for o in blocks):
                 cand.append((tid, cb))
         return cand
@@ -3747,6 +3754,24 @@ def albero_vt(raw, trel):
         elif m is None and l.strip() and cur is not None and len(l) - len(l.lstrip()) <= ind:
             cur = None
     return out, n_file
+
+
+def matrice_vt(T, raw, blocks, trel, leaf_vt):
+    """1.9.4 (review): whether T may claim the variants of a describe matrix in its file (nomi_test.matrice) on the cases
+    the log shows: the FAIL blocks of the file and the lines of its tree. A line of the tree is the title only: the
+    title equal to the vitest leaf of the name is the literal test, «<leaf> (<v>)» a variant v. Fail-closed: vitest does
+    not print the green cases of a file, so a literal test green on the base can stay unseen here; the counterproof
+    reads every case from the JSON report"""
+    nt = nomi()
+    casi = [b["segs"] for b in blocks if b["file"] == trel and b["segs"]] + [x for x, _e in albero_vt(raw, trel)[0]]
+    vs = nt.varianti_file(T["name"], [x for x in casi if len(x) > 1 or x[0] != leaf_vt])
+    if vs is None or any(len(x) == 1 and x[0] == leaf_vt for x in casi):  # LETTERALE-ALBERO
+        return False
+    for x in casi:
+        m = re.fullmatch(re.escape(leaf_vt) + r" \((.+)\)", x[0]) if len(x) == 1 else None
+        if m:
+            vs.add(m.group(1))
+    return len(vs) >= 2  # MATRICE-VT
 
 
 def verdi_vt(raw, trel):

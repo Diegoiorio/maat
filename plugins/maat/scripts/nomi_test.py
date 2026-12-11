@@ -66,7 +66,7 @@ def _forma(separatori):
     return (lambda x: x.replace(" ", "_")) if go else (lambda x: x)
 
 
-def relazione(nome_piano, nome_caso, separatori, segmenti=None):
+def relazione(nome_piano, nome_caso, separatori, segmenti=None, varianti=True):
     f = _forma(separatori)
     P = [f(x) for x in dividi(nome_piano or "", separatori)]
     C = [f(x.strip()) for x in segmenti if x.strip()] if segmenti is not None else [f(x) for x in dividi(nome_caso or "", separatori)]
@@ -77,7 +77,7 @@ def relazione(nome_piano, nome_caso, separatori, segmenti=None):
         return "uguale"
     if segmenti is not None and (nome_piano or "").strip() in {" ".join(C[k:]) for k in range(m)}:
         return "uguale"   # the full -t name of vitest, joined by a space: equality only
-    if segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE
+    if varianti and segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE
         return "uguale"
     for k in range(0, m - n):   # RELAZIONE-DISCENDENTE
         if C[k:k + n] == P:
@@ -108,6 +108,28 @@ def variante(nome_piano, segmenti):
     """1.9.4 (B): _variante of the plan name (split on SEP_VITEST) and the vitest segments of a case"""
     P = dividi(nome_piano or "", SEP_VITEST)
     return _variante(P, [x.strip() for x in segmenti or [] if x.strip()])
+
+
+def varianti_file(nome_piano, casi):
+    """1.9.4 (review): the distinct variants of nome_piano among the cases of ONE file (casi: the vitest segments of each
+    case known), or None when one of them is the literal test (`uguale` without the variant rule: a case whose title is
+    the plan title itself, so the plan names a real test, judged on its own as in 1.9.3)"""
+    vs = set()
+    for s in casi:
+        if relazione(nome_piano, None, SEP_VITEST, segmenti=s, varianti=False) == "uguale":  # LETTERALE
+            return None
+        v = variante(nome_piano, s)
+        if v is not None:
+            vs.add(v)
+    return vs
+
+
+def matrice(nome_piano, casi):
+    """1.9.4 (review): the variants of nome_piano may be claimed in the file of casi only if no case is the literal test
+    and at least two distinct variants are there: a describe matrix shows itself as one (one describe per target). A
+    single describe with an `it` titled «<title> (<describe>)» is another test, never a variant (fail-closed)"""
+    vs = varianti_file(nome_piano, casi)
+    return vs is not None and len(vs) >= 2  # MATRICE
 
 
 def foglia(nome_piano, separatori):
