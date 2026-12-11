@@ -215,3 +215,12 @@ scripts/finalize.sh	^"altro"$	1.9.3 S7: classe di classifica_righe (driver, dev:
 
 # --- 1.9.3 (S8): DEV_PENDING, the first line of chiusura.txt read by the report
 scripts/cycle-report.py	chiusura\.txt|Chiusura: DEV_PENDING	1.9.3 S8: nome di file del run dir della madre e prefisso della sua prima riga (scritta da run-phase.sh, 2), letti per il campo dev_pendente: uguali in ogni lingua
+
+# --- 1.9.4: literals read by other code that the anti-leak scanner does not flag (a single token), so they cannot be
+# entries of their own. Frozen all the same: do not translate.
+# scripts/plan-check.sh: the outcomes nome_non_attribuito and variante_verde of rossi and esiti, the key non_attribuiti
+# of test-red/rossi.json;
+# scripts/counterproof.sh: the keys "segmenti" (each case of a whole vitest file) and "file_fallito" of <id>.json, read
+# by run-phase.sh (S2_PY visto);
+# scripts/run-phase.sh: the answers of S2_PY visto (verde, absent, incompleto, fallito, -) and the run dir file
+# log/<label>.dif-<Tn>.visti (the JSON files of the sha of the proofs).

@@ -2,6 +2,39 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.9.4 — the names of vitest tests as vitest prints them, «green» only when seen (unreleased)
+
+A patch. Defects of test-red and of the proofs of a test deviation seen on a development benchmark round of 1.9.3,
+all on vitest. No check that guards against a false `IMPLEMENTED` is relaxed: a `verde` becomes a more precise STOP,
+the `dimostrato` of a name that covers a describe matrix gets two more conditions, and the green of the proofs of a
+vitest deviation must be seen. One new outcome of test-red for a name, `nome_non_attribuito`, and one for a variant,
+`variante_verde`. The harness fingerprint changes: update between cycles.
+
+- **A name no case of the log carries is `nome_non_attribuito`.** A vitest test named in the plan by a name that no
+  FAIL block and no line of the tree of its file carries was `verde` (a STOP that said the test passes), while reds
+  of the same file with a similar name (the same leaf, or the leaf with a suffix ` (<something>)`) stayed conflicts.
+  Now the T is `nome_non_attribuito` (STOP, also for `esiti`): the reason names the similar reds and the name to
+  write, as vitest prints it; those reds are taken by the T, not conflicts (`rossi.json`: `non_attribuiti`), and the
+  summary starts with the remedy. A T green in the tree of its file stays `verde`; a red claimed by another T stays
+  its own.
+- **The source title of an `it` run by a describe matrix claims its variants.** A file that runs the same `it` once
+  per target (one `describe` per target, the title with the suffix ` (<target>)`) can be named in the plan by the
+  source title of the `it`: the name claims every variant, in the log of the gates and in the JSON report of the
+  counterproof (`nomi_test.relazione`, with the structured chain of the case only). The name covers every variant, so
+  each must be red on the declared text with its position (the first that is not decides the outcome, with its error
+  line), and a variant green on the base, listed in the tree of the file, is `variante_verde` (STOP, with the name of
+  the red variant to write) — unless the name already selects the variant with its describe.
+- **«Green» in the proofs of a vitest deviation only when seen.** The vitest log never lists the cases of a green
+  file, so a `defective-test` / `finding-test` deviation on a vitest file read its «green» from an absence. Now the
+  counterproof runs the whole file and the green is read from its JSON: the old Tn on tree A, the new Tn in the two
+  runs of the victim, the corrected Tn of a `finding-test`; the run must be complete, with no error of the file
+  itself, and every case of Tn `verde`, otherwise STOP «not seen green». The whole-file result of `counterproof.sh`
+  gives every vitest case its `segmenti` and the record a `file_fallito` (an error of the file itself, never a red
+  case alone). The JSON files read enter the sha of the proofs of that deviation (pytest unchanged).
+- **The summary of an unattributed red in a test file of the plan.** A red no acceptance test claims, in a test file
+  of the plan, is summed up as «unattributed red (no acceptance test claims it)» instead of «conflict with the
+  existing suite»; the `conflitto:` lines and `rossi.json` are unchanged.
+
 ## 1.9.3 — the reds of vitest read as vitest prints them, a ring's code judged on its code, `DEV_PENDING`
 
 A patch. Three defects of test-red seen on a development benchmark round of 1.9.2 (a STOP on correct reds), plus the

@@ -310,6 +310,12 @@ claude plugin update maat@maat --scope project
 Then restart Claude Code and run the check: the version line must say OK. Don't update while a cycle is running. If
 you do, the cycle notices, stops and asks you to confirm.
 
+From 1.9.3 to 1.9.4 no default changes. A vitest test named by the source title of its `it` covers its variants (an
+`it` run once per target by a describe matrix, the title with the suffix ` (<target>)`): each variant must be red on
+the declared text. A name that matches no case of the log but looks like reds of its file is the STOP
+`nome_non_attribuito`, with the name to write. The harness fingerprint changes: update between cycles. See
+`CHANGELOG.md`.
+
 From 1.9.2 to 1.9.3 no default changes, and one new outcome. With `--worktree` (so `--no-dev`) a cycle whose only
 open checks are the DEV items of its plan (`[e2e-locator:` lines and the new `[dev: <ID>]` items of the test plan)
 ends `DEV_PENDING`, exit 5, instead of `NEEDS_VERIFICATION`: it is never counted as `IMPLEMENTED`, and a chain with a
