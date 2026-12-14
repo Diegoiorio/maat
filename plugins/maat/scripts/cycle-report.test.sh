@@ -613,7 +613,9 @@ mkdir -p "$LK/main/node_modules" "$LK/main/modules/app/node_modules/pkg" "$LK/ma
 echo tieni > "$LK/main/node_modules/r.txt"; echo tieni > "$LK/main/modules/app/node_modules/pkg/index.js"
 echo tieni > "$LK/main/modules/api/.venv/Scripts/python.txt"
 echo del-worktree > "$WTX/modules/app/apps/admin/node_modules/mio.txt"   # REAL folder of the worktree
-src_sum() { find "$LK/main" -exec cksum {} + 2>/dev/null | sort; }
+# files only (1.9.4): the Git Bash of the Windows runner prints «4294967295 0 <dir>» for a folder, and the link_dep check
+# below leaves the empty parents of its own node_modules (apps/admin) in the source
+src_sum() { find "$LK/main" -type f -exec cksum {} + 2>/dev/null | sort; }
 src_before=$(src_sum)
 lk=$( ( FIC_REPLAY_LIB=1; export MAAT_CONFIG=$MSS; . "$RP" || { echo "sorgente di replay.sh fallito"; exit 0; }
   ls=$(dep_links "$LK/main" | tr '\n' ' ')
