@@ -4103,12 +4103,12 @@ else echo "FAIL [controprova 1.9.4 review 2 INTERO: la mutazione non si applica]
 vti "$T/int-r1" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso'
 expect 1 "^rossi: esito=STOP" "1.9.4 review 3 (R1): il log dichiara 3 test, il record del file intero 2 = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1"
 refute "^rosso T1: dimostrato" "1.9.4 review 3 (R1): conteggio diverso, mai dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1"
-if mutpc ico 's/^\( *\)if albero_vt(raw, trel)\[1\] != len(casi):  # INTERO-CONTEGGIO$/\1if False:/'; then
+if mutpc ico 's/^\( *\)if conteggio_vt(raw, trel) != (len(casi), len(nr)):  # INTERO-CONTEGGIO$/\1if False:/'; then
   expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 3: senza INTERO-CONTEGGIO il caso del solo lancio dei gate torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ico/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1"
 else echo "FAIL [controprova 1.9.4 review 3 INTERO-CONTEGGIO: la mutazione non si applica]"; fail=$((fail+1)); fi
-vti "$T/int-r1r" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso' '|somma|altro=rosso'
-expect 1 "^rossi: esito=STOP" "1.9.4 review 3 (R1): un rosso del record che il log non ha = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1r"
-if mutpc iro 's/^\( *\)if any(not s for s in fb) or .*$/\1if False and (/; s/^\( *\){" > ".join(nt.dividi(" > ".join(x), nt.SEP_VITEST)) for x, c in zip(segs, casi) if c\["esito"\] == "rosso"}:  # INTERO-ROSSI$/\1True):/'; then
+vti "$T/int-r1r" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|c|vale due (c)=rosso' '|somma|altro=verde'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 3 (R1): un rosso del record che il log non ha (c invece di b) = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1r"
+if mutpc iro 's/^\( *\)if collections\.Counter(.*  # INTERO-ROSSI$/\1if False:/'; then
   expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 3: senza INTERO-ROSSI il rosso in piu del record torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-iro/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1r"
 else echo "FAIL [controprova 1.9.4 review 3 INTERO-ROSSI: la mutazione non si applica]"; fail=$((fail+1)); fi
 vti "$T/int-r2" tests/a.test.ts '|somma|a > vale due=verde' '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso'
@@ -4117,6 +4117,49 @@ refute "^rosso T1: dimostrato" "1.9.4 review 3 (R2): «a > vale due» verde, mai
 if mutpc ils 's/ or nt\.letterale(T\["name"\], x) for x in segs):  # LETTERALE-JSON$/ for x in segs):  # LETTERALE-JSON/'; then
   expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 3: LETTERALE-JSON senza il confronto sulla stringa, «a > vale due» torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ils/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r2"
 else echo "FAIL [controprova 1.9.4 review 3 LETTERALE-JSON stringa: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# ── 1.9.4 (review 4): the per-file line gives the tests AND the failed; the red names count as a multiset; a second
+#    per-file line of the same file that disagrees (printed by a test) = no count. The logs of real vitest 1.6.1 runs ──
+# R4a: describe.each(['a','a','b']), one copy of «a» green in the gates (2 failed), all three red in the record
+VT_DUP=$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 2 failed) 337ms' '   ❯ tests/a.test.ts > a > vale due (a)' \
+  '     → expected 1 to be 2 // Object.is equality' '   ❯ tests/a.test.ts > b > vale due (b)' '     → expected 1 to be 2 // Object.is equality' \
+  "$VSEP Failed Tests 2 $VSEP" ' FAIL  tests/a.test.ts > a > vale due (a)' ' FAIL  tests/a.test.ts > b > vale due (b)' "$AS2" ' ❯ tests/a.test.ts:4:72' \
+  "$VSEP[1/1]$VSEP" ' Test Files  1 failed (1)' '      Tests  2 failed | 1 passed (3)')
+ev93 "$T/ev94-dup" "$VT_DUP"
+vti "$T/int-dup" tests/a.test.ts '|a|vale due (a)=rosso' '|a|vale due (a)=rosso' '|b|vale due (b)=rosso'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 4 (R4a): una copia di «a» verde nei gate, tre rossi nel record = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-dup" --run-dir "$T/i94.run" --intero "$T/int-dup"
+refute "^rosso T1: dimostrato" "1.9.4 review 4 (R4a): mai dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-dup" --run-dir "$T/i94.run" --intero "$T/int-dup"
+# each guard on its own: the failed of the line (the same red names, a line that says 1 failed) and the multiset (3
+# failed both, the same set {a, b}, a twice in the log and b twice in the record)
+ev93 "$T/ev94-dupf" "$(printf '%s\n' "$VT_DUP" | sed 's/(3 tests | 2 failed)/(3 tests | 1 failed)/')"
+vti "$T/int-dupf" tests/a.test.ts '|a|vale due (a)=rosso' '|b|vale due (b)=rosso' '|altro=verde'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 4: la riga del file dichiara 1 fallito, il record 2 rossi = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-dupf" --run-dir "$T/i94.run" --intero "$T/int-dupf"
+if mutpc icf 's/^    if conteggio_vt(raw, trel) != (len(casi), len(nr)):  # INTERO-CONTEGGIO$/    if (conteggio_vt(raw, trel) or (None,))[0] != len(casi):  # INTERO-CONTEGGIO/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 4: INTERO-CONTEGGIO senza i falliti della riga torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-icf/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-dupf" --run-dir "$T/i94.run" --intero "$T/int-dupf"
+else echo "FAIL [controprova 1.9.4 review 4 INTERO-CONTEGGIO falliti: la mutazione non si applica]"; fail=$((fail+1)); fi
+ev93 "$T/ev94-dupm" "$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 3 failed) 337ms' "$VSEP Failed Tests 3 $VSEP" ' FAIL  tests/a.test.ts > a > vale due (a)' \
+  ' FAIL  tests/a.test.ts > a > vale due (a)' ' FAIL  tests/a.test.ts > b > vale due (b)' "$AS2" ' ❯ tests/a.test.ts:4:72' "$VSEP[1/1]$VSEP" '      Tests  3 failed (3)')"
+vti "$T/int-dupm" tests/a.test.ts '|a|vale due (a)=rosso' '|b|vale due (b)=rosso' '|b|vale due (b)=rosso'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 4: stessi nomi rossi come insieme, non come multinsieme = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-dupm" --run-dir "$T/i94.run" --intero "$T/int-dupm"
+if mutpc imu '/# INTERO-ROSSI$/s/collections\.Counter(/set(/g'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 4: INTERO-ROSSI come insieme torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-imu/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-dupm" --run-dir "$T/i94.run" --intero "$T/int-dupm"
+else echo "FAIL [controprova 1.9.4 review 4 INTERO-ROSSI multinsieme: la mutazione non si applica]"; fail=$((fail+1)); fi
+# R4b: a test prints « ✓ tests/a.test.ts  (3 tests) 1ms» after the real line (4 tests | 2 failed): two lines that
+# disagree = no count. The record of the counterproof without the case of the gates only (3 cases)
+VT_FAKE=$(printf '%s\n' ' ❯ tests/a.test.ts  (4 tests | 2 failed) 15ms' '   ❯ tests/a.test.ts > somma > a > vale due (a)' \
+  '     → expected 1 to be 2 // Object.is equality' '   ❯ tests/a.test.ts > somma > b > vale due (b)' '     → expected 1 to be 2 // Object.is equality' \
+  'stdout | tests/a.test.ts' ' ✓ tests/a.test.ts  (3 tests) 1ms' '' "$VSEP Failed Tests 2 $VSEP" ' FAIL  tests/a.test.ts > somma > a > vale due (a)' "$AS2" \
+  ' ❯ tests/a.test.ts:3:72' "$VSEP[1/2]$VSEP" ' FAIL  tests/a.test.ts > somma > b > vale due (b)' "$AS2" ' ❯ tests/a.test.ts:4:72' "$VSEP[2/2]$VSEP" \
+  ' Test Files  1 failed (1)' '      Tests  2 failed | 2 passed (4)')
+ev93 "$T/ev94-fake" "$VT_FAKE"
+expect 1 "^rossi: esito=STOP" "1.9.4 review 4 (R4b): una seconda riga del file stampata da un test, in disaccordo = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-fake" --run-dir "$T/i94.run" --intero "$T/int-ab"
+refute "^rosso T1: dimostrato" "1.9.4 review 4 (R4b): mai dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-fake" --run-dir "$T/i94.run" --intero "$T/int-ab"
+# the forged line first (it matches the record), the real one after: only the disagreement stops it
+ev93 "$T/ev94-fake1" "$(printf '%s\n' ' ✓ tests/a.test.ts  (3 tests | 2 failed) 1ms' "$VT_FAKE")"
+expect 1 "^rossi: esito=STOP" "1.9.4 review 4: la riga falsa prima di quella vera = STOP (disaccordo)" -- r93 "$T/a94.md" --evidence "$T/ev94-fake1" --run-dir "$T/i94.run" --intero "$T/int-ab"
+if mutpc icu 's/^    if not seen or None in seen or len(set(seen)) > 1:  # CONTEGGIO-UNICO$/    if not seen or None in seen:  # CONTEGGIO-UNICO/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 4: senza CONTEGGIO-UNICO la prima riga, falsa, torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-icu/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-fake1" --run-dir "$T/i94.run" --intero "$T/int-ab"
+else echo "FAIL [controprova 1.9.4 review 4 CONTEGGIO-UNICO: la mutazione non si applica]"; fail=$((fail+1)); fi
 
 # ── 1.9.4 (D): the summary of a red no acceptance test claims, in a test file of the plan: «unattributed red», not
 #    «conflict with the existing suite» (conflitti and conflitti_suite of rossi.json unchanged) ─────────────────────────

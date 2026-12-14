@@ -30,8 +30,9 @@ vitest deviation must be seen. One new outcome of test-red for a name, `nome_non
   with at least two variants and no case that is the literal test of the name in any state, and every variant of the
   name must be red there: one passed, skipped or todo is `variante_verde`. No record (no counterproof command, a
   crash, a timeout, an error of the file) = no claim, STOP; `esiti` never claims variants. The record and the log of
-  the gates are two runs: the record counts only if the log declares the same number of tests for the file and its
-  FAIL blocks are the red cases of the record, and the counterproof keeps its own variables (`NOMI_TEST_PY`,
+  the gates are two runs: the record counts only if the per-file line of the log declares the same number of tests
+  and of failed tests as the record (one line only, or every line of that file the same: a test can print one), and
+  its FAIL blocks are the red cases of the record, counted with their repetitions, and the counterproof keeps its own variables (`NOMI_TEST_PY`,
   `MAAT_MSG_PY`, `MAAT_CONFIG_PY`) out of the tests it runs. A case is the literal test of the name at the level of
   the string too: its titles joined by « > » equal to the name or ending with « > » + the name (a title that holds
   « > » itself). The counterproof judges a
@@ -46,6 +47,10 @@ vitest deviation must be seen. One new outcome of test-red for a name, `nome_non
 - **The summary of an unattributed red in a test file of the plan.** A red no acceptance test claims, in a test file
   of the plan, is summed up as «unattributed red (no acceptance test claims it)» instead of «conflict with the
   existing suite»; the `conflitto:` lines and `rossi.json` are unchanged.
+- **Known limits.** A variant claim rests on two runs of the same file (the gates and the whole-file run of the
+  counterproof): with the same number of tests and the same red cases, a green case of one run swapped for another
+  green case in the other (a test that registers itself depending on the run) is not told apart. Deliberate: the red
+  cases, the counts and the literal test are checked; the green cases of the gates are never printed by vitest.
 
 ## 1.9.3 — the reds of vitest read as vitest prints them, a ring's code judged on its code, `DEV_PENDING`
 

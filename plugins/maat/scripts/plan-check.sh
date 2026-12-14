@@ -974,7 +974,7 @@ cmd_basis() {
 # Parser of the format 2 tables, in Python (stdin = annotate lines). No single quote in here,
 # and ASCII only (non-ASCII characters as \u escapes). need_py writes it to a file in $TMPD (too long for `-c`).
 PY2='
-import ast, copy as copymod, importlib.util, json, os, re, sys
+import ast, collections, copy as copymod, importlib.util, json, os, re, sys
 
 sys.dont_write_bytecode = True   # no __pycache__ under MAAT_ROOT
 # the message catalog (1.4.0): maat_msg.py from MAAT_MSG_PY (need_py), the same keys as msg in the bash above
@@ -3326,11 +3326,15 @@ def intero_vt(T, leaf_vt, raw, blocks, trel):
     # 1.9.4 (review 3): the record and the log of the gates are two runs (another environment): the record speaks for
     # the run of the gates only if the log declares the same number of tests for the file and its FAIL blocks are the
     # red cases of the record, no more and no less (INTERO-LOG)
-    if albero_vt(raw, trel)[1] != len(casi):  # INTERO-CONTEGGIO
+    # 1.9.4 (review 4): the tests AND the failed of the per-file line (conteggio_vt), the red names as a multiset (a
+    # describe.each with a repeated title: one copy green in the gates, all red in the record)
+    nr = [x for x, c in zip(segs, casi) if c["esito"] == "rosso"]
+    if conteggio_vt(raw, trel) != (len(casi), len(nr)):  # INTERO-CONTEGGIO
         return None
     fb = [b["segs"] for b in blocks if b["file"] == trel]
-    if any(not s for s in fb) or {" > ".join(nt.dividi(" > ".join(s), nt.SEP_VITEST)) for s in fb} != \
-            {" > ".join(nt.dividi(" > ".join(x), nt.SEP_VITEST)) for x, c in zip(segs, casi) if c["esito"] == "rosso"}:  # INTERO-ROSSI
+    if any(not s for s in fb):
+        return None
+    if collections.Counter(" > ".join(nt.dividi(" > ".join(s), nt.SEP_VITEST)) for s in fb) != collections.Counter(" > ".join(nt.dividi(" > ".join(x), nt.SEP_VITEST)) for x in nr):  # INTERO-ROSSI
         return None
     if len({nt.variante(leaf_vt, x) for x in segs} - {None}) < 2:  # MATRICE-JSON
         return None
@@ -3816,6 +3820,22 @@ def albero_vt(raw, trel):
         elif m is None and l.strip() and cur is not None and len(l) - len(l.lstrip()) <= ind:
             cur = None
     return out, n_file
+
+
+def conteggio_vt(raw, trel):
+    """1.9.4 (review 4): (tests, failed) of the per-file line the default reporter prints for trel («(3 tests | 2
+    failed)», failed 0 when absent), or None: no line, a line without its count, or more than one line that disagree (the
+    output of a test can print a line of the same shape; the real one comes first)"""
+    seen = []
+    for l in ANSI.sub("", raw or "").split("\n"):
+        f = VT_FILE.match(l + " ")
+        if f and len(f.group(1)) <= 2 and f.group(2).lstrip("./") == trel:
+            k = re.search(r"\(([0-9]+) tests?\b([^)]*)\)", l)
+            m = re.search(r"\|\s*([0-9]+) failed\b", k.group(2)) if k else None
+            seen.append((int(k.group(1)), int(m.group(1)) if m else 0) if k else None)
+    if not seen or None in seen or len(set(seen)) > 1:  # CONTEGGIO-UNICO
+        return None
+    return seen[0]
 
 
 def matrice_vt(T, raw, blocks, trel, leaf_vt):
