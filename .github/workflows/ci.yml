@@ -186,11 +186,14 @@ jobs:
     # 1.9.0: run-phase with the 1.9.0 sections passed 2800 s (TIMEOUT, group 2): sections 13-15 went to run-phase-s2,
     # alone in an eighth group (tools/suite-gruppi-windows.list). run-phase (sections 1-12) took up to 2082 s on main
     # (1.8.2): limits = 1.5 x ~2100 s -> suite 3300, group 3600 (= job - 300 s), job 65.
-    timeout-minutes: 65
+    # 1.9.4: run-phase-s2 (alone in group 8) took up to 2831 s on 1.9.3 and passed 3300 s with the cases of 1.9.4 (the
+    # whole-file runs of test-red; TIMEOUT, no red case; Linux 656 s, macOS 1056 s): limits = 1.5 x ~3000 s -> suite
+    # 4500, group 4800 (= job - 300 s), job 85.
+    timeout-minutes: 85
     # 1.8.0: the limit of each suite and of the group, below the job's (as for Linux)
     env:
-      MAAT_SUITE_TIMEOUT: "3300"
-      MAAT_GRUPPO_TIMEOUT: "3600"
+      MAAT_SUITE_TIMEOUT: "4500"
+      MAAT_GRUPPO_TIMEOUT: "4800"
     strategy:
       fail-fast: false
       matrix:
