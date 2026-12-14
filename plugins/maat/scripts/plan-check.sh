@@ -3484,7 +3484,7 @@ def leggi_esiti(M, root, ev):
                     # todo one (never printed by the text log) is variante_verde (OGNI-VARIANTE-ROSSA)
                     for s, e in (_INTERO_VAR.get(tid) or []) if out[tid][0] == "dimostrato" and rb else []:
                         if e != "rosso":  # OGNI-VARIANTE-ROSSA
-                            kw = {"green": " > ".join(s), "red": "%s > %s" % (rb[0]["file"], " > ".join(rb[0]["segs"])),
+                            kw = {"green": " > ".join(s), "vr": "%s > %s" % (rb[0]["file"], " > ".join(rb[0]["segs"])),
                                   "file": T["path"], "example": " > ".join(rb[0]["segs"])}
                             why = _msg.T("plan-check-194.red_variant_green", **kw) if e == "verde" else _msg.T("plan-check-194.red_variant_skipped", **kw)
                             out[tid] = ("variante_verde", why, out[tid][2], out[tid][3])
@@ -3496,7 +3496,7 @@ def leggi_esiti(M, root, ev):
                         for s in verdi_vt(_VT_RAW.get(g, ""), trel):
                             if nomi().variante(T["name"], s) or (len(s) == 1 and re.fullmatch(re.escape(leaf_vt) + r" \((.+)\)", s[0])):  # VARIANTE-VERDE
                                 out[tid] = ("variante_verde", _msg.T("plan-check-194.red_variant_green", green=" > ".join(s),
-                                                                     red="%s > %s" % (rb[0]["file"], " > ".join(rb[0]["segs"])),
+                                                                     vr="%s > %s" % (rb[0]["file"], " > ".join(rb[0]["segs"])),
                                                                      file=T["path"], example=" > ".join(rb[0]["segs"])), out[tid][2], out[tid][3])
                                 break
             # 1.9.4 (A): a green T (no block of its own, its file ran) whose name no case of the log carries, while its file
