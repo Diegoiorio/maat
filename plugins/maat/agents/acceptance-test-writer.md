@@ -27,7 +27,9 @@ The caller gives you:
    `path::name` (pytest node id, vitest full name — `describe` titles and the `it` title joined by spaces).
    - vitest: the name is written **as vitest prints it** (`describe > it`, or the `-t` name). An `it` that a helper
      runs once per variant (one `describe` per target, the title with the suffix ` (<target>)`) can be named by its
-     source title: the name covers every variant, and each one must be red on the declared text. To name a single
+     source title, bare or after the `describe` titles of the source (`<describe> > <title>` for
+     `<describe> > <target> > <title> (<target>)`): the name covers every variant, and each one must be red on the
+     declared text. To name a single
      variant, write the whole name vitest prints (`<describe> > <target> > <title> (<target>)`).
    - The test asserts the row's `assertion`. When that column has a text between backticks (or the row has a
      mutation with `red if:`), that text must appear in the failure message **on the base with stubs**:

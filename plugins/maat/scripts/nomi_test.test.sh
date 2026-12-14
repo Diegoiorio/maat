@@ -57,7 +57,9 @@ uguale	a.test.ts	foo	-	m|web|foo (web)
 altro	a.test.ts	foo	-	m|x|foo (y)
 altro	a.test.ts	foo	-	foo (web)
 uguale	a.test.ts	m > web > foo	-	m|web|foo (web)
-altro	a.test.ts	m > foo	-	m|web|foo (web)
+uguale	a.test.ts	m > foo	-	m|web|foo (web)
+altro	a.test.ts	x > foo	-	m|web|foo (web)
+altro	a.test.ts	m > foo	-	m|web|x|foo (web)
 altro	tests/test_core.py	foo	tests/test_core.py::m::web::foo (web)
 uguale	t/x.foo	grp/caso	t/x.foo::grp/caso		/
 discendente	t/x.foo	grp	t/x.foo::grp/caso		/
@@ -100,7 +102,8 @@ for t in ("./decode.go:12:3: undefined: MaxDepth", "x.Foo undefined (type T has 
 r = nt.simbolo_mancante("MYERR: nope", ["MYERR"])
 print("simbolo\t%s\textra" % (r[0] if r else "-"))
 for piano, segs in (("foo", ["m", "web", "foo (web)"]), ("m > web > foo", ["m", "web", "foo (web)"]), ("foo", ["m", "x", "foo (y)"]),
-                    ("m > foo", ["m", "web", "foo (web)"])):
+                    ("m > foo", ["m", "web", "foo (web)"]), ("x > foo", ["m", "web", "foo (web)"]),
+                    ("m > foo", ["m", "web", "x", "foo (web)"]), ("r > m > foo", ["r", "m", "node", "foo (node)"])):
     try:
         print("variante\t%s\t%s" % (nt.variante(piano, segs), piano))
     except AttributeError:
@@ -111,6 +114,7 @@ for k, piano, casi in (("due", "foo", [["m", "web", "foo (web)"], ["m", "node", 
                        ("una", "foo", [["m", "foo (m)"]]),
                        ("pieno", "m > foo", [["m", "foo"], ["m", "web", "foo (web)"], ["m", "node", "foo (node)"]]),
                        ("sceglie", "web > foo", [["m", "web", "foo (web)"], ["m", "node", "foo (node)"]]),
+                       ("interna", "m > foo", [["m", "web", "foo (web)"], ["m", "node", "foo (node)"]]),
                        ("stringa", "foo", [["m", "web > foo"], ["m", "web", "foo (web)"], ["m", "node", "foo (node)"]])):
     try:
         print("matrice\t%s\t%s" % (k, nt.matrice(piano, casi)))
@@ -147,7 +151,10 @@ check "SIMBOLO_MANCANTE: Rust E0425, TS export e TS2305, Python import e attribu
 check "SIMBOLO_MANCANTE: un errore di sintassi qualunque e un asserto non combaciano" 'printf "%s\n" "$o" | grep -qx "simbolo	-	SyntaxError: invalid syntax" && printf "%s\n" "$o" | grep -qx "simbolo	-	assert 2 == 1"'
 check "SIMBOLO_MANCANTE: le regex in più (maat.json) estendono la tabella" 'printf "%s\n" "$o" | grep -qx "simbolo	maat.json	extra"'
 check "variante (1.9.4, B): foo su m > web > foo (web) = web; il nome intero sceglie la stessa variante" 'printf "%s\n" "$o" | grep -qx "variante	web	foo" && printf "%s\n" "$o" | grep -qx "variante	web	m > web > foo"'
-check "variante (1.9.4, B): suffisso che non e un describe del caso, o describe esterno senza quello della variante = None" 'printf "%s\n" "$o" | grep -qx "variante	None	foo" && printf "%s\n" "$o" | grep -qx "variante	None	m > foo"'
+check "variante (1.9.4, B): suffisso che non e un describe del caso = None" 'printf "%s\n" "$o" | grep -qx "variante	None	foo"'
+check "variante (1.9.5): describe del piano e poi quello della variante (m > web > foo (web) per m > foo, r > m > node > foo (node) per r > m > foo) = la variante" 'printf "%s\n" "$o" | grep -qx "variante	web	m > foo" && printf "%s\n" "$o" | grep -qx "variante	node	r > m > foo"'
+check "variante (1.9.5): describe del piano diverso (x > foo), o un livello in piu tra variante e titolo = None" 'printf "%s\n" "$o" | grep -qx "variante	None	x > foo" && [ "$(printf "%s\n" "$o" | grep -cx "variante	None	m > foo")" = 1 ]'
+check "matrice (1.9.5): m > foo con m > web > foo (web) e m > node > foo (node) = vera" 'printf "%s\n" "$o" | grep -qx "matrice	interna	True"'
 check "matrice (1.9.4, review): due varianti e nessun caso letterale = vera" 'printf "%s\n" "$o" | grep -qx "matrice	due	True"'
 check "matrice (1.9.4, review): il caso letterale nel file (foo accanto alle varianti) = falsa" 'printf "%s\n" "$o" | grep -qx "matrice	letterale	False" && printf "%s\n" "$o" | grep -qx "matrice	pieno	False"'
 check "matrice (1.9.4, review 2): il nome che sceglie la variante web col suo describe vede la matrice della foglia = vera" 'printf "%s\n" "$o" | grep -qx "matrice	sceglie	True"'
@@ -190,6 +197,11 @@ check "controprova (1.9.4, review 3): LETTERALE senza il confronto sulla stringa
 sed 's/^        v = variante(leaf\[0\], s)$/        v = variante(nome_piano, s)/' "$NT" > "$T/mut6.py"
 esegui "$T/mut6.py"
 check "controprova (1.9.4, review 2): con le varianti del nome intero il nome che sceglie la variante non vede la matrice (rosso)" '! cmp -s "$NT" "$T/mut6.py" && tr -d "\r" < "$T/out" | grep -qx "matrice	sceglie	False"'
+
+# counterproof (1.9.5): _variante without VARIANTE-INTERNA -> m > foo on m > web > foo (web) is None again
+sed '/^    if k >= 1 and len(C) >= k + 2 and C\[len(C) - 2 - k:len(C) - 2\] == P\[:-1\] and C\[-2\] \\$/,+2d' "$NT" > "$T/mut8.py"
+esegui "$T/mut8.py"
+check "controprova (1.9.5): _variante senza VARIANTE-INTERNA -> m > foo su m > web > foo (web) torna None (rosso)" '! cmp -s "$NT" "$T/mut8.py" && tr -d "\r" < "$T/out" | grep -qx "variante	None	m > foo" && ! tr -d "\r" < "$T/out" | grep -qx "variante	web	m > foo"'
 
 echo "nomi_test.test.sh: $pass ok, $fail falliti"
 [ "$fail" = 0 ]

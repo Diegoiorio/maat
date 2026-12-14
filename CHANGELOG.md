@@ -2,6 +2,26 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.9.5 — a describe matrix named with the describe of its source
+
+A patch. On a development benchmark round of 1.9.4 the plan named the tests of a describe matrix as their source
+reads, `<describe> > <title>`, and vitest prints them `<describe> > <target> > <title> (<target>)`: every case was
+red and the whole-file record agreed with the log, but 1.9.4 accepted a variant only for the bare title or with the
+`describe` of the variant itself in the name, so test-red stopped with `nome_non_attribuito` on every test of the
+matrix. That form was left out of 1.9.4 on purpose, to be reviewed on a real case; this is the case.
+
+- **The variant describe may sit between the describe of the plan and the title.** `nomi_test.variante` takes the
+  plan name `D > foo` as the variant `v` of the case `D > v > foo (v)` (VARIANTE-INTERNA): the levels of the name
+  before its title are the levels of the case just before `v`, `v` is the level just before the title. Every other
+  condition of 1.9.4 stays as it was: at least two variants, no literal test of the name, the whole-file record of the
+  counterproof complete and in agreement with the log of the gates, every variant red on the declared text. Without
+  the record the name stays `nome_non_attribuito`, as before. A name whose describe is not the one before the
+  variant (`x > foo`), or a level between the variant and the title, is not a variant.
+- The writer of the acceptance tests and the author of the plan are told that the source title of such an `it` may
+  carry the `describe` titles of the source.
+
+The harness fingerprint changes: update between cycles.
+
 ## 1.9.4 — the names of vitest tests as vitest prints them, «green» only when seen
 
 A patch. Defects of test-red and of the proofs of a test deviation seen on a development benchmark round of 1.9.3,
