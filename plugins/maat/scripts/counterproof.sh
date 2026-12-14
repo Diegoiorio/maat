@@ -43,6 +43,9 @@
 #   a case is red; the file itself failed (afterAll, a hook, an unhandled error, file status failed; pytest: an error
 #   outside every testcase) or a case skipped -> rosso_raccolta (rosso_import for an import error); verde only if every
 #   case is verde, the count holds and the file did not fail (spec 1.9.0, interface (a), amendment of 23/11).
+#   1.9.4 (C), vitest only: every case adds "segmenti" (ancestorTitles + title), and <id>.json adds "file_fallito":
+#   true for an error of the file itself (a message of the file, a runtime error, or the run failed with no case
+#   failed), false when only cases are red; true when the report cannot be read.
 # - "assorbita": true (L2: NEW file, red at the base with a proven stub, green afterwards) -> the mutation is NOT
 #   run: <id>.json with outcome "assorbita" (counterproof ASSORBITA, reason), no runner. It does not enter the counts
 #   (prove=<n>/<tot> counts only those run); the last line adds "assorbite=<n>". Absorbed only -> exit 0 without
@@ -597,13 +600,21 @@ def apply(path, cf, sf):
         except PermissionError:
             pass
 
-def vitest_mio(a, tid):
+def vitest_mio(a, tid, varianti=True):
     # 1.8.0 (D1-bis): the test is the named one or one of its descendants (a `describe` named by the plan), by the
     # structured chain ancestorTitles + title (nomi_test.relazione): the title, every suffix of the chain joined by
     # " > " as in FAILs or by a space as in the full -t name; never a prefix with a space ("parse" is not the parent
-    # of "parse empty"), never by substring
+    # of "parse empty"), never by substring. 1.9.4 (review): the variants of a describe matrix only when the cases of
+    # the file are a matrix (nomi_test.matrice); otherwise a case shaped as a variant is never the named test
     segs = (a.get("ancestorTitles") or []) + [a.get("title") or ""]
-    return tid == a.get("fullName") or NT.relazione(tid, None, NT.SEP_VITEST, segmenti=segs) in ("uguale", "discendente")
+    if not varianti and NT.variante(tid, segs) is not None:
+        return False
+    # 1.9.4 (review 3): also the literal at the level of the string (a title that holds " > ", NT.letterale)
+    return tid == a.get("fullName") or NT.letterale(tid, segs) or \
+        NT.relazione(tid, None, NT.SEP_VITEST, segmenti=segs, varianti=varianti) in ("uguale", "discendente")
+
+def segmenti_vt(a):
+    return (a.get("ancestorTitles") or []) + [a.get("title") or ""]
 
 def classify_vitest(report, trel, tid, asserz):
     try:
@@ -615,8 +626,16 @@ def classify_vitest(report, trel, tid, asserz):
     if not files:
         return "rosso_raccolta", T("counterproof.not_collected"), ""
     fr = files[0]
-    targets = [a for a in fr.get("assertionResults", []) if vitest_mio(a, tid)]
+    var = NT.matrice(tid, [segmenti_vt(a) for a in fr.get("assertionResults", [])])   # 1.9.4 (review): MATRICE
+    targets = [a for a in fr.get("assertionResults", []) if vitest_mio(a, tid, var)]
     failed = [a for a in targets if a.get("status") == "failed"]
+    # 1.9.4 (review 2): a name that claims the variants of a matrix says they are all red: one variant passed is a
+    # green, one skipped or todo is not run, never a proof on the red ones (OGNI-VARIANTE-ROSSA)
+    vt = [a for a in targets if NT.variante(tid, segmenti_vt(a)) is not None]
+    if any(a.get("status") != "failed" for a in vt):  # OGNI-VARIANTE-ROSSA
+        if any(a.get("status") == "passed" for a in vt):
+            return "verde", T("counterproof.stays_green"), ""
+        return "rosso_raccolta", T("counterproof.not_run_named"), ""
     if failed:
         msg = norm("\n".join(x for a in failed for x in (a.get("failureMessages") or [])))
         return red(msg, asserz, IMPORT_JS)
@@ -686,6 +705,23 @@ def classify_pytest(report, trel, tid, asserz, rc, radp, seps):
         return "verde", T("counterproof.stays_green"), ""
     return "rosso_raccolta", T("counterproof.not_run_named"), ""
 
+def suite_fallite(rep, fr):
+    # 1.9.4 (review 2): numFailedTestSuites of a whole-file run against the suites its red cases explain. vitest 4
+    # counts the file and every describe around a red case (a red case alone: 1 + its describes); vitest 1.6 counts
+    # none of them (a red case alone: 0) and 1 for a failed hook. Any other count is a suite that failed by itself
+    # (an afterAll, a hook), also next to a red case (SUITE-FALLITE). Not visible: a hook of a describe that already
+    # holds a red case under vitest 4, and one next to a red case at the top level under vitest 1.6
+    n = rep.get("numFailedTestSuites")
+    if not isinstance(n, int) or n <= 0:
+        return False
+    pre = set()
+    for a in fr.get("assertionResults", []):
+        if a.get("status") == "failed":
+            anc = [x for x in (a.get("ancestorTitles") or []) if x]
+            pre.update(tuple(anc[:i]) for i in range(1, len(anc) + 1))
+            pre.add(())
+    return n != len(pre)  # SUITE-FALLITE
+
 def casi_vitest_file(report, trel):
     # 1.9.0 (K3 bis): a whole file without a name filter, every case of the JSON report with its outcome;
     # (esito, motivo, msg, casi, completo). Complete = the report declares numTotalTests and lists as many cases.
@@ -693,28 +729,36 @@ def casi_vitest_file(report, trel):
         with open(report, encoding="utf-8") as fh:
             rep = json.load(fh)
     except Exception:
-        return "bloccato", T("counterproof.no_json_report"), "", [], False
+        return "bloccato", T("counterproof.no_json_report"), "", [], False, True
     files = [r for r in rep.get("testResults", []) if (r.get("name") or "").replace("\\", "/").endswith("/" + trel)]
     if len(files) != 1:
-        return "rosso_raccolta", T("counterproof.not_collected"), "", [], False
+        return "rosso_raccolta", T("counterproof.not_collected"), "", [], False, True
     fr = files[0]
     casi = []
     for a in fr.get("assertionResults", []):
         st = a.get("status")
         e = "verde" if st == "passed" else "rosso" if st == "failed" else "saltato"
+        # 1.9.4 (C): the structured chain of the case (ancestorTitles + title), read by run-phase.sh (S2_PY visto)
         casi.append({"test_id": a.get("fullName") or "", "nome": a.get("title") or "", "esito": e,
+                     "segmenti": list(a.get("ancestorTitles") or []) + [a.get("title") or ""],
                      "messaggio": norm("\n".join(a.get("failureMessages") or []))[:4000]})
     fmsg = norm(fr.get("message") or "")
     if fr.get("status") == "failed" and fmsg and not casi:
         e, m, msg = suite_red(fmsg, IMPORT_JS)
-        return e, m, msg, casi, False
+        return e, m, msg, casi, False, True
     tot = rep.get("numTotalTests")
     completo = isinstance(tot, int) and tot == len(casi) and len(rep.get("testResults", [])) == 1
     # the file itself failed (afterAll, a hook, an unhandled error: file status failed, a file message, the run not a
     # success) while its cases are listed: never green (spec 1.9.0, interface (a), amendment of 23/11)
     fallito = fr.get("status") == "failed" or bool(fmsg) or rep.get("success") is False \
         or bool(rep.get("numFailedTestSuites")) or bool(rep.get("numRuntimeErrorTestSuites"))  # FILE-FALLITO
-    return esito_file(casi, completo, (fmsg or "status=%s" % fr.get("status")) if fallito else None, IMPORT_JS)
+    # 1.9.4 (C): an error of the file itself, never a red case alone (a red case alone makes the run failed: success
+    # false, file status failed): a message of the file, a runtime error, a failed suite no red case explains
+    # (suite_fallite: an afterAll or a hook, also next to a red case; review), or the run failed with no case failed
+    # (an unhandled error of vitest with every case passed)
+    file_fallito = bool(fmsg) or bool(rep.get("numRuntimeErrorTestSuites")) or suite_fallite(rep, fr) or (fallito and not any(c["esito"] == "rosso" for c in casi))  # FILE-STESSO-FALLITO
+    return esito_file(casi, completo, (fmsg or "status=%s" % fr.get("status")) if fallito else None, IMPORT_JS) \
+        + (file_fallito,)
 
 
 def casi_pytest_file(report, trel, tp, rc):
@@ -798,7 +842,7 @@ def result(d, out, report, rc, ms, log, cmd, why):
     m0 = entries[0]
     nomut = os.path.exists(os.path.join(d, "nomut")) and rtxt(os.path.join(d, "nomut")) == "1"
     intero = os.path.exists(os.path.join(d, "intero")) and rtxt(os.path.join(d, "intero")) == "1"
-    casi, completo = [], False
+    casi, completo, ffile = [], False, None
     rs0 = m0.get("rosso_se") or {}   # a whole file (intero) names no test
     tid, asserz = rs0.get("test_id", ""), None if nomut else rs0["asserzione"]
     if nomut and not why and runner not in ("vitest", "pytest"):   # 1.9.0 (K3): no report, no outcome to read
@@ -808,7 +852,7 @@ def result(d, out, report, rc, ms, log, cmd, why):
     elif rc == 124 or rc == 137:
         esito, motivo, msg = "bloccato", T("counterproof.timeout"), ""
     elif intero and runner == "vitest":   # 1.9.0 (K3): the whole file, every case of the report
-        esito, motivo, msg, casi, completo = casi_vitest_file(report, trel)
+        esito, motivo, msg, casi, completo, ffile = casi_vitest_file(report, trel)
     elif intero and runner == "pytest":
         esito, motivo, msg, casi, completo = casi_pytest_file(report, trel, rtxt(os.path.join(d, "tpath")), rc)
     elif runner == "vitest":
@@ -844,6 +888,8 @@ def result(d, out, report, rc, ms, log, cmd, why):
             rec["senza_mutazione"] = True
         if intero:   # 1.9.0 (K3): every case of the file and whether the list is the whole report
             rec.update({"intero": True, "casi": casi, "casi_completo": bool(completo)})
+            if runner == "vitest":   # 1.9.4 (C): an error of the file itself; absent for pytest; not computed: true
+                rec["file_fallito"] = True if ffile is None else bool(ffile)
         wjson_out(out, rec)
     print(cp, esito, len(ids), ",".join(ids), "--", motivo)
 
@@ -1139,7 +1185,9 @@ run_cmd() {
    chiudi_lock
    echo "$BASHPID" >> "$TMPD/runpgids"   # REGISTRA
    [ -d "$TMPD" ] && [ ! -e "$TMPD/fine" ] || exit 143   # FINE
-   exec env ${allow:+"FIC_VITE_CACHE_DIR=$cache" "FIC_VITE_FS_ALLOW=$allow"} timeout -k 10 "$RUN_TIMEOUT" bash -c "$line") > "$w/log" 2>&1 &
+   # 1.9.4 (review 3): the variables of maat itself never reach the tests (a test could tell the two runs apart);
+   # FIC_VITE_* stay (the private cacheDir of the copy) and so does PROJECT_ROOT (the root the caller gives)
+   exec env -u NOMI_TEST_PY -u MAAT_MSG_PY -u MAAT_CONFIG_PY ${allow:+"FIC_VITE_CACHE_DIR=$cache" "FIC_VITE_FS_ALLOW=$allow"} timeout -k 10 "$RUN_TIMEOUT" bash -c "$line") > "$w/log" 2>&1 &
   wait $!
 }
 

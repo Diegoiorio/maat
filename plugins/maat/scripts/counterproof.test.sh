@@ -91,6 +91,7 @@ exec 9>&- 2>/dev/null
 echo "cwd=$PWD args=$*" >> "$FAKE_LOG.all"
 echo "cache=${FIC_VITE_CACHE_DIR:-}" >> "$FAKE_LOG.all"
 echo "allow=${FIC_VITE_FS_ALLOW:-}" >> "$FAKE_LOG.all"
+echo "maat=${NOMI_TEST_PY:-}|${MAAT_MSG_PY:-}|${MAAT_CONFIG_PY:-}" >> "$FAKE_LOG.all"   # 1.9.4 (review 3)
 if flock -n "$FAKE_LOCKFILE" true; then echo "lock=libero" >> "$FAKE_LOG.all"; else echo "lock=occupato" >> "$FAKE_LOG.all"; fi
 # FAKE_LOCKDIR: is the fallback lock (mkdir, without flock) present during the run?
 [ -z "${FAKE_LOCKDIR:-}" ] || { if [ -d "$FAKE_LOCKDIR" ]; then echo lockdir=presente; else echo lockdir=assente; fi; } >> "$FAKE_LOG.all"
@@ -524,7 +525,9 @@ m=$(mut_cp dopo-fork 'import sys
 t = open(sys.argv[1]).read()
 a = """   echo "$BASHPID" >> "$TMPD/runpgids"   # REGISTRA
    [ -d "$TMPD" ] && [ ! -e "$TMPD/fine" ] || exit 143   # FINE
-   exec env ${allow:+"FIC_VITE_CACHE_DIR=$cache" "FIC_VITE_FS_ALLOW=$allow"} timeout -k 10 "$RUN_TIMEOUT" bash -c "$line") > "$w/log" 2>&1 &
+   # 1.9.4 (review 3): the variables of maat itself never reach the tests (a test could tell the two runs apart);
+   # FIC_VITE_* stay (the private cacheDir of the copy) and so does PROJECT_ROOT (the root the caller gives)
+   exec env -u NOMI_TEST_PY -u MAAT_MSG_PY -u MAAT_CONFIG_PY ${allow:+"FIC_VITE_CACHE_DIR=$cache" "FIC_VITE_FS_ALLOW=$allow"} timeout -k 10 "$RUN_TIMEOUT" bash -c "$line") > "$w/log" 2>&1 &
 """
 b = """   env ${allow:+"FIC_VITE_CACHE_DIR=$cache" "FIC_VITE_FS_ALLOW=$allow"} timeout -k 10 "$RUN_TIMEOUT" bash -c "$line" &
    sleep "${FAKE_KILL_DELAY_REGISTRA:-0}"; echo $! >> "$TMPD/runpgids"; wait $!) > "$w/log" 2>&1 &
@@ -533,6 +536,16 @@ open(sys.argv[2], "w").write(t.replace(a, b, 1))')
 check "controprova: premessa, la registrazione dopo il fork (com era in 1.7) applicata" '[ -n "$m" ] && grep -q "echo \$! >> \"\$TMPD/runpgids\"" "$m"'
 check_par "controprova: registrazione dopo il fork, con il ritardo → superstiti o copia residua: il caso 11c è rosso" '[ -n "$m" ] && ! caso_registra "$m"'
 pulisci11
+
+# 1.9.4 (review 3): the variables of maat itself (NOMI_TEST_PY, MAAT_MSG_PY, MAAT_CONFIG_PY) never reach the runner of
+# the tests: a test that reads them would exist in one run and not in the other (the gates do not export them)
+cpr "$(mj ev3.json "[$(entry EV1 $V/src.ts 'x = 1' 'x = 2 // ROSSO')]")"
+check "1.9.4 review 3: il runner dei test non vede NOMI_TEST_PY, MAAT_MSG_PY, MAAT_CONFIG_PY" 'grep -q "^maat=" "$FAKE_LOG.all" && ! grep "^maat=" "$FAKE_LOG.all" | grep -qv "^maat=||$"' || grep "^maat=" "$FAKE_LOG.all"
+m=$(mut_cp envu 'import sys
+t = open(sys.argv[1]).read()
+open(sys.argv[2], "w").write(t.replace("exec env -u NOMI_TEST_PY -u MAAT_MSG_PY -u MAAT_CONFIG_PY ", "exec env ", 1))')
+[ -z "$m" ] || CPX="$m" cpr "$(mj ev3.json "[$(entry EV1 $V/src.ts 'x = 1' 'x = 2 // ROSSO')]")"
+check "controprova 1.9.4 review 3: senza env -u il runner vede le variabili di maat (rosso)" '[ -n "$m" ] && grep "^maat=" "$FAKE_LOG.all" | grep -qv "^maat=||$"'
 
 # 11d. (1.8.0, C1) a burst of TERM (FAKE_KILL_RAFFICA: 200 signals after the first, as from the two runs of 11b at the
 #      same moment) does not cut cleanup short: the handler exits once. Step 1 (the mirror file restored by cleanup)
@@ -1187,17 +1200,21 @@ check "1.9.0 intero senza --senza-mutazione -> exit 64" '[ "$(rc)" = 64 ] && [ !
 FIC_CP_PARALLEL=1 cprs "$NF1"
 check "1.9.0 intero: file tutto verde -> verde, ogni caso elencato con il suo esito, completo, exit 0" '[ "$(rc)" = 0 ] && [ "$(field NFV esito)" = verde ] && [ "$(field NFV intero)" = True ] && [ "$(casi NFV)" = "somma vale uno=verde | altro resta verde=verde True" ]' || casi NFV
 check "  nessun filtro sul nome (-t vuoto)" 'grep -q -- "a.test.ts -t  --reporter" "$FAKE_LOG.all"'
+check "1.9.4 C: intero vitest verde -> file_fallito False nel record" '[ "$(field NFV file_fallito)" = False ]' || field NFV file_fallito
 echo 'export const x = 2 // ROSSO' > "$AD/src.ts"
 FIC_CP_PARALLEL=1 cprs "$NF1"
 cp "$T/src.ts.bak" "$AD/src.ts"
 check "1.9.0 intero: un caso rosso -> rosso, il caso rosso e quello verde elencati, completo" '[ "$(rc)" = 0 ] && [ "$(field NFV esito)" = rosso ] && [ "$(casi NFV)" = "somma vale uno=rosso | altro resta verde=verde True" ]' || casi NFV
+check "1.9.4 C: intero vitest con un caso rosso -> file_fallito False (il rosso e del caso, non del file)" '[ "$(field NFV file_fallito)" = False ]' || field NFV file_fallito
 FAKE_NO_REPORT=1 FIC_CP_PARALLEL=1 cprs "$NF1"
 check "1.9.0 intero: report assente -> bloccato (mai verde), exit 2" '[ "$(rc)" = 2 ] && [ "$(field NFV esito)" = bloccato ] && [ "$(casi NFV)" = " False" ]' || casi NFV
+check "1.9.4 C: intero vitest senza report -> file_fallito True" '[ "$(field NFV file_fallito)" = True ]' || field NFV file_fallito
 FAKE_NUMTOT=3 FIC_CP_PARALLEL=1 cprs "$NF1"
 check "1.9.0 intero: il report dichiara 3 casi, ne elenca 2 -> bloccato, casi_completo falso" '[ "$(rc)" = 2 ] && [ "$(field NFV esito)" = bloccato ] && [ "$(field NFV casi_completo)" = False ]' || casi NFV
 NF2=$(mj nf2.json "[$(nm_file NFP modules/api/tests/test_core.py)]")
 FIC_CP_PARALLEL=1 cprs "$NF2"
 check "1.9.0 intero: pytest file verde -> verde, test_id <percorso>::<nome> come esiti, completo" '[ "$(rc)" = 0 ] && [ "$(field NFP esito)" = verde ] && [ "$(casi NFP)" = "modules/api/tests/test_core.py::test_uno=verde True" ] && grep -q "args=-B -m pytest tests/test_core.py -p" "$FAKE_LOG.all"' || casi NFP
+check "1.9.4 C: intero pytest -> nessuna chiave file_fallito, nessun segmenti nei casi" 'python3 -c "import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r[\"esito\"] == \"verde\" and \"file_fallito\" not in r and all(\"segmenti\" not in c for c in r[\"casi\"]) else 1)" "$OUT/NFP.json"'
 FAKE_PY_CLASS=tests.test_core.TestUno FIC_CP_PARALLEL=1 cprs "$NF2"
 check "  pytest: classe -> <percorso>::TestUno::<nome>" '[ "$(casi NFP)" = "modules/api/tests/test_core.py::TestUno::test_uno=verde True" ]' || casi NFP
 FAKE_PY_TESTS=2 FIC_CP_PARALLEL=1 cprs "$NF2"
@@ -1207,6 +1224,7 @@ check "  pytest: il report dichiara 2 casi, ne elenca 1 -> bloccato" '[ "$(rc)" 
 # not collected (wrong name), report missing -> not verde, exit 2. Counterproof (d): the file-level check taken out.
 FAKE_FILE_FAIL=1 FIC_CP_PARALLEL=1 cprs "$NF1"
 check "1.9.0 intero: il file fallisce fuori dai casi (afterAll) con ogni caso passato -> rosso_raccolta, mai verde, exit 2" '[ "$(rc)" = 2 ] && [ "$(field NFV esito)" = rosso_raccolta ] && [ "$(casi NFV)" = "somma vale uno=verde | altro resta verde=verde True" ] && field NFV messaggio | grep -q "afterAll"' || casi NFV
+check "1.9.4 C: intero vitest, afterAll fallito con ogni caso passato -> file_fallito True" '[ "$(field NFV file_fallito)" = True ]' || field NFV file_fallito
 FAKE_PY_SUITE_ERR=1 FIC_CP_PARALLEL=1 cprs "$NF2"
 check "1.9.0 intero: pytest con un errore fuori da ogni testcase -> rosso_raccolta" '[ "$(rc)" = 2 ] && [ "$(field NFP esito)" = rosso_raccolta ]' || casi NFP
 FAKE_PY_SKIP=1 FIC_CP_PARALLEL=1 cprs "$NF2"
@@ -1369,6 +1387,119 @@ else
   cpnm "$T/pl-nm/scripts/counterproof.sh"
   check "  controprova (b): voci col punto collegate -> la node_modules della sorgente cambia (le cache finiscono li)" '[ "$(nm_tree)" != "$NT0" ] && [ -L "$NM/.vite" ]'
 fi
+
+# 1.9.4: the Python of counterproof.sh (the PY block) loaded as it is, its functions called on synthetic JSON reports of
+# vitest. cpu <copy of counterproof.sh> <report JSON> classify <trel> <name> [assertion] → the esito of classify_vitest ·
+# … intero <trel> → «<esito> casi_completo=<b> file_fallito=<b> <test_id>=<segmenti joined by |>…» of casi_vitest_file
+cat > "$T/cp_unit.py" <<'EOF'
+import json, os, sys
+src, rep, fn = sys.argv[1:4]
+args = sys.argv[4:]
+g = {"__name__": "cp_unit"}
+sys.argv = ["counterproof", "-"]   # the dispatch at the end of the block matches no command
+exec(compile(open(src, encoding="utf-8").read(), src, "exec"), g)
+if fn == "classify":
+    print(g["classify_vitest"](rep, args[0], args[1], args[2] if len(args) > 2 else None)[0])
+else:
+    r = g["casi_vitest_file"](rep, args[0])
+    ff = r[5] if len(r) > 5 else "assente"
+    print("%s casi_completo=%s file_fallito=%s %s" % (r[0], r[4], ff, " ".join("%s=%s" % (c["test_id"], "|".join(c.get("segmenti") or ["-"])) for c in r[3])))
+EOF
+cpu() { # <counterproof.sh> <report> <fn> <args…>
+  local s=$1; shift
+  sed -n "/^PY='$/,/^'$/p" "$s" | sed '1d;$d' > "$T/cp_py.py"
+  MAAT_MSG_PY="$HERE/maat_msg.py" NOMI_TEST_PY="${CPU_NOMI:-$HERE/nomi_test.py}" python3 "$T/cp_unit.py" "$T/cp_py.py" "$@" 2>&1 | tr -d '\r'
+}
+vtrep() { # <file> <json of the assertionResults> [extra keys of the report, json without braces] [status of the file] [message]
+  python3 - "$@" <<'PY'
+import json, sys
+p, a = sys.argv[1], json.loads(sys.argv[2])
+extra = json.loads("{" + (sys.argv[3] if len(sys.argv) > 3 else "") + "}")
+st = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else ("failed" if any(x["status"] == "failed" for x in a) else "passed")
+d = {"numTotalTests": len(a), "success": st == "passed",
+     "testResults": [{"name": "/x/tests/a.test.ts", "status": st, "message": sys.argv[5] if len(sys.argv) > 5 else "", "assertionResults": a}]}
+d.update(extra)
+json.dump(d, open(p, "w"))
+PY
+}
+vcase() { # <ancestors joined by |> <title> <status> [failure message]: one assertionResult
+  python3 -c 'import json,sys; a=[x for x in sys.argv[1].split("|") if x]; m=sys.argv[4:] ; print(json.dumps({"ancestorTitles": a, "fullName": " ".join(a + [sys.argv[2]]), "title": sys.argv[2], "status": sys.argv[3], "failureMessages": m}))' "$@"
+}
+# 1.9.4 (B): the source title of an `it` of a describe matrix claims its variants in the JSON report too (vitest_mio)
+vtrep "$T/vb-ok.json" "[$(vcase 'm|web' 'foo (web)' passed), $(vcase 'm|node' 'foo (node)' passed)]"
+check "1.9.4 B: nome foo, varianti foo (web) e foo (node) passate -> verde (1.9.3: rosso_raccolta)" '[ "$(cpu "$CP" "$T/vb-ok.json" classify tests/a.test.ts foo)" = verde ]' || cpu "$CP" "$T/vb-ok.json" classify tests/a.test.ts foo
+vtrep "$T/vb-red.json" "[$(vcase 'm|web' 'foo (web)' failed 'AssertionError: expected 2 to be 1'), $(vcase 'm|node' 'foo (node)' passed)]"
+# 1.9.4 (review 2): one variant red and the other passed is green, never a proof on the red one (OGNI-VARIANTE-ROSSA)
+check "1.9.4 B: una variante rossa sul testo, l altra passata -> verde" '[ "$(cpu "$CP" "$T/vb-red.json" classify tests/a.test.ts foo "expected 2 to be 1")" = verde ]' || cpu "$CP" "$T/vb-red.json" classify tests/a.test.ts foo "expected 2 to be 1"
+vtrep "$T/vb-red2.json" "[$(vcase 'm|web' 'foo (web)' failed 'AssertionError: expected 2 to be 1'), $(vcase 'm|node' 'foo (node)' failed 'AssertionError: expected 2 to be 1')]"
+check "1.9.4 B: ogni variante rossa sul testo -> rosso_asserzione" '[ "$(cpu "$CP" "$T/vb-red2.json" classify tests/a.test.ts foo "expected 2 to be 1")" = rosso_asserzione ]' || cpu "$CP" "$T/vb-red2.json" classify tests/a.test.ts foo "expected 2 to be 1"
+vtrep "$T/vb-x.json" "[$(vcase 'm' 'foo (x)' passed)]"
+check "1.9.4 B: nome foo e solo foo (x) (x non e un describe del caso) -> rosso_raccolta" '[ "$(cpu "$CP" "$T/vb-x.json" classify tests/a.test.ts foo)" = rosso_raccolta ]' || cpu "$CP" "$T/vb-x.json" classify tests/a.test.ts foo
+sed '/^    if varianti and segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE$/,+1d' "$HERE/nomi_test.py" > "$T/nomi-senza-variante.py"
+check "controprova 1.9.4 B: nomi_test.py senza RELAZIONE-VARIANTE -> le varianti passate tornano rosso_raccolta (rosso)" '! cmp -s "$HERE/nomi_test.py" "$T/nomi-senza-variante.py" && [ "$(CPU_NOMI="$T/nomi-senza-variante.py" cpu "$CP" "$T/vb-ok.json" classify tests/a.test.ts foo)" = rosso_raccolta ]'
+# 1.9.4 (review): the variants only on a matrix of the file (MATRICE): the shape of a real vitest 1.6.1 report (the
+# leading empty ancestor), «vale due» passed and «vale due (somma)» failed under describe somma = the literal test decides
+vtrep "$T/vb-lit.json" '[{"ancestorTitles": ["", "somma"], "fullName": " somma vale due", "title": "vale due", "status": "passed", "failureMessages": []}, {"ancestorTitles": ["", "somma"], "fullName": " somma vale due (somma)", "title": "vale due (somma)", "status": "failed", "failureMessages": ["AssertionError: expected 1 to be 2 // Object.is equality"]}]' '"numFailedTestSuites": 0'
+for nm in "vale due" "somma > vale due"; do
+  check "1.9.4 review: nome «$nm», il letterale passato e «vale due (somma)» rosso -> verde (mai rosso_asserzione)" '[ "$(cpu "$CP" "$T/vb-lit.json" classify tests/a.test.ts "$nm" "expected 1 to be 2")" = verde ]' || cpu "$CP" "$T/vb-lit.json" classify tests/a.test.ts "$nm" "expected 1 to be 2"
+done
+vtrep "$T/vb-una.json" "[$(vcase 'somma' 'vale due (somma)' failed 'AssertionError: expected 1 to be 2')]"
+check "1.9.4 review: una sola variante «vale due (somma)» (nessuna matrice) -> rosso_raccolta, non la si reclama" '[ "$(cpu "$CP" "$T/vb-una.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_raccolta ]' || cpu "$CP" "$T/vb-una.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+sed 's/^    var = NT.matrice(.*  # 1.9.4 (review): MATRICE$/    var = True/' "$CP" > "$T/cp-matr.sh"
+check "controprova 1.9.4 review: senza la guardia MATRICE il test letterale «vale due (somma)» rosso diventa rosso_asserzione (rosso)" '! cmp -s "$CP" "$T/cp-matr.sh" && [ "$(cpu "$T/cp-matr.sh" "$T/vb-lit.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_asserzione ]'
+# 1.9.4 (review 2): a name that claims the variants of a matrix says they are all red: in the shape of real vitest
+# 1.6.1 reports (the leading empty ancestor), a variant passed = verde, skipped or todo = rosso_raccolta, never a proof
+# on the red ones (OGNI-VARIANTE-ROSSA); the literal test in any state = no variant claimed (MATRICE)
+vab() { printf '{"ancestorTitles": ["", "somma", "%s"], "fullName": " somma %s vale due (%s)", "title": "vale due (%s)", "status": "%s", "failureMessages": [%s]}' "$1" "$1" "$1" "$1" "$2" "$([ "$2" = failed ] && echo '"AssertionError: expected 1 to be 2 // Object.is equality"')"; }
+vlit() { printf '{"ancestorTitles": ["", "somma"], "fullName": " somma vale due", "title": "vale due", "status": "%s", "failureMessages": []}' "$1"; }
+vtrep "$T/vr-ab.json" "[$(vab a failed), $(vab b failed)]" '"numFailedTestSuites": 0'
+check "1.9.4 review 2: matrice a/b, ogni variante rossa sul testo -> rosso_asserzione" '[ "$(cpu "$CP" "$T/vr-ab.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_asserzione ]' || cpu "$CP" "$T/vr-ab.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+vtrep "$T/vr-a8.json" "[$(vab a failed), $(vab b failed), $(vab c passed)]" '"numFailedTestSuites": 0'
+check "1.9.4 review 2 (A8): la variante c passata accanto ad a e b rosse -> verde (mai rosso_asserzione)" '[ "$(cpu "$CP" "$T/vr-a8.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = verde ]' || cpu "$CP" "$T/vr-a8.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+for st in skipped todo; do
+  vtrep "$T/vr-a8$st.json" "[$(vab a failed), $(vab b failed), $(vab c $st)]" '"numFailedTestSuites": 0'
+  check "1.9.4 review 2 (A8): la variante c $st -> rosso_raccolta (non eseguita, mai rosso_asserzione)" '[ "$(cpu "$CP" "$T/vr-a8$st.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_raccolta ]' || cpu "$CP" "$T/vr-a8$st.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+done
+for st in passed skipped todo; do
+  vtrep "$T/vr-a1$st.json" "[$(vlit $st), $(vab a failed), $(vab b failed)]" '"numFailedTestSuites": 0'
+  check "1.9.4 review 2 (A1): il letterale «vale due» $st accanto alla matrice a/b rossa -> mai rosso_asserzione" '[ "$(cpu "$CP" "$T/vr-a1$st.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" != rosso_asserzione ]' || cpu "$CP" "$T/vr-a1$st.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+done
+# 1.9.4 (review 3, R2): a title that holds « > » («a > vale due», passed) is the literal test of «vale due» at the level of the
+# string: no matrix, the literal is the named test, green (before: rosso_asserzione on the variants a and b)
+vtrep "$T/vr-r2.json" "[$(vcase '|somma' 'a > vale due' passed), $(vab a failed), $(vab b failed)]" '"numFailedTestSuites": 0'
+check "1.9.4 review 3 (R2): «a > vale due» passato accanto alle varianti a e b rosse -> verde (mai rosso_asserzione)" '[ "$(cpu "$CP" "$T/vr-r2.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = verde ]' || cpu "$CP" "$T/vr-r2.json" classify tests/a.test.ts "vale due" "expected 1 to be 2"
+sed 's/ or NT\.letterale(tid, segs) or \\$/ or \\/' "$CP" > "$T/cp-vls.sh"
+check "controprova 1.9.4 review 3: vitest_mio senza il letterale sulla stringa non vede «a > vale due» (rosso)" '! cmp -s "$CP" "$T/cp-vls.sh" && [ "$(cpu "$T/cp-vls.sh" "$T/vr-r2.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" != verde ]'
+sed 's/^    if any(a.get("status") != "failed" for a in vt):  # OGNI-VARIANTE-ROSSA$/    if False:  # OGNI-VARIANTE-ROSSA/' "$CP" > "$T/cp-ovr.sh"
+check "controprova 1.9.4 review 2: senza OGNI-VARIANTE-ROSSA la variante c passata diventa rosso_asserzione (rosso)" '! cmp -s "$CP" "$T/cp-ovr.sh" && [ "$(cpu "$T/cp-ovr.sh" "$T/vr-a8.json" classify tests/a.test.ts "vale due" "expected 1 to be 2")" = rosso_asserzione ]'
+# 1.9.4 (C): a whole vitest file gives every case its segmenti and the record file_fallito (FILE-STESSO-FALLITO): an
+# error of the file itself, never a red case alone (a red case already makes the run failed in the JSON of vitest)
+vtrep "$T/vc-caso.json" "[$(vcase 'somma' 'vale uno' failed 'AssertionError: x'), $(vcase '' 'altro' passed)]" '"numFailedTestSuites": 0'
+check "1.9.4 C: un caso rosso (success false, status failed, numFailedTestSuites 0 come vitest 1.6.1, nessun messaggio del file) -> file_fallito False, segmenti" '[ "$(cpu "$CP" "$T/vc-caso.json" intero tests/a.test.ts)" = "rosso casi_completo=True file_fallito=False somma vale uno=somma|vale uno altro=altro" ]' || cpu "$CP" "$T/vc-caso.json" intero tests/a.test.ts
+vtrep "$T/vc-after.json" "[$(vcase 'somma' 'vale uno' passed)]" '"numFailedTestSuites": 1' failed 'Error: afterAll hook failed'
+check "1.9.4 C: messaggio di afterAll con ogni caso passato -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-after.json" intero tests/a.test.ts)" = "rosso_raccolta casi_completo=True file_fallito=True somma vale uno=somma|vale uno" ]' || cpu "$CP" "$T/vc-after.json" intero tests/a.test.ts
+vtrep "$T/vc-rt.json" "[$(vcase 'somma' 'vale uno' passed)]" '"numRuntimeErrorTestSuites": 1'
+check "1.9.4 C: numRuntimeErrorTestSuites 1 -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-rt.json" intero tests/a.test.ts | cut -d" " -f1-3)" = "rosso_raccolta casi_completo=True file_fallito=True" ]' || cpu "$CP" "$T/vc-rt.json" intero tests/a.test.ts
+vtrep "$T/vc-unh.json" "[$(vcase 'somma' 'vale uno' passed)]" '"success": false'
+check "1.9.4 C: ogni caso passato e success false (Unhandled Errors di vitest) -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-unh.json" intero tests/a.test.ts | cut -d" " -f1-3)" = "rosso_raccolta casi_completo=True file_fallito=True" ]' || cpu "$CP" "$T/vc-unh.json" intero tests/a.test.ts
+# 1.9.4 (review): an afterAll error next to a red case: vitest 1.6.1 leaves the message of the file empty and counts
+# the file in numFailedTestSuites (1; 0 when only a case is red)
+vtrep "$T/vc-afterred.json" "[$(vcase 'm' 'foo' passed), $(vcase 'm' 'victim' failed 'AssertionError: x')]" '"numFailedTestSuites": 1'
+check "1.9.4 review: errore di afterAll accanto a un caso rosso (numFailedTestSuites 1, messaggio vuoto) -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-afterred.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]' || cpu "$CP" "$T/vc-afterred.json" intero tests/a.test.ts
+sed 's/ or suite_fallite(rep, fr)//' "$CP" > "$T/cp-nfts.sh"
+check "controprova 1.9.4 review: file_fallito senza numFailedTestSuites -> l errore di afterAll accanto al rosso torna file_fallito False (rosso)" '! cmp -s "$CP" "$T/cp-nfts.sh" && [ "$(cpu "$T/cp-nfts.sh" "$T/vc-afterred.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=False ]'
+# 1.9.4 (review 2): vitest 4 counts in numFailedTestSuites the file and every describe around a red case (a real run of
+# vitest 4.1: one red case in describe m = 2, four red cases in describes p > web and p > node = 4): no error of the file
+vtrep "$T/vc-v4.json" "[$(vcase 'm' 'foo' passed), $(vcase 'm' 'victim' failed 'AssertionError: x')]" '"numFailedTestSuites": 2'
+check "1.9.4 review 2: vitest 4, un caso rosso nel describe m (numFailedTestSuites 2 = file + m) -> file_fallito False" '[ "$(cpu "$CP" "$T/vc-v4.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=False ]' || cpu "$CP" "$T/vc-v4.json" intero tests/a.test.ts
+vtrep "$T/vc-v4m.json" "[$(vcase 'p|web' 'a (web)' failed 'AssertionError: x'), $(vcase 'p|web' 'b (web)' failed 'AssertionError: x'), $(vcase 'p|node' 'a (node)' failed 'AssertionError: x'), $(vcase 'p|node' 'b (node)' failed 'AssertionError: x')]" '"numFailedTestSuites": 4'
+check "1.9.4 review 2: vitest 4, matrice p > web / p > node tutta rossa (numFailedTestSuites 4) -> file_fallito False" '[ "$(cpu "$CP" "$T/vc-v4m.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=False ]' || cpu "$CP" "$T/vc-v4m.json" intero tests/a.test.ts
+vtrep "$T/vc-v4h.json" "[$(vcase 'm' 'foo' failed 'AssertionError: x'), $(vcase 'h' 'bar' passed)]" '"numFailedTestSuites": 3'
+check "1.9.4 review 2: vitest 4, una suite fallita in piu (un hook del describe h, senza casi rossi) -> file_fallito True" '[ "$(cpu "$CP" "$T/vc-v4h.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]' || cpu "$CP" "$T/vc-v4h.json" intero tests/a.test.ts
+sed 's/^    return n != len(pre)  # SUITE-FALLITE$/    return True  # SUITE-FALLITE/' "$CP" > "$T/cp-sfal.sh"
+check "controprova 1.9.4 review 2: senza il confronto SUITE-FALLITE un caso rosso di vitest 4 da file_fallito True (rosso)" '! cmp -s "$CP" "$T/cp-sfal.sh" && [ "$(cpu "$T/cp-sfal.sh" "$T/vc-v4.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]'
+sed 's/^    file_fallito = .*  # FILE-STESSO-FALLITO$/    file_fallito = fallito  # FILE-STESSO-FALLITO/' "$CP" > "$T/cp-ffall.sh"
+check "controprova 1.9.4 C: file_fallito = fallito -> il caso rosso da file_fallito True (rosso)" 'grep -q "^    file_fallito = fallito  # FILE-STESSO-FALLITO$" "$T/cp-ffall.sh" && [ "$(cpu "$T/cp-ffall.sh" "$T/vc-caso.json" intero tests/a.test.ts | cut -d" " -f3)" = file_fallito=True ]'
 
 echo "counterproof.test.sh: $((n - fail))/$n ok"
 [ $fail -eq 0 ]

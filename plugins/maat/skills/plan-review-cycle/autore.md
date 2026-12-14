@@ -318,7 +318,10 @@ test`, `azione | tipo | valore` (`aggiunge` / `toglie`, `stringa` / `data-test`,
 - **Steps**: every step is a row `id | file | change | test` inside a `#### Block <id>`; each block
   declares `writes:` (the files it writes) and `after:` (the blocks it depends on, or `none`).
 - **Test plan**: one row per case. `file` = the test, as the first code span: `path` or
-  `path::name` (pytest node id, or vitest full name — required when the row has a mutation; a Python class and
+  `path::name` (pytest node id, or vitest full name — required when the row has a mutation, written **as vitest
+  prints it**, `describe > it` or the `-t` name; an `it` run once per variant by a helper, one `describe` per target
+  and the title with the suffix ` (<target>)`, can be named by its source title and then covers every variant, each
+  red on the declared text; to name a single variant write the whole name vitest prints; a Python class and
   its method are separated by `::` even for `unittest` tests: `test_x.py::TestX::test_y`, never `TestX.test_y`,
   a `lint2` VIOLATION; a pytest doctest id keeps its dots: `mod.py::mod.func`); `(new)`
   after the span marks a new case, the one the level's caps count. `assertion` = the case's

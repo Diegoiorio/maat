@@ -12,7 +12,9 @@ case of the report (a JUnit testcase, a vitest test) stands to the test the plan
   that does not follow its language.
 - With `segmenti` (vitest: ancestorTitles + title, or the segments of a FAIL block) the case is that structured
   chain, never a string split on spaces: "parse" is not the parent of "parse empty". The plan name is split on " > "
-  (the separators passed); the full -t name ("describe it", joined by a space) is still `uguale`.
+  (the separators passed); the full -t name ("describe it", joined by a space) is still `uguale`. `uguale` also for the
+  variant of a describe matrix (1.9.4, B): the title `foo` of the plan and the case `… > web > foo (web)` when `web` is
+  a describe of the case (variante()).
 - `uguale`: the levels of the plan are the last levels of the case (the plan may omit the file and the classes);
   `discendente`: they are a run of levels of the case, not at its end (the case is a subtest, a parameter, a method of
   the class the plan names); `antenato`: the case ends with the first levels of the plan, not all of them (an adapter
@@ -64,7 +66,7 @@ def _forma(separatori):
     return (lambda x: x.replace(" ", "_")) if go else (lambda x: x)
 
 
-def relazione(nome_piano, nome_caso, separatori, segmenti=None):
+def relazione(nome_piano, nome_caso, separatori, segmenti=None, varianti=True):
     f = _forma(separatori)
     P = [f(x) for x in dividi(nome_piano or "", separatori)]
     C = [f(x.strip()) for x in segmenti if x.strip()] if segmenti is not None else [f(x) for x in dividi(nome_caso or "", separatori)]
@@ -75,6 +77,8 @@ def relazione(nome_piano, nome_caso, separatori, segmenti=None):
         return "uguale"
     if segmenti is not None and (nome_piano or "").strip() in {" ".join(C[k:]) for k in range(m)}:
         return "uguale"   # the full -t name of vitest, joined by a space: equality only
+    if varianti and segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE
+        return "uguale"
     for k in range(0, m - n):   # RELAZIONE-DISCENDENTE
         if C[k:k + n] == P:
             return "discendente"
@@ -82,6 +86,62 @@ def relazione(nome_piano, nome_caso, separatori, segmenti=None):
         if C[m - j:] == P[:j]:
             return "antenato"
     return "altro"
+
+
+def _variante(P, C):
+    """1.9.4 (B): the describe v of the case C that the plan name P selects as a variant of a describe matrix (a helper
+    that runs the same `it` under one describe per target, the title with the suffix « (<target>)»), or None. The levels
+    of P before its last are the levels of C just before its last (none when the plan gives the bare title), and the
+    last level of C is the last of P plus « (<v>)», with v a non-empty level of C before its last"""
+    if len(C) < 2 or not P:
+        return None
+    k = len(P) - 1
+    if k > len(C) - 1 or C[len(C) - 1 - k:len(C) - 1] != P[:-1]:
+        return None
+    for v in C[:-1]:
+        if v and C[-1] == P[-1] + " (" + v + ")":
+            return v
+    return None
+
+
+def variante(nome_piano, segmenti):
+    """1.9.4 (B): _variante of the plan name (split on SEP_VITEST) and the vitest segments of a case"""
+    P = dividi(nome_piano or "", SEP_VITEST)
+    return _variante(P, [x.strip() for x in segmenti or [] if x.strip()])
+
+
+def letterale(nome_piano, segmenti):
+    """1.9.4 (review 3): whether a vitest case (its segments, ancestors + title) is the literal test of nome_piano at the
+    level of the string, as the text log prints it: the segments joined by " > " and split again (a title may hold
+    " > " itself, a JSON report keeps it in one segment), equal to the plan name or ending with " > " + the plan name.
+    Never by substring without the separator"""
+    P = dividi(nome_piano or "", SEP_VITEST)
+    S = dividi(" > ".join(x for x in segmenti or [] if isinstance(x, str)), SEP_VITEST)
+    return bool(P) and len(S) >= len(P) and S[len(S) - len(P):] == P  # LETTERALE-STRINGA
+
+
+def varianti_file(nome_piano, casi):
+    """1.9.4 (review): the distinct variants of nome_piano among the cases of ONE file (casi: the vitest segments of each
+    case known), or None when one of them is the literal test (`uguale` without the variant rule: a case whose title is
+    the plan title itself, so the plan names a real test, judged on its own as in 1.9.3). 1.9.4 (review 2): the
+    variants of the leaf of the name, so a name that selects one variant with its describe sees the whole matrix"""
+    vs = set()
+    leaf = dividi(nome_piano or "", SEP_VITEST)[-1:] or [""]
+    for s in casi:
+        if relazione(nome_piano, None, SEP_VITEST, segmenti=s, varianti=False) == "uguale" or letterale(nome_piano, s):  # LETTERALE
+            return None
+        v = variante(leaf[0], s)
+        if v is not None:
+            vs.add(v)
+    return vs
+
+
+def matrice(nome_piano, casi):
+    """1.9.4 (review): the variants of nome_piano may be claimed in the file of casi only if no case is the literal test
+    and at least two distinct variants are there: a describe matrix shows itself as one (one describe per target). A
+    single describe with an `it` titled «<title> (<describe>)» is another test, never a variant (fail-closed)"""
+    vs = varianti_file(nome_piano, casi)
+    return vs is not None and len(vs) >= 2  # MATRICE
 
 
 def foglia(nome_piano, separatori):

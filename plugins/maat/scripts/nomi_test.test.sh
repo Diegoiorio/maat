@@ -53,6 +53,12 @@ antenato	a.test.ts	describe > it > deep	-	describe|it
 altro	a.test.ts	parse	-	parse empty
 altro	a.test.ts	parse	-	suite|parse empty
 altro	a.test.ts	describe	-	other|it
+uguale	a.test.ts	foo	-	m|web|foo (web)
+altro	a.test.ts	foo	-	m|x|foo (y)
+altro	a.test.ts	foo	-	foo (web)
+uguale	a.test.ts	m > web > foo	-	m|web|foo (web)
+altro	a.test.ts	m > foo	-	m|web|foo (web)
+altro	tests/test_core.py	foo	tests/test_core.py::m::web::foo (web)
 uguale	t/x.foo	grp/caso	t/x.foo::grp/caso		/
 discendente	t/x.foo	grp	t/x.foo::grp/caso		/
 altro	t/x.foo	grp	t/x.foo::grp/caso
@@ -93,6 +99,31 @@ for t in ("./decode.go:12:3: undefined: MaxDepth", "x.Foo undefined (type T has 
     print("simbolo\t%s\t%s" % (r[0] if r else "-", t))
 r = nt.simbolo_mancante("MYERR: nope", ["MYERR"])
 print("simbolo\t%s\textra" % (r[0] if r else "-"))
+for piano, segs in (("foo", ["m", "web", "foo (web)"]), ("m > web > foo", ["m", "web", "foo (web)"]), ("foo", ["m", "x", "foo (y)"]),
+                    ("m > foo", ["m", "web", "foo (web)"])):
+    try:
+        print("variante\t%s\t%s" % (nt.variante(piano, segs), piano))
+    except AttributeError:
+        print("variante\tASSENTE\t%s" % piano)
+# 1.9.4 (review): the variants only in a matrix: no literal case of the name, at least two distinct variants
+for k, piano, casi in (("due", "foo", [["m", "web", "foo (web)"], ["m", "node", "foo (node)"]]),
+                       ("letterale", "foo", [["m", "foo"], ["m", "web", "foo (web)"], ["m", "node", "foo (node)"]]),
+                       ("una", "foo", [["m", "foo (m)"]]),
+                       ("pieno", "m > foo", [["m", "foo"], ["m", "web", "foo (web)"], ["m", "node", "foo (node)"]]),
+                       ("sceglie", "web > foo", [["m", "web", "foo (web)"], ["m", "node", "foo (node)"]]),
+                       ("stringa", "foo", [["m", "web > foo"], ["m", "web", "foo (web)"], ["m", "node", "foo (node)"]])):
+    try:
+        print("matrice\t%s\t%s" % (k, nt.matrice(piano, casi)))
+    except AttributeError:
+        print("matrice\t%s\tASSENTE" % k)
+# 1.9.4 (review 3): the literal at the level of the string (a title that holds " > " is one segment of the JSON)
+for k, piano, segs in (("titolo", "foo", ["", "m", "web > foo"]), ("nome", "web > foo", ["m", "web > foo"]),
+                       ("intero", "m > web > foo", ["m", "web > foo"]), ("variante", "foo", ["m", "web > foo (web)"]),
+                       ("prefisso", "foo", ["m", "webfoo"]), ("altro", "web > foo", ["x > foo"])):
+    try:
+        print("letterale\t%s\t%s" % (k, nt.letterale(piano, segs)))
+    except AttributeError:
+        print("letterale\t%s\tASSENTE" % k)
 EOF
 
 esegui() { "$FIC_PY" "$(nat "$T/drv.py")" "$(nat "$1")" "$(nat "$T/casi.tsv")" > "$T/out" 2>&1; }
@@ -115,6 +146,14 @@ check "SIMBOLO_MANCANTE: Go undefined e has no field or method" '[ "$(printf "%s
 check "SIMBOLO_MANCANTE: Rust E0425, TS export e TS2305, Python import e attributo, Java" 'printf "%s\n" "$o" | grep -q "^simbolo	rust	error\[E0425\]" && [ "$(printf "%s\n" "$o" | grep -c "^simbolo	ts	")" = 2 ] && [ "$(printf "%s\n" "$o" | grep -c "^simbolo	python	")" = 2 ] && printf "%s\n" "$o" | grep -q "^simbolo	java	"'
 check "SIMBOLO_MANCANTE: un errore di sintassi qualunque e un asserto non combaciano" 'printf "%s\n" "$o" | grep -qx "simbolo	-	SyntaxError: invalid syntax" && printf "%s\n" "$o" | grep -qx "simbolo	-	assert 2 == 1"'
 check "SIMBOLO_MANCANTE: le regex in più (maat.json) estendono la tabella" 'printf "%s\n" "$o" | grep -qx "simbolo	maat.json	extra"'
+check "variante (1.9.4, B): foo su m > web > foo (web) = web; il nome intero sceglie la stessa variante" 'printf "%s\n" "$o" | grep -qx "variante	web	foo" && printf "%s\n" "$o" | grep -qx "variante	web	m > web > foo"'
+check "variante (1.9.4, B): suffisso che non e un describe del caso, o describe esterno senza quello della variante = None" 'printf "%s\n" "$o" | grep -qx "variante	None	foo" && printf "%s\n" "$o" | grep -qx "variante	None	m > foo"'
+check "matrice (1.9.4, review): due varianti e nessun caso letterale = vera" 'printf "%s\n" "$o" | grep -qx "matrice	due	True"'
+check "matrice (1.9.4, review): il caso letterale nel file (foo accanto alle varianti) = falsa" 'printf "%s\n" "$o" | grep -qx "matrice	letterale	False" && printf "%s\n" "$o" | grep -qx "matrice	pieno	False"'
+check "matrice (1.9.4, review 2): il nome che sceglie la variante web col suo describe vede la matrice della foglia = vera" 'printf "%s\n" "$o" | grep -qx "matrice	sceglie	True"'
+check "matrice (1.9.4, review 3): un titolo «web > foo» accanto alle varianti e il caso letterale = falsa" 'printf "%s\n" "$o" | grep -qx "matrice	stringa	False"'
+check "letterale (1.9.4, review 3): sulla stringa unita da « > », uguale o che finisce con « > » + nome" '[ "$(printf "%s\n" "$o" | grep -cxE "letterale	(titolo|nome|intero)	True|letterale	(variante|prefisso|altro)	False")" = 6 ]'
+check "matrice (1.9.4, review): una sola variante (un describe con «foo (m)») = falsa" 'printf "%s\n" "$o" | grep -qx "matrice	una	False"'
 
 # counterproof: relazione reduced to equality -> the descendant and ancestor cases are red
 cp "$NT" "$T/mut.py"
@@ -133,6 +172,24 @@ check "controprova: relazione ridotta all uguaglianza -> i casi discendente e an
 sed 's/^        if fuori:$/        if False:/' "$NT" > "$T/mut2.py"
 esegui "$T/mut2.py"
 check "controprova: separatori senza il controllo dei valori dichiarati -> nessun rifiuto (rosso)" '! cmp -s "$NT" "$T/mut2.py" && ! tr -d "\r" < "$T/out" | grep -q "^sepko	rifiutato	"'
+# counterproof (1.9.4, B): relazione without RELAZIONE-VARIANTE -> the variant of the matrix is «altro» again
+sed '/^    if varianti and segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE$/,+1d' "$NT" > "$T/mut3.py"
+esegui "$T/mut3.py"
+check "controprova (1.9.4, B): relazione senza RELAZIONE-VARIANTE -> foo su m > web > foo (web) torna altro (rosso)" '! cmp -s "$NT" "$T/mut3.py" && tr -d "\r" < "$T/out" | grep -q "^NO	uguale	altro	uguale | a.test.ts | foo | - | m|web|foo (web)$"'
+# counterproof (1.9.4, review): varianti_file without the literal case (LETTERALE) -> the file with foo is a matrix again
+sed 's/^        if relazione(nome_piano, None, SEP_VITEST, segmenti=s, varianti=False) == "uguale" or letterale(nome_piano, s):  # LETTERALE$/        if False:  # LETTERALE/' "$NT" > "$T/mut4.py"
+esegui "$T/mut4.py"
+check "controprova (1.9.4, review): senza LETTERALE il file con il caso foo torna una matrice (rosso)" '! cmp -s "$NT" "$T/mut4.py" && tr -d "\r" < "$T/out" | grep -qx "matrice	letterale	True"'
+sed 's/^    return vs is not None and len(vs) >= 2  # MATRICE$/    return vs is not None  # MATRICE/' "$NT" > "$T/mut5.py"
+esegui "$T/mut5.py"
+check "controprova (1.9.4, review): senza le due varianti un describe solo con foo (m) torna una matrice (rosso)" '! cmp -s "$NT" "$T/mut5.py" && tr -d "\r" < "$T/out" | grep -qx "matrice	una	True"'
+# counterproof (1.9.4, review 3): LETTERALE without the string level -> the title «web > foo» is not seen
+sed 's/ or letterale(nome_piano, s):  # LETTERALE$/:  # LETTERALE/' "$NT" > "$T/mut7.py"
+esegui "$T/mut7.py"
+check "controprova (1.9.4, review 3): LETTERALE senza il confronto sulla stringa, il titolo «web > foo» torna una matrice (rosso)" '! cmp -s "$NT" "$T/mut7.py" && tr -d "\r" < "$T/out" | grep -qx "matrice	stringa	True"'
+sed 's/^        v = variante(leaf\[0\], s)$/        v = variante(nome_piano, s)/' "$NT" > "$T/mut6.py"
+esegui "$T/mut6.py"
+check "controprova (1.9.4, review 2): con le varianti del nome intero il nome che sceglie la variante non vede la matrice (rosso)" '! cmp -s "$NT" "$T/mut6.py" && tr -d "\r" < "$T/out" | grep -qx "matrice	sceglie	False"'
 
 echo "nomi_test.test.sh: $pass ok, $fail falliti"
 [ "$fail" = 0 ]
