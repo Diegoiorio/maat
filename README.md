@@ -91,11 +91,11 @@ Maat is installed **once for each project** you want to use it in.
 and run these two commands, copying them exactly as they are:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.3 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.4 --scope project
 claude plugin install maat@maat --scope project
 ```
 
-- The first command tells Claude Code **where to get Maat from**: the GitHub repo, at version `v1.9.3` (the part
+- The first command tells Claude Code **where to get Maat from**: the GitHub repo, at version `v1.9.4` (the part
   after `#`). This address is the "source".
 - The second one installs the `maat` plugin from that source.
 - `--scope project` saves the choice in the project's `.claude/settings.json` file. If you commit that file, whoever
@@ -131,7 +131,7 @@ The setup:
 **Check, whenever you want.** From the project folder:
 
 ```bash
-bash ~/.claude/plugins/cache/maat/maat/1.9.3/scripts/maat-doctor.sh
+bash ~/.claude/plugins/cache/maat/maat/1.9.4/scripts/maat-doctor.sh
 ```
 
 The check changes nothing and prints one line per verification:
@@ -300,10 +300,10 @@ so existing specs, approved plans and cycles keep working; don't translate an ap
 ## Updating to a new version
 
 Maat never updates itself: it stays at the version written in the source. To move to a new version, for example
-`v1.9.3`, from the project folder:
+`v1.9.4`, from the project folder:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.3 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.4 --scope project
 claude plugin update maat@maat --scope project
 ```
 

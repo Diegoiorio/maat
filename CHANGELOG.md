@@ -2,7 +2,7 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
-## 1.9.4 — the names of vitest tests as vitest prints them, «green» only when seen (unreleased)
+## 1.9.4 — the names of vitest tests as vitest prints them, «green» only when seen
 
 A patch. Defects of test-red and of the proofs of a test deviation seen on a development benchmark round of 1.9.3,
 all on vitest. No check that guards against a false `IMPLEMENTED` is relaxed: a `verde` becomes a more precise STOP,
