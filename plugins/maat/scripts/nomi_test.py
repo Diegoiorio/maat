@@ -14,7 +14,8 @@ case of the report (a JUnit testcase, a vitest test) stands to the test the plan
   chain, never a string split on spaces: "parse" is not the parent of "parse empty". The plan name is split on " > "
   (the separators passed); the full -t name ("describe it", joined by a space) is still `uguale`. `uguale` also for the
   variant of a describe matrix (1.9.4, B): the title `foo` of the plan and the case `… > web > foo (web)` when `web` is
-  a describe of the case (variante()).
+  a describe of the case (variante()); 1.9.5: also `D > foo` for `D > web > foo (web)` (the variant between the
+  describe of the plan and the title).
 - `uguale`: the levels of the plan are the last levels of the case (the plan may omit the file and the classes);
   `discendente`: they are a run of levels of the case, not at its end (the case is a subtest, a parameter, a method of
   the class the plan names); `antenato`: the case ends with the first levels of the plan, not all of them (an adapter
@@ -92,15 +93,21 @@ def _variante(P, C):
     """1.9.4 (B): the describe v of the case C that the plan name P selects as a variant of a describe matrix (a helper
     that runs the same `it` under one describe per target, the title with the suffix « (<target>)»), or None. The levels
     of P before its last are the levels of C just before its last (none when the plan gives the bare title), and the
-    last level of C is the last of P plus « (<v>)», with v a non-empty level of C before its last"""
+    last level of C is the last of P plus « (<v>)», with v a non-empty level of C before its last.
+    1.9.5: or the describe of the variant sits between the levels of P and the title, «D > v > foo (v)» for the plan
+    name «D > foo» (describeMatrix("D", …) prints the outer describe first): the levels of P before its last are then
+    the levels of C just before v, and v is the level just before the last of C (VARIANTE-INTERNA). Only with at least
+    one level before the title in P: the bare title already takes v at any level"""
     if len(C) < 2 or not P:
         return None
     k = len(P) - 1
-    if k > len(C) - 1 or C[len(C) - 1 - k:len(C) - 1] != P[:-1]:
-        return None
-    for v in C[:-1]:
-        if v and C[-1] == P[-1] + " (" + v + ")":
-            return v
+    if k <= len(C) - 1 and C[len(C) - 1 - k:len(C) - 1] == P[:-1]:
+        for v in C[:-1]:
+            if v and C[-1] == P[-1] + " (" + v + ")":
+                return v
+    if k >= 1 and len(C) >= k + 2 and C[len(C) - 2 - k:len(C) - 2] == P[:-1] and C[-2] \
+            and C[-1] == P[-1] + " (" + C[-2] + ")":   # VARIANTE-INTERNA
+        return C[-2]
     return None
 
 

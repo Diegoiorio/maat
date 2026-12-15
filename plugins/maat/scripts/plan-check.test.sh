@@ -3854,7 +3854,7 @@ spec93 '`modules/app/apps/admin/tests/a.test.ts::pathname > vale due` (nuovo)' '
 ev93 "$T/ev94-id" "$(vtl 2 "$(vth 'pathname > uno > vale due (uno)')
 " "$(vtb 'pathname > due > vale due (due)' "$AS2" "$L7")
 ")"
-expect 1 "^rosso T1: nome_non_attribuito — .*«modules/app/apps/admin/tests/a.test.ts::pathname > uno > vale due \(uno\)»" "1.9.4 A (ii-d): describe esterno senza quello della variante (forma esclusa da B) = nome_non_attribuito col nome da scrivere" -- r93 "$T/a94-d.md" --evidence "$T/ev94-id" --run-dir "$T/a94.run"
+expect 1 "^rosso T1: nome_non_attribuito — .*«modules/app/apps/admin/tests/a.test.ts::pathname > uno > vale due \(uno\)»" "1.9.4 A (ii-d): describe esterno senza quello della variante, senza il record dell'intero file (1.9.5: B lo chiede) = nome_non_attribuito col nome da scrivere" -- r93 "$T/a94-d.md" --evidence "$T/ev94-id" --run-dir "$T/a94.run"
 bash "$PC" esiti "$T/a94.md" --evidence "$T/ev94-ia" --out "$T/a94-es.json" > "$T/a94-es.out" 2>&1
 expect 0 "^esito T1: nome_non_attribuito$" "1.9.4 A (iii): esiti = nome_non_attribuito, mai verde" -- cat "$T/a94-es.out"
 expect 0 "^nome_non_attribuito \|\|$" "1.9.4 A (iii): esiti JSON esito nome_non_attribuito e riga_errore vuota" -- "$FIC_PY" -c 'import json,sys; t=json.load(open(sys.argv[1],encoding="utf-8"))["test"]["T1"]; print(t["esito"], "|%s|" % t["riga_errore"])' "$T/a94-es.json"
@@ -3931,6 +3931,17 @@ expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.
 expect 0 "^rossi: esito=OK" "1.9.4 B (i): esito OK" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
 refute "^(conflitto|gemello):" "1.9.4 B (i): nessun conflitto, nessun gemello (le varianti sono di T1)" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
 expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 B: relazione senza RELAZIONE-VARIANTE (NOMI_TEST_PY) = (i) torna STOP (rosso)" -- env NOMI_TEST_PY="$NT_SENZA_B" bash "$PC" rossi "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
+# 1.9.5: the plan names the test with the describe of its source, «somma > vale due», and the variant describe sits
+# between it and the title (describeMatrix("somma", …): «somma > uno > vale due (uno)»), the shape of N2-maat-7
+spec93 '`modules/app/apps/admin/tests/a.test.ts::somma > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/b95.md"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.5 B: nome col describe del sorgente (somma > vale due), la variante dentro (somma > uno > vale due (uno)) = dimostrato (1.9.4: nome_non_attribuito)" -- r93 "$T/b95.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b95.run"
+expect 0 "^rossi: esito=OK" "1.9.5 B: esito OK, nessun conflitto" -- r93 "$T/b95.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b95.run"
+refute "^(conflitto|gemello):" "1.9.5 B: nessun conflitto, nessun gemello (le varianti sono di T1)" -- r93 "$T/b95.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b95.run"
+expect 1 "^rosso T1: nome_non_attribuito " "1.9.5 B: lo stesso nome senza il record dell'intero file = resta nome_non_attribuito (fail-closed)" -- r93 "$T/b95.md" --evidence "$T/ev93-grp" --run-dir "$T/b95.run"
+sed '/^    if k >= 1 and len(C) >= k + 2 and C\[len(C) - 2 - k:len(C) - 2\] == P\[:-1\] and C\[-2\] \\$/,+2d' "$HERE/nomi_test.py" > "$T/nomi-senza-interna.py"
+NT_SENZA_I=$(cygpath -m "$T/nomi-senza-interna.py" 2>/dev/null || printf '%s' "$T/nomi-senza-interna.py")
+cmp -s "$HERE/nomi_test.py" "$T/nomi-senza-interna.py" && { echo "FAIL [1.9.5: la copia di nomi_test.py senza VARIANTE-INTERNA non e' cambiata]"; fail=$((fail+1)); }
+expect 1 "^rosso T1: nome_non_attribuito " "controprova 1.9.5 B: nomi_test senza VARIANTE-INTERNA (NOMI_TEST_PY) = somma > vale due torna nome_non_attribuito (rosso)" -- env NOMI_TEST_PY="$NT_SENZA_I" bash "$PC" rossi "$T/b95.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b95.run"
 VT_PRJ2=$(printf '%s\n' ' ❯ |web| tests/a.test.ts  (1 test | 1 failed) 5ms' ' ❯ |node| tests/a.test.ts  (1 test | 1 failed) 5ms' \
   ' FAIL  |web| tests/a.test.ts > somma > vale due' "$AS2" "$L7" "$VSEP[1/2]$VSEP" \
   ' FAIL  |node| tests/a.test.ts > somma > vale due' "$AS2" "$L7" "$VSEP[2/2]$VSEP" '      Tests  2 failed (2)')
@@ -3952,6 +3963,7 @@ ev93 "$T/ev94-idv" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 
   ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
 expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:7 — la variante (somma > due > )?vale due \(due\) è verde sulla base mentre tests/a.test.ts > somma > uno > vale due \(uno\) è rossa: .*«modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(uno\)»" "1.9.4 B-severa (i-d): solo la variante uno rossa, ✓ vale due (due) nell'albero = variante_verde" -- r93 "$T/a94.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b94.run"
 expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B-severa (i-d): lo stesso log col nome intero della variante uno = dimostrato (N2-b invariato)" -- r93 "$T/n2b.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: variante_verde " "1.9.5 B-severa: somma > vale due (la variante dentro il describe del piano) con la variante due verde = variante_verde" -- r93 "$T/b95.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b95.run"
 spec93 '`modules/app/apps/admin/tests/a.test.ts::calc > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/b94-f.md"
 ev93 "$T/ev94-if" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   × vale due (uno) 2ms' '   ✓ vale due (due) 1ms' \
   ' FAIL  tests/a.test.ts > somma > uno > calc > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
