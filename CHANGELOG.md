@@ -2,6 +2,21 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.9.7 — the slowest test suite split in two for the Windows CI
+
+A patch with no change to how Maat behaves. On the CI of 1.9.6 the Windows job of `run-phase-s2.test.sh`, alone in its
+group, stopped at 4501 s on the per-suite limit of 4500 s (TIMEOUT, no red case) and passed on the second attempt: the
+suite had grown with the cases of 1.9.3 and 1.9.4 to the edge of the limit.
+
+- **`run-phase-s3.test.sh`.** The second part of section 14 of `run-phase-s2.test.sh` (from the vitest case `v1`) and
+  its section 16 moved to a new file, with the same preamble and the fixtures of sections 13 and 14 they use (copied,
+  without their checks). Every case and counterproof is unchanged. In WSL, run side by side, the two files took 449 and
+  588 s, from about 960 s for the old one (148 cases in both cases: 78 and 70).
+- **CI.** Windows has a ninth group, `run-phase-s3` alone; the limits stay. On Linux and macOS both files stay in
+  group 4, which does the same work as before.
+
+The harness fingerprint changes: update between cycles.
+
 ## 1.9.6 — the counterproof selects the variants of a describe matrix
 
 A patch. On a development benchmark round of 1.9.5 the cycle went through plan, test-red, implementation and review

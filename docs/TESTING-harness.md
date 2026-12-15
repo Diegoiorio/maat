@@ -224,6 +224,7 @@ done («The parallel run», last point).
 | `plugins/maat/scripts/driver.test.sh` (1.6.0) | about 7 minutes (409 s) on the CI runner; 1.8.0, sections 1–13: about 24 minutes (1424 s) | about 1–1.5 minutes (59–85 s); 1.8.0: 272 s |
 | `plugins/maat/scripts/driver-esiti.test.sh` (1.8.0: sections 14 and later of the driver, split off because the whole file passed the 1800 s limit of a suite on the Windows runner) | not measured alone yet | 49 s |
 | `plugins/maat/scripts/run-phase-s2.test.sh` (1.9.0: sections 13–15 of run-phase, split off because the whole file passed the 2800 s limit of a suite on the Windows runner) | about 64 minutes on the local machine | about 10 minutes (571 s) in WSL |
+| `plugins/maat/scripts/run-phase-s3.test.sh` (1.9.7: the second part of section 14 and section 16 of run-phase-s2, split off because run-phase-s2 passed the 4500 s limit of a suite on the Windows runner) | not measured alone yet | about 10 minutes (588 s) in WSL, run-phase-s2 then about 7.5 minutes (449 s) |
 
 The corpus has 65 specs, almost one per row of the table plus the mothers and rings of the chains: it is kept whole,
 not trimmed for speed. That is why the full run sends `tools/oracolo.test.sh` to WSL in its Windows part too, and why

@@ -189,6 +189,8 @@ jobs:
     # 1.9.4: run-phase-s2 (alone in group 8) took up to 2831 s on 1.9.3 and passed 3300 s with the cases of 1.9.4 (the
     # whole-file runs of test-red; TIMEOUT, no red case; Linux 656 s, macOS 1056 s): limits = 1.5 x ~3000 s -> suite
     # 4500, group 4800 (= job - 300 s), job 85.
+    # 1.9.7: run-phase-s2 passed 4500 s on 1.9.6 (TIMEOUT, no red case): its second half went to run-phase-s3, alone
+    # in a ninth group; the limits stay (each half about 2300 s expected).
     timeout-minutes: 85
     # 1.8.0: the limit of each suite and of the group, below the job's (as for Linux)
     env:
@@ -197,7 +199,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gruppo: [1, 2, 3, 4, 5, 6, 7, 8]
+        gruppo: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     defaults:
       run:
         shell: bash
