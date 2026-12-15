@@ -237,7 +237,7 @@ from the repo root (`tools/esempi-equiv.test.sh`). Both scripts resolve an entry
 `*.test.sh` of the plugin or a `tools/*.test.sh`, or names a file that does not exist.
 
 **The groups (1.5.1)** are `tools/suite-gruppi.list`, one line `<group> <entry>`, used by the CI (one job per group)
-and by the parallel run (one clone per group): five groups since 1.8.0, balanced on the seconds of the first CI of
+and by the parallel run (one clone per group): five groups since 1.8.0 (six since 1.9.7, run-phase-s3 alone), balanced on the seconds of the first CI of
 1.8.0, about 7–10 minutes each on Linux and 10–12 on macOS (the times per group are in the head of the file; 1.5.1:
 three groups of about 13.5 minutes each on the clone in WSL). `bash tools/suite.sh --gruppo <k>/<n> <folder>` runs group k only, in the order of `suite.list`, and
 refuses (exit 2) a groups file that does not cover `suite.list` exactly (an entry in no group or in two, an entry not
@@ -293,8 +293,8 @@ with the bash engine.
 ## CI
 
 `.github/workflows/ci.yml` runs at every push and pull request on GitHub, and by hand (`workflow_dispatch`). Since
-1.6.0 on three platforms, every job of every platform at the same time: Linux and macOS run the five groups of
-`tools/suite-gruppi.list`, Windows the eight of `tools/suite-gruppi-windows.list`. The final jobs `linux`, `macos` and
+1.6.0 on three platforms, every job of every platform at the same time: Linux and macOS run the six groups of
+`tools/suite-gruppi.list`, Windows the nine of `tools/suite-gruppi-windows.list`. The final jobs `linux`, `macos` and
 `windows` are green only if all the groups of their platform are, and **`ci`** only if all three are: `ci` is the
 check to require on `main`. `concurrency`: on a branch a new push stops the run of the same event and branch still
 going; on `main` and on tags every commit has its own run, never cancelled. Limits per job (about 1.5 × the longest

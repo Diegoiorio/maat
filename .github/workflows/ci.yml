@@ -1,5 +1,5 @@
 # CI (1.6.0): all the plugin suites on Linux, macOS and Windows, split in jobs that run at the same time, one per group
-# of a groups file: tools/suite-gruppi.list for Linux and macOS (the same five groups), tools/suite-gruppi-windows.list
+# of a groups file: tools/suite-gruppi.list for Linux and macOS (the same six groups since 1.9.7), tools/suite-gruppi-windows.list
 # for Windows. Job k of n runs `tools/suite.sh --gruppi <file> --gruppo k/n`, with n = strategy.job-total (the number of
 # jobs of the matrix, never written by hand) and k = matrix.gruppo, which the step requires equal to
 # strategy.job-index + 1 (the matrix is exactly 1..n, in order). suite.sh refuses a groups file that does not cover
@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gruppo: [1, 2, 3, 4, 5]
+        gruppo: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,7 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gruppo: [1, 2, 3, 4, 5]
+        gruppo: [1, 2, 3, 4, 5, 6]
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"

@@ -20,7 +20,9 @@
 # group 1, maat-doctor and tools/suite.test.sh too. On the Linux times of the CI of 1.9.4: group 1 ≈ 900 s, 2 ≈ 882,
 # 3 ≈ 1065, 4 ≈ 1025, 5 ≈ 885.
 # 1.9.7: run-phase-s2 split in two for the Windows limit (run-phase-s3: the second part of section 14 and section
-# 16); both stay in group 4, which does the same work as before plus the preamble of the new file.
+# 16). The two halves cost more than the whole file (each its own preamble and fixtures: 414 s + about 470 s against
+# 656 s on Linux): with both in group 4 the group hit its 1200 s (run-phase-s3 cut at 433 s, first CI of 1.9.7), and
+# no other group has that room, so run-phase-s3 is alone in a sixth group.
 
 # group 1: the oracle, the resume table, the gates, the doctor, the runner of the suites
 1 tools/oracolo.test.sh
@@ -41,11 +43,10 @@
 3 finalize
 3 phase-events
 
-# group 4: the messages, the public examples (expected outputs), the 1.9.0-1.9.4 sections of run-phase (s2, s3)
+# group 4: the messages, the public examples (expected outputs), the first half of the 1.9.0-1.9.4 sections of run-phase (s2)
 4 messages
 4 tools/esempi-equiv.test.sh
 4 run-phase-s2
-4 run-phase-s3
 
 # group 5: the WSL tools, all the short ones
 5 counterproof
@@ -68,3 +69,6 @@
 5 session-start
 5 phase-usage
 5 vitest-classify
+
+# group 6 (1.9.7): run-phase-s3, the second half of the 1.9.0-1.9.4 sections of run-phase
+6 run-phase-s3

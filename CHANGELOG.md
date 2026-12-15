@@ -12,8 +12,9 @@ suite had grown with the cases of 1.9.3 and 1.9.4 to the edge of the limit.
   its section 16 moved to a new file, with the same preamble and the fixtures of sections 13 and 14 they use (copied,
   without their checks). Every case and counterproof is unchanged. In WSL, run side by side, the two files took 449 and
   588 s, from about 960 s for the old one (148 cases in both cases: 78 and 70).
-- **CI.** Windows has a ninth group, `run-phase-s3` alone; the limits stay. On Linux and macOS both files stay in
-  group 4, which does the same work as before.
+- **CI.** `run-phase-s3` has a group of its own on every system: a ninth on Windows, a sixth on Linux and macOS (the
+  two halves cost more than the whole file, each with its own preamble and fixtures, and with both in group 4 the
+  Linux group passed its 1200 s). The limits stay.
 
 The harness fingerprint changes: update between cycles.
 
