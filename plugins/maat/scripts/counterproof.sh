@@ -334,8 +334,15 @@ def interprete(mc, cfg, m, root):
 
 def pattern(s):
     # -t matches the fullName, where vitest joins ancestors and title with a space: a name written the way vitest
-    # prints it in FAILs ("describe > it") must be brought back to that form, or no test matches (all skipped)
-    return re.sub(r"([\\^$.*+?()\[\]{}|/])", r"\\\1", s.replace(" > ", " "))
+    # prints it in FAILs ("describe > it") must be brought back to that form, or no test matches (all skipped).
+    # 1.9.5 (VARIANTE-INTERNA): between the levels of the name and its title the describe of a matrix variant may
+    # sit («D web foo (web)» for «D > foo»), so one optional level before the title (PATTERN-VARIANTE). Selecting
+    # more only runs more cases: which case belongs to the test is still decided by nomi_test (classify_vitest)
+    esc = lambda x: re.sub(r"([\\^$.*+?()\[\]{}|/])", r"\\\1", x)
+    parti = s.split(" > ")
+    if len(parti) < 2:
+        return esc(s)
+    return esc(" ".join(parti[:-1])) + " (?:.+ )?" + esc(parti[-1])   # PATTERN-VARIANTE
 
 def prep(mj, root, tmp, out, senza="0"):
     mc = lettore()

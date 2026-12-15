@@ -141,16 +141,19 @@ python3 - "$out" "$pat" "$imp" "$red" "$div" "$PWD/tests/a.test.ts" <<'PYEOF'
 import json, os, re, sys
 out, pat, imp, red, div, name = sys.argv[1:7]
 tests = []
-for anc, title in (("somma", "vale uno"), ("altro", "resta verde")):
-    full = anc + " " + title
+# 1.9.5: FAKE_MATRICE=1, «vale uno» run by a describe matrix: «somma > web > vale uno (web)» and the node twin
+casi = ((["somma", "web"], "vale uno (web)"), (["somma", "node"], "vale uno (node)"), (["altro"], "resta verde")) \
+    if os.environ.get("FAKE_MATRICE") else ((["somma"], "vale uno"), (["altro"], "resta verde"))
+for anc, title in casi:
+    full = " ".join(anc + [title])
     st, msgs = "passed", []
     if pat and not re.search(pat, full):
         st = "skipped"
-    elif full == "somma vale uno" and red == "1":
+    elif anc[0] == "somma" and red == "1":
         st, msgs = "failed", ["AssertionError: expected 2 to be 1 // Object.is equality\n    at tests/a.test.ts:3:5"]
-    elif full == "somma vale uno" and div == "1":
+    elif anc[0] == "somma" and div == "1":
         st, msgs = "failed", ["TypeError: boom is not a function"]
-    tests.append({"ancestorTitles": [anc], "fullName": full, "title": title, "status": st, "failureMessages": msgs})
+    tests.append({"ancestorTitles": anc, "fullName": full, "title": title, "status": st, "failureMessages": msgs})
 if imp == "1":
     fr = {"name": name, "status": "failed", "message": "Failed to resolve import \"./nope\" from \"src.ts\". Does the file exist?", "assertionResults": []}
 else:
@@ -320,7 +323,26 @@ rm -rf "$M/apps/admin/.output" "$M/apps/admin/node_modules/annidata"
 # 1c. goals-ux-12: test named "describe > it", as vitest prints it in FAILs. Counterproof: without the
 # " > " form in pattern() -t does not match (all skipped -> rosso_raccolta); without vitest_ids the red is not its own.
 FIC_CP_PARALLEL=1 cpr "$(mj gt.json "[$(entry GT $V/src.ts 'x = 1' 'x = 2 // ROSSO' "$V/tests/a.test.ts" 'somma > vale uno')]")"
-check "nome «describe > it»: -t col fullName, rosso sull asserzione" '[ "$(rc)" = 0 ] && [ "$(field GT esito)" = rosso_asserzione ] && grep -q -- "-t somma vale uno" "$FAKE_LOG.all"'
+check "nome «describe > it»: -t col fullName, rosso sull asserzione" '[ "$(rc)" = 0 ] && [ "$(field GT esito)" = rosso_asserzione ] && grep -qF -- "-t somma (?:.+ )?vale uno" "$FAKE_LOG.all"'
+# 1.9.5 (VARIANTE-INTERNA): the same name on a describe matrix, «somma > web > vale uno (web)» and the node twin: the
+# optional level of pattern() selects both variants and the red is the test's own. Counterproof: the -t of 1.9.4
+# («somma vale uno») selects nothing (rosso_raccolta), the STOP of the development benchmark round N2-maat-8
+GTM=$(mj gtm.json "[$(entry GTM $V/src.ts 'x = 1' 'x = 2 // ROSSO' "$V/tests/a.test.ts" 'somma > vale uno')]")
+FAKE_MATRICE=1 FIC_CP_PARALLEL=1 cpr "$GTM"
+check "1.9.5 nome «describe > it» su una describeMatrix (somma > web > vale uno (web)): -t con il livello facoltativo, rosso sull asserzione" '[ "$(rc)" = 0 ] && [ "$(field GTM esito)" = rosso_asserzione ]'
+CPPV="$(dirname "$CP")/.cp-pattern-old.$$.sh"
+python3 - "$CP" "$CPPV" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+old = '    return esc(" ".join(parti[:-1])) + " (?:.+ )?" + esc(parti[-1])   # PATTERN-VARIANTE'
+assert s.count(old) == 1, "PATTERN-VARIANTE changed: update the counterproof"
+open(sys.argv[2], "w", encoding="utf-8").write(s.replace(old, '    return esc(" ".join(parti))'))
+PY
+if [ -f "$CPPV" ]; then
+  FAKE_MATRICE=1 FIC_CP_PARALLEL=1 CPX="$CPPV" cpr "$GTM"
+  check "controprova 1.9.5: pattern() senza il livello facoltativo -> nessun caso selezionato, rosso_raccolta (rosso)" '[ "$(field GTM esito)" = rosso_raccolta ]'
+  rm -f "$CPPV"
+else echo "FAIL [controprova 1.9.5 PATTERN-VARIANTE: la copia alterata di counterproof.sh non è stata scritta]"; fail=$((fail+1)); fi
 cpr "$(mj pk.json "[$(entry PK1 $V/src.ts 'x = 1' 'x = 2 // ROSSO'),$(entry PK2 $V/other.ts 'y = 1' 'y = 2 // ROSSO')]")"
 check_par "default: parallelo senza variabili" '[ "$(rc)" = 0 ] && grep -q "gradino 2" "$T/out"'
 FIC_CP_MEM_MB=99999999 cpr "$(mj pk.json "[$(entry PK1 $V/src.ts 'x = 1' 'x = 2 // ROSSO'),$(entry PK2 $V/other.ts 'y = 1' 'y = 2 // ROSSO')]")"

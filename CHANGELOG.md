@@ -2,6 +2,20 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.9.6 — the counterproof selects the variants of a describe matrix
+
+A patch. On a development benchmark round of 1.9.5 the cycle went through plan, test-red, implementation and review
+(the hidden tests all green), then stopped at the final counterproof: the test of the plan, named
+`<describe> > <title>` as 1.9.5 allows, was run with the `-t` filter `<describe> <title>`, which selects no case of a
+describe matrix (`<describe> <target> <title> (<target>)`), so no case ran and the counterproof had nothing to prove.
+
+- **`-t` takes one optional level before the title.** For a vitest name with ` > ` the filter of the counterproof is
+  now `<describe> (?:.+ )?<title>` (PATTERN-VARIANTE): it selects the plain case and the variants of a matrix.
+  Selecting more only runs more cases: which case belongs to the test is still decided by the rule of `nomi_test`, so
+  no other case can be taken for the test. A bare title is unchanged.
+
+The harness fingerprint changes: update between cycles.
+
 ## 1.9.5 — a describe matrix named with the describe of its source
 
 A patch. On a development benchmark round of 1.9.4 the plan named the tests of a describe matrix as their source
