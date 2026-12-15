@@ -11,6 +11,8 @@
 # sections went to driver-esiti (driver.test.sh 207 cases + driver-esiti 126 = the 333 of before; on Linux 272 s + 49 s).
 # The driver keeps its group (its sections 1-13 are the 1424 s measured before B8-B13); driver-esiti goes to group 7.
 # 1.9.0 (CI): eight groups; run-phase-s2 (the 1.9.0 sections of run-phase, split off) alone in group 8.
+# 1.9.7 (CI): nine groups; run-phase-s2 took up to 4501 s (TIMEOUT at 4500 s, CI of 1.9.6): the second part of its
+# section 14 and its section 16 went to run-phase-s3, alone in group 9 (in WSL 449 s and 588 s, from 960 s).
 # Locally the same set: bash tools/suite.sh --gruppi tools/suite-gruppi-windows.list <results dir> (from Git Bash).
 
 # left out on Windows
@@ -30,6 +32,10 @@
 # group 8 (1.9.0): run-phase-s2, the sections 13-15 of run-phase (K6a, K6b, K8), split off: the whole run-phase passed
 # 2800 s on the CI of 1.9.0 (TIMEOUT); the 1.9.0 sections alone took about 64 minutes on the local machine, ~1300 s on the runner (estimated: three times faster)
 8 run-phase-s2
+
+# group 9 (1.9.7): run-phase-s3, the second part of section 14 and section 16 of run-phase-s2, split off: run-phase-s2
+# passed 4500 s on the CI of 1.9.6 (TIMEOUT, no red case)
+9 run-phase-s3
 
 # group 3: the expected outputs of the public corpus (1050 s)
 3 tools/esempi-equiv.test.sh

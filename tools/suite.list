@@ -37,5 +37,6 @@ tools/oracolo.test.sh
 cycle-state
 run-phase
 run-phase-s2
+run-phase-s3
 driver
 driver-esiti
