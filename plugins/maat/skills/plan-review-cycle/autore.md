@@ -93,6 +93,14 @@ token: `plan-check.sh` maps the English one to the Italian one, and prints the I
 LOW/MEDIUM/HIGH grading: no behaviour needs it. Lens L1 verifies the declaration like any
 `no implication` — under-declaring would silently skip both.
 
+**When to declare `permissions`:** when the change alters who may do what — authentication, authorization, roles,
+visibility by role (a new guard, a check moved or removed, a route that changes its audience, a token or session
+rule). **When not:** a parser, a depth limit, a file mode bit the product does not use for access control, a pure
+function of a library — the word «permission» appearing in the code does not make it a permission change. A section
+of the plan with nothing to say is still the line `<areas>: no implication` (or `nessuna implicazione`): the size of
+the cycle (`plan-check.sh taglia`, F11) ignores the security words of that list, and only of that list — the other
+sentences of the line, and a `permission rules` section with real content, still count.
+
 ## Test effort: `--tests=min|std|full`
 
 Parse `$ARGUMENTS` for `--tests=min|std|full`. Italian aliases count as the flag: "test minimi" /
@@ -180,7 +188,20 @@ At most 2 such lines; beyond that, one `⚠️` line and the regression watch. T
 level's caps like a `[floor:` line (`plan-check.sh lint` does not count them, the
 `Approved basis:`
 fingerprint freezes them), and downstream each is a required gate: the declared remote verification (`verifica_remota` in `.claude/maat.json`) with `--e2e <spec>` on DEV, so with
-`--no-dev` the feature stops at `NEEDS_VERIFICATION` — on purpose. Measured: unit tests green while the real DOM broke a locator (`spec-partita-iva-unica-context`), and a selector changed at `std` whose e2e never ran (`spec-opzioni-offerta-salvataggio`).
+`--no-dev` the feature stops at `NEEDS_VERIFICATION` — on purpose (since 1.9.3 at `DEV_PENDING` when the DEV items are all that is missing: still not IMPLEMENTED). Measured: unit tests green while the real DOM broke a locator (`spec-partita-iva-unica-context`), and a selector changed at `std` whose e2e never ran (`spec-opzioni-offerta-salvataggio`).
+
+**A check that only DEV can run (1.9.3).** A DB or environment check of the remote verification that no local test
+can make (a row written in the real database, a job run on the DEV host) is one list item of `### Test plan` marked
+with the requirement or the test it verifies:
+
+```text
+- [dev: T3] <what is checked on DEV> red if: <condition>
+```
+
+(Italian `[su-dev: <ID>]`, `rosso se:`.) `<ID>` is a requirement of the spec or a `Tn` of the plan; at most 3 lines,
+each with its `red if:`, outside the caps like `[e2e-locator:` (`plan-check.sh lint`). Use it only for what cannot be
+checked locally: with `--no-dev` it is what keeps the cycle at `DEV_PENDING` instead of `IMPLEMENTED`. An obligation
+(`Obbligo:`) is never a DEV item.
 
 **`/browser-qa` is never prescribed in a plan**, at any level: it is a separate flow, invoked by
 hand when needed (and it stays a mandatory gate only at the porting cutover).
@@ -278,7 +299,12 @@ test`, `azione | tipo | valore` (`aggiunge` / `toglie`, `stringa` / `data-test`,
   with neither is a `lint2` VIOLATION, and a red with no text or no position is not proven; every string or `data-test` the plan
   adds must be listed as `adds` in `### Strings and data-test` — an existing test asserting its absence is
   a conflict that stops the phase.
-- **Stubs go only into new files.** A new parameter (or an extra positional argument) of a function that already
+- **The red «on the base» is always an assertion, never a compilation or import error** (1.8.0). In Go, Rust,
+  TS under `tsc`, Java — and for an import in any language — a missing symbol does not fail a test: the whole unit does
+  not load. A new symbol on an existing type or module gets an additive stub in that touched file (test-red writes it);
+  the row's red is what the test asserts on the stub (`` red if: `want 79, got 0` ``), never `MaxDepth undefined`:
+  `lint2` gives a VIOLATION for a red that matches a missing-symbol message.
+- **Signature stubs go only into new files.** A new parameter (or an extra positional argument) of a function that already
   exists gets no signature stub: on the base the test fails with the `TypeError` of the call, before its assertion.
   Its red is that one — `` red if: `unexpected keyword argument 'sep'` `` (or `` `positional argument` ``) — not the
   value the implementation will return; the mutation's `red if:` keeps the value (it runs on the implemented code).
@@ -292,7 +318,11 @@ test`, `azione | tipo | valore` (`aggiunge` / `toglie`, `stringa` / `data-test`,
 - **Steps**: every step is a row `id | file | change | test` inside a `#### Block <id>`; each block
   declares `writes:` (the files it writes) and `after:` (the blocks it depends on, or `none`).
 - **Test plan**: one row per case. `file` = the test, as the first code span: `path` or
-  `path::name` (pytest node id, or vitest full name — required when the row has a mutation; a Python class and
+  `path::name` (pytest node id, or vitest full name — required when the row has a mutation, written **as vitest
+  prints it**, `describe > it` or the `-t` name; an `it` run once per variant by a helper, one `describe` per target
+  and the title with the suffix ` (<target>)`, can be named by its source title (bare, or after the `describe`
+  titles of the source: `<describe> > <title>`) and then covers every variant, each
+  red on the declared text; to name a single variant write the whole name vitest prints; a Python class and
   its method are separated by `::` even for `unittest` tests: `test_x.py::TestX::test_y`, never `TestX.test_y`,
   a `lint2` VIOLATION; a pytest doctest id keeps its dots: `mod.py::mod.func`); `(new)`
   after the span marks a new case, the one the level's caps count. `assertion` = the case's
@@ -310,8 +340,13 @@ test`, `azione | tipo | valore` (`aggiunge` / `toglie`, `stringa` / `data-test`,
   with its `red if:`.
 - **mutation** = the counterproof, in `counterproof.sh`'s form, or `—`:
   `` `file` · `symbol` · `search` → `replace` · red if: `text of the error message` ``.
+  For vitest, the text **printed** by the runner (`expected undefined not to be undefined`), never the matcher
+  source (`toBeDefined()`): the counterproof reads the JSON report, where the source does not appear; `lint2` refuses it.
   `(empty)` in place of the replacement removes `search`; `search` must occur **once** in the file
-  *after* the implementation; a `|` is written `\|`, a backtick needs a double-backtick span. File and
+  *after* the implementation; a `|` is written `\|`. A backtick inside a code span: a double-backtick span
+  (``` `` a `b` `` ```); `` \` `` is read as a literal backtick too, with a warning; never in Strings and data-test, the
+  assertion or the mutation (`lint2` refuses it there). A mutation that replaces a backslash: ``` `` \ `` → `/` ```
+  (double-backtick span with spaces: `\`), never `` `\` → `/` `` (the new reading would swallow the next span). File and
   test in the same module of `.claude/maat.json` (a test under the `radice` of the file's module). Which rows
   carry one follows the level (none at `min`, the central gate at `std`, every new case at `full`).
 - `[floor:`, `[e2e-locator:` and `⚠️` lines stay list items under the table, as in format 1; a
@@ -323,6 +358,15 @@ test`, `azione | tipo | valore` (`aggiunge` / `toglie`, `stringa` / `data-test`,
   match in that file: `| removes | string | `Active` | `frontend/tests/x.test.ts` — rewritten by flow X |`.
 - **A product defect found late** (round 3 or 4) does not reopen the design: it becomes one test row, with its
   step, and one list item `⚠️ Open risk: <claim> — <test ID>` under the table.
+- **A declassified decision becomes a probe** (1.8.0, a resume whose prompt line names `decisione <key>: <text>`): the
+  claim about the code that stopped the plan is not a stop any more but one test row (its step, its `red if:`) and one
+  list item under the table, the tokens the same in every language:
+  `⚠️ Rischio da verificare in test-red: <claim> — sonda: <Tn> — decisione: <key> — se vera: «<expected text>»`.
+  `<key>` is the one of the prompt (8 hex characters), at most one probe per key; `<expected text>` is what the red of
+  `Tn` prints if the claim is true (the error of the limit). `lint2` refuses a probe whose `Tn` is not a row of the
+  table, whose key no registered resume of the run directory declassified, or a second probe on the same key. In
+  test-red the row decides: red with the expected text → the limit is proven (a human STOP, with the proof); green
+  on the base → the claim is disproved and the cycle goes on (the test stays as a regression test).
 
 **Generated, never written.** The plan carries **no** command line, no `test-fast.sh` path list, no
 pytest selector, no counterproof recipe: `plan-check.sh gen <spec>` derives them from the test table and

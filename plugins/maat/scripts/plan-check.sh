@@ -9,15 +9,22 @@
 #   plan-check.sh lint         <spec> [--baseline <copia>] structure of the plan section
 #   plan-check.sh contract     <spec>                      verification contract, for /implementation-review-cycle
 #   plan-check.sh basis        <spec>                      is the approval still the one of this spec and this plan?
-#   plan-check.sh lint2        <spec>                      structure of a FORMAT 2 plan (Plan format: 2)
+#   plan-check.sh lint2        <spec> [--run-dir <dir>]    structure of a FORMAT 2 plan (Plan format: 2); 1.8.0: the
+#                                                          probes against the registered resumes of <dir> (<spec>.run)
 #   plan-check.sh gen          <spec> [--run-dir <dir>]    procedure generated from a format 2 plan (commands, mutations.json)
 #   plan-check.sh route        <spec> [--diff <file>]      L5: surfaces detected from the files, light or full path
 #   plan-check.sh s2           <spec> --delta <f> --gate <f> [--respinti <n>]   S2: delta and fresh eyes clean?
 #   plan-check.sh skeleton     <spec>                      skeleton (steps, files, surfaces, lines) below or above the cap
 #   plan-check.sh split        <madre> [<figlia>…]         partition of the requirements among the children of a chain
-#   plan-check.sh closed       <spec>                      is the ring closed? (fresh Finalize: IMPLEMENTED) · exit 0|1
+#   plan-check.sh closed       <spec> [--dev-pendente]     is the ring closed? (fresh Finalize: IMPLEMENTED) · exit 0|1;
+#                                                          1.9.3 (S8): with the option a fresh DEV_PENDING ring = exit 5
+#   plan-check.sh dev          <spec>                      1.9.3: the DEV items of the plan, «dev: <token> — <line>» (read-only)
 #   plan-check.sh basis        <spec> --write-tests        (format 2) records "tests <fp>" in the Approved basis
+#   plan-check.sh basis        <spec> --citati-inizio --out <f> · --write-citati [--run-dir <d>]   1.9.3 (S9): L6, below
 #   plan-check.sh accept|tests|stubs|rossi|l2 <spec> …     test-red phase and L2 (harness-pt11, below: cmd_f2x)
+#   plan-check.sh attesi <spec> <Tn> · toccati <spec>      1.9.3 (N2-c.4): the expected texts of a Tn (one per line, spaces
+#                                                          compressed; exit 1 no such Tn) and the paths of File toccati, as
+#                                                          the parser of the plan reads them (run-phase.sh D3-TESTO and D1)
 #   plan-check.sh taglia       <spec> [--diff <file>] [--override full|light]   1.7.0: the size of the cycle
 #   plan-check.sh e1           <reply>                     1.7.0: the round of the small plan review escalates?
 #
@@ -86,7 +93,20 @@
 #          recorded fields has changed; STALE (madre|prec) if the current Basis has the field and the recorded one does not;
 #          with k-1 closed and no "interfaccia" recorded (plan approved while k-1 was implementing: L6), STALE
 #          (touched: <file>) if ANY file cited by the plan (in backticks, :line and ::name stripped) is in
-#          the touched.txt of k-1: a delta round is done with k-1 closed. A spec outside a chain: Basis unchanged.
+#          the touched.txt of k-1: a delta round is done with k-1 closed, UNLESS the plan recorded "citati" (approved
+#          after k-1's code was reviewed: 1.9.3, S9) and the cited and interface files have the same content in k-1's
+#          last .post-tree; different → STALE (citati: <first cited file in k-1's touched.txt>) or STALE (citati)
+#          (none, or no .post-tree). "citati" is not in the Basis: line (State unchanged). A spec outside a chain:
+#          Basis unchanged.
+#   basis --citati-inizio <spec> --out <file> (1.9.3, S9; run-phase.sh at the start of a plan phase): ring k >= 2, k-1
+#          not closed and already reviewed APPROVED → snapshot=<fingerprint of its Reviewed snapshot>, tree=<the
+#          working tree, review-surface.sh tree>, ora=<UTC>; otherwise no file (exit 0).
+#   basis --write-citati <spec> [--run-dir <dir>] (1.9.3, S9; run-phase.sh at the end of an OK plan phase): appends
+#          " · citati <fp>" to the Approved basis (the files cited by the plan of k ∪ the "Interfaccia per:" files of
+#          k-1: path + blob in the working tree, or ABSENT) only if EVERY plan label of <dir> has its start file, k-1
+#          is not closed and has now and at every start the same APPROVED Reviewed snapshot, and the cited files have
+#          the same content in every start tree and now; otherwise "Citati: non registrati — <why>", exit 0 (a citati
+#          of an earlier launch is removed: fail-closed). Approval missing or STALE: exit 1, as --write-tests.
 # Repository root: PLAN_CHECK_ROOT, otherwise git of the spec folder, otherwise the current folder.
 #
 # Invariants (see SKILL.md and the memory on the traps of markdown gates):
@@ -199,6 +219,8 @@ pav_toks() {
 # An [e2e-locator: <spec>] line is the targeted e2e that the plan prescribes AT EVERY LEVEL when an e2e
 # spec changes or a string/class/attribute used by its locators changes: outside the caps like the floor.
 E2E_RE='^[ \t]*([-*]|[0-9]+\.)[ \t]+\[e2e-locator:'
+# 1.9.3 (S8): a [dev: <ID>] item (Italian [su-dev: <ID>]) of the test plan, a DEV check: outside the cap like it
+DEV_RE='^[ \t]*([-*]|[0-9]+\.)[ \t]+\[(dev|su-dev):'
 
 # warn_line <token>: "NR<TAB>testo" of the first "⚠️ Superficie <token>" line of the plan, outside the
 # fences (annotate on stdin). The token must follow "⚠️ Superficie" (markdown `, * and _ tolerated):
@@ -404,6 +426,19 @@ cmd_lint() {
   # targeted e2e by locator: at most 2 (beyond that, a ⚠️ line and the regression-watch).
   local ne2e; ne2e=$(printf '%s\n' "$tz" | cut -f2- | grep -cE "$E2E_RE" || true)
   [ "${ne2e:-0}" -le 2 ] || warn "$(msg plan-check.e2e_cap n="$ne2e")"
+  # 1.9.3 (S8): the [dev: <ID>] items (Italian [su-dev: <ID>]) of the test plan, DEV checks of the remote verification:
+  # at most 3, each with red if:/rosso se: and an <ID> that is a requirement of the spec or a test (Tn) of the plan
+  local dvl dvn dvid dvt dvids
+  dvl=$(printf '%s\n' "$tz" | DVR="$DEV_RE" awk '{ t = $0; sub(/^[^\t]*\t/, "", t); if (t ~ ENVIRON["DVR"]) print }')
+  if [ -n "$dvl" ]; then
+    dvids=" $(req_ids "$spec" | tr '\n' ' ') $(printf '%s\n' "$tz" | cut -f2- | sed -nE 's/^[[:space:]]*\|[[:space:]]*[*_`]*(T[0-9]+)[*_`]*[[:space:]]*\|.*/\1/p' | tr '\n' ' ') "
+    [ "$(printf '%s\n' "$dvl" | grep -c .)" -le 3 ] || viol "$(msg plan-check-193.dev_lint_cap n="$(printf '%s\n' "$dvl" | grep -c .)")"
+    while IFS=$'\t' read -r dvn dvt; do
+      dvid=$(printf '%s\n' "$dvt" | sed -nE 's/^[[:space:]]*([-*]|[0-9]+\.)[[:space:]]+\[(dev|su-dev):[[:space:]]*([^]]*[^][:space:]])[[:space:]]*\].*/\3/p')
+      case "$dvids" in *" $dvid "*) ;; *) viol "$(msg plan-check-193.dev_lint_id n="$dvn" id="$dvid")" ;; esac
+      printf '%s\n' "$dvt" | grep -Eq '(red if|rosso se):' || viol "$(msg plan-check-193.dev_lint_red n="$dvn" id="$dvid")"
+    done <<< "$dvl"
+  fi
 
   # Length of "### Piano di test" relative to the level (AVVISO: L3 judges it, here it is measured).
   # Not counted: blank lines, floor lines, [e2e-locator: lines and ⚠️ lines: outside the cap.
@@ -411,7 +446,7 @@ cmd_lint() {
   if printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0 && $4 ~ /^###[ \t]+([0-9]+\.[ \t]*)?(Piano di test|Test plan)/ { f = 1 } END { exit !f }'; then
     # Format 2: header and separator of the test table and the "⚠️ Rischio aperto" lines do not count.
     local f2; f2=$(printf '%s\n' "$ann" | fmt2_of)
-    local tlen; tlen=$(printf '%s\n' "$tz" | cut -f2- | grep -vE "$PAV_RE" | grep -vE "$E2E_RE" | grep -vE '⚠️ (Superficie|Surface)' \
+    local tlen; tlen=$(printf '%s\n' "$tz" | cut -f2- | grep -vE "$PAV_RE" | grep -vE "$E2E_RE" | grep -vE "$DEV_RE" | grep -vE '⚠️ (Superficie|Surface)' \
       | { if [ "$f2" = 1 ]; then grep -vE '^[[:space:]]*\|[[:space:]]*(ID[[:space:]]*\||:?-)' | grep -vE '⚠️ (Rischio aperto|Open risk)'; else cat; fi; } \
       | grep -c '[^[:space:]]' || true)
     case "$lvl" in
@@ -579,7 +614,8 @@ madre_of() {
 # cycle-state.sh (plan-check.sh closed): Review status APPROVED, Feature status IMPLEMENTED and a FRESH
 # "Finalize: IMPLEMENTED — snapshot <x12> — … · <ora UTC>" line, with the finalize_gap rules of cycle-state.sh:
 # <x12> = fingerprint of the current "Reviewed snapshot:" and a time not older than the last launched review
-# (<run-dir>/log/<n>-*review*.jsonl). No legacy fallback: without Finalize the ring is open.
+# (<run-dir>/log/<n>-*review*.jsonl). No legacy fallback: without Finalize the ring is open. 1.9.3 (S4): then the code
+# of the ring, as the driver computes it (closed_code).
 closed_why() {
   local sec rs fs fz snap fs12 now ts rl rt run="${1%.md}.run"
   sec=$(tr -d '\r' < "$1" | awk '{ isf = ($0 ~ /^[ \t]*(```|~~~)/) } isf { inf = !inf; next } inf { next }
@@ -589,8 +625,10 @@ closed_why() {
   fz=$(printf '%s\n' "$sec" | sed -n 's/^Finalize:[[:space:]]*//p' | head -1)
   snap=$(printf '%s\n' "$sec" | sed -n 's/^Reviewed snapshot:[[:space:]]*//p' | head -1)
   case "$rs" in APPROVED*) ;; *) echo "Review status ${rs:-(assente)}"; return ;; esac
-  case "$fs" in IMPLEMENTED*) ;; *) echo "Feature status ${fs:-(assente)}"; return ;; esac
-  case "$fz" in IMPLEMENTED*) ;; "") echo "$(msg plan-check.closed_no_finalize)"; return ;; *) echo "Finalize: $fz"; return ;; esac
+  local want=IMPLEMENTED   # 1.9.3 (S8): with closed --dev-pendente ($2 = dev) a DEV_PENDING ring too, its own rules below
+  case "$fs" in IMPLEMENTED*) ;; DEV_PENDING*) if [ "${2:-}" = dev ]; then want=DEV_PENDING; else echo "Feature status $fs"; return; fi ;;
+    *) echo "Feature status ${fs:-(assente)}"; return ;; esac
+  case "$fz" in "$want"*) ;; "") echo "$(msg plan-check.closed_no_finalize)"; return ;; *) echo "Finalize: $fz"; return ;; esac
   fs12=$(printf '%s\n' "$fz" | sed -n 's/.*snapshot \([0-9a-f]\{12\}\).*/\1/p' | head -1)
   now=$(printf '%s' "$snap" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//' | tr -d '\n' | sha256sum | cut -c1-12)
   [ -n "$fs12" ] && [ "$fs12" = "$now" ] || { echo "$(msg plan-check.closed_other_snap fs="${fs12:-$(msg plan-check.closed_no_fp)}")"; return; }
@@ -598,36 +636,187 @@ closed_why() {
   ts=$( [ -n "$ts" ] && date -u -d "$ts" +%s 2>/dev/null )
   [ -n "$ts" ] || { echo "$(msg plan-check.closed_no_time)"; return; }
   rl=$(ls "$run/log" 2>/dev/null | sed -n 's/^\([0-9][0-9]*-[^.]*review[^.]*\)\.jsonl$/\1/p' | sort -t- -k1,1n | tail -1)
-  [ -n "$rl" ] || return 0
-  rt=$(date -r "$run/log/$rl.jsonl" +%s 2>/dev/null)
-  [ -n "$rt" ] && [ "$ts" -ge "$rt" ] || echo "$(msg plan-check.closed_older rl="$rl")"
+  if [ -n "$rl" ]; then
+    rt=$(date -r "$run/log/$rl.jsonl" +%s 2>/dev/null)
+    [ -n "$rt" ] && [ "$ts" -ge "$rt" ] || { echo "$(msg plan-check.closed_older rl="$rl")"; return; }
+  fi
+  if [ "$want" = DEV_PENDING ]; then   # S8 D0 at the call: the contract of the review = the current Basis, code FRESH
+    local rc12 cur12
+    rc12=$(printf '%s\n' "$sec" | sed -n 's/^Reviewed contract:[[:space:]]*//p' | head -1 | grep -o 'spec [0-9a-f]\{12\}\|plan [0-9a-f]\{12\}')
+    cur12=$(basis_of "$(annotate "$1")" | grep -o 'spec [0-9a-f]\{12\}\|plan [0-9a-f]\{12\}')
+    [ "$(printf '%s\n' "$rc12" | grep -c .)" = 2 ] && [ "$rc12" = "$cur12" ] || { echo "$(msg plan-check-193.closed_dev_contract)"; return; }
+    closed_code "$1" fresh; return
+  fi
+  closed_code "$1"
+}
+# closed_code <spec> (1.9.3, S4): the code of the ring, from `driver.py codice` (FIC_DRIVER_PY or the driver next to this
+# script): the single function of the driver's row 13 (the ring's base, the files of the previous rings, the final tree
+# of a ring whose successor started). FRESH or LEGACY = closed; STALE, UNKNOWN, no Python or a failed driver = open.
+closed_code() {
+  local drv out rc c p
+  need_py >/dev/null 2>&1 || { echo "$(msg plan-check-193.closed_no_driver why="$(msg plan-check.no_python)")"; return; }
+  drv=${FIC_DRIVER_PY:-$PC_HERE/driver.py}
+  drv=$(maat_cygm "$drv" 2>/dev/null || printf '%s' "$drv")
+  out=$("$FIC_PY" "$drv" codice "$(maat_cygm "$1" 2>/dev/null || printf '%s' "$1")" 2>&1); rc=$?
+  out=${out//$'\r'/}
+  c=$(printf '%s\n' "$out" | sed -n 's/^Code: //p' | head -1)
+  case "$rc/$c" in
+    0/FRESH) return 0 ;;
+    0/LEGACY) [ "${2:-}" = fresh ] || return 0; echo "$(msg plan-check-193.closed_code code="$c" p=-)" ;;   # S8: FRESH only
+    0/STALE|0/UNKNOWN|0/n/a)
+      p=$(printf '%s\n' "$out" | grep -m1 $'\t' | cut -f2-)
+      echo "$(msg plan-check-193.closed_code code="$c" p="${p:--}")" ;;
+    *) echo "$(msg plan-check-193.closed_no_driver why="driver.py codice: exit $rc$(printf '%s\n' "$out" | tail -1 | sed 's/^./ — &/')")" ;;
+  esac
 }
 closed_of() { [ -z "$(closed_why "$1")" ]; }
 cmd_closed() {
-  [ $# -eq 1 ] && [ -f "$1" ] || die_usage
-  local w; w=$(closed_why "$1")
+  local sp="" dv=""   # 1.9.3 (S8): --dev-pendente, a fresh DEV_PENDING ring = exit 5 (closed with DEV pending)
+  while [ $# -gt 0 ]; do
+    case "$1" in --dev-pendente) dv=dev ;; -*) die_usage ;; *) [ -z "$sp" ] || die_usage; sp=$1 ;; esac; shift
+  done
+  [ -n "$sp" ] && [ -f "$sp" ] || die_usage
+  set -- "$sp"
+  local w; w=$(closed_why "$1" "$dv")
+  if [ -z "$w" ] && [ -n "$dv" ] && tr -d '\r' < "$1" | awk '{ isf = ($0 ~ /^[ \t]*(```|~~~)/) } isf { inf = !inf; next } inf { next }
+    !r && /^## (Review implementazione|Implementation review)/ { r = 1; next } r' | grep -m1 '^Feature status:' | grep -q 'DEV_PENDING'; then
+    echo "$(msg plan-check-193.closed_dev)"; return 5
+  fi
   if [ -z "$w" ]; then echo "$(msg plan-check.closed_yes)"; return 0; fi
   echo "$(msg plan-check.closed_no w="$w")"; return 1
+}
+# dev <spec> (1.9.3; S8, point 1 — read-only): the DEV items of the plan, frozen by its fingerprint, one line
+# «dev: <token> — <the list item>»: every [e2e-locator: <e2e spec>] item of the plan (token e2e:<e2e spec>) and every
+# item of the test plan marked [dev: <ID>] (Italian [su-dev: <ID>]; token dev:<ID>), outside the fences. Nothing
+# printed = no DEV item. Exit 0; no plan section: 1. finalize.sh promotes a NEEDS_VERIFICATION only when it is empty.
+cmd_dev() {
+  [ $# -eq 1 ] && [ -f "$1" ] || die_usage
+  local ann; ann=$(annotate "$1")
+  has_plan_section "$ann" || { echo "nessuna sezione '## Piano di implementazione' (fuori dai blocchi di codice)"; return 1; }
+  printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0' | full_line \
+    | sed -nE 's/^[[:space:]]*(([-*]|[0-9]+\.)[[:space:]]+\[e2e-locator:[[:space:]]*([^]]*[^][:space:]])[[:space:]]*\].*)$/dev: e2e:\3 — \1/p'
+  printf '%s\n' "$ann" | awk -F'\t' '$3 == 0' | test_zone | cut -f2- \
+    | sed -nE 's/^[[:space:]]*(([-*]|[0-9]+\.)[[:space:]]+\[(dev|su-dev):[[:space:]]*([^]]*[^][:space:]])[[:space:]]*\].*)$/dev: dev:\4 — \1/p'
+  return 0
 }
 # last_post_tree <run-dir>: the tree of the last .post-tree (highest number label), or nothing.
 last_post_tree() {
   local l; l=$(ls "$1/log" 2>/dev/null | sed -n 's/^\([0-9][0-9]*-[^.]*\)\.post-tree$/\1/p' | sort -t- -k1,1n | tail -1)
   [ -n "$l" ] && tr -d '\r\n ' < "$1/log/$l.post-tree"
 }
-# code_paths: the backticked paths of the lines on stdin (with a /), without ::name and :line.
-code_paths() { grep -o '`[^`]*`' | tr -d '`' | grep '/' | sed -E 's/::.*//; s/:[0-9]+(-[0-9]+)?$//; s/[[:space:]].*$//' | grep . | LC_ALL=C sort -u || true; }
+# code_paths: the backticked paths of the lines on stdin (with a /), without ::name and :line. 1.9.3 (N2-c.5): the spans
+# are read by toks of the plan parser (double-backtick spans as CommonMark, an unpaired backtick is text); a line that the
+# two readings read differently (a backslash-escaped backtick inside a single-backtick span) is refused: exit 1, no path
+# (a path could disappear or change). Exit 2 without Python. The callers treat a non-zero exit as STALE.
+code_paths() { need_py || return 2; "$FIC_PY" -I "$TMPD/plan_check_f2.py" code_paths; }
 # iface_fp <previous spec> <tree> <root>: fingerprint of the files of its "Interfaccia per:" (or "Interface
 # for:") line in that tree
-# (path + blob, or ABSENT); nothing if the line names no files.
+# (path + blob, or ABSENT); nothing if the line names no files; exit 1 if the line cannot be read (code_paths).
 iface_fp() {
   local l p out=""
-  l=$(head_val "$1" "Interfaccia per:" "Interface for:" | code_paths)
+  l=$(head_val "$1" "Interfaccia per:" "Interface for:" | code_paths) || return 1   # IFACE-ILLEGGIBILE
   [ -n "$l" ] || return 0
   while IFS= read -r p; do
     out="$out$p $(git -C "$3" rev-parse -q --verify "$2:$p" 2>/dev/null || echo ABSENT)
 "
   done <<< "$l"
   printf '%s' "$out" | sha256sum | cut -c1-12
+}
+# ─── 1.9.3 (S9): the cited files of the plan of ring k, recorded at approval ("citati", L6)
+# rev_snap <spec>: the fingerprint of the "Reviewed snapshot:" of its implementation review (as closed_why and finalize
+# compute it), only with Review status APPROVED and a non-empty snapshot; nothing otherwise.
+rev_snap() {
+  local sec rs snap
+  sec=$(tr -d '\r' < "$1" | awk '{ isf = ($0 ~ /^[ \t]*(```|~~~)/) } isf { inf = !inf; next } inf { next }
+    !r && /^## (Review implementazione|Implementation review)/ { r = 1; next } r { print }')
+  rs=$(printf '%s\n' "$sec" | sed -n 's/^Review status:[[:space:]]*//p' | head -1)
+  snap=$(printf '%s\n' "$sec" | sed -n 's/^Reviewed snapshot:[[:space:]]*//p' | head -1)
+  case "$rs" in APPROVED*) ;; *) return 0 ;; esac
+  [ -n "$snap" ] || return 0
+  printf '%s' "$snap" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//' | tr -d '\n' | sha256sum | cut -c1-12
+}
+# cited_set <spec k> <spec k-1>: the set P, sorted and unique: the paths of the plan zone of k (fences skipped, as the L6
+# rule reads them) ∪ the paths of the "Interfaccia per:" line of k-1. Exit 1 if code_paths refuses a line.
+cited_set() {
+  local a b
+  a=$(annotate "$1" | awk -F'\t' '$2 == "plan" && $3 == 0' | full_line | code_paths) || return 1
+  b=$(head_val "$2" "Interfaccia per:" "Interface for:" | code_paths) || return 1
+  printf '%s\n%s\n' "$a" "$b" | grep -v '^$' | LC_ALL=C sort -u
+  return 0
+}
+# cited_fp_tree <tree> <root> (P on stdin): fingerprint of the lines "<p> <object in the tree, or ABSENT>"; exit 1 if
+# the tree is not an object of the repository (never a fingerprint of "everything ABSENT").
+cited_fp_tree() {
+  local p out=""
+  [ -n "$1" ] && git -C "$2" cat-file -e "$1^{tree}" 2>/dev/null || return 1
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    out="$out$p $(git -C "$2" rev-parse -q --verify "$1:$p" 2>/dev/null || echo ABSENT)
+"
+  done
+  printf '%s' "$out" | sha256sum | cut -c1-12
+}
+# cited_fp_wt <root> (P on stdin): the same lines on the working tree, the blob by git hash-object (the filters of git
+# add: the blob the .post-tree would have), ABSENT if the path does not exist; exit 1 for a path that is not a regular
+# file (a folder, a broken link).
+cited_fp_wt() {
+  local p b out=""
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ ! -e "$1/$p" ] && [ ! -L "$1/$p" ]; then b=ABSENT
+    elif [ -f "$1/$p" ]; then b=$(git -C "$1" hash-object -- "$p" 2>/dev/null) && [ -n "$b" ] || return 1
+    else return 1; fi
+    out="$out$p $b
+"
+  done
+  printf '%s' "$out" | sha256sum | cut -c1-12
+}
+# citati_inizio <spec> <out>: basis --citati-inizio (see the header): ring k >= 2, k-1 not closed and reviewed APPROVED →
+# <out> with snapshot=, tree=, ora=; otherwise no file (any previous one is removed), exit 0.
+citati_inizio() {
+  local ch madre k nk prev s root rsx t
+  rm -f "$2"
+  ch=$(madre_of "$1"); [ -n "$ch" ] || return 0
+  IFS=$'\t' read -r madre k nk prev <<< "$ch"
+  [ "$prev" != - ] && [ -f "$prev" ] || return 0
+  closed_of "$prev" && return 0
+  s=$(rev_snap "$prev"); [ -n "$s" ] || return 0
+  root=$(repo_root "$1")
+  rsx=${PLAN_CHECK_RS:-$PC_HERE/review-surface.sh}; [ -f "$rsx" ] || rsx=$MAAT_SCRIPTS/review-surface.sh
+  t=$(cd "$root" && bash "$rsx" tree 2>/dev/null | tr -d '\r')
+  [ -n "$t" ] || { echo "basis --citati-inizio: $(msg plan-check-193.citati_no_tree)"; return 1; }
+  printf 'snapshot=%s\ntree=%s\nora=%s\n' "$s" "$t" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$2.tmp" && mv -f "$2.tmp" "$2" ||
+    { rm -f "$2.tmp"; echo "basis --citati-inizio: $(msg plan-check-193.citati_no_tree)"; return 1; }
+}
+# citati_calc <spec k> <spec k-1> <run dir of k>: the fingerprint of P to record (stdout, exit 0), or the reason why not
+# (stdout, exit 1). Every plan label of the run dir (log/<n>-*plan*.jsonl or .esito, all of them: the restart of a phase
+# from scratch cannot be told by code; safe side) needs its start file; one snapshot of k-1 at every start, the same as
+# now; P with the same content in every start tree and in the working tree now.
+citati_calc() {
+  local labels l f s="" t snaps="" trees="" snow pset root fend ft
+  labels=$(ls "$3/log" 2>/dev/null | sed -n 's/^\([0-9][0-9]*-[^.]*plan[^.]*\)\.\(jsonl\|esito\)$/\1/p' | LC_ALL=C sort -u)   # CITATI-TUTTE-LE-LABEL
+  [ -n "$labels" ] || { msg plan-check-193.citati_no_label run="$3"; return 1; }
+  for l in $labels; do
+    f="$3/log/$l.citati-pre"
+    [ -f "$f" ] || { msg plan-check-193.citati_no_start label="$l"; return 1; }
+    s=$(tr -d '\r' < "$f" | sed -n 's/^snapshot=//p' | head -1); t=$(tr -d '\r' < "$f" | sed -n 's/^tree=//p' | head -1)
+    [ -n "$s" ] && [ -n "$t" ] || { msg plan-check-193.citati_bad_start label="$l"; return 1; }
+    snaps="$snaps$s
+" trees="$trees$t
+"
+  done
+  [ "$(printf '%s' "$snaps" | LC_ALL=C sort -u | grep -c .)" -eq 1 ] || { msg plan-check-193.citati_snap_launches; return 1; }   # CITATI-INIZIO-FINE
+  snow=$(rev_snap "$2")
+  [ -n "$snow" ] || { msg plan-check-193.citati_prev_not_approved; return 1; }
+  [ "$snow" = "$s" ] || { msg plan-check-193.citati_snap_changed; return 1; }   # CITATI-INIZIO-FINE
+  pset=$(cited_set "$1" "$2") || { msg plan-check-193.citati_unreadable; return 1; }
+  root=$(repo_root "$1")
+  fend=$(printf '%s\n' "$pset" | cited_fp_wt "$root") || { msg plan-check-193.citati_unmeasurable; return 1; }
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    ft=$(printf '%s\n' "$pset" | cited_fp_tree "$t" "$root") && [ "$ft" = "$fend" ] || { msg plan-check-193.citati_p_changed; return 1; }   # CITATI-INIZIO-FINE
+  done <<< "$trees"
+  printf '%s\n' "$fend"
 }
 
 # TESTS (harness-pt11, format 2 only): the test-red phase, closed OK, appends " · tests <fp>" to the line
@@ -636,15 +825,23 @@ iface_fp() {
 # "Status: STALE (tests)" (an acceptance test changed after test-red is a deviation). In format 2 also
 # "Tests: <current fp>" and "Tests status: FRESH | STALE | ASSENTE". Format 1: output unchanged, byte for byte.
 cmd_basis() {
-  local spec="" wt=0
+  local spec="" wt=0 wc=0 ci=0 out="" run=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --write-tests) wt=1; shift ;;
+      --write-citati) wc=1; shift ;;     # 1.9.3 (S9)
+      --citati-inizio) ci=1; shift ;;    # 1.9.3 (S9)
+      --out) [ $# -ge 2 ] || die_usage; out="$2"; shift 2 ;;
+      --run-dir) [ $# -ge 2 ] || die_usage; run="$2"; shift 2 ;;
       -*) die_usage ;;
       *) [ -z "$spec" ] || die_usage; spec="$1"; shift ;;
     esac
   done
   [ -n "$spec" ] && [ -f "$spec" ] || die_usage
+  [ $((wt + wc + ci)) -le 1 ] || die_usage
+  if [ $ci -eq 1 ]; then [ -n "$out" ] && [ -z "$run" ] || die_usage; citati_inizio "$spec" "$out"; return; fi
+  [ -z "$out" ] && { [ -z "$run" ] || [ $wc -eq 1 ]; } || die_usage
+  [ -n "$run" ] || run="${spec%.md}.run"
   set -- "$spec"
   local ann cur rec rs rp cs cp what="" f2 tl tcur="" trec="" tst="" nr
   ann=$(annotate "$1")
@@ -653,7 +850,7 @@ cmd_basis() {
   fi
   cur=$(basis_of "$ann")
   # Chain (harness-pt12): the madre / prec / interfaccia fields, only for a child.
-  local ch madre="" k="" nk="" prev="" pclosed=0 ptree="" f
+  local ch madre="" k="" nk="" prev="" pclosed=0 ptree="" f iunr=0
   ch=$(madre_of "$1")
   if [ -n "$ch" ]; then
     IFS=$'\t' read -r madre k nk prev <<< "$ch"
@@ -663,7 +860,10 @@ cmd_basis() {
       if closed_of "$prev"; then
         pclosed=1
         ptree=$(last_post_tree "${prev%.md}.run")
-        if [ -n "$ptree" ]; then f=$(iface_fp "$prev" "$ptree" "$(repo_root "$1")"); [ -n "$f" ] && cur="$cur · interfaccia $f"; fi
+        if [ -n "$ptree" ]; then
+          if f=$(iface_fp "$prev" "$ptree" "$(repo_root "$1")"); then [ -n "$f" ] && cur="$cur · interfaccia $f"
+          else iunr=1; fi   # 1.9.3 (N2-c.5): the line cannot be read = STALE (below), never a fingerprint without it
+        fi
       fi
     fi
     echo "Catena: anello $k/$nk di $(basename "$madre" .md)$([ "$prev" != - ] && printf ' · precedente %s (%s)' "$(basename "$prev" .md)" "$([ $pclosed -eq 1 ] && echo chiuso || echo aperto)")"
@@ -690,6 +890,37 @@ cmd_basis() {
     echo "Tests: $tcur registrata in Approved basis"
     return 0
   fi
+  if [ $wc -eq 1 ]; then   # 1.9.3 (S9): end of an OK plan phase, records " · citati <fp>" (see the header)
+    local ps stale="" fld r c cfp
+    if [ -z "$ch" ] || [ "$prev" = - ] || [ ! -f "$prev" ]; then echo "Citati: non registrati — $(msg plan-check-193.citati_no_chain)"; return 0; fi
+    [ -n "$rec" ] || { echo "basis --write-citati: $(msg plan-check-193.citati_no_basis)"; return 1; }
+    ps=$(printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0 && index($4, "Plan status:") == 1 { sub(/^Plan status:[ \t]*/, "", $4); print $4; exit }')
+    case "$ps" in APPROVED*) ;; *) echo "basis --write-citati: $(msg plan-check-193.citati_not_approved)"; return 1 ;; esac
+    # the approval must be FRESH on spec and plan (as --write-tests) and, stricter, on madre and prec
+    [ "$rs" = "$cs" ] || stale="spec"
+    [ "$rp" = "$cp" ] || stale="${stale:+$stale, }plan"
+    for fld in madre prec; do
+      r=$(printf '%s\n' "$rec" | sed -n "s/.*$fld[[:space:]]\{1,\}\([0-9a-f]\{12\}\).*/\1/p")
+      c=$(printf '%s\n' "$cur" | sed -n "s/.*$fld \([0-9a-f]*\).*/\1/p")
+      [ "$r" = "$c" ] || stale="${stale:+$stale, }$fld"
+    done
+    [ -z "$stale" ] || { echo "basis --write-citati: $(msg plan-check-193.citati_stale what="$stale")"; return 1; }
+    need_py || return 2
+    nr=$(printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0 && index($4, "Approved basis:") == 1 { print $1; exit }')
+    if [ $pclosed -eq 0 ] && cfp=$(citati_calc "$1" "$prev" "$run"); then
+      "$FIC_PY" "$TMPD/plan_check_f2.py" wbasis "$1" "$nr" "$cfp" citati || { echo "basis --write-citati: $(msg plan-check-193.citati_not_written)"; return 1; }
+      echo "Citati: $cfp registrata in Approved basis"
+      return 0
+    fi
+    [ $pclosed -eq 0 ] || cfp=$(msg plan-check-193.citati_prev_closed)
+    # fail-closed: a citati recorded by an earlier launch that this one cannot confirm is removed (the L6 rule of 1.9.2)
+    if printf '%s\n' "$rec" | grep -q 'citati[[:space:]]\{1,\}[0-9a-f]'; then
+      "$FIC_PY" "$TMPD/plan_check_f2.py" wbasis "$1" "$nr" - citati || { echo "basis --write-citati: $(msg plan-check-193.citati_not_written)"; return 1; }
+      cfp="$cfp · $(msg plan-check-193.citati_removed)"
+    fi
+    echo "Citati: non registrati — $cfp"
+    return 0
+  fi
   echo "Basis: $cur"
   echo "Recorded: ${rec:-assente}"
   if [ -z "$rec" ]; then
@@ -700,7 +931,9 @@ cmd_basis() {
   [ "$rs" = "$cs" ] || what="spec"
   [ "$rp" = "$cp" ] || what="${what:+$what, }plan"
   local fld r c hit cited
+  [ $iunr -eq 0 ] || what="${what:+$what, }interfaccia: $(msg plan-check-193.iface_unreadable)"
   for fld in madre prec interfaccia; do
+    [ $iunr -eq 1 ] && [ $fld = interfaccia ] && continue
     r=$(printf '%s\n' "$rec" | sed -n "s/.*$fld[[:space:]]\{1,\}\([0-9a-f]\{12\}\).*/\1/p")
     c=$(printf '%s\n' "$cur" | sed -n "s/.*$fld \([0-9a-f]*\).*/\1/p")
     if [ -n "$r" ]; then [ "$r" = "$c" ] || what="${what:+$what, }$fld"
@@ -709,10 +942,27 @@ cmd_basis() {
   # L6: plan approved while the previous ring was implementing (no "interfaccia" recorded), now closed:
   # ANY file cited by the plan and touched by the previous ring → STALE, delta round with k-1 closed.
   if [ $pclosed -eq 1 ] && [ -z "$(printf '%s\n' "$rec" | sed -n 's/.*interfaccia[[:space:]]\{1,\}\([0-9a-f]\{12\}\).*/\1/p')" ]; then
-    cited=$(printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan"' | full_line | code_paths)
+    # 1.9.3 (S9): with "citati" recorded (approved after k-1's code was reviewed) the cited set P is compared with k-1's
+    # last .post-tree: equal = no STALE from L6; different, P unreadable or no .post-tree = STALE (citati[: <file>])
+    local crec cnow
+    crec=$(printf '%s\n' "$rec" | sed -n 's/.*citati[[:space:]]\{1,\}\([0-9a-f]\{12\}\).*/\1/p')
     hit=""
-    [ -n "$cited" ] && hit=$([ -f "${prev%.md}.run/touched.txt" ] && tr -d '\r' < "${prev%.md}.run/touched.txt" | grep -xF -f <(printf '%s\n' "$cited") | head -1)   # CONTROLLO-L6-TOUCHED
-    [ -n "$hit" ] && what="${what:+$what, }touched: $hit"
+    if [ -n "$crec" ]; then   # CITATI-L6
+      if ! cited=$(cited_set "$1" "$prev") || ! cnow=$(printf '%s\n' "$cited" | cited_fp_tree "$ptree" "$(repo_root "$1")"); then
+        what="${what:+$what, }citati"
+      elif [ "$cnow" != "$crec" ]; then   # CONFRONTO-CITATI
+        hit=$([ -f "${prev%.md}.run/touched.txt" ] && printf '%s\n' "$cited" | grep -xF -f <(tr -d '\r' < "${prev%.md}.run/touched.txt") | head -1)
+        what="${what:+$what, }citati${hit:+: $hit}"
+      fi
+    else
+      # 1.9.3 (N2-c.5): the lines of the fences are skipped as in the other readers of the plan; a plan that code_paths
+      # cannot read is STALE (touched), never fewer cited paths
+      if ! cited=$(printf '%s\n' "$ann" | awk -F'\t' '$2 == "plan" && $3 == 0' | full_line | code_paths); then
+        cited=""; what="${what:+$what, }touched"
+      fi
+      [ -n "$cited" ] && hit=$([ -f "${prev%.md}.run/touched.txt" ] && tr -d '\r' < "${prev%.md}.run/touched.txt" | grep -xF -f <(printf '%s\n' "$cited") | head -1)   # CONTROLLO-L6-TOUCHED
+      [ -n "$hit" ] && what="${what:+$what, }touched: $hit"
+    fi
   fi
   [ "$tst" = STALE ] && what="${what:+$what, }tests"   # CONFRONTO-TESTS
   if [ -z "$what" ]; then echo "Status: FRESH"; else echo "Status: STALE ($what)"; fi
@@ -724,7 +974,7 @@ cmd_basis() {
 # Parser of the format 2 tables, in Python (stdin = annotate lines). No single quote in here,
 # and ASCII only (non-ASCII characters as \u escapes). need_py writes it to a file in $TMPD (too long for `-c`).
 PY2='
-import importlib.util, json, os, re, sys
+import ast, collections, copy as copymod, importlib.util, json, os, re, sys
 
 sys.dont_write_bytecode = True   # no __pycache__ under MAAT_ROOT
 # the message catalog (1.4.0): maat_msg.py from MAAT_MSG_PY (need_py), the same keys as msg in the bash above
@@ -795,14 +1045,51 @@ def load():
     return rows
 
 
-def toks(s):
-    """testo e code span (anche con piu backtick), come li legge il markdown"""
+def chiusura_esc(s, j):
+    """1.9.3 (N2-c): the closing backtick of a span opened by ONE backtick at j-1, when a backslash-escaped backtick
+    is a literal backtick: the first single backtick not preceded by an odd number of backslashes; -1 if none"""
+    n = len(s)
+    k = j
+    while k < n:
+        if s[k] != "`":
+            k += 1
+            continue
+        e = k
+        while e < n and s[e] == "`":
+            e += 1
+        b = k
+        while b > j and s[b - 1] == "\\":
+            b -= 1
+        if e - k == 1 and (k - b) % 2 == 0:
+            return k
+        k = e
+    return -1
+
+
+def toks(s, esc=True):
+    """testo e code span (anche con piu backtick), come li legge il markdown. 1.9.3 (N2-c): con esc (il default),
+    in uno span aperto da UN backtick un backtick preceduto da un numero dispari di barre rovesciate e un backtick
+    letterale; se cosi lo span non si chiude, la lettura di prima (CommonMark). esc=False: CommonMark sempre (testi,
+    mutazione e Stringhe, dove le due letture devono coincidere: lint2)"""
     out, buf, i, n = [], "", 0, len(s)
     while i < n:
         if s[i] == "`":
             j = i
             while j < n and s[j] == "`":
                 j += 1
+        if s[i] == "`" and esc and j == i + 1:  # ESC-LETTERALE
+            k = chiusura_esc(s, j)
+            if k >= 0:
+                if buf:
+                    out.append(("t", buf))
+                    buf = ""
+                c = s[j:k].replace("\\`", "`")
+                if len(c) >= 2 and c[0] == " " and c[-1] == " " and c.strip():
+                    c = c[1:-1]
+                out.append(("c", c))
+                i = k + 1
+                continue
+        if s[i] == "`":
             m = re.compile("(?<!`)" + s[i:j] + "(?!`)").search(s, j)
             if m:
                 if buf:
@@ -824,8 +1111,8 @@ def toks(s):
     return out
 
 
-def codes(s):
-    return [v for k, v in toks(s) if k == "c"]
+def codes(s, esc=True):
+    return [v for k, v in toks(s, esc) if k == "c"]
 
 
 def cells(t):
@@ -957,7 +1244,7 @@ def parse_mut(cell):
     if cell.strip().lower() in NONE:
         return None, None
     parts, cur = [], []
-    for k, v in toks(cell):
+    for k, v in toks(cell, False):
         if k == "c":
             cur.append((k, v))
             continue
@@ -1083,7 +1370,11 @@ def build(rows, root):
             ref = cs[0].strip() if cs else ""
             path, name = (ref.split("::", 1) + [""])[:2]
             T = {"id": tid, "n": n, "reqs": items(c[1]), "path": path.strip(), "name": name.strip(), "mut": None,
-                 "asserzione": c[3].strip(), "texts": [x for x in codes(c[3]) if x.strip()]}
+                 "asserzione": c[3].strip(), "texts": [x for x in codes(c[3], False) if x.strip()]}
+            # 1.9.3 (N2-c): the texts and the mutation are a proof or a search: the old reading (esc=False) is used, and
+            # a cell the two readings read differently is refused (a double-backtick span is the markdown form)
+            if codes(c[3], False) != codes(c[3]) or codes(c[4], False) != codes(c[4]):  # TEXT-ESCAPE
+                G.append(_msg.T("plan-check-193.text_escape", n=n, id=tid))
             if not ref:
                 G.append(_msg.T("plan-check.tp_no_backtick", n=n, id=tid))
             elif not path_ok(root, T["path"], M):
@@ -1391,10 +1682,135 @@ def report_nessuno(M):
     return out
 
 
-def lint2(M, root):
+# 1.8.0 (D3, B10): the probe of a declassified decision, a list item of the plan zone, the tokens the same in every
+# language: «⚠️ Rischio da verificare in test-red: <claim> — sonda: <Tn> — decisione: <key> — se vera: «<expected>»».
+# It is valid only if <key> is a «declassata:» key of a .ripresa of the run dir REGISTERED in driver.log (driver.py
+# riprese(), the single reader: DRIVER_PY, exported by need_py), <Tn> is a row of the test table and it is the first
+# probe of that key. lint2 gives VIOLAZIONE for every other probe line; rossi ignores it (a normal row).
+SONDA_PREF = re.compile(r"\u26a0\ufe0f?[ \t]*Rischio da verificare in test-red:")
+SONDA = re.compile(r"\u26a0\ufe0f?[ \t]*Rischio da verificare in test-red:[ \t]*(\S.*?)[ \t]+\u2014[ \t]+sonda:[ \t]*"
+                   r"([A-Za-z0-9._-]+)[ \t]+\u2014[ \t]+decisione:[ \t]*([0-9a-f]{8})[ \t]+\u2014[ \t]+se vera:[ \t]*"
+                   r"\u00ab(.+)\u00bb[ \t]*$")
+
+
+def declassate(run):
+    """(keys declassified by the registered .ripresa files of the run dir, [labels of the ignored ones], error)"""
+    if not run or not os.path.isdir(os.path.join(run, "log")):
+        return set(), [], ""
+    try:
+        sp = importlib.util.spec_from_file_location("maat_driver_pc", os.environ["DRIVER_PY"])
+        drv = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(drv)
+        reg, ign = drv.riprese(run)
+    except BaseException as e:   # the driver cannot be read: no probe is valid (fail-closed)
+        return set(), [], str(e)[:200] or type(e).__name__
+    return set(k for _l, d in reg for k in d.get("declassata") or []), ign, ""
+
+
+def _sorgente(root, path):
+    try:
+        with open(os.path.join(root, path), encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except (OSError, TypeError):
+        return None
+
+
+def sonde(M, run, root=None):
+    """({Tn: {decisione, affermazione, atteso, riga}} of the valid probes, [VIOLAZIONE texts], [AVVISO texts]).
+    B10-B11 review: a probe whose expected text the assertion of the row (red if) already contains, or the source of the test
+    file holds (`assert False, "<expected>"`: the test would print it itself), proves no limit: VIOLAZIONE, ignored"""
+    righe = [(n, x) for n, x in M["plan"] if SONDA_PREF.search(x)]
+    if not righe:
+        return {}, [], []
+    keys, ign, err = declassate(run)
+    E, W, ok, viste = [], [], {}, set()
+    if err:
+        W.append(_msg.T("plan-check-180.probe_driver", e=err))
+    for lab in ign:
+        W.append(_msg.T("plan-check-180.probe_ignored", label=lab))
+    for n, x in righe:
+        m = SONDA.search(x)
+        if not m:  # SONDA-FORMA
+            E.append(_msg.T("plan-check-180.probe_form", n=n))
+            continue
+        aff, tid, k, att = m.groups()
+        if tid not in M["tests"]:  # SONDA-RIGA
+            E.append(_msg.T("plan-check-180.probe_no_row", n=n, id=tid))
+        elif k in viste:  # SONDA-SECONDA
+            E.append(_msg.T("plan-check-180.probe_second", n=n, k=k))
+        elif k not in keys:  # SONDA-SENZA-RIPRESA
+            E.append(_msg.T("plan-check-180.probe_no_resume", n=n, k=k))
+        elif tid in ok:
+            E.append(_msg.T("plan-check-180.probe_same_row", n=n, id=tid))
+        elif any(nrm(att) in nrm(x) for x in [M["tests"][tid]["asserzione"]] + M["tests"][tid]["texts"] + (
+                [M["tests"][tid]["mut"]["asserzione"]] if M["tests"][tid]["mut"] else [])):  # SONDA-NEL-ROSSO
+            E.append(_msg.T("plan-check-180.probe_in_assert", n=n, id=tid))
+        elif root and nrm(att) in nrm(_sorgente(root, M["tests"][tid]["path"]) or ""):  # SONDA-NEL-SORGENTE
+            E.append(_msg.T("plan-check-180.probe_in_source", n=n, id=tid, f=M["tests"][tid]["path"]))
+        else:
+            ok[tid] = {"decisione": k, "affermazione": aff.strip(), "atteso": att.strip(), "riga": n}
+        viste.add(k)
+    return ok, E, W
+
+
+# 1.9.3 (S2): the source of a vitest matcher (closed list of prefixes: toString( or toISOString( may be in a real
+# message) and the form printed by the matchers built on matcherHint (jest-dom, expect.extend)
+MATCHER_SRC = re.compile(r"(?<![\w$])(?:expect\s*\(|(?:not\s*\.\s*)?to(?:Be|Have|Equal|StrictEqual|Contain|Match|Throw|Satisfy|Return)\w*\s*\()")
+MATCHER_HINT = re.compile(r"expect\((?:received|element|actual|value)\)\.(?:not\.)?\w+\(")
+# the text vitest prints for the most common native matchers: shown in the message, never used in a comparison
+MATCHER_STAMPA = (("toBeDefined", "expected undefined not to be undefined"), ("toBeUndefined", "to be undefined"),
+                  ("toBeNull", "to be null"), ("toBe", "to be {x}"), ("toEqual", "to deeply equal {x}"),
+                  ("toHaveBeenCalledTimes", "to be called {x} times"), ("toContain", "to include {x} / to contain {x}"))
+
+
+def sorgente_matcher(t):
+    """1.9.3 (S2): t is certainly the source of a vitest matcher (not the matcherHint form)"""
+    return bool(MATCHER_SRC.search(t)) and not MATCHER_HINT.search(t)
+
+
+def suggerimento_matcher(t):
+    """1.9.3 (S2): the hint of a red if written as matcher source: the text vitest prints for it, when known"""
+    m = re.search(r"\.?(to[A-Za-z]+)\s*\(([^()]*)\)", t)
+    if m:
+        for nome, forma in MATCHER_STAMPA:
+            if m.group(1) == nome:
+                return _msg.T("plan-check-193.matcher_use", f=forma.replace("{x}", m.group(2).strip() or "x"))
+    return _msg.T("plan-check-193.matcher_generic")
+
+
+def lint2(M, root, run=None):
     E, W = M["E"], M["W"]
     tests, steps = M["tests"], M["steps"]
     E.extend(M["G"])
+    # 1.9.3 (S2): vitest does not print the matcher source in the error (the counterproof reads failureMessages of the
+    # JSON report: message and stack). A red if of a vitest counterproof that is matcher source is refused; the texts of
+    # the assertion column of a report: vitest module all matcher source too (N2-d: they could never prove the red)
+    for tid in M["order"]:
+        T = tests[tid]
+        mt, _k = modulo(T["path"]) if T["path"] else (None, None)
+        if mt is None:
+            continue
+        if T["mut"] and (mt.get("controprova") or {}).get("runner") == "vitest":
+            a = T["mut"]["asserzione"]
+            if sorgente_matcher(a):  # MATCHER-SRC
+                E.append(_msg.T("plan-check-193.matcher_src", n=T["n"], id=tid, t=a, hint=suggerimento_matcher(a)))
+            elif MATCHER_HINT.search(a):
+                W.append(_msg.T("plan-check-193.matcher_hint", n=T["n"], id=tid, t=a))
+        if mt.get("report") == "vitest" and T["texts"]:
+            src = [x for x in T["texts"] if sorgente_matcher(x)]
+            if src and len(src) == len(T["texts"]):  # MATCHER-SRC-ALL
+                E.append(_msg.T("plan-check-193.matcher_src_all", n=T["n"], id=tid, texts=" | ".join(src)))
+            elif src:
+                W.append(_msg.T("plan-check-193.matcher_src_assert", n=T["n"], id=tid, texts=" | ".join(src)))
+    # 1.9.3 (N2-c): a backslash-escaped backtick inside a single-backtick span is read as a literal backtick (names and
+    # paths): the reviewer of the plan sees the reading (each cell of a table row, otherwise the whole line)
+    for name in ("Piano di test", "File toccati", "Passi"):
+        for n, t in M["sec"].get(name, []):
+            for x in (cells(t) if t.lstrip().startswith("|") else [t]):
+                vecchi = codes(x, False)
+                if codes(x) != vecchi:  # CODE-ESCAPE
+                    W.append(_msg.T("plan-check-193.code_escape", n=n,
+                                    c=" · ".join(y for y in codes(x) if y not in vecchi)))
     covered = set(r for T in tests.values() for r in T["reqs"])
     known = set(r for n, r, v in M["reqs"])
     for n, r, ver in M["reqs"]:
@@ -1415,6 +1831,11 @@ def lint2(M, root):
         # table it stops the cycle at test-red. It goes in a note under the table.
         if INVARIANZA.match(tests[tid]["asserzione"]):  # CONTROLLO-NON-REGRESSIONE-LINT2
             E.append(_msg.T("plan-check.test_invariance", n=tests[tid]["n"], id=tid))
+        # 1.8.0 (D4.4): the red on the base is an assertion, never a compilation or import error (a stub is due)
+        mt, _k = modulo(tests[tid]["path"]) if tests[tid]["path"] else (None, None)
+        rc_ = nomi().rosso_di_compilazione(tests[tid]["asserzione"], (mt or {}).get("simbolo_mancante") or [])
+        if rc_ and run is not None:  # ROSSO-COMPILAZIONE-LINT2 (not in taglia: the size of an approved plan does not change)
+            E.append(_msg.T("plan-check-180.red_compile", n=tests[tid]["n"], id=tid, t=rc_))
     E.extend(id_py(M))  # CONTROLLO-ID-PY-LINT2
     E.extend(firma_base(M, root))  # CONTROLLO-FIRMA-LINT2
     W.extend(report_nessuno(M))
@@ -1428,6 +1849,10 @@ def lint2(M, root):
                 E.append(_msg.T("plan-check.step_not_touched", n=S["n"], id=S["id"], f=f))
             if not path_ok(root, f, M):
                 E.append(_msg.T("plan-check.step_path", n=S["n"], id=S["id"], f=f))
+    if run is not None:   # the probes (B10): None = not checked (taglia measures the structure only)
+        _ok, e2, w2 = sonde(M, run, root)  # CONTROLLO-SONDE-LINT2
+        E.extend(e2)
+        W.extend(w2)
     for n, t in M["plan"]:
         if RISK.search(t) and not any(re.search(r"(?<![A-Za-z0-9._-])" + re.escape(tid) + r"(?![A-Za-z0-9._-])", t) for tid in tests):
             E.append(_msg.T("plan-check.risk_no_test", n=n))
@@ -1442,7 +1867,9 @@ def lint2(M, root):
                 v, c = c[3].strip(), c[:3]
                 if v.lower() not in NONE:
                     vs = re.split(r"\s+(?:" + chr(0x2014) + r"|-)\s+", v, maxsplit=1)
-                    vc = codes(vs[0])
+                    if codes(vs[0], False) != codes(vs[0]):  # STR-ESCAPE (verificato)
+                        E.append(_msg.T("plan-check-193.str_escape", n=n, v=" · ".join(codes(vs[0]))))
+                    vc = codes(vs[0], False)
                     vf = (vc[0] if vc else vs[0]).strip()
                     why = vs[1].strip() if len(vs) > 1 else ""
                     if not rel_ok(vf) or not why:
@@ -1451,7 +1878,10 @@ def lint2(M, root):
                         ver = (vf, why)
             az, tp = (c[0].strip().lower(), c[1].strip().lower()) if len(c) == 3 else ("", "")
             az, tp = STR_AZ.get(az, az), STR_TP.get(tp, tp)
-            cs = codes(c[2]) if len(c) == 3 else []
+            # 1.9.3 (N2-c): a longer value would find fewer existing tests: the two readings must agree
+            if c[2:3] and codes(c[2], False) != codes(c[2]):  # STR-ESCAPE
+                E.append(_msg.T("plan-check-193.str_escape", n=n, v=" · ".join(codes(c[2]))))
+            cs = codes(c[2], False) if len(c) == 3 else []
             val = cs[0] if cs else (c[2].strip().strip("\u00ab\u00bb\"") if len(c) == 3 else "")
             if az not in ("aggiunge", "toglie") or tp not in ("stringa", "data-test") or not val:
                 E.append(_msg.T("plan-check.str_row", n=n))
@@ -1845,6 +2275,28 @@ SIZE_SEC = (r"(?!author(?:s|ed|ing|ship)?\b)auth\w*", r"passwords?", r"passwd", 
             r"(?:access|auth|api)[ _-]?tokens?", r"(?:en|de)?crypt\w*", r"permission\w*", r"privilege\w*", r"sudo",
             r"chmod", r"eval\(", r"exec\(", r"shell\s*=\s*True", r"sql", r"inject\w*", r"sanitiz\w*", r"csrf",
             r"xss", r"cookies?", r"sessions?")
+# 1.8.0 (A2): the negated mentions of the plan template do not count for F11. In each sentence (split on "." or ";")
+# the list of areas right before ": no implication" (or the Italian token) is ignored: the plan template makes every
+# plan write "…, permissions, …: no implication". Only the two canonical tokens (not "none", not "unchanged"), and only
+# when the token ends there (end of the sentence, or a non-word character: "(", ","): "no implication for X" is not
+# the template. "**" and case do not matter. The rest of the sentence and every other sentence count as before.
+SIZE_NEG = re.compile(r"(?:no implication|nessuna implicazione)(?![ \t]*\w)", re.I)
+
+
+def size_negated(t):
+    """The (start, end) spans of t whose security words F11 ignores (the negated lists of the template)."""
+    u = t.replace("**", "  ")   # same offsets as t
+    spans, s = [], 0
+    for e in [m.start() for m in re.finditer(r"[.;]", u)] + [len(u)]:
+        sent = u[s:e]
+        for m in SIZE_NEG.finditer(sent):
+            c = sent[:m.start()].rstrip()
+            if not c.endswith(":"):
+                continue
+            a = sent.rfind(":", 0, len(c) - 1) + 1   # the list starts after the previous colon of the sentence
+            spans.append((s + a, s + len(c) - 1))
+        s = e + 1
+    return spans
 # F4: the id families always counted in the spec, plus those of the traceability table
 SIZE_REQ = ("RF", "RNF", "NFR", "FR", "CA", "AC", "REQ", "R")
 SIZE_REQUEST = re.compile(r"^(?:Size request|Taglia richiesta):[ \t]*(.*)$")
@@ -2134,8 +2586,12 @@ def taglia(M, root, diff, ovr, touched=""):
     f11, seen = [], set()
     # the Risk surfaces: line is the declaration itself (F7, F8), not a word of the change
     stext = [(w_, t) for w_, t in text if not (t.startswith("Risk surfaces:") or t.startswith("Superfici a rischio:"))]
-    for where, t in [(_msg.T("plan-check-170.spec_line", n=n), t) for n, t in M["above_all"]] + stext + dtext:
+    ntext = len(M["above_all"]) + len(stext)   # spec and plan: the negated lists of the template (A2); the diff: all
+    for i, (where, t) in enumerate([(_msg.T("plan-check-170.spec_line", n=n), t) for n, t in M["above_all"]] + stext + dtext):
+        neg = size_negated(t) if i < ntext else []
         for m in (sec_rx.finditer(t) if sec_rx else []):  # F11-SICUREZZA
+            if any(a <= m.start() < b for a, b in neg):  # F11-NEGATA
+                continue
             k = m.group(0).lower()
             if k not in seen:
                 seen.add(k)
@@ -2277,18 +2733,32 @@ def acc_paths(M):
     return out
 
 
+STUB_ESISTENTI = "stub_esistenti"   # 1.8.0 (D4): the key of stubs.json for the stubs in existing files (never a path)
+STUB_NON_MISURATO = "non misurato"   # its note for a language without the F13 regexes (a token, the same in every language)
+
+
 def stub_files(M):
     """i file che il piano dichiara nuovi e che non sono test di accettazione: vi vanno gli stub"""
     tp = set(acc_paths(M))
     return [f for f in M["new_files"] if f not in tp]
 
 
+def stub_existing(M):
+    """1.8.0 (D4): the production files of File toccati that are NOT new and not acceptance test files: test-red may
+    write in them only ADDITIVE stubs (run-phase.sh verify_red, nomi_test.diff_additivo), never logic"""
+    tp, newf = set(acc_paths(M)), set(M["new_files"])
+    return [f for f in M["files"] if f not in tp and f not in newf]
+
+
 def cmd_accept(M):
-    """scope della fase test-red: test <path> (i file di test del piano) e nuovo <path> (i file nuovi)"""
+    """scope della fase test-red: test <path> (i file di test del piano), nuovo <path> (i file nuovi) e, dalla 1.8.0,
+    stub <path> (i file di produzione esistenti: solo stub additivi)"""
     for p in acc_paths(M):
         print("test " + p)
     for p in stub_files(M):
         print("nuovo " + p)
+    for p in stub_existing(M):  # STUB-ESISTENTI
+        print("stub " + p)
     return 0
 
 
@@ -2352,19 +2822,128 @@ def mentioned(root, paths, sym):
     return False
 
 
-def cmd_stubs(M, root, run):
-    """alla chiusura OK di test-red: i simboli degli stub di ogni file nuovo -> <run>/test-red/stubs.json"""
+def cmd_stubs(M, root, run, diffp=""):
+    """alla chiusura OK di test-red: i simboli degli stub di ogni file nuovo -> <run>/test-red/stubs.json. 1.8.0 (D4):
+    con --diff (il diff pre-tree -> post-tree dei file `stub`, git diff -w) anche stub_esistenti: {path: {simboli}} i
+    nomi pubblici aggiunti (le regex di F13, size_names: Go, Python, JS/TS), per gli altri linguaggi {simboli: null,
+    nota: non misurato}. Fuori da L2: l2_eval guarda solo i file nuovi, e stubs[<file esistente>] non viene scritto"""
     d = {}
     for f in stub_files(M):
         ex = exports(root, f)
         d[f] = {"simboli": ex}
         print("stub %s: %s" % (f, _msg.T("plan-check.stub_absent") if ex is None else (", ".join(ex) or ("(" + _msg.T("plan-check.stub_none") + ")"))))
+    if diffp:
+        sd = size_diff(diffp)
+        es = {}
+        for f in stub_existing(M):
+            if sd is None or f not in sd[1]:
+                continue
+            added, removed = sd[1][f]
+            ext = os.path.splitext(f)[1].lower()
+            if ext == ".py" or ext == ".go" or ext in SIZE_JS:
+                rm = set(size_names(ext, removed))
+                es[f] = {"simboli": sorted(set(x for x in size_names(ext, added) if x not in rm))}
+            else:  # STUB-NON-MISURATO
+                es[f] = {"simboli": None, "nota": STUB_NON_MISURATO}
+            print("stub %s: %s" % (f, ", ".join(es[f]["simboli"] or []) or ("(" + _msg.T("plan-check-180.stub_not_measured") + ")"
+                                                                            if es[f]["simboli"] is None else "(" + _msg.T("plan-check.stub_none") + ")")))
+        d[STUB_ESISTENTI] = es
     jsave(os.path.join(run, "test-red", "stubs.json"), d)
     return 0
 
 
-def l2_why(T, m, stubs, rossi, root, acc, final):
+DEV_ACCEPT = re.compile(r"^[ \t>*_`-]*Deviation verdict:[ \t*_`]*(.*?)[ \t*_`]*$", re.M)
+DEV_COPERTI = re.compile(r"^[ \t>*_`-]*Requirements still covered:[ \t*_`]*(.*?)[ \t*_`]*$", re.M)
+
+
+# 1.8.0 (A1): the plan lines a test-data deviation of <Tn> is judged on — «test row: <its line of the test plan>»,
+# «trace row: <each line of the traceability table naming it>», «test file: <path>» — the same bytes the worker puts
+# in the prompt of the judge and run-phase.sh looks for in it. With a result of the judge (a file; «-» = the lines
+# only): the ACCEPTED line when it says Deviation verdict: ACCEPT and Requirements still covered holds every
+# requirement ID of <Tn> (its traceability rows and its requisito column), else the STOP line with the cause.
+# Exit 0 accepted (or lines only), 1 STOP. DEV_STOP / DEV_OK: tokens read by run-phase.sh, the same in every language.
+DEV_STOP, DEV_OK = "Deviazione: STOP — ", "Deviazione: ACCETTATA"
+# (B12-B13 review) the fixed instructions of the judge, printed first («judge instructions: …») and looked for verbatim in
+# its prompt by run-phase.sh: the phase cannot replace them
+DEV_ISTRUZIONI = ("Judge a test deviation of test-red. Answer with two lines: «Deviation verdict: ACCEPT | STOP — "
+                  "<reason>» and «Requirements still covered: <requirement IDs>». ACCEPT only if the change "
+                  "touches data, fixtures, internal names or the organization of the tests, never an assertion, a "
+                  "requirement, a file or a test name, and the assertion still proves every requirement of the row. "
+                  "If the prompt has a `diff file:` line, read that file whole with Read before judging; it is the "
+                  "diff of the test file.")
+# 1.9.1 (C1, N2 of the benchmark): the diff is of the WHOLE test file, so it also holds the changes other planned tests of
+# the same file make. Their plan rows reach the judge as «other row: » lines, with this fixed sentence (in both families).
+DEV_ALTRE = ("The `other row:` lines are other planned tests of the same file: their changes in the diff are planned "
+             "and are not part of this deviation; judge only the change of the test row, and STOP if a change "
+             "outside the scope of the other rows touches an assertion.")
+DEV_ISTRUZIONI = DEV_ISTRUZIONI.rstrip() + " " + DEV_ALTRE
+
+
+def altre_righe(M, righe, T, tid):
+    """1.9.1 (C1): «other row: <plan line>» for every OTHER test of the plan with the same file, in plan order"""
+    for t, U in M["tests"].items():
+        if t != tid and U["path"] == T["path"]:
+            print("other row: " + righe.get(U["n"], ""))
+
+
+def cmd_deviazione(M, ris, tid):
+    righe = dict(M["plan"])
+    T = M["tests"].get(tid)
+    if T is None:
+        print(DEV_STOP + _msg.T("plan-check-180.dev_no_row", id=tid))
+        return 1
+    print("judge instructions: " + DEV_ISTRUZIONI)
+    print("test row: " + righe.get(T["n"], ""))
+    ids = list(T["reqs"])
+    for n, r, ver in M["reqs"]:
+        if tid in items(ver):
+            print("trace row: " + righe.get(n, ""))
+            if r not in ids:
+                ids.append(r)
+    altre_righe(M, righe, T, tid)
+    print("test file: " + T["path"])
+    if ris == "-":
+        return 0
+    try:
+        with open(ris, encoding="utf-8", errors="replace") as fh:
+            t = fh.read().replace("\r", "")
+    except OSError:
+        print(DEV_STOP + _msg.T("plan-check-180.dev_no_result"))
+        return 1
+    v = DEV_ACCEPT.findall(t)
+    if not v or not re.match(r"ACCEPT\b(?!\s*\|)", v[-1]):  # VERDETTO-ACCEPT (never the template «ACCEPT | STOP»)
+        print(DEV_STOP + _msg.T("plan-check-180.dev_judge", v=(v[-1] if v else "-")[:200]))
+        return 1
+    c = DEV_COPERTI.findall(t)
+    cov = set(re.findall(r"[A-Za-z]+[0-9]+(?:\.[0-9]+)*", c[-1])) if c else set()
+    miss = [r for r in ids if r not in cov]
+    if miss:  # REQUISITI-COPERTI
+        print(DEV_STOP + _msg.T("plan-check-180.dev_req", r=", ".join(miss)))
+        return 1
+    print(DEV_OK)
+    return 0
+
+
+def cmd_additivo(M, diffp):
+    """1.8.0 (D4): the stubs in EXISTING files (accept: `stub <path>`) changed only by extension, on the diff of those
+    files (git diff -w --ignore-blank-lines pre-tree post-tree): a removed line is admitted only as a list instruction
+    that grows (nomi_test.diff_additivo). Prints one line per violation; exit 0 additive, 1 not, 2 unreadable"""
+    try:
+        with open(diffp, encoding="utf-8", errors="replace") as fh:
+            t = fh.read()
+    except OSError:
+        return 2
+    vv = nomi().diff_additivo(t)  # CONTROLLO-ADDITIVO: every file of the diff (run-phase.sh passes only the stub files)
+    for f, n, x in vv:
+        print(_msg.T("plan-check-180.stub_not_additive", f=f or "?", n=n, line=" ".join(x.split())[:160]))
+    return 1 if vv else 0
+
+
+def l2_why(T, m, stubs, rossi, root, acc, final, corr=None):
     """perche la controprova di T NON e assorbita (vuoto = assorbita). final: codice implementato."""
+    c = corr.get(T["id"]) if isinstance(corr, dict) else None
+    if isinstance(c, dict) and c.get("famiglia") == "rilievo-test":  # L2-RILIEVO
+        return _msg.T("plan-check-193.l2_finding")   # 1.9.3 (S5): its test changed after test-red: it runs again
     st = stubs.get(m["file"])
     if not isinstance(st, dict) or not isinstance(st.get("simboli"), list):
         return _msg.T("plan-check.l2_no_stubs")
@@ -2394,13 +2973,14 @@ def l2_eval(M, root, run, final):
     stubs = jload(os.path.join(run, "test-red", "stubs.json")) or {}
     rossi = (jload(os.path.join(run, "test-red", "rossi.json")) or {}).get("test") or {}
     acc = acc_paths(M)
+    corr = jload(os.path.join(run, "test-red", "correzioni.json"))
     newf = set(stub_files(M))
     res = {}
     for tid in M["order"]:
         T = M["tests"][tid]
         m = T["mut"]
         if m and m["file"] in newf:
-            res[tid] = l2_why(T, m, stubs, rossi, root, acc, final)
+            res[tid] = l2_why(T, m, stubs, rossi, root, acc, final, corr)
     return res
 
 
@@ -2424,13 +3004,90 @@ def junit_cases(p):
         kids = list(c)
         out.append({"cn": c.get("classname") or "", "nm": c.get("name") or "",
                     "bad": [(e.get("message") or "") + "\n" + (e.text or "") for e in kids if e.tag in ("failure", "error")],
+                    # 1.9.0 (K1): riga_errore of each failure, in the order of bad (riga_py)
+                    "err": [riga_py(e.get("message") or "", e.text or "") for e in kids if e.tag in ("failure", "error")],
                     "skip": any(e.tag == "skipped" for e in kids), "own": None})
     return out
 
 
-def py_claim(T, c, trel):
-    """come un caso JUnit riguarda il test T (trel: il suo percorso relativo alla radice del modulo): target | file |
-    suite | None"""
+def riga_py(message, text):
+    """1.9.0 (K1): the riga_errore of a JUnit <failure>/<error>: ONLY the line of the exception or of the assertion, never
+    the source of the test nor the traceback (which always prints the expected text): the message attribute; without it
+    the E lines of the textual output of pytest. Spaces compressed into one, at most 4000 characters"""
+    m = nrm(message)
+    if not m:
+        m = nrm(" ".join(x[1:] for x in ANSI.sub("", text or "").split("\n") if re.match(r"^E\s", x)))
+    return m[:4000]
+
+
+STACK_JS = re.compile(r"^\s*(?:at\s|❯\s)")
+# 1.9.3 (N2-d): the code frame the default reporter of vitest prints after the error ("  7|   expect(f()).toBe(1)" and the
+# cursor line "   |   ^"): source, never the text of the error
+CORNICE_VT = re.compile(r"^\s*(?:[0-9]+\s*)?\|")
+
+
+def senza_cornice(raw):
+    """1.9.3 (N2-d): nrm of the lines of a FAIL block of vitest without the lines of its code frame: the text the
+    declared texts are compared with (verdict, ramo vitest; the twin of N2-b). The position and the frames
+    (cornici) read the whole body"""
+    return nrm("\n".join(l for l in ANSI.sub("", raw or "").split("\n") if not CORNICE_VT.match(l)))
+
+
+def cornici(raw, trel):
+    """1.9.3 (N2-b): the lines <trel>:<n> of a FAIL body, in order (the same form as posizione): the sequence of the
+    positions of the failure in the test file"""
+    return [int(m.group(1)) for m in re.finditer(re.escape(trel) + r":([0-9]+)", (raw or "").replace("\\", "/"))]
+
+
+def gemello(st, sb):
+    """1.9.3 (N2-b): sb is the twin of st (segments of two test names) when they have the same length (2 or more),
+    the first different index k is a describe (not the leaf), both non-empty there, and every other different index is
+    the same substitution st[k] -> sb[k] as a whole word"""
+    if len(st) != len(sb) or len(st) < 2:
+        return False
+    diff = [i for i in range(len(st)) if st[i] != sb[i]]
+    if not diff:
+        return False
+    k = diff[0]
+    if k >= len(st) - 1 or not st[k] or not sb[k]:
+        return False
+    pat = re.compile(r"(?<![\w])" + re.escape(st[k]) + r"(?![\w])")
+    return all(sb[i] == pat.sub(lambda _m: sb[k], st[i]) for i in diff[1:])
+
+
+def riga_vt(body):
+    """1.9.0 (K1): the riga_errore of a FAIL block of vitest: its message up to the first stack line (at, ❯), the
+    first blank line or the diff (- Expected); spaces compressed into one, at most 4000 characters"""
+    out = []
+    for x in body:
+        x = ANSI.sub("", x)
+        if STACK_JS.match(x) or (out and not x.strip()) or re.match(r"^\s*- Expected", x):
+            break
+        if x.strip():
+            out.append(x)
+    return nrm(" ".join(out))[:4000]
+
+
+_NOMI = []
+
+
+def nomi():
+    """1.8.0 (D1-bis): nomi_test.py next to this script (NOMI_TEST_PY, exported by need_py), imported: the same
+    relation of the test names as counterproof.sh"""
+    if not _NOMI:
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("nomi_test", os.environ["NOMI_TEST_PY"])
+        mo = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(mo)
+        _NOMI.append(mo)
+    return _NOMI[0]
+
+
+def py_claim(T, c, trel, seps=None):
+    """come un caso JUnit riguarda il test T (trel: il suo percorso relativo alla radice del modulo): target | antenato
+    | file | suite | None. 1.8.0 (D1-bis): la relazione dei nomi di nomi_test.py coi separatori del linguaggio
+    (seps): uguale e discendente -> target (un sottotest Go, un parametro pytest, i metodi di una classe nominata),
+    antenato -> reclamato (un adattatore che piega i sottotest nel padre)"""
     mod = trel[:-3].replace("/", ".") if trel.endswith(".py") else trel.replace("/", ".")
     cn, nm = c["cn"], c["nm"]
     if not cn:
@@ -2443,14 +3100,15 @@ def py_claim(T, c, trel):
         return None
     if not T["name"]:
         return "target"
-    nid = trel + rest + "::" + nm
-    if nid.endswith("::" + T["name"]) or nid.split("[")[0].endswith("::" + T["name"]):
-        return "target"
-    return "file"
+    nt = nomi()
+    rel = nt.relazione(T["name"], trel + rest + "::" + nm, seps or nt.separatori(trel))
+    return {"uguale": "target", "discendente": "target", "antenato": "antenato"}.get(rel, "file")
 
 
 def vitest_blocks(text):
-    """blocchi FAIL del reporter di default: file (relativo alla radice del modulo), segmenti del nome o None (suite), testo"""
+    """blocchi FAIL del reporter di default: file (relativo alla radice del modulo), segmenti del nome o None (suite), testo.
+    Intestazioni consecutive senza corpo = un gruppo di vitest con lo stesso errore: condividono il corpo che segue
+    (1.9.3, N2-a); un separatore chiude il gruppo"""
     lines = ANSI.sub("", text).split("\n")
     blocks, cur, ran = [], None, set()
     for l in lines:
@@ -2464,7 +3122,10 @@ def vitest_blocks(text):
         if m:
             rest = m.group(2).strip()
             segs = [x.strip() for x in rest[1:].split(" > ")] if rest.startswith(">") else None
-            cur = {"file": m.group(1).lstrip("./"), "segs": segs, "body": [], "own": None}
+            body = []
+            if cur is not None and not any(x.strip() for x in cur["body"]):
+                body = cur["body"]  # GRUPPO-VITEST
+            cur = {"file": m.group(1).lstrip("./"), "segs": segs, "body": body, "own": None}
             blocks.append(cur)
             continue
         if SEPL.search(l):
@@ -2475,17 +3136,20 @@ def vitest_blocks(text):
     return blocks, ran
 
 
-def vt_claim(T, b, trel):
+def vt_claim(T, b, trel, varianti=True):
     if b["file"] != trel:
         return None
     if b["segs"] is None:
         return "suite"
     if not T["name"]:
         return "target"
-    s = b["segs"]
-    # the plan may name the test as vitest prints it ("describe > it") or with the full -t name ("describe it")
-    ids = set([sep.join(s[k:]) for k in range(len(s)) for sep in (" ", " > ")] + [s[-1]])
-    return "target" if T["name"] in ids else "file"
+    # the plan may name the test as vitest prints it ("describe > it") or with the full -t name ("describe it");
+    # 1.8.0 (D1-bis): a `describe` named by the plan claims its tests (the structured chain, never a prefix with a space)
+    nt = nomi()
+    if not varianti and nt.variante(T["name"], b["segs"]) is not None:   # 1.9.4 (review): not a matrix, not a variant
+        return "file"
+    rel = nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=b["segs"], varianti=varianti)
+    return {"uguale": "target", "discendente": "target", "antenato": "antenato"}.get(rel, "file")
 
 
 # D-D (1.6.0): the frame of a Python traceback, as a JUnit of a runner other than pytest (unittest) carries it
@@ -2503,18 +3167,22 @@ def posizione(T, raw, trel):
     return "%s:%s" % (T["path"], hit[-1]) if hit else None
 
 
-def verdict(T, failed, suite, ran, passed, imp, trel):
-    """(esito, motivo, messaggio, posizione) di un test di accettazione sulla base con stub"""
+def verdict(T, failed, suite, ran, passed, imp, trel, cornice=False):
+    """(esito, motivo, messaggio, posizione) di un test di accettazione sulla base con stub. 1.9.3 (N2-d): cornice=True
+    (only the vitest branch): the texts are compared with the error without the code frame vitest prints
+    (senza_cornice), and that is the message returned; the position is always read on the whole body"""
     texts = T["texts"] or ([T["mut"]["asserzione"]] if T["mut"] else [])
     if failed:
         raw = "\n".join(failed)
-        msg = nrm(raw)
+        msg = senza_cornice(raw) if cornice else nrm(raw)  # CORNICE-VT
         pos = posizione(T, raw, trel)
         if imp.search(msg):  # CLASSIFICAZIONE-IMPORT
             return "rosso_import", _msg.T("plan-check.red_import"), msg, pos
         if not texts:  # CONTROLLO-ASSERZIONE: without an assertion text no red is proven
             return "rosso_senza_asserzione", _msg.T("plan-check.red_no_text"), msg, pos
         if texts and not any(nrm(x) in msg for x in texts):
+            if cornice and any(nrm(x) in nrm(raw) for x in texts):  # SOLO-CORNICE
+                return "rosso_diverso", _msg.T("plan-check-193.red_frame_only", texts=" | ".join(texts)), msg, pos
             return "rosso_diverso", _msg.T("plan-check.red_other", texts=" | ".join(texts)), msg, pos
         if not pos:  # CONTROLLO-POSIZIONE: ID + position in the test file
             return "rosso_senza_asserzione", _msg.T("plan-check.red_no_pos"), msg, pos
@@ -2531,11 +3199,154 @@ def verdict(T, failed, suite, ran, passed, imp, trel):
     return "rosso_raccolta", _msg.T("plan-check.red_not_run"), "", None
 
 
-def cmd_rossi(M, root, run, ev):
+ACC_PY_DEF = re.compile(r"^(\s*)(?:async\s+)?(?:def|class)\s+(\w+)")
+ACC_JS_TEST = re.compile(r"(?<![.\w])(?:it|test)(?:\.\w+)*\(\s*$")
+ACC_JS_DESCRIBE = re.compile(r"(?<![.\w])describe(?:\.\w+)*\(\s*$")
+ACC_JS_CALL = re.compile(r"(?<![.\w])(?:it|test|describe)(?:\.\w+)*\(")   # any it/test/describe, literal title or not
+ACC_JS_EXT = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
+
+
+def accept_span(root, T):
+    """1.8.0 (D5): (first, last) line, from 1, of the body of the acceptance test T in its file; None when it cannot be
+    found. From the text, no parsing. Python: the def named T["name"] (Class::method along the classes, the first
+    segment at column 0; a [param] dropped as in py_claim), up to the line before the first non-empty, non-comment
+    line indented no more than the def. JS/TS: the only it(/test( whose literal title, with the titles of the
+    describes around it, is `uguale` to the plan name in the relation of nomi_test.py (as vt_claim matches it), up to
+    the line before the next it/test/describe. Fail-closed: no name, unreadable file, other language, dynamic title,
+    name not found or ambiguous -> None, and the line stays a conflict."""
+    if not T.get("name"):
+        return None
+    path = T["path"]
+    try:
+        with open(os.path.join(root, path), encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().split("\n")
+    except OSError:
+        return None
+    if path.endswith(".py"):
+        lo, ind = 0, -1
+        for seg in [s.strip().split("[")[0] for s in T["name"].split("::")]:
+            if not seg:
+                return None
+            found = None
+            for i in range(lo, len(lines)):
+                m = ACC_PY_DEF.match(lines[i])
+                if not m:
+                    continue
+                if len(m.group(1)) <= ind:   # out of the class of the previous segment
+                    break
+                if m.group(2) == seg and (ind >= 0 or not m.group(1)):   # the first segment at column 0
+                    found = (i, len(m.group(1)))
+                    break
+            if found is None:
+                return None
+            lo, ind = found[0] + 1, found[1]
+        end = len(lines)
+        for i in range(lo, len(lines)):
+            s = lines[i]
+            if s.strip() and len(s) - len(s.lstrip()) <= ind and not COMMENT.match(s):
+                end = i
+                break
+        return (lo, end)
+    if not path.endswith(ACC_JS_EXT):
+        return None
+    nt = nomi()
+    found = []
+    for i, l in enumerate(lines):
+        m = TITLE.search(l)
+        if not m or not ACC_JS_TEST.search(l[:m.start(1)]):
+            continue
+        lit = m.group(1)
+        if lit.startswith("`") and "${" in lit:   # dynamic title: never matched
+            continue
+        segs, ind = [lit[1:-1]], len(l) - len(l.lstrip())
+        for j in range(i - 1, -1, -1):   # the describes around it: titles at a smaller and smaller indentation
+            d = TITLE.search(lines[j])
+            dj = len(lines[j]) - len(lines[j].lstrip())
+            if d and dj < ind and ACC_JS_DESCRIBE.search(lines[j][:d.start(1)]):
+                segs.insert(0, d.group(1)[1:-1])
+                ind = dj
+        if nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=segs, varianti=False) == "uguale":   # a source title never has the suffix
+            end = len(lines)
+            for j in range(i + 1, len(lines)):
+                if ACC_JS_CALL.search(lines[j]) and not COMMENT.match(lines[j]):
+                    end = j
+                    break
+            found.append((i + 1, end))
+    return found[0] if len(found) == 1 else None   # two tests with that name: ambiguous, no exclusion
+
+
+def cmd_rossi(M, root, run, ev, inst="", intero=""):
     """Verifica del driver sulla base con stub (evidenza di gates.sh in <ev>): ogni test di accettazione rosso
     sulla sua asserzione, nessuna suite esistente in conflitto. Scrive <run>/test-red/rossi.json.
     Uscita 0 OK (tutti dimostrati) - 1 STOP - 3 BLOCKED (evidenza assente o gate BLOCKED)."""
     tests = M["tests"]
+    carica_intero(intero)
+    out, _rerr, blocked, gates, fmt, rad, rep = leggi_esiti(M, root, ev)
+    return rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, rep)
+
+
+_VT_RAW = {}
+_VARIANTI = {}   # 1.9.4 (review): {Tn: whether its name may claim variants} (leggi_esiti, read again by padri)
+_INTERO = {}     # 1.9.4 (review 2): {test file of the plan: the <id>.json of its whole-file run} (rossi --intero)
+_INTERO_CHIESTO = []   # 1.9.4 (review 2): the test files whose variants need that record (rossi.json intero_richiesto)
+_INTERO_VAR = {}   # 1.9.4 (review 2): {Tn: [(segments, outcome)] of the cases of its file that are variants of its name}
+
+
+def carica_intero(d):
+    """1.9.4 (review 2): the records of the whole-file runs of the counterproof in the folder d, by test file"""
+    if not d or not os.path.isdir(d):
+        return
+    for f in sorted(os.listdir(d)):
+        rec = jload(os.path.join(d, f)) if f.endswith(".json") else None
+        t = rec.get("test") if isinstance(rec, dict) and rec.get("intero") is True else None
+        if isinstance(t, dict) and isinstance(t.get("percorso"), str):
+            _INTERO[t["percorso"]] = rec
+
+
+def intero_vt(T, leaf_vt, raw, blocks, trel):
+    """1.9.4 (review 2): the text log of vitest never prints a green, skipped or todo case, so it cannot prove a variant
+    claim (B). The claim holds only on the record of a whole-file run of the counterproof on the same tree (JSON
+    report, every case in every state): complete, no error of the file itself, no case that is the literal test of the
+    name in any state (LETTERALE-JSON), at least two distinct variants of the leaf (MATRICE-JSON). Returns the cases of
+    the file that are variants of the name, [(segments, verde|rosso|saltato)], or None: no claim (fail-closed)"""
+    nt = nomi()
+    rec = _INTERO.get(T["path"])
+    if rec is None:   # INTERO-CHIESTO
+        if T["path"] not in _INTERO_CHIESTO:
+            _INTERO_CHIESTO.append(T["path"])
+        return None
+    casi = rec.get("casi")
+    if rec.get("casi_completo") is not True or rec.get("file_fallito") is not False or not isinstance(casi, list) or not casi \
+            or not all(isinstance(c, dict) and isinstance(c.get("segmenti"), list) and c.get("esito") in ("verde", "rosso", "saltato")
+                       for c in casi):  # INTERO-USABILE
+        return None
+    segs = [[x.strip() for x in c["segmenti"] if isinstance(x, str) and x.strip()] for c in casi]
+    if any(nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=x, varianti=False) == "uguale" or nt.letterale(T["name"], x) for x in segs):  # LETTERALE-JSON
+        return None
+    # 1.9.4 (review 3): the record and the log of the gates are two runs (another environment): the record speaks for
+    # the run of the gates only if the log declares the same number of tests for the file and its FAIL blocks are the
+    # red cases of the record, no more and no less (INTERO-LOG)
+    # 1.9.4 (review 4): the tests AND the failed of the per-file line (conteggio_vt), the red names as a multiset (a
+    # describe.each with a repeated title: one copy green in the gates, all red in the record)
+    nr = [x for x, c in zip(segs, casi) if c["esito"] == "rosso"]
+    if conteggio_vt(raw, trel) != (len(casi), len(nr)):  # INTERO-CONTEGGIO
+        return None
+    fb = [b["segs"] for b in blocks if b["file"] == trel]
+    if any(not s for s in fb):
+        return None
+    if collections.Counter(" > ".join(nt.dividi(" > ".join(s), nt.SEP_VITEST)) for s in fb) != collections.Counter(" > ".join(nt.dividi(" > ".join(x), nt.SEP_VITEST)) for x in nr):  # INTERO-ROSSI
+        return None
+    if len({nt.variante(leaf_vt, x) for x in segs} - {None}) < 2:  # MATRICE-JSON
+        return None
+    return [(x, c["esito"]) for x, c in zip(segs, casi) if nt.variante(T["name"], x) is not None]
+
+
+def leggi_esiti(M, root, ev):
+    """1.9.0 (K1): the outcome of every acceptance test on the evidence <ev> (the classification of rossi, verdict()),
+    shared by rossi and esiti. Returns out {tid: (esito, motivo, messaggio, posizione)}, rerr {tid: riga_errore},
+    blocked, and the gates, report formats, roots and reports read (for the conflicts of rossi)."""
+    tests = M["tests"]
+    rerr = {}
     # one tests-<modulo> gate per module of maat.json; the report is read via the report field of the module
     mods = conf()["moduli"]
     gates = {"tests-" + m["nome"]: jload(os.path.join(ev, "tests-" + m["nome"] + ".json")) for m in mods}
@@ -2557,12 +3368,13 @@ def cmd_rossi(M, root, run, ev):
         elif fmt[g] == "vitest":
             try:
                 with open(p, encoding="utf-8", errors="replace") as fh:
-                    rep[g] = vitest_blocks(fh.read())
+                    _VT_RAW[g] = fh.read()   # 1.9.0 (K1): the log, for the cases of esiti (casi_vitest)
+                rep[g] = vitest_blocks(_VT_RAW[g])
             except OSError:
                 rep[g] = False
         else:
             rep[g] = False   # report none: the outcomes of the single tests cannot be read
-    out, blocked = {}, []
+    out, blocked, attesa = {}, [], []
     if not M["order"]:
         print("AVVISO: " + _msg.T("plan-check.red_no_rows"))
     for tid in M["order"]:
@@ -2585,10 +3397,17 @@ def cmd_rossi(M, root, run, ev):
             out[tid] = ("non_eseguito", "gate %s %s: %s" % (g, d.get("esito"), d.get("motivo") or ""), "", None)
             continue
         trel = rel_radice(mt, T["path"])
+        # 1.8.0 (D1-bis): an ancestor case (antenato) is claimed, never a conflict; its text counts only without a case
+        # uguale/discendente and if it holds the leaf of the plan name (the adapter that folds the subtests)
+        seps = nomi().separatori(trel, mt.get("separatori_test"))
+        leaf = nomi().foglia(T["name"], seps)
+        anc_bad, anc_pass, has_t = [], False, False
+        errs, anc_err = [], []   # 1.9.0 (K1): riga_errore of the failures, parallel to failed and anc_bad
+        err_v, tb = None, []   # 1.9.4 (B-severa): the riga_errore of the variant that decides; the target blocks of T
         if fmt[g] == "junit":
             failed, suite, ran, passed = [], [], False, False
             for c in rep[g]:
-                k = py_claim(T, c, trel)
+                k = py_claim(T, c, trel, seps)
                 if k is None:
                     continue
                 if k == "suite":
@@ -2598,39 +3417,236 @@ def cmd_rossi(M, root, run, ev):
                         c["own"] = tid
                     continue
                 ran = True
+                if k == "antenato":   # ANTENATO-RECLAMATO
+                    if c["bad"]:
+                        anc_bad += c["bad"]
+                        anc_err += c["err"]
+                        c["own"] = c["own"] or tid
+                    elif not c["skip"]:
+                        anc_pass = True
+                    continue
                 if k == "target":
+                    has_t = True
                     if c["bad"]:
                         failed += c["bad"]
+                        errs += c["err"]
                         c["own"] = tid
                     elif not c["skip"]:
                         passed = True
+            if not has_t:
+                sel = [(x, e) for x, e in zip(anc_bad, anc_err) if leaf and leaf in x]
+                failed, errs = [x for x, _e in sel], [e for _x, e in sel]
+                passed = anc_pass and not anc_bad
             out[tid] = verdict(T, failed, suite, ran, passed, IMPORT_PY, trel)
         else:
             blocks, ran_files = rep[g]
             failed, suite = [], []
+            leaf_vt = nomi().foglia(T["name"], nomi().SEP_VITEST)
+            var = matrice_vt(T, _VT_RAW.get(g, ""), blocks, trel, leaf_vt) if T["name"] else True   # 1.9.4 (review)
+            if var and T["name"]:   # 1.9.4 (review 2): the claim only on the whole-file JSON (INTERO)
+                _INTERO_VAR[tid] = intero_vt(T, leaf_vt, _VT_RAW.get(g, ""), blocks, trel)
+                var = _INTERO_VAR[tid] is not None
+            _VARIANTI[tid] = var
             for b in blocks:
-                k = vt_claim(T, b, trel)
+                k = vt_claim(T, b, trel, var)
                 if k == "target":
                     failed.append("\n".join(b["body"]))
+                    errs.append(riga_vt(b["body"]))
                     b["own"] = tid
+                    tb.append(b)
+                elif k == "antenato":
+                    anc_bad.append("\n".join(b["body"]))
+                    anc_err.append(riga_vt(b["body"]))
+                    b["own"] = b["own"] or tid
                 elif k == "suite":
                     suite.append("\n".join(b["body"]))
                     b["own"] = tid
+            if not failed:
+                sel = [(x, e) for x, e in zip(anc_bad, anc_err) if leaf and leaf in x]
+                failed, errs = [x for x, _e in sel], [e for _x, e in sel]
             ran = trel in ran_files or any(b["file"] == trel for b in blocks)
-            out[tid] = verdict(T, failed, suite, ran, ran and not failed and not suite, IMPORT_JS, trel)
+            out[tid] = verdict(T, failed, suite, ran, ran and not failed and not suite, IMPORT_JS, trel, cornice=True)
+            # 1.9.4 (B-severa): a plan name that claims the variants of a describe matrix covers them all, so it says they
+            # are all red: each variant block must be proven on its own (OGNI-VARIANTE: the first one that is not decides,
+            # with its riga_errore), and a variant green on the base, listed by the tree of the file, is variante_verde
+            # (VARIANTE-VERDE), unless the name already selects the variant with its describe (NOME-SCEGLIE-VARIANTE)
+            if out[tid][0] == "dimostrato":
+                if any(nomi().variante(T["name"], b["segs"]) for b in tb):  # OGNI-VARIANTE
+                    for b in tb:
+                        v1 = verdict(T, ["\n".join(b["body"])], [], True, False, IMPORT_JS, trel, cornice=True)
+                        if v1[0] != "dimostrato":
+                            out[tid] = (v1[0], _msg.T("plan-check-194.red_variant", cid="%s > %s" % (b["file"], " > ".join(b["segs"])),
+                                                      why=v1[1]), v1[2], v1[3])
+                            err_v = riga_vt(b["body"])
+                            break
+                    rb = [b for b in tb if nomi().variante(T["name"], b["segs"])]
+                    # 1.9.4 (review 2): every variant of the name in the whole-file JSON is red: a passed, skipped or
+                    # todo one (never printed by the text log) is variante_verde (OGNI-VARIANTE-ROSSA)
+                    for s, e in (_INTERO_VAR.get(tid) or []) if out[tid][0] == "dimostrato" and rb else []:
+                        if e != "rosso":  # OGNI-VARIANTE-ROSSA
+                            kw = {"green": " > ".join(s), "vr": "%s > %s" % (rb[0]["file"], " > ".join(rb[0]["segs"])),
+                                  "file": T["path"], "example": " > ".join(rb[0]["segs"])}
+                            why = _msg.T("plan-check-194.red_variant_green", **kw) if e == "verde" else _msg.T("plan-check-194.red_variant_skipped", **kw)
+                            out[tid] = ("variante_verde", why, out[tid][2], out[tid][3])
+                            break
+                    pre = nomi().dividi(T["name"], nomi().SEP_VITEST)[:-1]
+                    sceglie = all(nomi().variante(T["name"], b["segs"]) in pre for b in rb) \
+                        and not any(b["segs"][:-1] == pre for b in rb)   # DESCRIBE-DEL-PIANO: the describe of the plan is no choice
+                    if out[tid][0] == "dimostrato" and not sceglie:  # NOME-SCEGLIE-VARIANTE
+                        for s in verdi_vt(_VT_RAW.get(g, ""), trel):
+                            if nomi().variante(T["name"], s) or (len(s) == 1 and re.fullmatch(re.escape(leaf_vt) + r" \((.+)\)", s[0])):  # VARIANTE-VERDE
+                                out[tid] = ("variante_verde", _msg.T("plan-check-194.red_variant_green", green=" > ".join(s),
+                                                                     vr="%s > %s" % (rb[0]["file"], " > ".join(rb[0]["segs"])),
+                                                                     file=T["path"], example=" > ".join(rb[0]["segs"])), out[tid][2], out[tid][3])
+                                break
+            # 1.9.4 (A): a green T (no block of its own, its file ran) whose name no case of the log carries, while its file
+            # has reds no T claims whose last segment is the vitest leaf of the name, or «<leaf> (<something>)»: the name
+            # is not the one vitest prints. Pending until every T has claimed its blocks (DOPO-TUTTI, below). A green line
+            # of the tree of the file with that name (VERDE-NELL-ALBERO) keeps it green: the test exists and passes.
+            if out[tid][0] == "verde":  # NOME-NON-ATTRIBUITO
+                nt = nomi()
+                vis = any(nt.relazione(T["name"], None, nt.SEP_VITEST, segmenti=s) == "uguale" or (len(s) == 1 and s[0] == leaf_vt)
+                          for s in verdi_vt(_VT_RAW.get(g, ""), trel))
+                q = [b for b in blocks if b["file"] == trel and b["segs"] and b["own"] is None
+                     and simile_vt(b["segs"][-1], leaf_vt)]  # SIMILE-FOGLIA-VT
+                if q and not vis:  # VERDE-NELL-ALBERO
+                    attesa.append((tid, q))
+        # 1.9.0 (K1): the riga_errore of the first failure; empty when not recognized (the caller stops: not verifiable)
+        rerr[tid] = err_v if err_v is not None else (errs[0] if failed and errs else "")
+    for tid, q in attesa:   # DOPO-TUTTI: a block claimed by a later T is not a hint
+        q = [b for b in q if b["own"] is None]  # DOPO-TUTTI
+        if not q:
+            continue
+        T = tests[tid]
+        cid = ["%s > %s" % (b["file"], " > ".join(b["segs"])) for b in q]
+        out[tid] = ("nome_non_attribuito", _msg.T("plan-check-194.red_unattributed", name=T["name"], cids="; ".join(cid[:3]),
+                                                  more=_msg.T("plan-check-194.red_more", n=len(cid) - 3) if len(cid) > 3 else "",
+                                                  file=T["path"], example=" > ".join(q[0]["segs"])), "", None)
+        rerr[tid] = ""
+        for b in q:
+            b["own"], b["quasi"] = tid, True
+    return out, rerr, blocked, gates, fmt, rad, rep
+
+
+def rossi_resto(M, root, run, ev, inst, tests, out, blocked, gates, fmt, rad, rep):
+    """the part of rossi after the outcome of every test (leggi_esiti): missing symbols, probes, conflicts, rossi.json"""
+    # 1.8.0 (D3, B11): a VALID probe (sonde(): its key declassified by a resume registered in driver.log, the first probe
+    # of that key) decides its row: red with the expected text, at a position -> limite_dimostrato (the human decision,
+    # now proven: STOP, exit 1 as every STOP; classifica reads the class from rossi.json); green on the base ->
+    # sonda_smentita (not a STOP: the claim is false, the test stays as a regression test); otherwise the rules above.
+    # Any other probe line is ignored: its row is a normal row (green = verde, STOP).
+    # 1.8.0 (D4): a collection or import red whose text is a missing symbol (SIMBOLO_MANCANTE of nomi_test.py, plus the
+    # moduli[].simbolo_mancante of the module in maat.json) -> rosso_simbolo: never a proof, the driver resumes test-red with
+    # the stubs (classifica reads this token, and «simbolo», the matched text)
+    simboli = {}
+    for tid in M["order"]:
+        es, why, msg, pos = out.get(tid, ("", "", "", None))
+        if es in ("rosso_raccolta", "rosso_import"):
+            mt, _k = modulo(tests[tid]["path"]) if tests[tid]["path"] else (None, None)
+            sm = nomi().simbolo_mancante(msg, (mt or {}).get("simbolo_mancante") or [])
+            # (B12-B13 review) «cannot import name X» is a missing symbol only if X is a name of the plan (File toccati,
+            # the test table, the steps): otherwise it may be a typo of the test itself and stays rosso_import
+            nm_ = re.search(r"cannot import name \W?([A-Za-z_]\w*)", msg) if sm and sm[0] == "python" else None
+            if nm_ and not re.search(r"(?<![\w$])" + re.escape(nm_.group(1)) + r"(?![\w$])",
+                                     "\n".join(t for _n, t in M["plan"])):  # IMPORT-NEL-PIANO
+                sm = None
+            if sm:  # ROSSO-SIMBOLO
+                out[tid] = ("rosso_simbolo", _msg.T("plan-check-180.red_symbol", s=sm[2][:200]), msg, pos)
+                simboli[tid] = sm[2]
+    sv, _se, sw = sonde(M, run, root)  # SONDE-ROSSI
+    for w in sw:
+        print("AVVISO: " + w)
+    for tid, s in sorted(sv.items()):
+        es, why, msg, pos = out.get(tid, ("", "", "", None))
+        if es in ("dimostrato", "rosso_diverso", "rosso_senza_asserzione") and pos and nrm(s["atteso"]) in msg:  # LIMITE-DIMOSTRATO
+            out[tid] = ("limite_dimostrato", _msg.T("plan-check-180.red_limit", k=s["decisione"], a=s["affermazione"][:200]), msg, pos)
+        elif es == "verde":  # SONDA-SMENTITA
+            out[tid] = ("sonda_smentita", _msg.T("plan-check-180.red_disproved", k=s["decisione"], a=s["affermazione"][:200]), msg, pos)
     # conflicts: an EXISTING suite red on the stubbed base (a case no acceptance test claims),
     # or an existing test asserting the ABSENCE of a value the plan adds (### Stringhe e data-test)
-    def related(f):
-        ids = [t for t in M["order"] if tests[t]["path"] == f] or M["order"]
+    # 1.8.1 (G2-1): the acceptance tests of the file f; none -> \u00abno acceptance test claims it\u00bb, never all the T
+    def related(*fs):
+        ids = [t for t in M["order"] if tests[t]["path"] in fs]
+        if not ids:  # RELATED-NESSUNO
+            return _msg.T("plan-check-181.red_unclaimed")
         return "; ".join("%s: %s" % (t, tests[t]["asserzione"][:100]) for t in ids)
-    confl = []
+    # 1.8.1 (R2): confl keeps every conflict line as before; csuite the conflicts of a suite (JUnit, vitest) with their
+    # identity, the text before \u00ab \u2014 \u00bb, computed only here. Static and vitest-summary conflicts have no identity.
+    confl, csuite, confl_acc = [], [], []
+    def suite_c(cid, testo, acc=False):
+        confl.append(testo)
+        csuite.append({"id": cid, "testo": testo})
+        if acc:   # 1.9.4 (D): the red is in a test file of the plan (an acceptance file): no acceptance test claims it
+            confl_acc.append(testo)
+    def parte_c():   # 1.9.4 (D): the part of the summary for the first conflict
+        acc = confl[0] in confl_acc  # SUITE-ACC
+        return (_msg.T("plan-check-194.red_sum_unattributed") if acc else _msg.T("plan-check.red_sum_conflict")) + ": " + confl[0]
+    piano_fs = {tests[t]["path"] for t in M["order"] if tests[t]["path"]}
     def sotto_rad(g, x):
         return (rad[g] + "/" if rad[g] else "") + x
+    # 1.8.1 (R4): \u00abdid not run \u2026 the package failed before this test ran\u00bb (go-junit, for a package that fell) is shown
+    # under the only real red of that package (same classname prefix): one conflict, identity <cn>::<nm>, with
+    # \u00ab(+N tests not run)\u00bb after \u00ab \u2014 \u00bb. More than one real red in the package, or one owned by an acceptance test:
+    # not bindable with certainty, each stays a conflict of its own (as in 1.8.0).
+    def pacchetto(cn):   # go-junit classnames only (<dir>.<file>.go): a Python module path is never a package here
+        p = cn.split(".")
+        return ".".join(p[:-2]) if len(p) >= 2 and p[-1] == "go" else None
+    def non_eseguito(c):
+        return any(x.startswith("did not run") and "the package failed before this test ran" in x for x in c["bad"])
     for g in [x for x in gates if fmt[x] == "junit"]:   # JUnit first, then vitest: the previous order
-        for c in (rep.get(g) or []):
-            if c["bad"] and c["own"] is None:
-                f = sotto_rad(g, c["cn"].replace(".", "/") + ".py") if c["cn"] else c["nm"]
-                confl.append("%s::%s \u2014 %s <-> %s" % (c["cn"] or ("(" + _msg.T("plan-check.red_collection_case") + ")"), c["nm"], nrm("\n".join(c["bad"]))[:200], related(f)))
+        cases = rep.get(g) or []
+        veri = {}
+        for c in cases:
+            if c["bad"] and c["cn"] and not non_eseguito(c) and pacchetto(c["cn"]) is not None:
+                veri.setdefault(pacchetto(c["cn"]), []).append(c)
+        caduto = {p: l[0] for p, l in veri.items() if len(l) == 1 and l[0]["own"] is None}
+        piegati = {}
+        for c in cases:
+            if c["bad"] and c["own"] is None and c["cn"] and non_eseguito(c) and pacchetto(c["cn"]) in caduto:  # PACCHETTO-CADUTO
+                c["piegato"] = True
+                piegati[pacchetto(c["cn"])] = piegati.get(pacchetto(c["cn"]), 0) + 1
+        for c in cases:
+            if c["bad"] and c["own"] is None and not c.get("piegato"):
+                if c["cn"]:
+                    pp = c["cn"].split(".")
+                    fs = [sotto_rad(g, c["cn"].replace(".", "/") + ".py")]
+                    if len(pp) >= 2:   # go-junit: <dir>.<file>.go
+                        fs.append(sotto_rad(g, "/".join(pp[:-2] + [pp[-2] + "." + pp[-1]])))
+                else:
+                    fs = [c["nm"]]
+                n = piegati.get(pacchetto(c["cn"]), 0) if c["cn"] and caduto.get(pacchetto(c["cn"])) is c else 0
+                cid = "%s::%s" % (c["cn"] or ("(" + _msg.T("plan-check.red_collection_case") + ")"), c["nm"])
+                suite_c(cid, "%s \u2014 %s%s <-> %s" % (cid, (_msg.T("plan-check-181.red_not_run_n", n=n) + " ") if n else "",
+                                                       nrm("\n".join(c["bad"]))[:200], related(*fs)),
+                        acc=any(x in piano_fs for x in fs))
+    # 1.9.3 (N2-b): the twin of a proven Tn (a describe matrix of the test file: the same code run twice) is not a
+    # conflict: the only Tn proven in the same file whose name differs by one substitution on a describe, red on a
+    # declared text of Tn in the error (not in the code frame), with the same sequence of positions as a block that
+    # Tn claims as target. Zero or more than one candidate: a conflict as before.
+    gemelli, righe_gem = {}, []
+    def padri(g, b, blocks):
+        raw = "\n".join(b["body"])
+        sc = senza_cornice(raw)
+        if not raw.strip() or IMPORT_JS.search(sc):
+            return []
+        cand = []
+        for tid in M["order"]:
+            T = tests[tid]
+            if out.get(tid, ("",))[0] != "dimostrato" or not T["path"] or " > " not in T["name"]:
+                continue
+            mt, kt = modulo(T["path"])
+            if mt is None or kt != "radice" or "tests-" + mt["nome"] != g:
+                continue
+            trel = rel_radice(mt, T["path"])
+            if trel != b["file"] or not gemello([x.strip() for x in T["name"].split(" > ")], b["segs"]):
+                continue
+            if not any(nrm(x) in sc for x in testi_attesi(T)):
+                continue
+            cb = cornici(raw, trel)
+            if cb and any(o["own"] == tid and vt_claim(T, o, trel, _VARIANTI.get(tid, True)) == "target"
+                          and cornici("\n".join(o["body"]), trel) == cb for o in blocks):
+                cand.append((tid, cb))
+        return cand
     for g in [x for x in gates if fmt[x] == "vitest"]:
         fe = rep.get(g)
         if fe:  # the vitest summary and the blocks read must add up: otherwise the parser has lost some reds
@@ -2639,49 +3655,1629 @@ def cmd_rossi(M, root, run, ev):
             if nsum and nsum[-1] != nblk:
                 confl.append(_msg.T("plan-check.red_vitest_sum", n=nsum[-1], k=nblk))
         for b in (fe[0] if fe else []):
+            if b["own"] is None and b["segs"] is not None:
+                cand = padri(g, b, fe[0])
+                if len(cand) == 1:  # GEMELLO-ADOTTATO
+                    tid, cb = cand[0]
+                    b["own"] = tid
+                    cid = "%s > %s" % (b["file"], " > ".join(b["segs"]))
+                    gemelli.setdefault(tid, []).append(cid)
+                    righe_gem.append("%s — %s" % (cid, _msg.T("plan-check-193.red_twin", tid=tid, pos=", ".join(str(x) for x in cb))))
+                    continue
             if b["own"] is None:
-                confl.append("%s%s \u2014 %s <-> %s" % (b["file"], " > " + " > ".join(b["segs"]) if b["segs"] else " (file)",
-                                                       nrm("\n".join(b["body"]))[:200], related(sotto_rad(g, b["file"]))))
+                cid = "%s%s" % (b["file"], " > " + " > ".join(b["segs"]) if b["segs"] else " (file)")
+                suite_c(cid, "%s \u2014 %s <-> %s" % (cid, nrm("\n".join(b["body"]))[:200], related(sotto_rad(g, b["file"]))),
+                        acc=sotto_rad(g, b["file"]) in piano_fs)
     adds = []
     for tb in tables(M["sec"].get("Stringhe e data-test", [])):
         for n, c in tb["rows"]:
             if len(c) >= 3 and STR_AZ.get(c[0].strip().lower()) == "aggiunge" and c[1].strip().lower() in STR_TP:
-                cs = codes(c[2])
+                cs = codes(c[2], False)
                 v = cs[0] if cs else c[2].strip().strip("\u00ab\u00bb\"")
                 if v:
                     adds.append((STR_TP[c[1].strip().lower()], v))
     if adds:
+        # 1.8.0 (D5): an absence asserted INSIDE an acceptance test of the plan is its assertion, not an existing suite
+        own = [(tests[t]["path"], accept_span(root, tests[t])) for t in M["order"]]
+        own = [(p, s) for p, s in own if s]
         for val, hs in find_hits(root, adds).items():
             for rel, ln, neg in hs:
+                if neg and any(p == rel and a <= ln <= b for p, (a, b) in own):  # ESCLUDI-ACCETTAZIONE
+                    continue
                 if neg:  # CONFLITTO-STATICO
                     near = [t for t in M["order"] if val in tests[t]["asserzione"]] or M["order"]
                     confl.append(_msg.T("plan-check.red_absence", rel=rel, ln=ln, val=val,
                                         near="; ".join("%s: %s" % (t, tests[t]["asserzione"][:100]) for t in near)))
+    # 1.8.1 (G2-1): --instabili, one identity per line (run-phase.sh, after two rounds): a suite conflict whose identity
+    # is listed is an unstable existing test, not a conflict; static and vitest-summary conflicts are never touched
+    inst_ids = set()
+    if inst:
+        try:
+            with open(inst, encoding="utf-8", errors="replace") as fh:
+                inst_ids = {l.strip("\r\n") for l in fh if l.strip()}
+        except OSError:
+            inst_ids = set()   # unreadable: no unstable test, every conflict stays (fail-closed)
+    instabili = [x for x in csuite if x["id"] in inst_ids]  # INSTABILI-FILTRO
+    if instabili:
+        kept = [x for x in csuite if x["id"] not in inst_ids]
+        drop = [x["testo"] for x in instabili]   # once per unstable conflict (two equal lines: two conflicts)
+        rest = []
+        for c in confl:
+            if c in drop:
+                drop.remove(c)
+            else:
+                rest.append(c)
+        confl, csuite = rest, kept
     for tid in M["order"]:
         es, why, msg, pos = out.get(tid, ("bloccato", _msg.T("plan-check.red_gate_unusable"), "", None))
         print("rosso %s: %s%s \u2014 %s%s" % (tid, es, (" " + pos) if pos else "", why, (" \u2014 " + msg[:200]) if msg else ""))
+    for x in righe_gem:
+        print("gemello: " + x)
     for c in confl:
         print("conflitto: " + c)
-    bad = [t for t in M["order"] if t in out and out[t][0] != "dimostrato"]
+    for x in instabili:
+        print("instabile: " + x["testo"])
+    bad = [t for t in M["order"] if t in out and out[t][0] not in ("dimostrato", "sonda_smentita")]
+    # 1.9.4 (A): the blocks taken by a nome_non_attribuito, {Tn: [cid…]} in the order of the log
+    non_attr = {}
+    for g in [x for x in gates if fmt[x] == "vitest"]:
+        for b in ((rep.get(g) or [[]])[0] or []):
+            if b.get("quasi"):
+                non_attr.setdefault(b["own"], []).append("%s > %s" % (b["file"], " > ".join(b["segs"])))
+    nna = [t for t in bad if out[t][0] == "nome_non_attribuito"]
     if blocked:
         esito, riass = "BLOCKED", _msg.T("plan-check.red_sum_blocked") + ": " + "; ".join(blocked)
+    elif nna:   # 1.9.4 (A): the remedy first (the cause of the driver is cut at 300 characters), then at most 5 T
+        t0 = tests[nna[0]]
+        q0 = non_attr.get(nna[0]) or ["-"]
+        rim = _msg.T("plan-check-194.red_unattributed", name=t0["name"], cids=q0[0],
+                     more=_msg.T("plan-check-194.red_more", n=len(q0) - 1) if len(q0) > 1 else "", file=t0["path"],
+                     example=q0[0].split(" > ", 1)[1] if " > " in q0[0] else q0[0])
+        head = "%s: %s" % (nna[0], rim[:200]) + " · " + _msg.T("plan-check.red_sum_bad") + ": " + \
+            ", ".join("%s %s" % (t, out[t][0]) for t in bad[:5]) + \
+            (_msg.T("plan-check-194.red_more", n=len(bad) - 5) if len(bad) > 5 else "")
+        parts = [head]
+        if confl:
+            parts.append(parte_c())
+        esito, riass = "STOP", "; ".join(parts)
     elif bad or confl:
         parts = [_msg.T("plan-check.red_sum_bad") + ": " + ", ".join("%s %s" % (t, out[t][0]) for t in bad)] if bad else []
         if confl:
-            parts.append(_msg.T("plan-check.red_sum_conflict") + ": " + confl[0])
+            parts.append(parte_c())
         esito, riass = "STOP", "; ".join(parts)
     else:
         esito, riass = "OK", _msg.T("plan-check.red_sum_ok", n=len(out), k=len(M["order"]))
+        sm = [t for t in M["order"] if t in out and out[t][0] == "sonda_smentita"]
+        if sm:
+            riass += " \u00b7 " + _msg.T("plan-check-180.red_sum_disproved", t=", ".join(sm))
+    # «sonda» (B11): the valid probe of a row, {decisione, affermazione, atteso, riga}: the review prompt shows the claim
     jsave(os.path.join(run, "test-red", "rossi.json"), {
         "esito": esito, "riassunto": riass, "evidence": ev, "conflitti": confl,
-        "test": {t: {"esito": v[0], "motivo": v[1], "messaggio": v[2][:4000], "posizione": v[3],
-                     "file": tests[t]["path"], "nome": tests[t]["name"]} for t, v in out.items()}})
+        "conflitti_suite": csuite, "instabili": instabili, "gemelli": gemelli, "non_attribuiti": non_attr,
+        "intero_richiesto": list(_INTERO_CHIESTO),
+        "test": {t: dict({"esito": v[0], "motivo": v[1], "messaggio": v[2][:4000], "posizione": v[3],
+                          "file": tests[t]["path"], "nome": tests[t]["name"]}, **({"sonda": sv[t]} if t in sv else {}),
+                         **({"simbolo": simboli[t]} if t in simboli and v[0] == "rosso_simbolo" else {}))
+                 for t, v in out.items()}})
     print("rossi: esito=%s \u2014 %s" % (esito, riass))
     return {"OK": 0, "STOP": 1}.get(esito, 3)
 
 
-def cmd_wbasis(spec, nr, fp):
-    """scrive (o sostituisce) \u00b7 tests <fp> in coda alla riga Approved basis (riga nr), fine riga conservata"""
+def casi_junit(T, mt, cases):
+    """1.9.0 (K1): every case of the JUnit report in the file of T, in the order of the report: test_id as gen for a case
+    uguale to an acceptance test of that file (pytest: <path>::<name>, otherwise the name), else <path of T>::<classname
+    without the module prefix>::<name>; a case outside the file (or of the suite, without classname) never enters"""
+    trel = rel_radice(mt, T["path"])
+    mod = trel[:-3].replace("/", ".") if trel.endswith(".py") else trel.replace("/", ".")
+    seps = nomi().separatori(trel, mt.get("separatori_test"))
+    pyid = (mt.get("controprova") or {}).get("runner") == "pytest"
+    out = []
+    for c in cases or []:
+        cn, nm = c["cn"], c["nm"]
+        if cn == mod:
+            rest = ""
+        elif cn.startswith(mod + "."):
+            rest = cn[len(mod) + 1:].replace(".", "::")
+        else:
+            continue
+        full = trel + ("::" + rest if rest else "") + "::" + nm
+        tid = T["path"] + ("::" + rest if rest else "") + "::" + nm
+        for U in _TESTS_FILE.get(T["path"], []):
+            if U["name"] and nomi().relazione(U["name"], full, seps) == "uguale":
+                tid = U["path"] + "::" + U["name"] if pyid else U["name"]
+                break
+        es = "rosso" if c["bad"] else ("saltato" if c["skip"] else "verde")
+        out.append({"test_id": tid, "nome": nm, "esito": es, "riga_errore": c["err"][0] if c["bad"] else ""})
+    return out
+
+
+# 1.9.0 (K1): the tree of the vitest default reporter under a file: «  ✓|×|↓ <describe> > <it> [time]»
+VT_FILE = re.compile(r"^(\s*)(?:✓|❯|×|↓)\s+(?:\|[^|]*\|\s+)?(\S+)\s")
+VT_CASE = re.compile(r"^(\s*)(✓|×|↓)\s+(.*?)(?:\s+[0-9]+(?:\.[0-9]+)?\s*m?s)?\s*$")
+
+
+def albero_vt(raw, trel):
+    """1.9.4: the tree the default reporter prints under the file trel (relative to the root of the module), the one
+    reading shared by casi_vitest, verdi_vt and the checks of leggi_esiti: [(segments, verde|rosso|saltato)] in the order
+    of the log, and n, the number of tests the reporter declares for the file («(3 tests | 1 failed)»), None when absent.
+    vitest prints the tree only for a file with a red; an all-green file has one line (and its slow tests)"""
+    n_file, out = None, []
+    cur, ind = None, 0
+    for l in ANSI.sub("", raw or "").split("\n"):
+        if FAILH.match(l) or SEPL.search(l):
+            cur = None
+            continue
+        f = VT_FILE.match(l + " ")
+        if f and len(f.group(1)) <= 2 and ("/" in f.group(2) or f.group(2).endswith(ACC_JS_EXT)):
+            cur, ind = f.group(2).lstrip("./"), len(f.group(1))
+            k = re.search(r"\(([0-9]+) tests?\b", l)
+            if cur == trel and k:
+                n_file = int(k.group(1))
+            continue
+        m = VT_CASE.match(l)
+        if cur == trel and m and len(m.group(1)) > ind and m.group(3):
+            out.append(([x.strip() for x in m.group(3).split(" > ")], {"✓": "verde", "×": "rosso", "↓": "saltato"}[m.group(2)]))
+        elif m is None and l.strip() and cur is not None and len(l) - len(l.lstrip()) <= ind:
+            cur = None
+    return out, n_file
+
+
+def conteggio_vt(raw, trel):
+    """1.9.4 (review 4): (tests, failed) of the per-file line the default reporter prints for trel («(3 tests | 2
+    failed)», failed 0 when absent), or None: no line, a line without its count, or more than one line that disagree (the
+    output of a test can print a line of the same shape; the real one comes first)"""
+    seen = []
+    for l in ANSI.sub("", raw or "").split("\n"):
+        f = VT_FILE.match(l + " ")
+        if f and len(f.group(1)) <= 2 and f.group(2).lstrip("./") == trel:
+            k = re.search(r"\(([0-9]+) tests?\b([^)]*)\)", l)
+            m = re.search(r"\|\s*([0-9]+) failed\b", k.group(2)) if k else None
+            seen.append((int(k.group(1)), int(m.group(1)) if m else 0) if k else None)
+    if not seen or None in seen or len(set(seen)) > 1:  # CONTEGGIO-UNICO
+        return None
+    return seen[0]
+
+
+def matrice_vt(T, raw, blocks, trel, leaf_vt):
+    """1.9.4 (review): whether T may claim the variants of a describe matrix in its file (nomi_test.matrice) on the cases
+    the log shows: the FAIL blocks of the file and the lines of its tree. A line of the tree is the title only: the
+    title equal to the vitest leaf of the name is the literal test, «<leaf> (<v>)» a variant v. Fail-closed: vitest does
+    not print the green cases of a file, so a literal test green on the base can stay unseen here; the counterproof
+    reads every case from the JSON report"""
+    nt = nomi()
+    casi = [b["segs"] for b in blocks if b["file"] == trel and b["segs"]] + [x for x, _e in albero_vt(raw, trel)[0]]
+    vs = nt.varianti_file(T["name"], [x for x in casi if len(x) > 1 or x[0] != leaf_vt])
+    if vs is None or any(len(x) == 1 and x[0] == leaf_vt for x in casi):  # LETTERALE-ALBERO
+        return False
+    for x in casi:
+        m = re.fullmatch(re.escape(leaf_vt) + r" \((.+)\)", x[0]) if len(x) == 1 else None
+        if m:
+            vs.add(m.group(1))
+    return len(vs) >= 2  # MATRICE-VT
+
+
+def verdi_vt(raw, trel):
+    """1.9.4: the segments of every green line («✓») of the tree of the file trel in the vitest log (albero_vt)"""
+    return [s for s, e in albero_vt(raw, trel)[0] if e == "verde"]
+
+
+def simile_vt(s, f):
+    """1.9.4 (A): the last segment s of a FAIL block is «similar» to the vitest leaf f of a plan name: equal, or f with a
+    parenthesised suffix «f (<something>)» (the variant suffix of a describe matrix, the parameter of it.each). Never a
+    prefix with a space (1.8.0, D1-bis: «parse» is not the parent of «parse empty»)"""
+    return s == f or re.fullmatch(re.escape(f) + r" \(.+\)", s) is not None  # SIMILE
+
+
+def casi_vitest(T, raw, blocks):
+    """1.9.0 (K1): the cases of the vitest log in the file of T, in the order of the log: the tree the reporter prints
+    under the file (verde, rosso, saltato) and the FAIL blocks (rosso, with their riga_errore); test_id the full name
+    (the titles joined by a space, as -t), the plan name for a case uguale to an acceptance test of that file. Returns
+    (cases, n): n the number of tests the reporter declares for the file («(3 tests | 1 failed)»), None when absent"""
+    trel = rel_radice(modulo(T["path"])[0], T["path"])
+    nt = nomi()
+    seen, out = {}, []
+    def add(segs, es, rerr):
+        k = " > ".join(segs)
+        if k in seen:
+            if rerr and not seen[k]["riga_errore"]:
+                seen[k]["riga_errore"] = rerr
+            return
+        tid = " ".join(segs)
+        for U in _TESTS_FILE.get(T["path"], []):
+            if U["name"] and nt.relazione(U["name"], None, nt.SEP_VITEST, segmenti=segs) == "uguale":
+                tid = U["name"]
+                break
+        seen[k] = {"test_id": tid, "nome": k, "esito": es, "riga_errore": rerr}
+        out.append(seen[k])
+    albero, n_file = albero_vt(raw, trel)
+    for segs, es in albero:
+        add(segs, es, "")
+    for b in blocks:
+        if b["file"] == trel and b["segs"] is not None:
+            add(b["segs"], "rosso", riga_vt(b["body"]))
+    return out, n_file
+
+
+_TESTS_FILE = {}
+
+
+def cmd_esiti(M, root, ev, outp):
+    """1.9.0 (K1, K0.4, interface (b)): the outcome of every acceptance test on the evidence <ev> (verdict(), the
+    classification of rossi) with message, position and riga_errore, and every case of the report in the files of the
+    tests («casi»), as JSON in <outp> (written whole, then renamed); one «esito <Tn>: <esito>» line per test, in the order
+    of the table. «file_completi»: the files whose every case is in «casi» (JUnit: the report lists every case, unless a
+    T of the file is not collected or not loaded; vitest: as many cases listed as the tests the reporter declares for the
+    file: an all-green file shows no case and is not complete). A case absent from «casi» is never green (K6b).
+    Never writes test-red/rossi.json, computes no conflict. Exit 0 file written · 3 BLOCKED (no file)."""
+    out, rerr, blocked, _g, fmt, _r, rep = leggi_esiti(M, root, ev)
+    tests = M["tests"]
+    for tid in M["order"]:
+        if tid in out:
+            print("esito %s: %s" % (tid, out[tid][0]))
+    outp = os.path.abspath(outp)
+    if blocked:
+        for b in blocked:
+            print("bloccato: " + b)
+        try:
+            os.remove(outp)   # BLOCKED: no file --out, not even an old one
+        except OSError:
+            pass
+        return 3
+    d = {"evidence": ev, "test": {}, "casi": {}, "file_completi": []}
+    for tid in M["order"]:
+        es, why, msg, pos = out.get(tid, ("non_eseguito", _msg.T("plan-check.red_gate_unusable"), "", None))
+        d["test"][tid] = {"esito": es, "motivo": why, "messaggio": msg[:4000], "posizione": pos,
+                          "file": tests[tid]["path"], "nome": tests[tid]["name"],
+                          "riga_errore": "" if es in ("verde", "rosso_raccolta", "nome_non_attribuito") else rerr.get(tid, "")}
+    _TESTS_FILE.clear()
+    for tid in M["order"]:
+        _TESTS_FILE.setdefault(tests[tid]["path"], []).append(tests[tid])
+    for p, Ts in _TESTS_FILE.items():
+        mt, kt = modulo(p)
+        g = "tests-" + mt["nome"] if mt is not None and kt == "radice" else None
+        if g is None or rep.get(g) is None or rep.get(g) is False:
+            continue
+        caricati = not any(d["test"][t]["esito"] in ("rosso_raccolta", "rosso_import", "non_eseguito")
+                           for t in M["order"] if tests[t]["path"] == p)
+        if fmt[g] == "junit":
+            d["casi"][p] = casi_junit(Ts[0], mt, rep[g])
+            completo = caricati
+        elif fmt[g] == "vitest":
+            d["casi"][p], nf = casi_vitest(Ts[0], _VT_RAW.get(g, ""), rep[g][0])
+            completo = caricati and nf is not None and nf == len(d["casi"][p])  # FILE-COMPLETO
+        else:
+            continue
+        if completo:
+            d["file_completi"].append(p)
+    jsave(outp, d)
+    return 0
+
+
+# 1.9.0 (K1, S2): the family of implement deviations «test-difettoso: » / «defective-test: », accepted with a proof.
+# The admitted classes (closed list, both languages, canonical = Italian) and the transformations of D8 per runner.
+CLASSI_DIF = {"stato-condiviso": "stato-condiviso", "shared-state": "stato-condiviso",
+              "patch-non-ripristinata": "patch-non-ripristinata", "unrestored-patch": "patch-non-ripristinata"}
+FORME_D8 = {("patch-non-ripristinata", "pytest"): ("monkeypatch.setattr", "with patch", "stop in finally"),
+            ("patch-non-ripristinata", "vitest"): ("mockRestore in finally", "restoreAllMocks in finally"),
+            ("stato-condiviso", "pytest"): ("copy.deepcopy",),
+            ("stato-condiviso", "vitest"): ("structuredClone", "spread")}
+# (D7) the fixed instructions of its judge, printed first by «deviazione --famiglia test-difettoso» and looked for
+# verbatim in the prompt of the judge by run-phase.sh
+DEV_ISTRUZIONI_DIFETTO = ("Judge a defective-test deviation of implement. Answer with three lines: «Deviation "
+                          "verdict: ACCEPT | STOP — <reason>», «Requirements still covered: <requirement "
+                          "IDs>» and «Defect class: <class>». ACCEPT only if the old test leaks state it "
+                          "created itself (of the declared class) into the victim test, so that the victim cannot pass "
+                          "in its file for any correct implementation, the correction only restores or isolates that "
+                          "state, and the new test checks the same expected behaviour. REJECT if the production code "
+                          "may keep state keyed on object identity (a WeakMap, a memo on id() or on the reference) that "
+                          "a copy of the test data would break or hide. If the prompt has a `diff file:` line, read that "
+                          "file whole with Read before judging; it is the diff of the test file from the post-tree of "
+                          "test-red. " + DEV_ALTRE)
+DEV_CLASSE = re.compile(r"^[ \t>*_`-]*Defect class:[ \t*_`]*(.*?)[ \t*_`]*$", re.M)
+
+
+def controllo(code, why):
+    """a failed check of the family: the key (a token read by run-phase.sh) and the STOP line with the reason"""
+    print("controllo: " + code)
+    print(DEV_STOP + why)
+    return 1
+
+
+def testi_attesi(T):
+    return [x for x in (T["texts"] or ([T["mut"]["asserzione"]] if T["mut"] else [])) if x.strip()]
+
+
+def dev_difetto(M, ris, tid, classe):
+    """1.9.0 (K1, D7): «deviazione <result|-> <spec> <Tn> --famiglia test-difettoso [--classe <c>]»: the inputs of the
+    judge that plan-check computes (its fixed instructions, «test row:», every «trace row:», with --classe the line
+    «defect: <Tn> — <c>»: never the why of the deviation). With the result of the judge also its verdict: ACCEPT, every
+    requirement of <Tn>, «Defect class:» the declared class (without --classe not verifiable: STOP). A failed check:
+    «controllo: judge|d_class» then the STOP line, exit 1."""
+    righe = dict(M["plan"])
+    T = M["tests"].get(tid)
+    if T is None:
+        print(DEV_STOP + _msg.T("plan-check-180.dev_no_row", id=tid))
+        return 1
+    print("judge instructions: " + DEV_ISTRUZIONI_DIFETTO)
+    print("test row: " + righe.get(T["n"], ""))
+    ids = list(T["reqs"])
+    for n, r, ver in M["reqs"]:
+        if tid in items(ver):
+            print("trace row: " + righe.get(n, ""))
+            if r not in ids:
+                ids.append(r)
+    altre_righe(M, righe, T, tid)
+    cl = CLASSI_DIF.get(classe) if classe else None
+    if classe and cl is None:  # CLASSE-AMMESSA
+        return controllo("d_class", classe[:100])
+    if classe:
+        print("defect: %s — %s" % (tid, classe))
+    if ris == "-":
+        return 0
+    try:
+        with open(ris, encoding="utf-8", errors="replace") as fh:
+            t = fh.read().replace("\r", "")
+    except OSError:
+        return controllo("judge", _msg.T("plan-check-180.dev_no_result"))
+    v = DEV_ACCEPT.findall(t)
+    if not v or not re.match(r"ACCEPT\b(?!\s*\|)", v[-1]):
+        return controllo("judge", _msg.T("plan-check-180.dev_judge", v=(v[-1] if v else "-")[:200]))
+    c = DEV_COPERTI.findall(t)
+    cov = set(re.findall(r"[A-Za-z]+[0-9]+(?:\.[0-9]+)*", c[-1])) if c else set()
+    miss = [r for r in ids if r not in cov]
+    if miss:
+        return controllo("judge", _msg.T("plan-check-180.dev_req", r=", ".join(miss)))
+    k = DEV_CLASSE.findall(t)
+    if cl is None or not k or CLASSI_DIF.get(k[-1].strip().lower()) != cl:  # CLASSE-DEL-GIUDICE
+        return controllo("d_class", (k[-1] if k else "-")[:100])
+    print(DEV_OK)
+    return 0
+
+
+# 1.9.0 (K1, S2 D1, D2, D8): «corretto <spec> <Tn> --classe <c> --vecchio <file> --nuovo <file> --run-dir <d>»
+# (interface (b)). The skip markers the diff may not add (D1, run-phase-190.d_skip): counted in the whole file.
+SALTO = re.compile(r"(?<![A-Za-z0-9_$])(?:skip|skipif|skipIf|skipUnless|skipTest|xfail|xit|xdescribe|xtest)(?![A-Za-z0-9_$])"
+                   r"|\.(?:only|todo)(?![A-Za-z0-9_$])")
+
+
+def nodo_py(albero, nome):
+    """(parent list, index, node) of the Class::method node of the plan name ([params] removed), the last definition
+    winning as in Python; None when missing"""
+    corpo, trovato = albero.body, None
+    for seg in re.sub(r"\[.*\]$", "", nome).split("::"):
+        trovato = None
+        for i, n in enumerate(corpo):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == seg:
+                trovato = (corpo, i, n)
+        if trovato is None:
+            return None
+        corpo = getattr(trovato[2], "body", [])
+    return trovato
+
+
+def nome_chiamato(f):
+    return f.id if isinstance(f, ast.Name) else (f.attr if isinstance(f, ast.Attribute) else "")
+
+
+def protetti_py(nodo, attesi):
+    """the protected nodes of Tn: an Assert, a Compare, or a Call whose called name starts with assert, holding an
+    expected text as a string constant of its subtree (docstrings and comments never count), as ast.dump"""
+    out = []
+    for x in ast.walk(nodo):
+        if isinstance(x, (ast.Assert, ast.Compare)) or (isinstance(x, ast.Call) and nome_chiamato(x.func).startswith("assert")):
+            cs = [y.value for y in ast.walk(x) if isinstance(y, ast.Constant) and isinstance(y.value, str)]
+            if any(nrm(a) in nrm(c) for a in attesi for c in cs):
+                out.append(ast.dump(x))
+    return out
+
+
+def dd(x):
+    if x is None:
+        return None
+    return [ast.dump(y) for y in x] if isinstance(x, list) else ast.dump(x)
+
+
+def diff_ast(a, b, out):
+    """the pairs (old, new) where the two trees differ, at the highest node that differs"""
+    if type(a) is not type(b):
+        out.append((a, b))
+        return
+    if isinstance(a, ast.AST):
+        for f in a._fields:
+            va, vb = getattr(a, f, None), getattr(b, f, None)
+            if isinstance(va, list) and isinstance(vb, list):
+                if len(va) != len(vb):
+                    out.append((a, b))
+                    return
+                for x, y in zip(va, vb):
+                    diff_ast(x, y, out)
+            elif isinstance(va, ast.AST) or isinstance(vb, ast.AST):
+                diff_ast(va, vb, out)
+            elif va != vb or type(va) is not type(vb):
+                out.append((a, b))
+                return
+    elif a != b:
+        out.append((a, b))
+
+
+def import_copy(s):
+    return isinstance(s, ast.Import) and len(s.names) == 1 and s.names[0].name == "copy" and s.names[0].asname is None
+
+
+def legati_py(albero):
+    """name -> number of bindings in the whole module (assignment targets, def and class, imports, global), and the
+    names bound by an import"""
+    n, imp = {}, set()
+    def piu(k):
+        n[k] = n.get(k, 0) + 1
+    for x in ast.walk(albero):
+        if isinstance(x, ast.Name) and isinstance(x.ctx, (ast.Store, ast.Del)):
+            piu(x.id)
+        elif isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            piu(x.name)
+        elif isinstance(x, (ast.Import, ast.ImportFrom)):
+            for a in x.names:
+                k = a.asname or a.name.split(".")[0]
+                piu(k)
+                imp.add(k)
+        elif isinstance(x, (ast.Global, ast.Nonlocal)):
+            for k in x.names:
+                piu(k)
+    return n, imp
+
+
+COSTRUTTORI_PY = ("dict", "list", "set", "tuple")
+
+
+def rhs_py(v, legati):
+    """(D8, «definito nel file di test») the right-hand side of the definition: a literal or a display, a constant, or a
+    call of a predefined constructor (not rebound in the module); nothing else in its subtree, so no imported name"""
+    for x in ast.walk(v):
+        if isinstance(x, (ast.Constant, ast.Dict, ast.List, ast.Tuple, ast.Set, ast.Load, ast.UnaryOp, ast.USub,
+                          ast.UAdd, ast.keyword)):
+            continue
+        if isinstance(x, ast.Name) and x.id in COSTRUTTORI_PY and x.id not in legati:
+            continue
+        if isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id in COSTRUTTORI_PY and x.func.id not in legati:
+            continue
+        return False
+    return True
+
+
+MUTA_PY = ("update", "append", "extend", "insert", "pop", "popitem", "clear", "remove", "setdefault", "add", "discard",
+           "sort", "reverse", "__setitem__", "__delitem__", "__iadd__", "__ior__", "difference_update", "intersection_update",
+           "symmetric_difference_update")
+
+
+def radice_dati(x):
+    """the root name of an Attribute / Subscript chain (NOME["a"].b -> NOME)"""
+    while isinstance(x, (ast.Attribute, ast.Subscript)):
+        x = x.value
+    return x.id if isinstance(x, ast.Name) else None
+
+
+def mutato_py(an, N, nome):
+    """(D8, «definito nel file di test») NOME changed outside the new node N of Tn (module code, a hook, a fixture, the
+    other tests): an assignment or del of NOME[...] / NOME.x, an augmented assignment, a mutating method
+    (NOME.update(, .append(, …), setattr/delattr(NOME, …). "" = never, otherwise the form"""
+    dentro = set(id(x) for x in ast.walk(N))
+    for x in ast.walk(an):
+        if id(x) in dentro:
+            continue
+        ts = x.targets if isinstance(x, (ast.Assign, ast.Delete)) else [x.target] if isinstance(x, (ast.AugAssign, ast.AnnAssign)) else []
+        if any(isinstance(t, (ast.Attribute, ast.Subscript)) and radice_dati(t) == nome for t in ts):
+            return "written outside the test"
+        if isinstance(x, ast.AugAssign) and isinstance(x.target, ast.Name) and x.target.id == nome:
+            return "written outside the test"
+        if isinstance(x, ast.Call):
+            f = x.func
+            if isinstance(f, ast.Attribute) and f.attr in MUTA_PY and radice_dati(f.value) == nome:
+                return "%s.%s() outside the test" % (nome, f.attr)
+            if isinstance(f, ast.Name) and f.id in ("setattr", "delattr") and x.args and radice_dati(x.args[0]) == nome:
+                return "%s(%s) outside the test" % (f.id, nome)
+    return ""
+
+
+def alias_importati(an, imp):
+    """the names bound, anywhere in the module, to a value that uses an imported name (m = prod, m = prod.sub,
+    with prod.ctx() as m, for m in prod.xs), to a fixed point, plus the imported names"""
+    al = set(imp)
+    leg = []
+    for x in ast.walk(an):
+        if isinstance(x, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and x.value is not None:
+            ts = x.targets if isinstance(x, ast.Assign) else [x.target]
+            leg.append((ts, x.value))
+        elif isinstance(x, ast.withitem) and x.optional_vars is not None:
+            leg.append(([x.optional_vars], x.context_expr))
+        elif isinstance(x, (ast.For, ast.AsyncFor, ast.comprehension)):
+            leg.append(([x.target], x.iter))
+    ch = True
+    while ch:
+        ch = False
+        for ts, v in leg:
+            if any(isinstance(y, ast.Name) and y.id in al for y in ast.walk(v)):
+                for t in ts:
+                    for y in ast.walk(t):
+                        if isinstance(y, ast.Name) and y.id not in al:
+                            al.add(y.id)
+                            ch = True
+    return al
+
+
+def definito_py(an, O, nome, N=None):
+    """(D8) NOME defined in the test file in the strict sense: a parameter of Tn whose fixture of the file is its only
+    binding and has one return of an admitted right-hand side, or (not a parameter) one assignment at module level,
+    its only binding in the module, never changed outside the new node N of Tn (mutato_py). "" = defined, otherwise
+    the reason"""
+    legati, imp = legati_py(an)
+    if nome in imp:
+        return "imported name"
+    params = [a.arg for a in O.args.posonlyargs + O.args.args + O.args.kwonlyargs]
+    if nome in params:
+        fx = [s for s in an.body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) and s.name == nome]
+        if len(fx) != 1 or legati.get(nome, 0) != 1:
+            return "fixture not defined once in the file"
+        f = fx[0]
+        if not any(nome_chiamato(d.func if isinstance(d, ast.Call) else d) == "fixture" for d in f.decorator_list):
+            return "not a fixture"
+        corpo = f.body[1:] if f.body and isinstance(f.body[0], ast.Expr) and isinstance(f.body[0].value, ast.Constant) else f.body
+        if len(corpo) != 1 or not isinstance(corpo[0], ast.Return) or corpo[0].value is None:
+            return "fixture without one return"
+        return "" if rhs_py(corpo[0].value, legati) else "right-hand side of the fixture"
+    defs = [s for s in an.body if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name)
+            and s.targets[0].id == nome]
+    if len(defs) != 1 or legati.get(nome, 0) != 1:
+        return "not defined once at module level"
+    w = mutato_py(an, N if N is not None else O, nome)
+    if w:  # MUTATO-FUORI
+        return w
+    return "" if rhs_py(defs[0].value, legati) else "right-hand side of the definition"
+
+
+def e_patch(c):
+    """a call of patch, mock.patch, patch.object, patch.dict, patch.multiple (unittest.mock)"""
+    if not isinstance(c, ast.Call):
+        return False
+    f = c.func
+    if isinstance(f, ast.Attribute) and f.attr in ("object", "dict", "multiple"):
+        f = f.value
+    return (isinstance(f, ast.Name) and f.id == "patch") or (isinstance(f, ast.Attribute) and f.attr == "patch")
+
+
+def avvio(s):
+    """[m =] X.start(): (target or None, X)"""
+    t = None
+    if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
+        v, t = s.value, s.targets[0]
+    elif isinstance(s, ast.Expr):
+        v = s.value
+    else:
+        return None
+    if isinstance(v, ast.Call) and not v.args and not v.keywords and isinstance(v.func, ast.Attribute) and v.func.attr == "start":
+        return t, v.func.value
+    return None
+
+
+def patcher(s):
+    """p = <patch call>: (p, the call)"""
+    if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name) and e_patch(s.value):
+        return s.targets[0].id, s.value
+    return None
+
+
+def usa_nome(nodi, nome):
+    return any(isinstance(x, ast.Name) and x.id == nome for s in nodi for x in ast.walk(s))
+
+
+def assegna_attr(s):
+    """X.attr = v (one target) or setattr(X, "attr", v): (X, attr, v)"""
+    if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Attribute):
+        return s.targets[0].value, s.targets[0].attr, s.value
+    if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call) and isinstance(s.value.func, ast.Name) and \
+            s.value.func.id == "setattr" and len(s.value.args) == 3 and not s.value.keywords and \
+            isinstance(s.value.args[1], ast.Constant) and isinstance(s.value.args[1].value, str):
+        return s.value.args[0], s.value.args[1].value, s.value.args[2]
+    return None
+
+
+def mp_setattr(s):
+    """monkeypatch.setattr(X, "attr", v): (X, attr, v)"""
+    if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call) and isinstance(s.value.func, ast.Attribute) and \
+            s.value.func.attr == "setattr" and isinstance(s.value.func.value, ast.Name) and \
+            s.value.func.value.id == "monkeypatch" and len(s.value.args) == 3 and not s.value.keywords and \
+            isinstance(s.value.args[1], ast.Constant) and isinstance(s.value.args[1].value, str):
+        return s.value.args[0], s.value.args[1].value, s.value.args[2]
+    return None
+
+
+def radice_nome(x):
+    while isinstance(x, ast.Attribute):
+        x = x.value
+    return x.id if isinstance(x, ast.Name) else None
+
+
+def args_mp(a, b):
+    """the parameters of the new Tn are the old ones plus monkeypatch (or the same, if it was there already)"""
+    if dd(a) == dd(b):
+        return any(x.arg == "monkeypatch" for x in a.args + a.kwonlyargs + a.posonlyargs)
+    if any(x.arg == "monkeypatch" for x in a.args + a.kwonlyargs + a.posonlyargs):
+        return False
+    k = [i for i, x in enumerate(b.args) if x.arg == "monkeypatch" and x.annotation is None]
+    if len(k) != 1:
+        return False
+    c = copymod.deepcopy(b)
+    del c.args[k[0]]
+    return dd(c) == dd(a)
+
+
+def perche_py(O, N, imp):
+    """the reason of a correction that is not a transformation of the list (for the person: tokens in English)"""
+    vecchie = set(dd(x) for x in ast.walk(O) if isinstance(x, ast.AST))
+    for x in ast.walk(N):
+        if not isinstance(x, ast.AST) or ast.dump(x) in vecchie:
+            continue
+        if isinstance(x, ast.Call):
+            nm = nome_chiamato(x.func)
+            if nm == "reload":
+                return "importlib.reload added"
+            if nm in ("clear", "cache_clear") or nm.startswith("reset"):
+                return "reset of an object (%s) added" % nm
+            if e_patch(x) or nm == "setattr":
+                return "new patch or write (%s)" % nm
+        if isinstance(x, (ast.Assign, ast.AugAssign)):
+            ts = x.targets if isinstance(x, ast.Assign) else [x.target]
+            if any(isinstance(t, (ast.Attribute, ast.Subscript)) and radice_nome(t) in imp for t in ts):
+                return "write to the state of an imported module"
+    return "not a transformation of the closed list"
+
+
+def trasf_py(O, N, cl, an):
+    """(D8) the transformation of the list that turns the old node of Tn into the new one: (form, "") or (None, reason)"""
+    _l, imp = legati_py(an)
+    if type(O) is not type(N) or O.name != N.name or dd(O.decorator_list) != dd(N.decorator_list) or \
+            dd(O.returns) != dd(N.returns):
+        return None, "decorators or signature changed"
+    Ob, Nb = O.body, N.body
+    i = 0
+    while i < min(len(Ob), len(Nb)) and dd(Ob[i]) == dd(Nb[i]):
+        i += 1
+    if cl == "patch-non-ripristinata":
+        if len(Ob) == len(Nb) and i < len(Ob) and dd(Ob[i + 1:]) == dd(Nb[i + 1:]) and args_mp(O.args, N.args):
+            a, b = assegna_attr(Ob[i]), mp_setattr(Nb[i])
+            if a and b and dd(a[0]) == dd(b[0]) and a[1] == b[1] and dd(a[2]) == dd(b[2]):  # STESSO-BERSAGLIO
+                if radice_nome(a[0]) is None or radice_nome(a[0]) in alias_importati(an, imp):  # BERSAGLIO-DEL-TEST
+                    return None, "monkeypatch of a target imported from a module (%s)" % (radice_nome(a[0]) or "-")
+                return "monkeypatch.setattr", ""
+        if dd(O.args) == dd(N.args) and len(Nb) == i + 1 and i < len(Ob):
+            w = Nb[i]
+            av = avvio(Ob[i])
+            pa = patcher(Ob[i])
+            if isinstance(w, (ast.With, ast.AsyncWith)) and len(w.items) == 1:
+                it = w.items[0]
+                if av and e_patch(av[1]) and dd(it.context_expr) == dd(av[1]) and dd(it.optional_vars) == dd(av[0]) \
+                        and Ob[i + 1:] and dd(w.body) == dd(Ob[i + 1:]):  # WITH-FINO-ALLA-FINE
+                    return "with patch", ""
+                av2 = avvio(Ob[i + 1]) if pa and i + 1 < len(Ob) else None
+                if av2 and isinstance(av2[1], ast.Name) and av2[1].id == pa[0] and dd(it.context_expr) == dd(pa[1]) and \
+                        dd(it.optional_vars) == dd(av2[0]) and Ob[i + 2:] and dd(w.body) == dd(Ob[i + 2:]) and \
+                        not usa_nome(Ob[i + 2:], pa[0]):
+                    return "with patch", ""
+                return None, "with that does not hold exactly the statements after start()"
+            if isinstance(w, ast.Try) and not w.handlers and not w.orelse and len(w.finalbody) == 1 and i >= 2 and \
+                    Ob[i:] and dd(w.body) == dd(Ob[i:]):
+                st = avvio(Ob[i - 1])
+                fb = w.finalbody[0]
+                pp = [patcher(s) for s in Ob[:i - 1]]
+                if st and isinstance(st[1], ast.Name) and any(p and p[0] == st[1].id for p in pp) and \
+                        isinstance(fb, ast.Expr) and isinstance(fb.value, ast.Call) and not fb.value.args and \
+                        not fb.value.keywords and isinstance(fb.value.func, ast.Attribute) and \
+                        fb.value.func.attr == "stop" and dd(fb.value.func.value) == dd(st[1]) and \
+                        not any(isinstance(x, ast.Attribute) and x.attr == "stop" and dd(x.value) == dd(st[1])
+                                for x in ast.walk(O)):  # TRY-FINO-ALLA-FINE
+                    return "stop in finally", ""
+                return None, "finally that does not stop the patcher started just before"
+        return None, perche_py(O, N, imp)
+    # stato-condiviso: one Name NOME wrapped in copy.deepcopy(NOME), at its first use in Tn
+    dif = []
+    diff_ast(O, N, dif)
+    if len(dif) == 1:
+        o, n = dif[0]
+        if isinstance(o, ast.Name) and isinstance(o.ctx, ast.Load) and isinstance(n, ast.Call) and len(n.args) == 1 and \
+                not n.keywords and isinstance(n.func, ast.Attribute) and n.func.attr == "deepcopy" and \
+                isinstance(n.func.value, ast.Name) and n.func.value.id == "copy" and dd(n.args[0]) == dd(o):
+            if not any(import_copy(s) for s in an.body) or _l.get("copy", 0) != 1:
+                return None, "copy is not the module copy (import copy)"
+            usi = sorted((x.lineno, x.col_offset) for s in Ob for x in ast.walk(s) if isinstance(x, ast.Name) and x.id == o.id)
+            if not usi or usi[0] != (o.lineno, o.col_offset):  # PRIMO-USO
+                return None, "deepcopy not at the first use of %s" % o.id
+            w = definito_py(an, O, o.id, N)
+            if w:  # DEFINITO-NEL-FILE
+                return None, "%s is not defined in the test file (%s)" % (o.id, w)
+            return "copy.deepcopy", ""
+    return None, ("more than one change" if len(dif) > 1 else perche_py(O, N, imp))
+
+
+def js_corpo(testo, foglia):
+    """(start, end) offsets of the body of Tn: from the start of the line of it(/test( whose literal title is the leaf
+    to the closing parenthesis opened there, counting () {} [] outside strings and comments. None + reason when not
+    delimitable: no such line (name), several (body), a template with ${, a regex literal, an unclosed count"""
+    linee, pos, cand = testo.split("\n"), 0, []
+    for l in linee:
+        m = TITLE.search(l)
+        if m and ACC_JS_TEST.search(l[:m.start(1)]) and m.group(1)[1:-1] == foglia:
+            cand.append((pos, pos + l.index("(", m.start(0))))
+        pos += len(l) + 1
+    if len(cand) != 1:
+        return None, ("name" if not cand else "body")
+    ini, i = cand[0]
+    prof, n, prev = 0, len(testo), "("
+    while i < n:
+        ch = testo[i]
+        if ch in "\"\x27`":
+            j = i + 1
+            while j < n and testo[j] != ch:
+                if testo[j] == "\\":
+                    j += 1
+                elif ch == "`" and testo.startswith("${", j):
+                    return None, "template"
+                elif ch != "`" and testo[j] == "\n":
+                    return None, "unclosed"
+                j += 1
+            if j >= n:
+                return None, "unclosed"
+            i, prev = j + 1, ch
+            continue
+        if testo.startswith("//", i):
+            k = testo.find("\n", i)
+            i = n if k < 0 else k
+            continue
+        if testo.startswith("/*", i):
+            k = testo.find("*/", i + 2)
+            if k < 0:
+                return None, "unclosed"
+            i = k + 2
+            continue
+        if ch == "/":   # a regex literal (not a division) after an operator, a brace or a keyword: not verifiable
+            pw = re.search(r"([A-Za-z_$][\w$]*)\s*$", testo[max(0, i - 40):i])
+            if prev in "(,=:[!&|?{};+-*%<>~^}" or (pw and pw.group(1) in JS_KW_REGEX and prev == pw.group(1)[-1]):
+                return None, "regex"
+        if ch in "([{":
+            prof += 1
+        elif ch in ")]}":
+            prof -= 1
+            if prof == 0:
+                return (ini, i + 1), ""
+        if not ch.isspace():
+            prev = ch
+        i += 1
+    return None, "unclosed"
+
+
+JS_KW_REGEX = ("return", "typeof", "case", "in", "of", "void", "delete", "instanceof", "new", "throw", "yield", "await",
+               "do", "else")
+
+
+def protetti_js(corpo, attesi):
+    """the protected lines of Tn: a line of its body, not a comment, holding an expected text and expect( or assert"""
+    out = []
+    for l in corpo.split("\n"):
+        if COMMENT.match(l) and not l.strip().startswith("*/"):
+            continue
+        if ("expect(" in l or "assert" in l) and any(nrm(a) in nrm(l) for a in attesi):
+            out.append(nrm(l))
+    return out
+
+
+def righe_r(s):
+    """the lines of a body for D8 and D1 inside it: only the leading and trailing spaces stripped, blank lines ignored,
+    never squeezed inside the line (a space changed inside a string is a change)"""
+    return [l.strip() for l in s.split("\n") if l.strip()]
+
+
+JS_ID = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)(?![\w$])")
+JS_IMPORT = re.compile(r"^\s*import\b")
+
+
+def fuori_stringhe(l):
+    """the spans of the string literals of a line"""
+    return [(m.start(), m.end()) for m in LITERAL.finditer(l)]
+
+
+def ids_js(l):
+    """the identifiers of a line outside its string literals: (start, end, name)"""
+    sp = fuori_stringhe(l)
+    return [(m.start(1), m.end(1), m.group(1)) for m in JS_ID.finditer(l) if not any(a <= m.start(1) < b for a, b in sp)]
+
+
+JS_COSTANTI = ("true", "false", "null", "undefined", "NaN", "Infinity")
+
+
+def rhs_js(r, testo):
+    """(D8, «definito nel file di test») the right-hand side of the declaration: an object or array literal, a constant,
+    new Map(...) / new Set(...) or Array.from of a literal; outside strings no identifier but the keys of an object
+    (name:) and the constants, so no imported name; no template literal"""
+    r = r.strip().rstrip(";").strip()
+    if not r or "`" in r:
+        return False
+    usati = []
+    for p in ("new Map(", "new Set(", "Array.from("):
+        if r.startswith(p) and r.endswith(")"):
+            if p.startswith("new") and any(JS_IMPORT.match(l) and re.search(r"\b" + p[4:-1] + r"\b", l) for l in testo.split("\n")):
+                return False
+            r = r[len(p):-1].strip()
+            if p == "Array.from(" and r[:1] not in ("[", "{"):
+                return False
+            break
+    if not (r[:1] in ("[", "{") or re.match(r"^-?[0-9][0-9_.eE+-]*$", r) or (LITERAL.fullmatch(r) and r[0] != "`")
+            or r in JS_COSTANTI):
+        return False
+    for a, b, nm in ids_js(r):
+        if nm in JS_COSTANTI:
+            continue
+        if r[b:].lstrip().startswith(":") and r[:a].rstrip()[-1:] in ("{", ","):   # a key of an object literal
+            continue
+        usati.append(nm)
+    return not usati
+
+
+JS_MUTA = ("push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete",
+           "clear", "$patch", "$reset")
+
+
+def mutato_js(fuori, nome):
+    """(D8, «definito nel file di test») NOME changed in the text outside the body of Tn (strings blanked): an assignment
+    (=, op=) of NOME or of NOME.x / NOME[...], ++ / --, delete, a mutating method (NOME.push(, .set(, .$patch(, …),
+    Object.assign / defineProperty of NOME, NOME inside a destructuring assignment. The declaration itself excluded."""
+    t = LITERAL.sub("\"\"", fuori)
+    N = r"(?<![\w$.])" + re.escape(nome) + r"(?![\w$])"
+    acc = r"(?:\s*(?:\.\s*[\w$]+|\[[^\]]*\]))*"
+    for m in re.finditer(N + acc + r"\s*(?:\*\*|<<|>>>?|\|\||&&|\?\?|[-+*/%&|^])?=(?!=)", t):
+        if not re.search(r"(?:const|let|var)\s+$", t[:m.start()]):
+            return "assigned outside the test"
+    if re.search(r"(?:\+\+|--)\s*" + N + "|" + N + acc + r"\s*(?:\+\+|--)|\bdelete\s+" + N, t):
+        return "changed outside the test"
+    k = re.search(N + acc + r"\s*\.\s*(" + "|".join(re.escape(x) for x in JS_MUTA) + r")\s*\(", t)
+    if k:
+        return "%s.%s() outside the test" % (nome, k.group(1))
+    if re.search(r"\bObject\s*\.\s*(?:assign|defineProperty|defineProperties|setPrototypeOf)\s*\(\s*" + N, t):
+        return "Object.assign of %s outside the test" % nome
+    if re.search(r"[\[{][^\]};=]*" + N + r"[^\]};=]*[\]}]\s*=(?!=)", t):
+        return "destructuring assignment outside the test"
+    return ""
+
+
+def definito_js(testo, nome, fuori=""):
+    """(D8) NOME declared in the test file in the strict sense: one declaration in the whole file, «const NOME = …» at
+    module level (column 0; let is refused: the stricter choice, a let can be rebound by a hook), never imported, never
+    changed outside the body of Tn (mutato_js on <fuori>), with an admitted right-hand side. "" = defined, otherwise the
+    reason"""
+    linee = testo.split("\n")
+    if any(JS_IMPORT.match(l) and re.search(r"(?<![\w$])" + re.escape(nome) + r"(?![\w$])", l) for l in linee):
+        return "imported name"
+    dich = re.findall(r"(?<![\w$.])(?:const|let|var|function|class)\s+" + re.escape(nome) + r"(?![\w$])", testo)
+    m = [i for i, l in enumerate(linee) if re.match(r"^(?:export\s+)?const\s+" + re.escape(nome) + r"\s*=", l)]  # SOLO-CONST
+    if len(dich) != 1 or len(m) != 1:
+        return "not declared once at module level with const"
+    w = mutato_js(fuori, nome)
+    if w:  # MUTATO-FUORI
+        return w
+    resto = "\n".join(linee[m[0]:])
+    resto = resto[resto.index("=") + 1:]
+    prof, out, i = 0, [], 0
+    while i < len(resto):
+        ch = resto[i]
+        if ch in "\"\x27`":
+            k = LITERAL.match(resto, i)
+            if not k:
+                return "right-hand side of the declaration"
+            out.append(k.group(0))
+            i = k.end()
+            continue
+        if ch in "([{":
+            prof += 1
+        elif ch in ")]}":
+            prof -= 1
+        elif prof == 0 and ch in ";\n" and "".join(out).strip():
+            break
+        out.append(ch)
+        i += 1
+    return "" if rhs_js("".join(out), testo) else "right-hand side of the declaration"
+
+
+JS_RIPRISTINO = re.compile(r"^([A-Za-z_$][\w$]*)\.mockRestore\(\);?$")
+JS_SPIA = re.compile(r"(?<![\w$.])(?:vi\s*\.\s*)?spyOn\s*\(|(?<![\w$])vi\s*\.\s*spyOn\s*\(")   # vi.spyOn(, vi . spyOn (, spyOn(
+
+
+def vitest_major(path):
+    """the major version of the vitest installed for the module of path (node_modules/vitest/package.json from the root
+    of the module up to the repository root); None when not found"""
+    root = os.path.abspath(_CONF.get("root") or ".")
+    mt, _k = modulo(path)
+    d = os.path.abspath(os.path.join(root, radice(mt) if mt is not None else ""))
+    while True:
+        js = jload(os.path.join(d, "node_modules", "vitest", "package.json"))
+        if isinstance(js, dict):
+            k = re.match(r"^\D*([0-9]+)", str(js.get("version") or ""))
+            return int(k.group(1)) if k else None
+        if d == root or os.path.dirname(d) == d or not d.startswith(root):
+            return None
+        d = os.path.dirname(d)
+JS_TUTTI = re.compile(r"^vi\.restoreAllMocks\(\);?$")
+JS_AVVOLGI = (("structuredClone", "structuredClone(%s)"), ("spread", "{ ...%s }"), ("spread", "{...%s}"),
+              ("spread", "[...%s]"), ("spread", "[ ...%s ]"))
+
+
+def perche_js(ol, nl):
+    nuove = [l for l in nl if l not in ol]
+    for l in nuove:
+        if re.search(r"\b(?:reset\w*|clear\w*|mockClear|mockReset|resetModules|restoreAllMocks|mockRestore)\(", l):
+            return "reset or restore not in the closed list"
+        if JS_SPIA.search(l) or "vi.mock(" in l or "vi.fn(" in l:
+            return "new mock or spy"
+    return "not a transformation of the closed list"
+
+
+def trasf_js(cl, ob, nb, testo_n, fuori_n, major=None):
+    """(D8, vitest) the transformation of the list between the old and the new body of Tn (lines compared raw, only
+    stripped at the ends, blank lines ignored: righe_r): (form, "") or (None, reason). restoreAllMocks assumes the
+    semantics of vitest >= 3 (it restores only the vi.spyOn spies): refused when the installed vitest is older"""
+    ol, nl = righe_r(ob), righe_r(nb)
+    if len(ol) < 2 or len(nl) < 2 or ol[0] != nl[0] or ol[-1] != nl[-1]:
+        return None, "first or last line of the body changed"
+    if cl == "patch-non-ripristinata":
+        if len(nl) == len(ol) + 4 and nl[-4] == "} finally {" and nl[-2] == "}":
+            k = 0
+            while k < len(ol) - 1 and ol[k] == nl[k]:
+                k += 1
+            r = nl[-3]
+            if nl[k] == "try {" and nl[k + 1:-4] == ol[k:-1] and k < len(ol) - 1:   # TRY-FINO-ALLA-FINE
+                spie = [j for j in range(1, k) if JS_SPIA.search(ol[j])]
+                m = JS_RIPRISTINO.match(r)
+                if m:
+                    if any(re.match(r"^(?:const|let|var)\s+" + re.escape(m.group(1)) + r"\s*=\s*(?:vi\s*\.\s*)?spyOn\s*\(", ol[j]) for j in spie):  # SPIA-NEL-CORPO
+                        return "mockRestore in finally", ""
+                    return None, "mockRestore of %s, not a vi.spyOn created in the test before the try" % m.group(1)
+                if JS_TUTTI.match(r):
+                    if not spie:
+                        return None, "restoreAllMocks without a vi.spyOn created in the test before the try"
+                    if JS_SPIA.search(fuori_n):  # NESSUNA-SPIA-FUORI
+                        return None, "restoreAllMocks with a vi.spyOn outside the test"
+                    if major is not None and major < 3:  # VITEST-3
+                        return None, "restoreAllMocks with vitest %d (< 3: it also resets the vi.fn mocks)" % major
+                    return "restoreAllMocks in finally", ""
+                return None, "finally with something other than the restore"
+        return None, perche_js(ol, nl)
+    dif = [j for j in range(len(ol)) if len(ol) == len(nl) and ol[j] != nl[j]]
+    if len(ol) != len(nl) or len(dif) != 1:
+        return None, ("more than one change" if len(dif) > 1 else perche_js(ol, nl))
+    j = dif[0]
+    for a, b, nm in ids_js(ol[j]):
+        for forma, w in JS_AVVOLGI:
+            if ol[j][:a] + (w % nm) + ol[j][b:] != nl[j]:
+                continue
+            if any(x[2] == nm for l in ol[1:j] for x in ids_js(l)) or any(x[2] == nm and x[0] < a for x in ids_js(ol[j])):  # PRIMO-USO
+                return None, "copy not at the first use of %s" % nm
+            w2 = definito_js(testo_n, nm, fuori_n)
+            if w2:  # DEFINITO-NEL-FILE
+                return None, "%s is not declared in the test file (%s)" % (nm, w2)
+            return forma, ""
+    return None, perche_js(ol, nl)
+
+
+def cmd_corretto(M, tid, cl_in, vp, np_, run):
+    """1.9.0 (K1, interface (b)): the comparison of the old (test-red) and the new version of the file of Tn. Stdout, in
+    this order: zero or more «violazione <key>: <detail>» (d_outside, d_skip, d_assert, d_transform), one «zone protette:
+    <n>» (the protected nodes or lines of the old version), and only without violations one «trasformazione: <class>/
+    <runner> — <form>». Exit 0 no violation and a transformation · 1 a violation · 3 unreadable."""
+    T = M["tests"].get(tid)
+    if T is None:
+        print(_msg.T("plan-check-180.dev_no_row", id=tid))
+        return 3
+    cl = "rilievo" if cl_in == "rilievo" else CLASSI_DIF[cl_in]   # 1.9.3 (S5): rilievo only here, never in CLASSI_DIF
+    rs = jload(os.path.join(run, "test-red", "rossi.json"))
+    if not isinstance(rs, dict) or not isinstance(rs.get("test"), dict) or not isinstance(rs["test"].get(tid), dict):
+        print("rossi.json: " + tid)
+        return 3
+    nome = rs["test"][tid].get("nome")
+    try:
+        with open(vp, "rb") as fh:
+            so = fh.read().replace(b"\r", b"").decode("utf-8")
+        with open(np_, "rb") as fh:
+            sn = fh.read().replace(b"\r", b"").decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        print("file: " + vp + " " + np_)
+        return 3
+    viol = []
+    def v(k, det):
+        viol.append("violazione %s: %s" % (k, det))
+    def fine(nz, forma=None, runner=""):
+        if forma is None and not viol:
+            v("d_transform", "-")
+        for x in sorted(viol, key=lambda y: ["d_outside", "d_skip", "d_assert", "d_transform"].index(y.split(":")[0][11:])):
+            print(x)
+        print("zone protette: %d" % nz)
+        if viol:
+            return 1
+        print("trasformazione: %s/%s — %s" % (cl, runner, forma))
+        return 0
+    attesi = testi_attesi(T)
+    ko, kn = SALTO.findall(so), SALTO.findall(sn)
+    if len(kn) > len(ko):  # SALTI
+        v("d_skip", ", ".join(sorted(set(kn))))
+    if not nome:
+        v("d_outside", "%s: no name of %s in rossi.json" % (T["path"], tid))
+        return fine(0)
+    if cl == "rilievo":
+        return rilievo_r3(T, nome, so, sn, attesi, v, fine)
+    if T["path"].endswith(".py"):
+        try:
+            ao, an = ast.parse(so), ast.parse(sn)
+        except (SyntaxError, ValueError) as e:
+            v("d_outside", "%s: not parsable (%s)" % (T["path"], str(e)[:100]))
+            return fine(0)
+        xo, xn = nodo_py(ao, nome), nodo_py(an, nome)
+        if xo is None:
+            v("d_outside", "%s: %s not found in the old version" % (T["path"], nome))
+            return fine(0)
+        po = protetti_py(xo[2], attesi)
+        if xn is None:
+            v("d_assert", "%s disappeared" % nome)
+            return fine(len(po))
+        # D1: the module without the node of Tn (imports, fixtures also autouse, module code, the other tests) is the
+        # version of test-red, save the «import copy» that D8 admits for stato-condiviso
+        mo, mn = copymod.deepcopy(ao), copymod.deepcopy(an)
+        yo, yn = nodo_py(mo, nome), nodo_py(mn, nome)
+        yo[0][yo[1]] = ast.Pass()
+        yn[0][yn[1]] = ast.Pass()
+        copia = False
+        if dd(mo.body) != dd(mn.body):  # MODULO-FUORI-DA-TN
+            k = [i for i, s in enumerate(mn.body) if import_copy(s)]
+            if cl == "stato-condiviso" and len(k) == 1 and not any(import_copy(s) for s in mo.body) and \
+                    dd(mn.body[:k[0]] + mn.body[k[0] + 1:]) == dd(mo.body):
+                copia = True
+            else:
+                v("d_outside", T["path"])
+        pn = protetti_py(xn[2], attesi)
+        if not po:  # NODI-PROTETTI
+            v("d_assert", "none")
+        elif sorted(po) != sorted(pn):
+            v("d_assert", "%d -> %d" % (len(po), len(pn)))
+        forma, why = trasf_py(xo[2], xn[2], cl, an)  # D8
+        if forma is not None and forma not in FORME_D8[(cl, "pytest")]:
+            forma, why = None, "%s is not a form of %s" % (forma, cl)
+        if forma is not None and copia and forma != "copy.deepcopy":
+            v("d_outside", "import copy")
+        if forma is None:
+            v("d_transform", why)
+        return fine(len(po), forma, "pytest")
+    if T["path"].endswith(ACC_JS_EXT):
+        leaf = nomi().foglia(nome, nomi().SEP_VITEST)
+        bo, wo = js_corpo(so, leaf)
+        if bo is None:
+            v("d_outside", "%s: body of %s (%s)" % (T["path"], nome, wo))
+            return fine(0)
+        po = protetti_js(so[bo[0]:bo[1]], attesi)
+        bn, wn = js_corpo(sn, leaf)
+        if bn is None:
+            v("d_assert" if wn == "name" else "d_outside", "%s (%s)" % (nome, wn))
+            return fine(len(po))
+        if so[:bo[0]] != sn[:bn[0]] or so[bo[1]:] != sn[bn[1]:]:  # BYTE-FUORI-DAL-CORPO
+            v("d_outside", T["path"])
+        pn = protetti_js(sn[bn[0]:bn[1]], attesi)
+        if not po:  # RIGHE-PROTETTE
+            v("d_assert", "none")
+        elif sorted(po) != sorted(pn):
+            v("d_assert", "%d -> %d" % (len(po), len(pn)))
+        forma, why = trasf_js(cl, so[bo[0]:bo[1]], sn[bn[0]:bn[1]], sn, sn[:bn[0]] + sn[bn[1]:], vitest_major(T["path"]))  # D8
+        if forma is None:
+            v("d_transform", why)
+        return fine(len(po), forma, "vitest")
+    v("d_transform", "language of %s" % T["path"])
+    return fine(0)
+
+
+# ── 1.9.3 (S5): an acceptance test changed by the fix because a finding of the review asks for it, the family
+# «rilievo-test: <Tn> — <key> — <why>» («finding-test: »). The finding comes from the result.json of the review (data of
+# the driver), its key is that of driver.py chiavi_rilievi; Tn is mapped here on the tree the review saw.
+SEV_RILIEVO = ("blocker", "major")
+
+
+def chiave_rilievo(f):
+    """the key of a finding, as driver.py chiavi_rilievi: sha256 of its JSON with sorted keys, 8 hex"""
+    import hashlib
+    return hashlib.sha256(json.dumps(f, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:8]
+
+
+def rilievi_di(run, review):
+    """the findings of <run>/log/<review>.result.json, None when unreadable"""
+    d = jload(os.path.join(run, "log", review + ".result.json"))
+    ff = d.get("finding") if isinstance(d, dict) else None
+    return ff if isinstance(ff, list) else None
+
+
+def ultima_review(run):
+    """the review label with the highest number that has a result.json, None without one"""
+    best, lg = None, os.path.join(run, "log")
+    for n in (os.listdir(lg) if os.path.isdir(lg) else []):
+        m = re.match(r"^(([0-9]+)-review)\.result\.json$", n)
+        if m and (best is None or int(m.group(2)) > best[0]):
+            best = (int(m.group(2)), m.group(1))
+    return best[1] if best else None
+
+
+def blob_albero(root, albero, p):
+    import subprocess
+    r = subprocess.run(["git", "-C", root, "cat-file", "blob", "%s:%s" % (albero, p)], capture_output=True)
+    if r.returncode != 0:
+        return None
+    try:
+        return r.stdout.replace(b"\r", b"").decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def righe_corpo(src, path, nome):
+    """(first, last) line, 1-based, of the test <nome> in <src> (Python: its node with the decorators; JS: js_corpo)"""
+    if path.endswith(".py"):
+        try:
+            x = nodo_py(ast.parse(src), nome)
+        except (SyntaxError, ValueError):
+            return None
+        if x is None:
+            return None
+        return min([x[2].lineno] + [d.lineno for d in x[2].decorator_list]), x[2].end_lineno
+    if path.endswith(ACC_JS_EXT):
+        b, _w = js_corpo(src, nomi().foglia(nome, nomi().SEP_VITEST))
+        return None if b is None else (src.count("\n", 0, b[0]) + 1, src.count("\n", 0, b[1]) + 1)
+    return None
+
+
+def parola(x, t):
+    return re.search(r"(?<![A-Za-z0-9_])" + re.escape(x) + r"(?![A-Za-z0-9_])", t) is not None
+
+
+def cmd_rilievi(M, root, run, review, albero):
+    """«rilievi-test <spec> --run-dir <d> --review <label> --albero <tree>»: one line «<key>\\t<Tn>\\t<file>\\t<riga|->»
+    per blocker/major finding of log/<label>.result.json and acceptance test it hits: finding.file is the file of Tn in
+    rossi.json and (a) its line falls in the body of Tn in the version of the file at <tree> (the tree the review saw),
+    or (b) the line is null and the text holds the id Tn or the name of the test (whole words). Exit 0 (no line too),
+    3 unreadable"""
+    ff = rilievi_di(run, review)
+    rs = jload(os.path.join(run, "test-red", "rossi.json"))
+    tt = rs.get("test") if isinstance(rs, dict) else None
+    if ff is None or not isinstance(tt, dict):
+        return 3
+    srcs = {}
+    for f in ff:
+        if not isinstance(f, dict) or f.get("severita") not in SEV_RILIEVO:  # SOLO-BLOCKER-MAJOR
+            continue
+        k, fp, riga, testo = chiave_rilievo(f), f.get("file"), f.get("riga"), str(f.get("testo") or "")
+        for tid in M["order"]:
+            r = tt.get(tid)
+            if not isinstance(r, dict) or not r.get("file") or r.get("file") != fp:
+                continue
+            nome = str(r.get("nome") or "")
+            if riga is None:
+                hit = parola(tid, testo) or (nome != "" and parola(nome, testo))
+            elif type(riga) is int and nome:
+                if fp not in srcs:
+                    srcs[fp] = blob_albero(root, albero, fp)
+                c = righe_corpo(srcs[fp], fp, nome) if srcs[fp] is not None else None
+                hit = c is not None and c[0] <= riga <= c[1]   # CORPO-ALL-ALBERO
+            else:
+                hit = False
+            if hit:
+                print("%s\t%s\t%s\t%s" % (k, tid, fp, "-" if riga is None else riga))
+    return 0
+
+
+DEV_ISTRUZIONI_RILIEVO = ("Judge a finding-test change of the fix phase. Answer with three lines: «Deviation verdict: "
+                          "ACCEPT | STOP — <reason>», «Requirements still covered: <requirement IDs>» and «Finding: "
+                          "<key>». ACCEPT only if the change does what the finding asks and nothing else, every "
+                          "assertion of the test row still holds at least as strictly as before (no broader exception "
+                          "type, no looser comparison or tolerance, no removed case or branch, no assertion moved under "
+                          "a condition), and the test would still fail for an implementation that violates the row. "
+                          "STOP if the finding asks for a different expected behaviour than the plan row: that is a "
+                          "plan change. The `finding:` line is the finding of the review that asks for the change; the "
+                          "diff is of the test file from the post-tree of test-red. " + DEV_ALTRE)
+DEV_FINDING = re.compile(r"^[ \t>*_`-]*Finding:[ \t*_`]*(.*?)[ \t*_`]*$", re.M)
+
+
+def runner_ext(p):
+    return "pytest" if p.endswith(".py") else ("vitest" if p.endswith(ACC_JS_EXT) else "-")
+
+
+def dev_rilievo(M, ris, tid, k, run, review):
+    """1.9.3 (S5): «deviazione <result|-> <spec> <Tn> --famiglia rilievo-test --rilievo <key> --run-dir <d> [--review
+    <label>]»: the inputs of the judge (its fixed instructions, test row, trace rows, other rows, «finding:» from the
+    result.json of the review — the given one, else the last — «trasformazione:» of R3, «test file:»). The key must be a
+    blocker/major finding of that review. With the result of the judge: ACCEPT, every requirement of Tn, «Finding:» the
+    declared key. A failed check: «controllo: finding|judge|d_finding» then the STOP line, exit 1"""
+    righe = dict(M["plan"])
+    T = M["tests"].get(tid)
+    if T is None:
+        print(DEV_STOP + _msg.T("plan-check-180.dev_no_row", id=tid))
+        return 1
+    rv = review or ultima_review(run)
+    f = next((x for x in (rilievi_di(run, rv) if rv else None) or [] if isinstance(x, dict) and chiave_rilievo(x) == k), None)
+    if f is None or f.get("severita") not in SEV_RILIEVO:  # RILIEVO-DEL-DRIVER
+        return controllo("finding", _msg.T("plan-check-193.dev_no_finding", k=k, review=rv or "-"))
+    print("judge instructions: " + DEV_ISTRUZIONI_RILIEVO)
+    print("test row: " + righe.get(T["n"], ""))
+    ids = list(T["reqs"])
+    for n, r, ver in M["reqs"]:
+        if tid in items(ver):
+            print("trace row: " + righe.get(n, ""))
+            if r not in ids:
+                ids.append(r)
+    altre_righe(M, righe, T, tid)
+    print("finding: %s — %s %s:%s — %s" % (k, f.get("severita"), f.get("file"), "-" if f.get("riga") is None else f.get("riga"),
+                                          " ".join(str(f.get("testo") or "").split())[:1000]))
+    print("trasformazione: rilievo/%s — libera" % runner_ext(T["path"]))
+    print("test file: " + T["path"])
+    if ris == "-":
+        return 0
+    try:
+        with open(ris, encoding="utf-8", errors="replace") as fh:
+            t = fh.read().replace("\r", "")
+    except OSError:
+        return controllo("judge", _msg.T("plan-check-180.dev_no_result"))
+    v = DEV_ACCEPT.findall(t)
+    if not v or not re.match(r"ACCEPT\b(?!\s*\|)", v[-1]):
+        return controllo("judge", _msg.T("plan-check-180.dev_judge", v=(v[-1] if v else "-")[:200]))
+    c = DEV_COPERTI.findall(t)
+    cov = set(re.findall(r"[A-Za-z]+[0-9]+(?:\.[0-9]+)*", c[-1])) if c else set()
+    miss = [r for r in ids if r not in cov]
+    if miss:
+        return controllo("judge", _msg.T("plan-check-180.dev_req", r=", ".join(miss)))
+    kk = DEV_FINDING.findall(t)
+    if not kk or kk[-1].strip().lower() != k:  # CHIAVE-DEL-GIUDICE
+        return controllo("d_finding", _msg.T("plan-check-193.judge_finding", f=(kk[-1] if kk else "-")[:100], k=k))
+    print(DEV_OK)
+    return 0
+
+
+# R3 of the class rilievo (corretto --classe rilievo): the protected nodes of test-red contained in the new version
+# (raises with an expected text included), each with the same chain of the statements that hold it, no new early exit
+# before a protected node, nothing changed outside the body of Tn but added imports of new names; no closed list.
+RAISES_RILIEVO = True
+
+
+def testo_in(x, attesi):
+    cs = [y.value for y in ast.walk(x) if isinstance(y, ast.Constant) and isinstance(y.value, str)]
+    return any(nrm(a) in nrm(c) for a in attesi for c in cs)
+
+
+def protetto_rt(x, attesi):
+    """a protected node of the class rilievo: those of protetti_py, plus (RAISES_RILIEVO) a call of raises and the
+    withitem that holds it, with an expected text in its arguments (match=)"""
+    if isinstance(x, (ast.Assert, ast.Compare)) or (isinstance(x, ast.Call) and nome_chiamato(x.func).startswith("assert")):
+        return testo_in(x, attesi)
+    if RAISES_RILIEVO and isinstance(x, ast.Call) and nome_chiamato(x.func) == "raises":  # NODI-RAISES
+        return testo_in(x, attesi)
+    if RAISES_RILIEVO and isinstance(x, ast.withitem) and isinstance(x.context_expr, ast.Call) and \
+            nome_chiamato(x.context_expr.func) == "raises":
+        return testo_in(x.context_expr, attesi)
+    return False
+
+
+def pos_py(x):
+    x = x.context_expr if isinstance(x, ast.withitem) else x
+    return (x.lineno, x.col_offset)
+
+
+def catene_py(fn, attesi):
+    """the protected nodes of fn: (ast.dump, the types of the statements that hold it from fn down, its position)"""
+    out = []
+    def giu(n, cat):
+        for c in ast.iter_child_nodes(n):
+            cc = cat + (type(c).__name__,) if isinstance(c, ast.stmt) else cat
+            if protetto_rt(c, attesi):
+                out.append((ast.dump(c), cc, pos_py(c)))
+            giu(c, cc)
+    giu(fn, (type(fn).__name__,))
+    return out
+
+
+def salti_py(fn, prot):
+    """the jumps of fn (return, continue, break; never in a nested def, lambda or class) before a protected node, each
+    as (type, ast.dump of the first protected node after it)"""
+    pp, out = sorted((x[2], x[0]) for x in prot), []
+    def giu(n):
+        for c in ast.iter_child_nodes(n):
+            if isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            if isinstance(c, (ast.Return, ast.Continue, ast.Break)):
+                dopo = [d for p, d in pp if p > (c.lineno, c.col_offset)]
+                if dopo:
+                    out.append((type(c).__name__, dopo[0]))
+            giu(c)
+    giu(fn)
+    return out
+
+
+def includi(po, pn, so_, sn_):
+    """d_assert of the class rilievo ("" none): the protected nodes of test-red contained in the new ones, the same
+    chains for the same nodes, no new jump before a protected node"""
+    from collections import Counter
+    if not po:
+        return "none"
+    a, b = Counter(x[0] for x in po), Counter(x[0] for x in pn)
+    if a - b:  # INCLUSIONE-PROTETTI
+        return "%d -> %d" % (len(po), len(pn))
+    for k in a:
+        co, cn = Counter(x[1] for x in po if x[0] == k), Counter(x[1] for x in pn if x[0] == k)
+        if k in b and co - cn:  # CATENA-ANTENATI
+            return "catena"
+    if any(len(x) > 3 and x[3] for x in pn):  # GUARDIA-RIGA-PRIMA (JS only: the pytest nodes have no such field)
+        return "catena"
+    if Counter(sn_) - Counter(so_):  # USCITE-ANTICIPATE
+        return "catena"
+    return ""
+
+
+def importi_py(ao, mo, mn):
+    """the module of the new version without Tn = that of test-red plus Import/ImportFrom nodes only, each binding names
+    test-red binds nowhere (never *; none at all when test-red has «from x import *»): "" ok, otherwise the reason"""
+    if dd(mo.body) == dd(mn.body):
+        return ""
+    if any(isinstance(s, ast.ImportFrom) and any(a.name == "*" for a in s.names) for s in ast.walk(ao)):
+        return "import * in the test-red version"
+    legati, _imp = legati_py(ao)
+    gia = set(legati) | {a.arg for a in ast.walk(ao) if isinstance(a, ast.arg)}
+    i, nuovi = 0, set()
+    for s in mn.body:
+        if i < len(mo.body) and dd(s) == dd(mo.body[i]):
+            i += 1
+            continue
+        if not isinstance(s, (ast.Import, ast.ImportFrom)):
+            return "module changed outside the test"
+        for a in s.names:
+            if a.name == "*":
+                return "import *"
+            k = a.asname or (a.name.split(".")[0] if isinstance(s, ast.Import) else a.name)
+            if k in gia or k in nuovi:
+                return "import of a name already bound (%s)" % k
+            nuovi.add(k)
+    return "" if i == len(mo.body) else "module changed outside the test"
+
+
+JS_IMPORT_RIGA = re.compile(r"^\s*import\s+(.+?)\s+from\s+(\x27[^\x27]*\x27|\x22[^\x22]*\x22)\s*;?\s*$")
+
+
+def nomi_import_js(l):
+    """the local names of a one-line «import … from …», None when it is not one"""
+    m = JS_IMPORT_RIGA.match(l)
+    if not m:
+        return None
+    mm = re.match(r"^(?:([A-Za-z_$][\w$]*)\s*(?:,\s*|$))?(?:\{([^}]*)\}|\*\s+as\s+([A-Za-z_$][\w$]*))?$", m.group(1).strip())
+    if not mm or not (mm.group(1) or mm.group(2) is not None or mm.group(3)):
+        return None
+    out = [x for x in (mm.group(1), mm.group(3)) if x]
+    for x in (mm.group(2) or "").split(","):
+        if x.strip():
+            y = re.match(r"^([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$", x.strip())
+            if not y:
+                return None
+            out.append(y.group(2) or y.group(1))
+    return out
+
+
+def importi_js(op, np_, so):
+    """the text before the body of Tn: that of test-red plus one-line import lines before the first statement, each
+    binding identifiers the test-red file never uses: "" ok, otherwise the reason"""
+    if op == np_:
+        return ""
+    ol, nl = op.split("\n"), np_.split("\n")
+    usati = {x[2] for l in so.split("\n") for x in ids_js(l)}
+    i, nuovi, testa = 0, set(), True
+    for l in nl:
+        if i < len(ol) and l == ol[i]:
+            i += 1
+            if l.strip() and not COMMENT.match(l) and not JS_IMPORT.match(l):
+                testa = False
+            continue
+        nn = nomi_import_js(l)
+        if nn is None or not testa:
+            return "changed outside the test"
+        for k in nn:
+            if k in usati or k in nuovi:
+                return "import of a name already used (%s)" % k
+            nuovi.add(k)
+    return "" if i == len(ol) else "changed outside the test"
+
+
+JS_APRE = re.compile(r"^\s*(?:\}\s*)?(if|else|for|while|do|try|catch|finally|switch)\b")
+
+
+def righe_js(corpo, attesi):
+    """per line of a JS body: (line, its code without comments, protected?). Fail-closed: a line inside or touching a
+    /* … */ block is never a present protected line (BLOCCO-COMMENTO); a line inside the block has no code"""
+    out, inb = [], False
+    for l in corpo.split("\n"):
+        c0 = LITERAL.sub("\x22\x22", l)
+        tocca = inb or "/*" in re.sub(r"//.*$", "", c0)
+        if inb:
+            if "*/" not in c0:
+                out.append((l, "", False))
+                continue
+            inb, c0 = False, c0[c0.index("*/") + 2:]
+        c0 = re.sub(r"/\*.*?\*/", "", c0)
+        k, j = c0.find("//"), c0.find("/*")
+        if j >= 0 and (k < 0 or j < k):
+            inb, c0 = True, c0[:j]  # BLOCCO-APERTO
+        if COMMENT.match(l) and not l.strip().startswith("*/"):
+            out.append((l, "", False))
+            continue
+        prot = ("expect(" in l or "assert" in l) and any(nrm(a) in nrm(l) for a in attesi) and not tocca  # BLOCCO-COMMENTO
+        out.append((l, re.sub(r"//.*$", "", c0), prot))
+    return out
+
+
+def prima_js(righe, i):
+    """the previous code line of line i (blank, comment and block comment lines skipped): (line, stripped code, protected?)
+    or None at the top of the body"""
+    for l, c, p in reversed(righe[:i]):
+        if c.strip():
+            return l, c.strip(), p
+    return None
+
+
+def guardia_js(righe, i, rif):
+    """1.9.3 (review of S5, round 2), one general fail-closed rule: the previous code line of the protected line i is a
+    guard unless it ends a statement or opens or closes a block (ends with ; { }), or is a protected line or an assertion
+    line of test-red (ending with ) or ;), or is the very line before the same assertion in test-red. Anything else
+    (an if or loop condition, else, =>, a comma, && || ? :, an operator, an identifier, a call without ;) is a guard.
+    A protected line that itself starts with && || ? : is a guard too. rif: (the assertion lines of test-red, the
+    lines before each of its protected lines)"""
+    l, c, _ = righe[i]
+    if re.match(r"^(&&|\|\||\?|:)", c.strip()):
+        return True
+    pr = prima_js(righe, i)
+    if pr is None:
+        return False
+    pl, ps, pp = pr
+    if ps.endswith((";", "{", "}")):
+        return False
+    asserzione = ps.endswith((")", ";")) and ("expect(" in pl or "assert" in pl)
+    if asserzione and (pp or nrm(pl) in rif[0]):
+        return False
+    return ps not in rif[1].get(nrm(l), ())
+
+
+def rif_js(corpo, attesi):
+    """what guardia_js reads of test-red: its assertion lines, and the code line before each protected line"""
+    righe = righe_js(corpo, attesi)
+    asserzioni = {nrm(l) for l, c, p in righe if c.strip() and ("expect(" in l or "assert" in l)}
+    prima = {}
+    for i, (l, c, p) in enumerate(righe):
+        if p:
+            pr = prima_js(righe, i)
+            prima.setdefault(nrm(l), set()).add(pr[1] if pr else "")
+    return asserzioni, prima
+
+
+def barre_js(vecchio, nuovo):
+    """1.9.3 (review of S5, round 3), fail-closed (BARRA-FUORI-STRINGHE): regex literals are not masked, so the comment
+    strip and the brace count can be fooled by them. A line of the corrected body of Tn that is not byte-identical to a
+    line of the body in test-red and holds a / outside the masked string literals (a regex, a division, a comment after
+    code) is not readable: "" none, otherwise the reason. Pure comment lines pass: // at the start, or /* or * at the
+    start with no code after a */ (a line */ alone too)"""
+    righe = set(vecchio.split("\n"))
+    for l in nuovo.split("\n"):
+        s = l.strip()
+        if s.startswith("*/"):
+            puro = s == "*/"
+        elif s.startswith(("/*", "*")):
+            k = s.find("*/", 2 if s.startswith("/*") else 1)
+            puro = k < 0 or k == len(s) - 2
+        else:
+            puro = s.startswith("//")
+        if l in righe or puro:
+            continue
+        if "/" in LITERAL.sub("\x22\x22", l):
+            return _msg.T("plan-check-193.r3_js_slash")
+    return ""
+
+
+def catene_js(corpo, attesi, rif=None):
+    """the protected lines of a JS body (protetti_js) with the chain of the blocks that hold them (the kind of the line
+    that opened each brace: if, for, try, …, callback, block) and whether the line before guards them (guardia_js, read
+    against rif, the body of test-red; never for test-red itself), and the returns before a protected line, each as
+    (return, the first protected line after it)"""
+    stack, prot, ret = [], [], []
+    righe = righe_js(corpo, attesi)
+    rr = rif_js(rif, attesi) if rif is not None else None
+    for i, (l, c, p) in enumerate(righe):
+        if p:
+            prot.append((nrm(l), tuple(stack), i, rr is not None and guardia_js(righe, i, rr)))
+        if not c.strip():
+            continue
+        if re.search(r"(?<![\w$.])return(?![\w$])", c):
+            ret.append(i)
+        m = JS_APRE.match(c)
+        kind = m.group(1) if m else ("callback" if "=>" in c or re.search(r"\bfunction\b", c) else "block")
+        for ch in c:
+            if ch == "}" and stack:
+                stack.pop()
+            elif ch == "{":
+                stack.append(kind)
+    salti = []
+    for r in ret:
+        dopo = [x[0] for x in prot if x[2] > r]
+        if dopo:
+            salti.append(("return", dopo[0]))
+    return prot, salti
+
+
+def rilievo_r3(T, nome, so, sn, attesi, v, fine):
+    """R3 of S5 (corretto --classe rilievo), after d_skip; prints through v/fine of cmd_corretto"""
+    if T["path"].endswith(".py"):
+        try:
+            ao, an = ast.parse(so), ast.parse(sn)
+        except (SyntaxError, ValueError) as e:
+            v("d_outside", "%s: not parsable (%s)" % (T["path"], str(e)[:100]))
+            return fine(0)
+        xo, xn = nodo_py(ao, nome), nodo_py(an, nome)
+        if xo is None:
+            v("d_outside", "%s: %s not found in the old version" % (T["path"], nome))
+            return fine(0)
+        po = catene_py(xo[2], attesi)
+        if xn is None:
+            v("d_assert", "%s disappeared" % nome)
+            return fine(len(po))
+        # 1.9.3 (review of S5): the decorators of Tn as in test-red. importi_py replaces the whole node (decorators included)
+        # and catene_py walks the statements only: a wrapper added, removed or changed could swallow AssertionError
+        if dd(getattr(xo[2], "decorator_list", [])) != dd(getattr(xn[2], "decorator_list", [])):  # DECORATORI-TN
+            v("d_assert", "decorators of %s changed" % nome)
+        mo, mn = copymod.deepcopy(ao), copymod.deepcopy(an)
+        yo, yn = nodo_py(mo, nome), nodo_py(mn, nome)
+        yo[0][yo[1]] = ast.Pass()
+        yn[0][yn[1]] = ast.Pass()
+        w = importi_py(ao, mo, mn)  # MODULO-SOLO-IMPORT
+        if w:
+            v("d_outside", "%s (%s)" % (T["path"], w))
+        pn = catene_py(xn[2], attesi)
+        w = includi(po, pn, salti_py(xo[2], po), salti_py(xn[2], pn))
+        if w:
+            v("d_assert", w)
+        return fine(len(po), "libera", "pytest")
+    if T["path"].endswith(ACC_JS_EXT):
+        leaf = nomi().foglia(nome, nomi().SEP_VITEST)
+        bo, wo = js_corpo(so, leaf)
+        if bo is None:
+            v("d_outside", "%s: body of %s (%s)" % (T["path"], nome, wo))
+            return fine(0)
+        po, so_ = catene_js(so[bo[0]:bo[1]], attesi)
+        bn, wn = js_corpo(sn, leaf)
+        if bn is None:
+            v("d_assert" if wn == "name" else "d_outside", "%s (%s)" % (nome, wn))
+            return fine(len(po))
+        # 1.9.3 (review of S5, round 4), fail-closed and first: JS cannot be read here (automatic semicolons, multi-line
+        # strings and templates, regex literals, the value under test reassigned), so the body of Tn may not change at
+        # all, comment and blank lines included (CRLF read as LF). The checks below stay as a second line of defence
+        if so[bo[0]:bo[1]].replace("\r\n", "\n") != sn[bn[0]:bn[1]].replace("\r\n", "\n"):  # CORPO-JS-INVARIATO
+            v("d_assert", _msg.T("plan-check-193.r3_js_body", tn=nome))
+        w = importi_js(so[:bo[0]], sn[:bn[0]], so) if so[bo[1]:] == sn[bn[1]:] else "changed after the test"
+        if w:
+            v("d_outside", "%s (%s)" % (T["path"], w))
+        pn, sn_ = catene_js(sn[bn[0]:bn[1]], attesi, so[bo[0]:bo[1]])
+        wb = barre_js(so[bo[0]:bo[1]], sn[bn[0]:bn[1]])
+        if wb:  # BARRA-FUORI-STRINGHE
+            v("d_assert", wb)
+        w = includi(po, pn, so_, sn_)
+        if w:
+            v("d_assert", w)
+        return fine(len(po), "libera", "vitest")
+    v("d_transform", "language of %s" % T["path"])
+    return fine(0)
+
+
+def cmd_wbasis(spec, nr, fp, campo="tests"):
+    """scrive (o sostituisce) \u00b7 <campo> <fp> in coda alla riga Approved basis (riga nr), fine riga conservata;
+    1.9.3 (S9): the field is tests (default) or citati; fp "-" removes the field"""
+    if campo not in ("tests", "citati"):
+        return 1
     with open(spec, encoding="utf-8", newline="") as fh:
         lines = fh.read().splitlines(keepends=True)
     i = int(nr) - 1
@@ -2691,37 +5287,87 @@ def cmd_wbasis(spec, nr, fp):
     eol = lines[i][len(body):]
     if not body.startswith("Approved basis:"):
         return 1
-    body = re.sub(r"[ \t]*\u00b7[ \t]*tests[ \t]+[0-9a-f]+", "", body).rstrip()
-    lines[i] = body + " \u00b7 tests " + fp + eol
-    with open(spec + ".tests.tmp", "w", encoding="utf-8", newline="") as fh:
+    body = re.sub(r"[ \t]*\u00b7[ \t]*" + campo + r"[ \t]+[0-9a-f]+", "", body).rstrip()
+    lines[i] = body + ("" if fp == "-" else " \u00b7 " + campo + " " + fp) + eol
+    with open(spec + "." + campo + ".tmp", "w", encoding="utf-8", newline="") as fh:
         fh.write("".join(lines))
-    os.replace(spec + ".tests.tmp", spec)
+    os.replace(spec + "." + campo + ".tmp", spec)
+    return 0
+
+
+def cmd_code_paths():
+    """1.9.3 (N2-c.5): code_paths of the bash (the lines on stdin): the paths of the spans as toks reads them; a line
+    that the two readings read differently = exit 1 and no path"""
+    out = set()
+    for l in sys.stdin.read().split("\n"):
+        l = l.rstrip("\r")
+        if codes(l) != codes(l, False):  # CODE-PATHS-RIFIUTO
+            return 1
+        for c in codes(l):
+            c = c.replace("`", "")
+            if "/" not in c:
+                continue
+            c = re.sub(r"::.*", "", c)
+            c = re.sub(r":[0-9]+(-[0-9]+)?$", "", c)
+            c = re.sub(r"\s.*$", "", c)
+            if c:
+                out.add(c)
+    for c in sorted(out, key=lambda x: x.encode("utf-8")):
+        print(c)
     return 0
 
 
 cmd = sys.argv[1]
 if cmd == "wbasis":
-    sys.exit(cmd_wbasis(*sys.argv[2:5]))
+    sys.exit(cmd_wbasis(*sys.argv[2:6]))
+if cmd == "code_paths":
+    sys.exit(cmd_code_paths())
 _CONF["root"] = sys.argv[2]   # the repository root: maat.json by default, read at the first question (conf)
 M = build(load(), sys.argv[2])
 if not M["is2"] and cmd in ("lint2", "gen", "skeleton"):
     print(_msg.T("plan-check.not_applicable", cmd=cmd))
     sys.exit(0)
-if not M["is2"] and cmd in ("accept", "tests", "stubs", "rossi", "l2"):
+if not M["is2"] and cmd in ("accept", "tests", "stubs", "rossi", "l2", "additivo", "deviazione", "esiti", "corretto",
+                            "attesi", "toccati", "rilievi-test"):
     print(_msg.T("plan-check.not_applicable", cmd=cmd))
     sys.exit(2)
 if cmd == "accept":
     sys.exit(cmd_accept(M))
+elif cmd == "attesi":   # 1.9.3 (N2-c.4): the expected texts of a Tn as rossi reads them (run-phase.sh D3-TESTO)
+    if sys.argv[3] not in M["tests"]:
+        sys.exit(1)
+    for x in testi_attesi(M["tests"][sys.argv[3]]):
+        print(" ".join(x.split()))
+    sys.exit(0)
+elif cmd == "toccati":   # 1.9.3 (N2-c.4): the paths of ### File toccati as toks reads them, without ::name (run-phase.sh D1)
+    for x in M["files"]:
+        print(re.sub(r"::.*$", "", x))
+    sys.exit(0)
 elif cmd == "tests":
     sys.exit(cmd_tests(M, sys.argv[2]))
 elif cmd == "stubs":
-    sys.exit(cmd_stubs(M, sys.argv[2], sys.argv[3]))
+    sys.exit(cmd_stubs(M, sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else ""))
+elif cmd == "additivo":
+    sys.exit(cmd_additivo(M, sys.argv[3]))
+elif cmd == "deviazione" and len(sys.argv) > 5 and sys.argv[5] == "rilievo-test":   # 1.9.3 (S5): … fam key run review|-
+    sys.exit(dev_rilievo(M, sys.argv[3], sys.argv[4], sys.argv[6], sys.argv[7], "" if sys.argv[8] == "-" else sys.argv[8]))
+elif cmd == "rilievi-test":   # 1.9.3 (S5): root run review tree
+    sys.exit(cmd_rilievi(M, sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]))
+elif cmd == "deviazione" and len(sys.argv) > 5:   # 1.9.0 (K1): root ris tid test-difettoso classe|-
+    sys.exit(dev_difetto(M, sys.argv[3], sys.argv[4], "" if sys.argv[6] == "-" else sys.argv[6]))
+elif cmd == "deviazione":
+    sys.exit(cmd_deviazione(M, sys.argv[3], sys.argv[4]))
+elif cmd == "esiti":
+    sys.exit(cmd_esiti(M, sys.argv[2], sys.argv[3], sys.argv[4]))
+elif cmd == "corretto":   # 1.9.0 (K1): root tid classe vecchio nuovo run
+    sys.exit(cmd_corretto(M, sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7]))
 elif cmd == "rossi":
-    sys.exit(cmd_rossi(M, sys.argv[2], sys.argv[3], sys.argv[4]))
+    sys.exit(cmd_rossi(M, sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else "",
+                       sys.argv[6] if len(sys.argv) > 6 else ""))
 elif cmd == "l2":
     sys.exit(cmd_l2(M, sys.argv[2], sys.argv[3], sys.argv[4]))
 if cmd == "lint2":
-    sys.exit(lint2(M, sys.argv[2]))
+    sys.exit(lint2(M, sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else ""))
 elif cmd == "gen":
     sys.exit(gen(M, sys.argv[2], sys.argv[3], sys.argv[4]))
 elif cmd == "route":
@@ -2740,6 +5386,19 @@ need_py() {
   # PY2 imports the message catalog: maat_msg.py next to THIS script (a copy of the plugin uses its own), in the
   # form native Python reads
   MAAT_MSG_PY=$(maat_cygm "$PC_HERE/maat_msg.py" 2>/dev/null || printf '%s' "$PC_HERE/maat_msg.py"); export MAAT_MSG_PY
+  # 1.8.0 (D1-bis): the relation of the test names (shared with counterproof.sh): NOMI_TEST_PY if set, otherwise
+  # nomi_test.py next to THIS script, otherwise the plugin's (a copy of plan-check.sh alone, in the tests)
+  if [ -z "${NOMI_TEST_PY:-}" ]; then
+    NOMI_TEST_PY=$PC_HERE/nomi_test.py; [ -f "$NOMI_TEST_PY" ] || NOMI_TEST_PY=$MAAT_SCRIPTS/nomi_test.py
+    NOMI_TEST_PY=$(maat_cygm "$NOMI_TEST_PY" 2>/dev/null || printf '%s' "$NOMI_TEST_PY")
+  fi
+  export NOMI_TEST_PY
+  # 1.8.0 (B10): driver.py, the single reader of the registered .ripresa files (the probes of lint2 and rossi)
+  if [ -z "${DRIVER_PY:-}" ]; then
+    DRIVER_PY=$PC_HERE/driver.py; [ -f "$DRIVER_PY" ] || DRIVER_PY=$MAAT_SCRIPTS/driver.py
+    DRIVER_PY=$(maat_cygm "$DRIVER_PY" 2>/dev/null || printf '%s' "$DRIVER_PY")
+  fi
+  export DRIVER_PY
   export MAAT_CONFIG_PY="${MAAT_CONFIG_PY:-$MAAT_SCRIPTS/maat-config.py}"   # the Python imports the single reader (conf)
   [ -n "${FIC_PY:-}" ] && return 0
   . "$MAAT_SCRIPTS/python.sh" && [ -n "${FIC_PY:-}" ] && return 0
@@ -2752,11 +5411,20 @@ repo_root() {
 has_plan_section() { printf '%s\n' "$1" | awk -F'\t' '$2 != "above" { f = 1 } END { exit !f }'; }
 
 cmd_lint2() {
-  [ $# -eq 1 ] && [ -f "$1" ] || die_usage
-  local ann; ann=$(annotate "$1")
+  local spec="" run=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --run-dir) [ $# -ge 2 ] || die_usage; run="$2"; shift 2 ;;
+      -*) die_usage ;;
+      *) [ -z "$spec" ] || die_usage; spec="$1"; shift ;;
+    esac
+  done
+  [ -n "$spec" ] && [ -f "$spec" ] || die_usage
+  [ -n "$run" ] || run="${spec%.md}.run"   # 1.8.0 (B10): the run dir of the probes, as gen and rossi
+  local ann; ann=$(annotate "$spec")
   has_plan_section "$ann" || { echo "VIOLAZIONE: $(msg plan-check.no_plan)"; return 1; }
   need_py || return 2
-  printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" lint2 "$(repo_root "$1")"
+  printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" lint2 "$(repo_root "$spec")" "$(maat_cygm "$run" 2>/dev/null || printf '%s' "$run")"
 }
 
 cmd_gen() {
@@ -2786,33 +5454,271 @@ cmd_gen() {
 #          of the asserzione column, otherwise the rosso_se of the mutation), import/collection = not
 #          proven, green = STOP, existing suite red or test asserting the absence of a value added by the
 #          plan = conflict. Writes <d>/test-red/rossi.json. Exit 0 OK · 1 STOP · 3 BLOCKED.
+#          1.8.1: --instabili <file> (one identity per line, the «id» of conflitti_suite in rossi.json): a suite
+#          conflict listed there is printed «instabile: …», goes into rossi.json «instabili» and weighs nothing
+#          1.9.4 (review 2): --intero <dir> (the <id>.json of whole-file runs of the counterproof, --senza-mutazione):
+#          a vitest name claims the variants of a describe matrix only on the record of its file there; the files
+#          that would need one go into rossi.json «intero_richiesto» (run-phase.sh runs them and calls rossi again)
 #   l2     <spec> [--run-dir <d>]          for finalize.sh: "L2 <id>: OK | NO — <motivo>" of the mutations on new
 #          files, on the current code (stub = exported symbols, every symbol in a test, tests fingerprint FRESH)
 cmd_f2x() {
-  local sub=$1 spec="" run="" ev=""; shift
+  local sub=$1 spec="" run="" ev="" dif="" inst="" tn="" intero=""; shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --run-dir) [ $# -ge 2 ] || die_usage; run="$2"; shift 2 ;;
       --evidence) [ "$sub" = rossi ] && [ $# -ge 2 ] || die_usage; ev="$2"; shift 2 ;;
+      --instabili) [ "$sub" = rossi ] && [ $# -ge 2 ] && [ -f "$2" ] || die_usage; inst="$2"; shift 2 ;;
+      --intero) [ "$sub" = rossi ] && [ $# -ge 2 ] && [ -d "$2" ] || die_usage; intero="$2"; shift 2 ;;   # 1.9.4 (review 2)
+      --diff) { [ "$sub" = stubs ] || [ "$sub" = additivo ]; } && [ $# -ge 2 ] && [ -f "$2" ] || die_usage; dif="$2"; shift 2 ;;
       -*) die_usage ;;
-      *) [ -z "$spec" ] || die_usage; spec="$1"; shift ;;
+      *) if [ -z "$spec" ]; then spec="$1"
+         elif [ "$sub" = attesi ] && [ -z "$tn" ]; then tn="$1"
+         else die_usage; fi; shift ;;
     esac
   done
   [ -n "$spec" ] && [ -f "$spec" ] || die_usage
+  [ "$sub" != attesi ] || [ -n "$tn" ] || die_usage
   [ "$sub" != rossi ] || [ -n "$ev" ] || die_usage
+  [ "$sub" != additivo ] || [ -n "$dif" ] || die_usage
   [ -n "$run" ] || run="${spec%.md}.run"
   local ann root ts; ann=$(annotate "$spec")
   has_plan_section "$ann" || { echo "VIOLAZIONE: $(msg plan-check.no_plan)"; return 1; }
   need_py || return 2
   root=$(repo_root "$spec")
+  [ -z "$dif" ] || dif=$(maat_cygm "$dif" 2>/dev/null || printf '%s' "$dif")
   case $sub in
-    accept|tests) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" "$sub" "$root" ;;
-    stubs) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" stubs "$root" "$run" ;;
-    rossi) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" rossi "$root" "$run" "$ev" ;;
+    accept|tests|toccati) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" "$sub" "$root" ;;
+    attesi) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" attesi "$root" "$tn" ;;
+    stubs) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" stubs "$root" "$run" ${dif:+"$dif"} ;;
+    additivo) printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" additivo "$root" "$dif" ;;
+    rossi) [ -z "$inst" ] || inst=$(maat_cygm "$inst" 2>/dev/null || printf '%s' "$inst")
+      [ -z "$intero" ] || intero=$(maat_cygm "$intero" 2>/dev/null || printf '%s' "$intero")
+      printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" rossi "$root" "$run" "$ev" "$inst" "$intero" ;;
     l2)
       ts=$(cmd_basis "$spec" | sed -n 's/^Tests status: //p')
       printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" l2 "$root" "$run" "${ts:-ASSENTE}" ;;
   esac
+}
+
+# 1.8.0 (A1): a test-data deviation of test-red, judged by maat:spec-plan-reviewer-light on verified input:
+#   deviazione <result|-> <spec> <Tn>   the plan lines of <Tn> («test row:», «trace row:», «test file:»); with the
+#          result of the judge (a file) also «Deviazione: ACCETTATA | STOP — <why>» (verdict ACCEPT, every requirement
+#          of <Tn> in «Requirements still covered:»). Exit 0 accepted / lines only · 1 STOP · 2 usage
+#   diff-test <spec> <file> [--run-dir <d>]   the diff of <file> from the .pre-tree of the last test-red of <d> to the
+#          CURRENT tree photographed with review-surface.sh tree (untracked files included: a new test file shows
+#          whole), CR removed. The worker prints it for the judge, run-phase.sh computes it again after the phase: the
+#          same command, the same bytes. Exit 0 · 2 usage · 3 no pre-tree or tree not computable
+#          1.8.1 (G2-2) --file: exactly those bytes into <d>/test-red/diff-test-<first 16 of their sha256>.diff and
+#          ONE line, «diff file: <path> · sha256 <full sha256>» (<path> relative to the repository root; absolute when
+#          the run dir is outside it): a long diff reaches the judge as a file it Reads whole (run-phase.sh checks it)
+#   1.9.0 (K1) deviazione <result|-> <spec> <Tn> --famiglia test-difettoso [--classe <class>]   the inputs of the judge of
+#          a defective-test deviation of implement that plan-check computes: its fixed instructions, «test row:», every
+#          «trace row:» and, with --classe, «defect: <Tn> — <class>» (never the why). With the result of the judge also the
+#          verdict: ACCEPT, every requirement of <Tn>, «Defect class:» the declared class (without --classe: STOP). A failed
+#          check: «controllo: judge|d_class» then the STOP line, exit 1
+#   1.9.0 (K1) diff-test … --dal-post   the diff from the .post-tree of the last test-red (not the .pre-tree)
+#   1.9.0 (K1) esiti <spec> --evidence <ev> --out <file> [--run-dir <d>]   (interface (b) of spec K0) every T: the outcome
+#          of verdict() (as rossi) with message, position and riga_errore, and «casi» (every case of the report in the
+#          files of the T), JSON in <file>; «esito <Tn>: <esito>» lines; never rossi.json. Exit 0 · 2 usage · 3 BLOCKED
+#   1.9.0 (K1) corretto <spec> <Tn> --classe <class> --vecchio <file> --nuovo <file> --run-dir <d>   (interface (b)) S2
+#          D1, D2, D8 between the version of test-red and the current one: «violazione <key>: <detail>» lines,
+#          «zone protette: <n>», «trasformazione: <class>/<runner> — <form>». Exit 0 · 1 violation · 2 usage · 3 unreadable
+CLASSI_190="stato-condiviso shared-state patch-non-ripristinata unrestored-patch"   # the four tokens of corretto --classe
+#   1.9.3 (S5) deviazione <result|-> <spec> <Tn> --famiglia rilievo-test --rilievo <key> [--run-dir <d>] [--review <label>]
+#          the inputs of the judge of a finding-test change of the fix (the finding from log/<label>.result.json, by
+#          default the review with the highest number); with the result also «Finding: <key>»
+#   1.9.3 (S5) rilievi-test <spec> --run-dir <d> --review <label> --albero <tree>   «<key>\t<Tn>\t<file>\t<riga|->» per
+#          blocker/major finding of that review and acceptance test it hits on <tree>. Exit 0 · 2 usage · 3 unreadable
+cmd_deviazione() {
+  local fam="" cl="" rk="" rrun="" rrev="" a=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --famiglia) [ $# -ge 2 ] && { [ "$2" = test-difettoso ] || [ "$2" = rilievo-test ]; } || die_usage; fam=$2; shift 2 ;;
+      --classe) [ $# -ge 2 ] && [ -n "$2" ] || die_usage; cl=$2; shift 2 ;;
+      --rilievo) [ $# -ge 2 ] && printf '%s' "$2" | grep -qx '[0-9a-f]\{8\}' || die_usage; rk=$2; shift 2 ;;
+      --run-dir) [ $# -ge 2 ] && [ -n "$2" ] || die_usage; rrun=$2; shift 2 ;;
+      --review) [ $# -ge 2 ] && case $2 in *[!A-Za-z0-9._-]*|"") false ;; esac || die_usage; rrev=$2; shift 2 ;;
+      *) a+=("$1"); shift ;;
+    esac
+  done
+  set -- ${a[@]+"${a[@]}"}
+  [ $# -eq 3 ] && [ -f "$2" ] && { [ "$1" = - ] || [ -f "$1" ]; } || die_usage
+  [ -n "$fam" ] || [ -z "$cl" ] || die_usage
+  # 1.9.3 (S5): --rilievo only with rilievo-test, which wants it and no --classe; --run-dir/--review only with it
+  if [ "$fam" = rilievo-test ]; then [ -n "$rk" ] && [ -z "$cl" ] || die_usage
+  else [ -z "$rk" ] && [ -z "$rrun" ] && [ -z "$rrev" ] || die_usage; fi
+  local ris=$1 spec=$2 tn=$3 ann
+  ann=$(annotate "$spec")
+  has_plan_section "$ann" || { echo "Deviazione: STOP — $(msg plan-check.no_plan)"; return 1; }
+  need_py || return 2
+  [ "$ris" = - ] || ris=$(maat_cygm "$ris" 2>/dev/null || printf '%s' "$ris")
+  if [ "$fam" = rilievo-test ]; then
+    [ -n "$rrun" ] || rrun="${spec%.md}.run"
+    printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" deviazione "$(repo_root "$spec")" "$ris" "$tn" rilievo-test "$rk" \
+      "$(maat_cygm "$rrun" 2>/dev/null || printf '%s' "$rrun")" "${rrev:--}"
+    return
+  fi
+  if [ -n "$fam" ]; then
+    printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" deviazione "$(repo_root "$spec")" "$ris" "$tn" "$fam" "${cl:--}"
+    return
+  fi
+  printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" deviazione "$(repo_root "$spec")" "$ris" "$tn"
+}
+cmd_esiti() {
+  local spec="" ev="" out="" run="" u
+  u="$(msg plan-check-190.esiti_usage script="$0")"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --evidence) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$u" >&2; return 2; }; ev="$2"; shift 2 ;;
+      --out) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$u" >&2; return 2; }; out="$2"; shift 2 ;;
+      --run-dir) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$u" >&2; return 2; }; run="$2"; shift 2 ;;
+      -*) echo "$u" >&2; return 2 ;;
+      *) [ -z "$spec" ] || { echo "$u" >&2; return 2; }; spec="$1"; shift ;;
+    esac
+  done
+  [ -n "$spec" ] && [ -f "$spec" ] && [ -n "$ev" ] && [ -n "$out" ] || { echo "$u" >&2; return 2; }
+  local ann; ann=$(annotate "$spec")
+  has_plan_section "$ann" || { echo "VIOLAZIONE: $(msg plan-check.no_plan)"; return 2; }
+  need_py || return 2
+  printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" esiti "$(repo_root "$spec")" "$ev" \
+    "$(maat_cygm "$out" 2>/dev/null || printf '%s' "$out")"
+}
+cmd_corretto() {
+  local spec="" tn="" vo="" nu="" cl="" run="" u
+  u="$(msg plan-check-190.corretto_usage script="$0")"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --vecchio|--nuovo|--classe|--run-dir) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$u" >&2; return 2; }
+        case $1 in --vecchio) vo=$2 ;; --nuovo) nu=$2 ;; --classe) cl=$2 ;; --run-dir) run=$2 ;; esac; shift 2 ;;
+      -*) echo "$u" >&2; return 2 ;;
+      *) if [ -z "$spec" ]; then spec="$1"; elif [ -z "$tn" ]; then tn="$1"; else echo "$u" >&2; return 2; fi; shift ;;
+    esac
+  done
+  [ -n "$spec" ] && [ -n "$tn" ] && [ -n "$vo" ] && [ -n "$nu" ] && [ -n "$cl" ] && [ -n "$run" ] || { echo "$u" >&2; return 2; }
+  case " $CLASSI_190 rilievo " in *" $cl "*) ;; *) echo "$u" >&2; return 2 ;; esac   # CLASSE-CORRETTO (1.9.3, S5: rilievo)
+  [ -f "$spec" ] && [ -f "$vo" ] && [ -f "$nu" ] || { echo "corretto: $spec $vo $nu" >&2; return 3; }
+  local ann; ann=$(annotate "$spec")
+  has_plan_section "$ann" || { echo "corretto: $(msg plan-check.no_plan)" >&2; return 3; }
+  need_py || return 3
+  printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" corretto "$(repo_root "$spec")" "$tn" "$cl" \
+    "$(maat_cygm "$vo" 2>/dev/null || printf '%s' "$vo")" "$(maat_cygm "$nu" 2>/dev/null || printf '%s' "$nu")" \
+    "$(maat_cygm "$run" 2>/dev/null || printf '%s' "$run")"
+}
+
+cmd_diff_test() {
+  local spec="" file="" run="" afile=0 base=pre bopt=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --run-dir) [ $# -ge 2 ] || die_usage; run="$2"; shift 2 ;;
+      --file) afile=1; shift ;;
+      --dal-post) base=post; bopt=(--dal-post); shift ;;   # 1.9.0 (K1)
+      -*) die_usage ;;
+      *) if [ -z "$spec" ]; then spec="$1"; elif [ -z "$file" ]; then file="$1"; else die_usage; fi; shift ;;
+    esac
+  done
+  [ -n "$spec" ] && [ -f "$spec" ] && [ -n "$file" ] || die_usage
+  [ -n "$run" ] || run="${spec%.md}.run"
+  local root pre pf cur rs
+  root=$(repo_root "$spec")
+  # DIFF-BASE: the .pre-tree of the last test-red (1.8.0) or, 1.9.0 (K1) --dal-post, its .post-tree
+  pf=$(ls "$run/log" 2>/dev/null | grep -- "-test-red\.$base-tree\$" | sort -n | tail -1)
+  pre=$([ -n "$pf" ] && tr -d '\r\n' < "$run/log/$pf")
+  rs=${PLAN_CHECK_RS:-$PC_HERE/review-surface.sh}; [ -f "$rs" ] || rs=$MAAT_SCRIPTS/review-surface.sh
+  cur=$(cd "$root" && bash "$rs" tree 2>/dev/null | tr -d '\r')
+  [ -n "$pre" ] && [ -n "$cur" ] || { echo "$(msg plan-check-180.diff_no_tree run="$run")" >&2; return 3; }
+  if [ $afile -eq 0 ]; then
+    (cd "$root" && git -c core.quotePath=false diff --no-color --no-ext-diff "$pre" "$cur" -- "$file") | tr -d '\r'  # DIFF-DALL-ALBERO
+    return
+  fi
+  # --file: the bytes of the call without it (one place that makes them), the name and the line from their sha256
+  local td tmp sha out ab rt rc
+  td="$run/test-red"; tmp="$TMPD/diff-test.out"
+  cmd_diff_test "$spec" "$file" --run-dir "$run" ${bopt[@]+"${bopt[@]}"} > "$tmp"; rc=$?
+  [ $rc -eq 0 ] || return $rc
+  sha=$(sha256sum < "$tmp" | cut -c1-64)
+  out="$td/diff-test-${sha:0:16}.diff"
+  mkdir -p "$td" && cp "$tmp" "$out.tmp" && mv -f "$out.tmp" "$out" || { rm -f "$out.tmp"; return 3; }
+  ab=$(cd "$td" && pwd)/${out##*/}; rt=$(cd "$root" 2>/dev/null && pwd)
+  if [ -n "$rt" ] && [ "${ab#"$rt"/}" != "$ab" ]; then ab=${ab#"$rt"/}   # DIFF-FILE-RELATIVO
+  else ab=$(maat_cygm "$ab" 2>/dev/null || printf '%s' "$ab"); fi   # outside the repository: absolute
+  printf 'diff file: %s · sha256 %s\n' "$ab" "$sha"
+}
+
+# 1.9.1 (C2, N9 of the benchmark): the inputs of the judge of a test-data deviation in ONE file composed here, so the
+# session never copies a block verbatim (it rewrote the deviation text in prose). The deviation text on stdin, exactly
+# one non-empty line (CR removed, a final newline allowed): more lines could fake «other row:» or a diff. The file
+# <run>/test-red/giudizio-<Tn>-<sha16>.md = the lines of «deviazione - <spec> <Tn>», «deviation: <text>», then the bytes
+# of «diff-test <spec> <its test file> --run-dir <run>». Prints «judge file: <path> · sha256 <sha>» (path relative to
+# the repository root as «diff file:») and the fixed sentence: the two lines are the whole prompt of the judge.
+# Exit 0 · 1 stdin not one line or no row of Tn · 2 usage · 3 no diff or over the limits of Read (2000 lines of 2000)
+GIUDIZIO_FRASE="Read that file whole with Read before judging: it holds your instructions, the plan rows, the deviation and the diff."
+# 1.9.3 (S5) --famiglia rilievo-test --rilievo <key> [--review <label>]: the blocks of «deviazione - … --famiglia
+# rilievo-test» and the diff from the .post-tree of test-red (diff-test --dal-post), as run-phase.sh recomputes them.
+cmd_giudizio() {
+  local spec="" tn="" run="" gfam="" gk="" grev="" dopt=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --run-dir) [ $# -ge 2 ] || die_usage; run="$2"; shift 2 ;;
+      --famiglia) [ $# -ge 2 ] && [ "$2" = rilievo-test ] || die_usage; gfam=$2; shift 2 ;;
+      --rilievo) [ $# -ge 2 ] || die_usage; gk="$2"; shift 2 ;;
+      --review) [ $# -ge 2 ] || die_usage; grev="$2"; shift 2 ;;
+      -*) die_usage ;;
+      *) if [ -z "$spec" ]; then spec="$1"; elif [ -z "$tn" ]; then tn="$1"; else die_usage; fi; shift ;;
+    esac
+  done
+  [ -n "$spec" ] && [ -f "$spec" ] && [ -n "$tn" ] || die_usage
+  case $tn in *[!A-Za-z0-9._-]*) die_usage ;; esac
+  [ -n "$run" ] || run="${spec%.md}.run"
+  local raw out file sha td dest ab rt
+  raw=$(tr -d '\r'; printf x); raw=${raw%x}; raw=${raw%$'\n'}   # GIUDIZIO-UNA-RIGA
+  case $raw in *$'\n'*) echo "$(msg plan-check-191.giudizio_stdin)" >&2; return 1 ;; esac
+  [ -n "${raw//[[:space:]]/}" ] || { echo "$(msg plan-check-191.giudizio_stdin)" >&2; return 1; }
+  local rc
+  { [ -n "$gfam" ] && [ -n "$gk" ]; } || { [ -z "$gfam" ] && [ -z "$gk" ] && [ -z "$grev" ]; } || die_usage
+  if [ -n "$gfam" ]; then
+    out=$(cmd_deviazione - "$spec" "$tn" --famiglia rilievo-test --rilievo "$gk" --run-dir "$run" ${grev:+--review "$grev"}); rc=$?
+    dopt=(--dal-post)
+  else out=$(cmd_deviazione - "$spec" "$tn"); rc=$?; fi
+  out=$(printf '%s\n' "$out" | tr -d '\r')
+  [ $rc -eq 0 ] || { printf '%s\n' "$out"; return 1; }
+  file=$(printf '%s\n' "$out" | sed -n 's/^test file: //p' | head -1)
+  cmd_diff_test "$spec" "$file" --run-dir "$run" ${dopt[@]+"${dopt[@]}"} > "$TMPD/giudizio.diff" || return 3
+  { printf '%s\n' "$out"; printf 'deviation: %s\n' "$raw"; cat "$TMPD/giudizio.diff"; } > "$TMPD/giudizio.md"
+  "$FIC_PY" -c 'import sys
+t = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+r = t.split("\n")
+if r and r[-1] == "":
+    r.pop()
+sys.exit(0 if len(r) <= 2000 and all(len(l) <= 2000 for l in r) else 1)' "$(maat_cygm "$TMPD/giudizio.md" 2>/dev/null || printf '%s' "$TMPD/giudizio.md")" ||
+    { echo "$(msg plan-check-191.giudizio_limit)" >&2; return 3; }
+  sha=$(sha256sum < "$TMPD/giudizio.md" | cut -c1-64)
+  td="$run/test-red"; dest="$td/giudizio-$tn-${sha:0:16}.md"
+  mkdir -p "$td" && cp "$TMPD/giudizio.md" "$dest.tmp" && mv -f "$dest.tmp" "$dest" || { rm -f "$dest.tmp"; return 3; }
+  ab=$(cd "$td" && pwd)/${dest##*/}; rt=$(cd "$(repo_root "$spec")" 2>/dev/null && pwd)
+  if [ -n "$rt" ] && [ "${ab#"$rt"/}" != "$ab" ]; then ab=${ab#"$rt"/}
+  else ab=$(maat_cygm "$ab" 2>/dev/null || printf '%s' "$ab"); fi
+  printf 'judge file: %s · sha256 %s\n%s\n' "$ab" "$sha" "$GIUDIZIO_FRASE"
+}
+
+cmd_rilievi_test() {   # 1.9.3 (S5): see the comment of cmd_deviazione
+  local spec="" run="" rev="" alb=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --run-dir) [ $# -ge 2 ] && [ -n "$2" ] || die_usage; run="$2"; shift 2 ;;
+      --review) [ $# -ge 2 ] && [ -n "$2" ] || die_usage; rev="$2"; shift 2 ;;
+      --albero) [ $# -ge 2 ] && [ -n "$2" ] || die_usage; alb="$2"; shift 2 ;;
+      -*) die_usage ;;
+      *) [ -z "$spec" ] || die_usage; spec="$1"; shift ;;
+    esac
+  done
+  [ -n "$spec" ] && [ -f "$spec" ] && [ -n "$run" ] && [ -n "$rev" ] && [ -n "$alb" ] || die_usage
+  case $rev in *[!A-Za-z0-9._-]*) die_usage ;; esac
+  case $alb in *[!0-9a-f]*) die_usage ;; esac
+  local ann; ann=$(annotate "$spec")
+  has_plan_section "$ann" || return 3
+  need_py || return 3
+  printf '%s\n' "$ann" | "$FIC_PY" "$TMPD/plan_check_f2.py" rilievi-test "$(repo_root "$spec")" \
+    "$(maat_cygm "$run" 2>/dev/null || printf '%s' "$run")" "$rev" "$alb"
 }
 
 cmd_route() {
@@ -3016,9 +5922,16 @@ case "$sub" in
   skeleton) cmd_skeleton "$@" ;;
   split) cmd_split "$@" ;;
   closed) cmd_closed "$@" ;;
+  dev) cmd_dev "$@" ;;
   taglia) cmd_taglia "$@" ;;
   e1) cmd_e1 "$@" ;;
-  accept|tests|stubs|rossi|l2) cmd_f2x "$sub" "$@" ;;
+  accept|tests|stubs|rossi|l2|additivo|attesi|toccati) cmd_f2x "$sub" "$@" ;;
+  deviazione) cmd_deviazione "$@" ;;
+  diff-test) cmd_diff_test "$@" ;;
+  giudizio) cmd_giudizio "$@" ;;
+  esiti) cmd_esiti "$@" ;;
+  corretto) cmd_corretto "$@" ;;
+  rilievi-test) cmd_rilievi_test "$@" ;;
   *) die_usage ;;
 esac
 exit $?

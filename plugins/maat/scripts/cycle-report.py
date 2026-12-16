@@ -35,7 +35,8 @@ It builds on the plugin's `scripts/phase-usage.py`, which stays as it is. Per cy
 - `total_cost_usd` (maximum per phase: it is cumulative), tokens from `modelUsage` (maximum per session and model:
   cumulative, includes the sub-agents), 5h quota before/after (`rate_limit_event`), STOPs by cause (lines
   `PHASE RESULT <phase>: STOP — <cause>`, or the Italian `ESITO FASE …` of old run dirs, from `.esito`, otherwise
-  from the `result` text or from `.jsonl.result`).
+  from the `result` text or from `.jsonl.result`); 1.8.1: a phase without `.esito` whose last `result` is an API error
+  is a STOP of that error, the usage limit in a cause of its own («limite d'uso»).
 """
 import argparse
 import csv
@@ -217,6 +218,27 @@ def esito_of(path, results):
     return None, ""
 
 
+# 1.8.1 (G2-3): a phase whose sub-session ended on an API error (the last `result` event has api_error_status or
+# api_error) and that has no .esito (run-phase writes none on an exit != 0) is a STOP of that error, not a phase without
+# an outcome; the usage limit (429, usage_limit_reached, rate_limit*) has a class of its own, never a human STOP
+LIMITE_USO = "limite d'uso"   # value of metrics.csv (stop_cause) like the other class names (D7)
+
+
+def api_stop_of(path, results):
+    """(class, cause) of the STOP on an API error of the last result event, or None (no error, or an .esito)"""
+    base = path[:-len(".jsonl")] if path.endswith(".jsonl") else path
+    if not results or os.path.isfile(base + ".esito"):
+        return None
+    r = results[-1]
+    st, er = r.get("api_error_status"), r.get("api_error")
+    if st in (None, "") and not er:
+        return None
+    er, st = str(er or "-"), "-" if st in (None, "") else str(st)
+    cause = "%s %s: %s" % (er, st, " ".join(str(r.get("result") or "").split()))
+    usage = st == "429" or er == "usage_limit_reached" or er.startswith("rate_limit")
+    return (LIMITE_USO if usage else stop_class(cause)), cause
+
+
 def wall_share(work):
     """Parallel threads (background or concurrent sub-agent, orchestrator working while a sub-agent
     runs): the same wall-clock second is not counted twice. In each stretch between two consecutive endpoints,
@@ -391,6 +413,10 @@ def analyse_phase(path):
         tok = [sum(u.get(f) or 0 for u in us)
                for f in ("cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")]
     esito, cause = esito_of(path, results)
+    klass = stop_class(cause) if esito == "STOP" else ""
+    api = api_stop_of(path, results)
+    if api:   # 1.8.1 (G2-3): the API error of the last result is the STOP of the phase  # STOP-API
+        esito, klass, cause = "STOP", api[0], api[1]
     return {
         "label": label,
         "phase": m.group(1) if m else label,
@@ -404,7 +430,7 @@ def analyse_phase(path):
         "quota_5h": [rl[0], rl[-1]] if rl else None,
         "esito": esito,
         "stop_cause": cause if esito == "STOP" else "",
-        "stop_class": stop_class(cause) if esito == "STOP" else "",
+        "stop_class": klass,
         "buckets_s": buckets,
         "model_by_thread_s": model_by_thread,
         "passive_wait_s": passive,
@@ -498,6 +524,38 @@ def harness_of(arg):
     return {"versione": kv["versione"].strip() or "versione ignota", "radice": kv.get("radice", "")}
 
 
+def dev_pending_of(arg):
+    """1.9.3 (S8): the DEV items still to verify, NOT IMPLEMENTED: the tokens of the spec's «Finalize: DEV_PENDING — … ·
+    dev: <tokens> · <UTC>» line and/or the «dev: …» and e2e parts of the mother's «Chiusura: DEV_PENDING» (chiusura.txt);
+    "" for a run dir without them (or a single .jsonl)."""
+    if not os.path.isdir(arg):
+        return ""
+    out = []
+    spec = os.path.normpath(arg)
+    spec = (spec[:-len(".run")] if spec.endswith(".run") else spec) + ".md"
+    try:
+        with open(spec, encoding="utf-8", errors="replace") as fh:
+            rows = fh.read().replace("\r", "").split("\n")
+    except OSError:
+        rows = []
+    on = False
+    for l in rows:
+        on = on or l.startswith(("## Review implementazione", "## Implementation review"))
+        m = re.match(r"Finalize: DEV_PENDING\b.* · dev: (.*?) · [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\s*$", l) if on else None
+        if m:
+            out.append(m.group(1).strip())
+            break
+    try:
+        with open(os.path.join(arg, "chiusura.txt"), encoding="utf-8", errors="replace") as fh:
+            cz = (fh.read().replace("\r", "").split("\n") or [""])[0]
+    except OSError:
+        cz = ""
+    m = re.match(r"Chiusura: DEV_PENDING\b.* · e2e NOT RUN \(--no-dev\): (.*?) · dev: (.*?) · [0-9]{4}-", cz)
+    if m:
+        out += [x for x in (m.group(2).strip(), "e2e: " + m.group(1).strip()) if x not in ("-", "e2e: -")]
+    return "; ".join(out)
+
+
 def size_of(arg):
     """1.7.0: the size of the cycle from <run>/taglia.txt: {"taglia": piccola|piena, "motivo", "escalation": n}; None
     without the file (a cycle older than 1.7, or a single .jsonl). The rule of driver.py (taglia_stato): any line that
@@ -521,6 +579,129 @@ def size_of(arg):
         size = "piccola" if body.startswith("Taglia: piccola") else "piena"
         why = body.split(" — ", 1)[-1].split(" · fatti ")[0]
     return {"taglia": size or "piena", "motivo": why, "escalation": esc}
+
+
+NON_VERIFICATA_RIGA = " Decisione non verificata da script: "   # driver.py (1.8.0, B10): a token, every language
+
+
+def unverified_of(arg):
+    """1.8.0 (B10, D3): the final STOPs of the driver on a human decision that no script verified (types recurrence,
+    dispute, partial, spec), from <run>/driver.log: [{"fase": <label>, "testo": <cause>}]; [] without the file"""
+    if not os.path.isdir(arg):
+        return []
+    try:
+        with open(os.path.join(arg, "driver.log"), encoding="utf-8", errors="replace") as fh:
+            rows = fh.read().replace("\r", "").split("\n")
+    except OSError:
+        return []
+    out = []
+    for l in rows:
+        if NON_VERIFICATA_RIGA in l:
+            lab, _s, why = l.split(NON_VERIFICATA_RIGA, 1)[1].partition(" \u00b7 ")
+            out.append({"fase": lab.strip(), "testo": why.strip()})
+    return out
+
+
+# 1.9.0 (K4): deviations accepted by script and judge, per family, from the files run-phase.sh writes after the judge
+# (log/<label>.deviazioni-test of test-red, log/<label>.deviazioni-impl of implement/fix: «<text>\t<verdict>\t<sha>»);
+# the same verdict rule as driver.py _accettate. Never a STOP: they are counted apart from the stops.
+FAMIGLIE_DEV = (("test-data", ("test-data: ", "dati-test: ")), ("test-difettoso", ("test-difettoso: ", "defective-test: ")),
+                ("rilievo-test", ("rilievo-test: ", "finding-test: ")))   # 1.9.3 (S5): the third family
+ACCEPT_RX = re.compile(r"ACCEPT\b(?!\s*\|)")
+DEV_ACCETTATA_RIGA = " Deviazione accettata: "   # driver.py (1.9.0, K4): a token, every language
+
+
+def accepted_of(arg):
+    """{"test-data": n, "test-difettoso": m} of the ACCEPT lines (one per label, family and test), with the driver.log
+    register; {} without any"""
+    if not os.path.isdir(arg):
+        return {}
+    seen, out, regs = set(), {}, set()
+    for f in sorted(glob.glob(os.path.join(arg, "log", "*.deviazioni-test")) +
+                    glob.glob(os.path.join(arg, "log", "*.deviazioni-impl"))):
+        label = os.path.basename(f).rsplit(".", 1)[0]
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                rows = fh.read().replace("\r", "").split("\n")
+        except OSError:
+            continue
+        for l in rows:
+            p = l.split("\t")
+            t = " ".join(p[0].split())
+            if len(p) < 2 or not ACCEPT_RX.match(p[1].strip()) or (label, t) in seen:
+                continue
+            fam = next((n for n, pref in FAMIGLIE_DEV if t.startswith(pref)), None)
+            if fam:
+                seen.add((label, t))
+                tn = t.split(": ", 1)[1].split(" — ", 1)[0].strip()
+                regs.add((label, fam, tn))
+    # K0.6: the lines «Deviazione accettata: <label> · <famiglia> · <Tn> · sha=…» of driver.log, which deleting the
+    # files does not erase: union with the files, one per label, family and test
+    try:
+        with open(os.path.join(arg, "driver.log"), encoding="utf-8", errors="replace") as fh:
+            righe = fh.read().replace("\r", "").split("\n")
+    except OSError:
+        righe = []
+    for l in righe:
+        if DEV_ACCETTATA_RIGA not in l:
+            continue
+        p = [x.strip() for x in l.split(DEV_ACCETTATA_RIGA, 1)[1].split(" · ")]
+        if len(p) >= 3 and p[1] in dict(FAMIGLIE_DEV):
+            regs.add((p[0], p[1], p[2]))
+    for _l, fam, _t in regs:
+        out[fam] = out.get(fam, 0) + 1
+    return out
+
+
+def _maat_json_of(arg):
+    """the project's maat.json for a run dir: MAAT_CONFIG, else the first .claude/maat.json above it; None if none"""
+    if os.environ.get("MAAT_CONFIG"):
+        return os.environ["MAAT_CONFIG"]
+    d = os.path.abspath(arg)
+    while True:
+        p = os.path.join(d, ".claude", "maat.json")
+        if os.path.isfile(p):
+            return p
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def default_on_of(arg):
+    """1.9.0 (K4, K0.1): True when the defective-test family entered the verification in this cycle (a
+    log/<label>.deviazioni-impl, or an implement/fix result.json that declares one) and the project did not choose:
+    no ciclo.correzione_test in its maat.json, and a "harness" that admits 1.8 (absent, or ">=X.Y" with X.Y <= 1.8)"""
+    if not os.path.isdir(arg):
+        return False
+    pref = dict(FAMIGLIE_DEV)["test-difettoso"] + dict(FAMIGLIE_DEV)["rilievo-test"]   # 1.9.3 (S5): the same switch
+    entrata = bool(glob.glob(os.path.join(arg, "log", "*.deviazioni-impl")))
+    for f in glob.glob(os.path.join(arg, "log", "*-implement.result.json")) + \
+            glob.glob(os.path.join(arg, "log", "*-fix.result.json")):
+        try:
+            with open(f, encoding="utf-8") as fh:
+                dv = json.load(fh).get("deviazioni") or []
+        except (OSError, ValueError, AttributeError):
+            continue
+        entrata = entrata or any(str(x).strip().startswith(pref) for x in dv)
+    if not entrata:
+        return False
+    cfg = {}
+    p = _maat_json_of(arg)
+    if p:
+        try:
+            with open(p, encoding="utf-8") as fh:
+                cfg = json.load(fh)
+        except (OSError, ValueError):
+            cfg = {}
+    cfg = cfg if isinstance(cfg, dict) else {}
+    if "correzione_test" in (cfg.get("ciclo") if isinstance(cfg.get("ciclo"), dict) else {}):
+        return False
+    h = cfg.get("harness")
+    if h is None:
+        return True
+    m = re.match(r"^>=([0-9]+)\.([0-9]+)$", str(h))
+    return bool(m) and (int(m.group(1)), int(m.group(2))) <= (1, 8)
 
 
 def analyse_cycle(arg, projects):
@@ -611,6 +792,10 @@ def analyse_cycle(arg, projects):
         "stops": stops,
         "stops_by_cause": by_cause,
         **({"size": size_of(arg)} if size_of(arg) else {}),
+        **({"dev_pendente": dev_pending_of(arg)} if dev_pending_of(arg) else {}),   # 1.9.3 (S8)
+        **({"decisioni_non_verificate": unverified_of(arg)} if unverified_of(arg) else {}),
+        **({"deviazioni_accettate": accepted_of(arg)} if accepted_of(arg) else {}),
+        **({"correzione_test_default": True} if default_on_of(arg) else {}),
     }
 
 
@@ -634,6 +819,19 @@ def print_cycle(c):
     if c.get("size"):   # 1.7.0: the size of the cycle, as the orchestrator's final response says it
         s = c["size"]
         print("   Size: %s (%s · escalation: %d)" % (s["taglia"], s["motivo"], s["escalation"]))
+    if c.get("dev_pendente"):   # 1.9.3 (S8): DEV_PENDING is never IMPLEMENTED
+        print("   " + T("cycle-report-193.dev_pending", tok=c["dev_pendente"]))
+    for u in c.get("decisioni_non_verificate") or []:   # 1.8.0 (B10): a STOP the reader must not take as proven
+        print("   " + T("cycle-report-180.unverified", fase=u["fase"], t=u["testo"][:200]))
+    da = c.get("deviazioni_accettate")
+    if da:   # 1.9.0 (K4): per family, never among the STOPs
+        if da.get("rilievo-test"):   # 1.9.3 (S5): the line of the three families, that of 1.9.0 otherwise
+            print("   " + T("cycle-report-193.accepted", td=da.get("test-data", 0), dt=da.get("test-difettoso", 0),
+                            rt=da.get("rilievo-test", 0)))
+        else:
+            print("   " + T("cycle-report-190.accepted", td=da.get("test-data", 0), dt=da.get("test-difettoso", 0)))
+    if c.get("correzione_test_default"):   # 1.9.0 (K4, K0.1): the project took the new default without choosing it
+        print("   " + T("cycle-report-190.default_on"))
     if c["B_s"] is None and c["B_missing_sessions"]:
         # the frozen JSON value (D7) printed in the language of the summary
         print("   " + T("cycle-report.missing_tr", s=", ".join(T("cycle-report.no_sid") if x == NO_SID else x

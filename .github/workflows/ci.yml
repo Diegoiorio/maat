@@ -1,5 +1,5 @@
 # CI (1.6.0): all the plugin suites on Linux, macOS and Windows, split in jobs that run at the same time, one per group
-# of a groups file: tools/suite-gruppi.list for Linux and macOS (the same three groups), tools/suite-gruppi-windows.list
+# of a groups file: tools/suite-gruppi.list for Linux and macOS (the same six groups since 1.9.7), tools/suite-gruppi-windows.list
 # for Windows. Job k of n runs `tools/suite.sh --gruppi <file> --gruppo k/n`, with n = strategy.job-total (the number of
 # jobs of the matrix, never written by hand) and k = matrix.gruppo, which the step requires equal to
 # strategy.job-index + 1 (the matrix is exactly 1..n, in order). suite.sh refuses a groups file that does not cover
@@ -13,12 +13,12 @@
 # public corpus, tools/esempi-equiv/attese/, with the two validators: the system Python, minimal validator, and a venv
 # with jsonschema at a fixed version, MAAT_PY_JSONSCHEMA; the same version that `attese.sh --scrivi` requires) is red
 # with a validator SALTATO, and with a file of attese/ changed since the merge-base with origin/main (fetch-depth: 0)
-# without a new line in attese/STORIA. It is in group 3 of tools/suite-gruppi.list, group 2 of the Windows file.
+# without a new line in attese/STORIA. It is in group 4 of tools/suite-gruppi.list, group 3 of the Windows file.
 # Windows (D6 of the 1.6.0 plan): Git Bash of the runner, FIC_PYTHON = the Python 3.10 of setup-python (otherwise
 # `py -3` would choose the newest Python of the runner and the minimum would not be proven), FIC_WT_WSL=0 (suite.sh),
 # core.autocrlf false (as the local Windows proofs), TEMP in its long form. Complete at EVERY push: the rule of D6
 # (complete at every push if it fits in at most 8 jobs of at most 45 minutes, otherwise only on pull requests to main)
-# measured on the first CI of 1.6.0: 5 jobs of about 20 minutes. Left out on Windows (lines «-» of its file): the four
+# measured on the first CI of 1.6.0: 5 jobs of about 20 minutes (1.8.0: 7 jobs, the longest about 25 minutes). Left out on Windows (lines «-» of its file): the four
 # suites that want WSL (run locally at release) and the oracle.
 # macOS (D7): bash and the GNU tools from Homebrew (cache of its downloads), their gnubin folders first in the PATH, awk
 # = gawk, TMPDIR=$RUNNER_TEMP (on macOS /var is a link to /private/var).
@@ -43,12 +43,24 @@ jobs:
     name: linux (group ${{ matrix.gruppo }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     # Measure (CI of 1.6.0): the three groups took 558, 694 and 682 s. Longest group ~12 min, plus ~2 min of setup
-    # = 14; limit = first multiple of 5 min above 1.5 × 14 = 21 → 25.
-    timeout-minutes: 25
+    # = 14; limit = first multiple of 5 min above 1.5 × 14 = 21 → 25. 1.8.0: five groups (tools/suite-gruppi.list) of
+    # about 7-10 minutes on the times of the first CI of 1.8.0; the limit stays.
+    # 1.9.8: groups 1-5 took 900-1065 s of their 1200 (CI of 1.9.7): job 30, group 1500 (= 30 × 60 - 300), suite 1200.
+    timeout-minutes: 30
+    # 1.8.0: the limit of each suite (tools/suite.sh), below the job's: a suite that hangs ends with rc=124 and a
+    # TIMEOUT line naming it, and the job goes on to the next one instead of dying without saying where.
+    # MAAT_GRUPPO_TIMEOUT: the seconds of all the suites of the group, 300 below the job's (setup, upload of the
+    # results): each suite gets at most what is left, so the job never dies first (first CI of 1.8.0: counterproof cut
+    # at 1200 s, but 6 minutes into the group, and the job cancelled 17 s later). tools/suite.test.sh checks both.
+    # The 300 s, measured on the last 20 runs up to 2a711e9: the steps out of «Suites» took at most 27 s on Linux,
+    # 100 on Windows, 116 on macOS (Homebrew from its cache); 116 + the 10 s of `timeout -k` + 2 minutes = 246 <= 300.
+    env:
+      MAAT_SUITE_TIMEOUT: "1200"
+      MAAT_GRUPPO_TIMEOUT: "1500"
     strategy:
       fail-fast: false
       matrix:
-        gruppo: [1, 2, 3]
+        gruppo: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,18 +97,25 @@ jobs:
     runs-on: macos-latest
     # Measure (CI of 1.6.0): the three groups took 810, 984 and 900 s, Homebrew setup included. Longest ~16.4 min;
     # limit = first multiple of 5 min above 1.5 × 16.4 = 24.6 → 25, rounded up to 30 for the Homebrew setup without
-    # its cache.
-    timeout-minutes: 30
+    # its cache. 1.8.0: five groups of about 10-12 minutes; the limit stays.
+    # 1.9.1: group 1 hit the 1500 s of the group (oracle 786 s, run-phase-s2 cut at 715 s; Linux 315 + 388 s); no other
+    # group has room for run-phase-s2 (groups 2-5 took 813, 1105, 745, 664 s), so the limits grow: job 40, group
+    # 2100 = 40 × 60 - 300, suite 1500 (run-phase-s2 over 715 s, run-phase 749 s).
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        gruppo: [1, 2, 3]
+        gruppo: [1, 2, 3, 4, 5, 6]
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
       HOMEBREW_NO_ANALYTICS: "1"
       MAAT_BREW: "bash coreutils gnu-sed findutils grep gawk diffutils flock rsync"
+      # 1.8.0: the limit of each suite and of the group, below the job's (as for Linux; 1500 = 30 × 60 - 300: the steps
+      # out of «Suites» at most 116 s on the macOS runs measured, see the linux job); 1.9.1: 2100 = 40 × 60 - 300
+      MAAT_SUITE_TIMEOUT: "1500"
+      MAAT_GRUPPO_TIMEOUT: "2100"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -161,12 +180,27 @@ jobs:
     name: windows (group ${{ matrix.gruppo }}/${{ strategy.job-total }})
     runs-on: windows-latest
     # Measure (CI of 1.6.0): the worst job observed took 1546 s (25.8 min), setup included; limit = first multiple
-    # of 5 min above 1.5 × 25.8 = 38.7 → 40.
-    timeout-minutes: 40
+    # of 5 min above 1.5 × 25.8 = 38.7 → 40. 1.8.0: seven groups (tools/suite-gruppi-windows.list), the longest the
+    # driver alone (1424 s, ~25 min with the setup); the limit stays.
+    # 1.8.1: run-phase alone in group 2 took 1684 s on 1.8.0 (main) and passed the 1800 s limit with the 22 cases of
+    # 1.8.1 (TIMEOUT, no red case; Linux 384 s, macOS 707 s): limits = 1.5 x ~1850 s -> suite 2800, group 3000, job 55.
+    # 1.9.0: run-phase with the 1.9.0 sections passed 2800 s (TIMEOUT, group 2): sections 13-15 went to run-phase-s2,
+    # alone in an eighth group (tools/suite-gruppi-windows.list). run-phase (sections 1-12) took up to 2082 s on main
+    # (1.8.2): limits = 1.5 x ~2100 s -> suite 3300, group 3600 (= job - 300 s), job 65.
+    # 1.9.4: run-phase-s2 (alone in group 8) took up to 2831 s on 1.9.3 and passed 3300 s with the cases of 1.9.4 (the
+    # whole-file runs of test-red; TIMEOUT, no red case; Linux 656 s, macOS 1056 s): limits = 1.5 x ~3000 s -> suite
+    # 4500, group 4800 (= job - 300 s), job 85.
+    # 1.9.7: run-phase-s2 passed 4500 s on 1.9.6 (TIMEOUT, no red case): its second half went to run-phase-s3, alone
+    # in a ninth group; the limits stay (each half about 2300 s expected).
+    timeout-minutes: 85
+    # 1.8.0: the limit of each suite and of the group, below the job's (as for Linux)
+    env:
+      MAAT_SUITE_TIMEOUT: "4500"
+      MAAT_GRUPPO_TIMEOUT: "4800"
     strategy:
       fail-fast: false
       matrix:
-        gruppo: [1, 2, 3, 4, 5]
+        gruppo: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     defaults:
       run:
         shell: bash

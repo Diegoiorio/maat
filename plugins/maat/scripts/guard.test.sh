@@ -304,6 +304,35 @@ tre remoto "$(ask_di "ssh 'a — b'")"
 tre docker "$(ask_di "docker ps")"
 tre db "$(ask_di "psql -c x")"
 tre install "$(ask_di "npm install")"
+# 1.9.3 (S10): an install in a cycle worktree (linked worktree with the marker <cartelle.lavoro>/spec-*.worktree) has its
+# own reason, install_wt; the decision does not change (ask in the main session, denied with FIC_PHASE). A linked
+# worktree without the marker and the main tree keep the reason install. Counterproof: without the branch -> install.
+git -C "$T/main" worktree add -q "$T/wt93" -b wt93 >/dev/null 2>&1
+WT93=$(cd "$T/wt93" && { pwd -W 2>/dev/null || pwd; })
+mkdir -p "$T/wt93/.claude/.ai-workflow" && : > "$T/wt93/.claude/.ai-workflow/spec-x.worktree"
+inst_ok() { # $1 description, $2 reason, $3 expected: wt | base
+  n=$((n + 1))
+  case "$3:$2" in
+    "wt:\`npm install\`: installazione di pacchetti in un worktree di ciclo — regola del nucleo (installazioni; mai dentro un worktree di ciclo) — non installare nel worktree di ciclo"*) ;;
+    "base:\`npm install\`: installazione di pacchetti — "*) ;;
+    *) fail=$((fail + 1)); echo "FAIL [$1] motivo: $2" ;;
+  esac
+}
+m=$(ask_di "npm install" "$WT93"); inst_ok "S10: npm install nel worktree di ciclo -> conferma col motivo install_wt" "$m" wt
+tre install_wt "$m"
+urun ask "$WT93" "npm install"
+m=$(ask_di "cd $WT93 && npm install"); inst_ok "S10: cd nel worktree di ciclo, poi npm install -> install_wt" "$m" wt
+m=$(ujson "npm install" "$WT93" | MAAT_CONFIG="$SSJ" FIC_PHASE=implement "$FIC_PY" "$HERE/guard.py" --universal 2>&1 >/dev/null); rc=$?
+n=$((n + 1)); case "$rc:$m" in "2:"*"in un worktree di ciclo"*) ;; *) fail=$((fail + 1)); echo "FAIL [S10: sotto-sessione nel worktree di ciclo -> negato col motivo install_wt] rc=$rc $m" ;; esac
+m=$(ask_di "npm install" "$WT"); inst_ok "S10: worktree collegato senza marcatore -> motivo install di oggi" "$m" base
+m=$(ask_di "npm install" "$MAIN"); inst_ok "S10: tree principale -> motivo install di oggi" "$m" base
+mkdir -p "$T/gm93"; cp "$HERE"/*.py "$T/gm93/"; cp -r "$HERE/lib" "$T/gm93/"
+sed -i 's/^    if glob.glob(os.path.join(top, lavoro(top), "spec-\*.worktree")):  # INSTALL-WT$/    if False:/' "$T/gm93/guard.py"
+if cmp -s "$HERE/guard.py" "$T/gm93/guard.py"; then n=$((n + 1)); fail=$((fail + 1)); echo "FAIL [controprova S10: la mutazione non si applica]"
+else
+  m=$(ujson "npm install" "$WT93" | MAAT_CONFIG="$SSJ" "$FIC_PY" "$T/gm93/guard.py" --universal 2>/dev/null | motivo)
+  inst_ok "controprova S10: senza il ramo install_wt il worktree di ciclo torna al motivo install (rosso)" "$m" base
+fi
 tre rm_rf "$(ask_di "rm -rf x")"
 tre remove_item "$(ask_di "Remove-Item -Recurse -Force x")"
 tre input "$(printf 'non json' | MAAT_CONFIG="$SSJ" "$FIC_PY" "$HERE/guard.py" --universal 2>/dev/null | motivo)"
@@ -453,6 +482,35 @@ R3=$(nat "$T/t3repo"); mkdir -p "$T/t3repo"; printf 'lib/x.py\nlib/test_x.py\n' 
 prun 0 test-red "$R3" "$R3/lib/x.py" "" "" "$SC3"        # declared new, folder missing: allowed
 prun 0 test-red "$R3" "$R3/lib/test_x.py" "" "" "$SC3"
 prun 2 test-red "$R3" "$R3/lib/altro.py" "" "" "$SC3"    # same new folder, outside the scope: denied
+# 8b. 1.9.1 (C4, N7 of the benchmark): a relative FIC_SCOPE is resolved on FIC_REPO, never on the current folder of the
+#     session or of the hook (a `cd` into evidence/ made an in-scope Edit denied). Relative without FIC_REPO: denied, even
+#     with the current folder at the root (no fallback). Counterproof: guard.py with the old opening (FIC_SCOPE as is,
+#     against the current folder) -> the first case denied.
+C4R=$(nat "$T/c4repo"); C4E="$T/c4repo/.claude/.ai-workflow/x.run/evidence/e1"; mkdir -p "$C4E" "$T/c4repo/.claude/.ai-workflow/x.run/log"
+printf 'tests/a.rs\n' > "$T/c4repo/.claude/.ai-workflow/x.run/log/02-test-red.scope"
+C4S=.claude/.ai-workflow/x.run/log/02-test-red.scope
+c4run() { # $1 expected, $2 current folder, $3 FIC_REPO ("-" = unset), $4 path, $5 FIC_SCOPE, [$6 guard]
+  n=$((n + 1)); local got j cw
+  cw=$(nat "$2")
+  j=$("$FIC_PY" -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":"a","new_string":"b"},"cwd":sys.argv[2]}))' "$4" "$cw")
+  if [ "$3" = - ]; then
+    (cd "$2" && printf '%s' "$j" | env -u FIC_REPO FIC_PHASE=test-red FIC_SCOPE="$5" "$FIC_PY" "${6:-$GUARD}" >/dev/null 2>&1); got=$?
+  else
+    (cd "$2" && printf '%s' "$j" | FIC_PHASE=test-red FIC_SCOPE="$5" FIC_REPO="$3" "$FIC_PY" "${6:-$GUARD}" >/dev/null 2>&1); got=$?
+  fi
+  [ "$got" = "$1" ] || { fail=$((fail + 1)); echo "FAIL (atteso $1, ottenuto $got) [C4 scope relativo] cwd=$2 repo=$3 percorso=$4 scope=$5"; }
+}
+c4run 0 "$C4E" "$C4R" "$C4R/tests/a.rs" "$C4S"             # cwd in evidence/, relative scope, file in scope: allowed
+c4run 2 "$C4E" "$C4R" "$C4R/tests/b.rs" "$C4S"             # file outside the scope: denied
+c4run 2 "$C4E" "$C4R" "$C4R/tests/a.rs" "$C4S.manca"       # scope missing: denied (fail-closed)
+c4run 2 "$T/c4repo" - "$C4R/tests/a.rs" "$C4S"             # relative without FIC_REPO, cwd at the root: denied
+c4run 0 "$C4E" "$C4R" "$C4R/tests/a.rs" "$(nat "$T/c4repo/$C4S")"   # absolute scope: allowed as before
+n=$((n + 1))
+if g4=$(gmutante c4-cwd '    return norm(t, norm(repo, repo))' '    return s'); then
+  out4=$(fail=0; c4run 0 "$C4E" "$C4R" "$C4R/tests/a.rs" "$C4S" "$g4"; echo "fail=$fail")
+  grep -q '^FAIL (atteso 0, ottenuto 2) \[C4' <<< "$out4" \
+    || { fail=$((fail + 1)); echo "FAIL: controprova C4: con l'apertura rispetto alla cwd il caso evidence/ non e' rosso"; printf '%s\n' "$out4" | sed 's/^/    /'; }
+else fail=$((fail + 1)); echo "FAIL: controprova C4 non applicabile (copia o mutazione)"; fi
 # 9. 1.7.0 review: <run-dir>/taglia.txt is the driver's: no phase writes it (the run dir stays writable otherwise)
 TG=$R3/.claude/.ai-workflow/spec-x.run
 for ph in plan review implement fix; do prun 2 "$ph" "$R3" "$TG/taglia.txt"; done
@@ -467,15 +525,81 @@ prun 2 plan "$R3" "$TG/driver.log"                       # fourth review: driver
 prun 2 implement "$R3" "$R3/.claude/.ai-workflow/spec-x.run//DRIVER.LOG"
 prun 0 plan "$R3" "$TG/note.txt"                         # another file of the run dir: allowed as before
 prun 0 review "$R3" "$TG/counterproof/mutations.json"     # the review worker writes it: allowed as before
+# 1.9.0 (K2, K0.8): <run>/test-red/ (tests.txt, rossi.json: the basis of tests_guard) is written by run-phase.sh and
+# plan-check.sh only, never by a phase: an Edit (or a Write) of it is denied in every phase
+erun() { # $1 expected, $2 phase, $3 FIC_REPO, $4 path: as prun, with the Edit tool
+  n=$((n + 1)); local got j
+  j=$("$FIC_PY" -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":"a","new_string":"b"},"cwd":"/"}))' "$4")
+  printf '%s' "$j" | FIC_PHASE="$2" FIC_LANE=1 FIC_REPO="$3" "$FIC_PY" "$GUARD" >/dev/null 2>&1; got=$?
+  [ "$got" = "$1" ] || { fail=$((fail + 1)); echo "FAIL (atteso $1, ottenuto $got) [Edit, $2] percorso=$4"; }
+}
+erun 2 implement "$R3" "$TG/test-red/tests.txt"
+# review of K2: the denial of a driver file says so, not the text of taglia.txt («Size request: full» is false there)
+caso_msg_driver() { # <guard> <path> <grep -E of the expected text>: 0 if the denial says it and not the taglia.txt text
+  local j e
+  j=$("$FIC_PY" -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":"a","new_string":"b"},"cwd":"/"}))' "$2")
+  e=$(printf '%s' "$j" | FIC_PHASE=implement FIC_LANE=1 FIC_REPO="$R3" "$FIC_PY" "$1" 2>&1 >/dev/null)
+  printf '%s\n' "$e" | grep -qE "$3" && ! printf '%s\n' "$e" | grep -q "taglia.txt\|Size request"; }
+chk_msg() { n=$((n + 1)); caso_msg_driver "$GUARD" "$1" "$2" || { fail=$((fail + 1)); echo "FAIL [messaggio del file del driver] $1"; }; }
+chk_msg "$TG/test-red/tests.txt" "test-red/tests.txt.*è un file del driver, la fase implement non lo scrive"
+chk_msg "$TG/log/03-implement.jsonl" "è un file del driver"
+chk_msg "$TG/driver.log" "è un file del driver"
+n=$((n + 1)); e=$(printf '%s' "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$TG/taglia.txt\"},\"cwd\":\"/\"}" | FIC_PHASE=plan FIC_LANE=1 FIC_REPO="$R3" "$FIC_PY" "$GUARD" 2>&1 >/dev/null)
+printf '%s\n' "$e" | grep -q "taglia.txt e' del driver" || { fail=$((fail + 1)); echo "FAIL [taglia.txt: il testo di sempre] $e"; }
+for ph in test-red fix review plan; do prun 2 "$ph" "$R3" "$TG/test-red/rossi.json"; done
+prun 2 implement "$R3" "$R3/.claude/.ai-workflow/spec-x.run//Test-Red/tests.txt"
+prun 0 implement "$R3" "$TG/test-redx/tests.txt"          # another folder of the run dir: allowed as before
 GUARD_SALVA=$GUARD
 if GUARD=$(gmutante taglia 'if phase and re.search(' 'if False and re.search('); then
   prun 0 plan "$R3" "$TG/taglia.txt"                     # counterproof: without the rule the plan phase writes it
   prun 0 plan "$R3" "$TG/log/09-plan.jsonl"              # … and forges a plan log
   prun 0 plan "$R3" "$TG/driver.log"                     # … and rewrites driver.log
+  erun 0 implement "$R3" "$TG/test-red/tests.txt"        # … and (1.9.0) rewrites the basis of tests_guard
 else fail=$((fail + 1)); echo "FAIL: controprova taglia.txt non applicabile"; fi
 if GUARD=$(gmutante taglia-maiuscole '.lower() if path else ""' ' if path else ""'); then
   prun 0 plan "$R3" "$R3/.claude/.ai-workflow/spec-x.run//TAGLIA.TXT"   # counterproof: case-sensitive, the upper case passes
 else fail=$((fail + 1)); echo "FAIL: controprova maiuscole non applicabile"; fi
+if GUARD=$(gmutante test-red '(log|prompts|test-red)/' '(log|prompts)/'); then
+  erun 0 implement "$R3" "$TG/test-red/tests.txt"        # counterproof (1.9.0): without test-red/ the phase rewrites it
+else fail=$((fail + 1)); echo "FAIL: controprova test-red non applicabile"; fi
+if GM=$(gmutante msg-driver 'else "file_driver",' 'else "taglia_fase",'); then
+  n=$((n + 1))   # counterproof: with the taglia.txt text again the case turns red
+  caso_msg_driver "$GM" "$TG/test-red/tests.txt" "è un file del driver" && { fail=$((fail + 1)); echo "FAIL: controprova del testo del file del driver: il mutante passa"; }
+else fail=$((fail + 1)); echo "FAIL: controprova del testo del file del driver non applicabile"; fi
+GUARD=$GUARD_SALVA
+# 10. 1.8.0 (D2): in a sub-session (FIC_PHASE) an Agent/Task in background is denied, also with --universal (the plugin
+#     hook runs it that way); the main session and the foreground agents are unchanged
+arun() { # $1 expected (0|2), $2 FIC_PHASE (empty = main session), $3 universal|fase, $4 tool, $5 run_in_background (true|false|-)
+  n=$((n + 1)); local got j u=()
+  [ "$3" = universal ] && u=(--universal)
+  j=$("$FIC_PY" -c 'import json,sys
+ti = {"description": "L1", "subagent_type": "maat:spec-plan-reviewer", "prompt": "x"}
+if sys.argv[2] != "-":
+    ti["run_in_background"] = sys.argv[2] == "true"
+print(json.dumps({"tool_name": sys.argv[1], "tool_input": ti, "cwd": sys.argv[3]}))' "$4" "$5" "$REPO")
+  printf '%s' "$j" | env -u FIC_REPO FIC_PHASE="$2" MAAT_CONFIG="$SSJ" "$FIC_PY" "$GUARD" "${u[@]}" >/dev/null 2>&1; got=$?
+  [ "$got" = "$1" ] || { fail=$((fail + 1)); echo "FAIL (atteso $1, ottenuto $got) [agente $4 bg=$5 fase=$2 $3]"; }
+}
+arun 2 plan universal Agent true      # the hook's mode: denied
+arun 2 plan fase Agent true
+arun 2 test-red universal Task true
+arun 2 review universal Agent true
+arun 0 "" universal Agent true        # main session: unchanged (no ask either)
+arun 0 plan universal Agent false
+arun 0 plan universal Agent -
+arun 0 plan fase Agent -
+n=$((n + 1))
+m=$("$FIC_PY" -c 'import json; print(json.dumps({"tool_name": "Agent", "tool_input": {"prompt": "x", "run_in_background": True}, "cwd": "/"}))' |
+    FIC_PHASE=plan MAAT_CONFIG="$SSJ" "$FIC_PY" "$GUARD" --universal 2>&1 >/dev/null)
+grep -q "lancia gli agenti in primo piano: più chiamate Agent nello stesso messaggio girano già in parallelo" <<< "$m" ||
+  { fail=$((fail + 1)); echo "FAIL: motivo del diniego dell'agente in background: $m"; }
+tre agent_bg "$(sed 's/^guardia di sessione: //' <<< "$m")"
+GUARD_SALVA=$GUARD
+# counterproof: the check moved after `elif MODE["universal"]: pass` → with --universal it allows (red); in phase mode it still denies
+if GUARD=$(gmutante agente-dopo $'    elif tool in AGENT_TOOLS and os.environ.get("FIC_PHASE") and ti.get("run_in_background"):   # AGENTE-BG\n        deny("agent_bg", what=tool, fase=os.environ.get("FIC_PHASE"))   # 1.8.0 (D2): before the universal pass\n    elif MODE["universal"]:\n        pass   # the per-phase rules (FIC_PHASE) apply only in sub-sessions\n' $'    elif MODE["universal"]:\n        pass   # the per-phase rules (FIC_PHASE) apply only in sub-sessions\n    elif tool in AGENT_TOOLS and os.environ.get("FIC_PHASE") and ti.get("run_in_background"):   # AGENTE-BG\n        deny("agent_bg", what=tool, fase=os.environ.get("FIC_PHASE"))   # 1.8.0 (D2): before the universal pass\n'); then
+  arun 0 plan universal Agent true    # counterproof: red on the hook's mode
+  arun 2 plan fase Agent true
+else fail=$((fail + 1)); echo "FAIL: controprova agente dopo universal non applicabile"; fi
 GUARD=$GUARD_SALVA
 
 echo "guard.test.sh: $((n - fail))/$n ok"

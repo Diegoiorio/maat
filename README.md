@@ -33,7 +33,7 @@ While it works, Maat:
 - Author: [Diego Iorio](https://github.com/Diegoiorio). [MIT](LICENSE) license: free to use, modify and
   redistribute.
 - Full guide to the flows, with diagrams: [`docs/GUIDA-FLUSSI.html`](docs/GUIDA-FLUSSI.html) (open it in a browser).
-- What's new in each version: [`CHANGELOG.md`](CHANGELOG.md). Current version: **1.7.0**.
+- What's new in each version: [`CHANGELOG.md`](CHANGELOG.md). Current version: **1.9.0**.
 
 ## When to use Maat
 
@@ -91,11 +91,11 @@ Maat is installed **once for each project** you want to use it in.
 and run these two commands, copying them exactly as they are:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.7.0 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.8 --scope project
 claude plugin install maat@maat --scope project
 ```
 
-- The first command tells Claude Code **where to get Maat from**: the GitHub repo, at version `v1.7.0` (the part
+- The first command tells Claude Code **where to get Maat from**: the GitHub repo, at version `v1.9.8` (the part
   after `#`). This address is the "source".
 - The second one installs the `maat` plugin from that source.
 - `--scope project` saves the choice in the project's `.claude/settings.json` file. If you commit that file, whoever
@@ -131,7 +131,7 @@ The setup:
 **Check, whenever you want.** From the project folder:
 
 ```bash
-bash ~/.claude/plugins/cache/maat/maat/1.7.0/scripts/maat-doctor.sh
+bash ~/.claude/plugins/cache/maat/maat/1.9.8/scripts/maat-doctor.sh
 ```
 
 The check changes nothing and prints one line per verification:
@@ -187,7 +187,8 @@ hours.
 |---|---|---|
 | `IMPLEMENTED` | Code written, reviewed and verified. | Look at the changes and commit. |
 | `NEEDS_VERIFICATION` | The review is approved, but a required check was not run, for example because the module has no tests. The message says which one. | Run that check yourself, then commit. |
-| `STOP` | Maat stopped because a person is needed. The message says why and what to decide. | Decide, then run the same command again: it resumes from there. |
+| `DEV_PENDING` | Since 1.9.3, with `--no-dev` (so with `--worktree`): every local check passed, only the DEV items of the plan are missing (its `[e2e-locator:` and `[dev: <ID>]` lines). **Not** `IMPLEMENTED`: the DEV verification is missing. The message lists the items. | Integrate the code, then run the cycle again from the main tree without `--no-dev`: the DEV verification promotes it, or brings it back to a fix. |
+| `STOP` | Maat stopped because a person is needed, or a technical block. The message says why and what to decide. | Decide, then run the same command again: it resumes from there. Since 1.8.0 a STOP that a script judges resumable does not reach you: see below. |
 
 ### The size of the cycle (since 1.7.0)
 
@@ -210,11 +211,53 @@ script cannot measure counts as full. The model never decides it: at most it can
 - Thresholds, extra security words, or the automatic size off: the optional key `piano.taglia` of `.claude/maat.json`
   (`docs/GUIDA-FLUSSI.html`); a file that uses it declares `"harness": ">=1.7"`.
 
+### When a phase stops: resumes (since 1.8.0)
+
+After every phase a script (never the model) gives its outcome a class, and the driver acts on it:
+
+| Class | Example | What the driver does |
+|---|---|---|
+| OK | the phase did its job | goes on |
+| OK with an accepted deviation | test-red changed only test data, and an independent reviewer and a script agreed; since 1.9.0, implement/fix corrected a defective acceptance test with a proof (below) | goes on; the deviation is shown to the code review |
+| Resumable | a plan that stops with the spec still `DRAFT`; an `Open decision:` that is not proved; a test that needs a stub (a missing symbol); a background agent not collected | **relaunches the same phase** with the open findings in its prompt |
+| Human | a real decision the code and the tests cannot take, with its proof; a limit shown by a probe; a refused deviation; a conflict with the suite; a plan that prints `OK` on a spec still `DRAFT` or `NEEDS HUMAN DECISION` | final STOP (exit 1), the line says why and where the proof is; a plan `OK` on `DRAFT` is registered (`Stop umano:` in `driver.log`) and stays stopped until the State changes (approve the plan or change the spec) |
+| Technical | a failed run, invalid output, a blocked gate, a busy lock | STOP, WAIT or BUSY, as before |
+
+Limits, counted per cycle and also across invocations: at most **2 resumes per phase type** (plan, test-red) and **3
+per cycle**, and every resume must show progress (another plan, other findings, another cause); otherwise it is a human
+STOP. A phase that is not classified stays a STOP. After a final STOP of test-red the files it wrote are moved to
+`<run-dir>/staging/`: the tree you get back is the one you started from. `driver: …` and `Ripresa: …` lines in
+`<run-dir>/driver.log` and `log/<phase>.ripresa` record each resume.
+
+Some human decisions are **not verified by a script** (the types `recurrence`, `dispute`, `partial` and `spec` of an
+`Open decision:`): the STOP says «decisione non verificata da script» and the review and `cycle-report.py` flag it.
+To get the STOPs of 1.7 back, set `"ciclo": { "riprese": 0 }` in `.claude/maat.json` (or `FIC_RIPRESE=0`); a file
+that uses the key declares `"harness": ">=1.8"`.
+
+**Deviations accepted with a proof (1.9.0).** Sometimes test-red writes an acceptance test that leaks state into the
+other tests of its file: a patch never restored, shared test data changed in place. No code can make the victim test
+green in that file. Up to 1.8 that was a STOP for a person. Now implement (or fix) may declare
+`defective-test: <Tn> — <class> — <why>` (Italian `test-difettoso: `), where `<Tn>` is the test that pollutes, and
+correct it inside its own body. Only two classes are admitted, `shared-state` and `unrestored-patch` (pytest or
+vitest), and only with one transformation of a closed list (`monkeypatch.setattr`, `with patch`, `.stop()` or
+`mockRestore()` in a `finally`, `copy.deepcopy`, `structuredClone`, a spread). `run-phase.sh` accepts it only when its
+scripts prove it in throw-away worktrees: nothing changed outside `<Tn>`, its assertions on the expected texts are
+identical, a victim test of the same file is red with the old `<Tn>`, green alone and green with the new one, the new
+`<Tn>` is still red on the test-red tree and green on the code, and an independent judge said ACCEPT on inputs the
+script recomputes. Any check that fails or cannot be made is the STOP of 1.8. One correction per test per cycle. To
+switch it off: `"ciclo": { "correzione_test": false }` (with `"harness": ">=1.9"`) or `FIC_CORREZIONE_TEST=0`.
+
 ### Useful options
 
 - `--worktree`: the cycle works in a separate copy of the repo, on its own branch, so you can keep working in the
-  main folder. Run it from the main folder of the repo.
-- `--tests=min|std|full`: how many tests to run, from a few to all of them.
+  main folder. Run it from the main folder of the repo. If Git could check it out with CRLF (`core.autocrlf=true`, the
+  default of Git for Windows), the worktree alone gets `core.autocrlf false` and `core.eol lf` and its files come out
+  with LF; an `eol=` in `.gitattributes` still decides.
+- `--tests=min|std|full`: how many tests to run, from a few to all of them. Since 1.9.0 `std` and `full` (and a plan
+  without `Test level:`) also run the **build** of every module with `comandi.build` whose files the cycle touched
+  (under its `radice` or `radice_pacchetti`; every such module for a file outside every module), and the closing
+  requires it: a cycle no longer ends `IMPLEMENTED` without a build. `min` has no build. To get 1.8 back set
+  `"ciclo": { "build_chiusura": false }` (with `"harness": ">=1.9"`) or `FIC_BUILD_CHIUSURA=0`.
 - `--full`: always the full size (the flow of 1.6), whatever the size of the plan.
 - `--light`: the small size even above the numeric thresholds (files, steps, tests…), never above a critical
   surface, a migration, a destructive or security word. Not together with `--full`.
@@ -257,15 +300,71 @@ so existing specs, approved plans and cycles keep working; don't translate an ap
 ## Updating to a new version
 
 Maat never updates itself: it stays at the version written in the source. To move to a new version, for example
-`v1.7.0`, from the project folder:
+`v1.9.8`, from the project folder:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.7.0 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.8 --scope project
 claude plugin update maat@maat --scope project
 ```
 
 Then restart Claude Code and run the check: the version line must say OK. Don't update while a cycle is running. If
 you do, the cycle notices, stops and asks you to confirm.
+
+From 1.9.7 to 1.9.8 no default changes and no change in behaviour: a test check that could not fail now checks the
+right run, and the Linux CI groups have more time. The harness fingerprint changes: update between cycles.
+
+From 1.9.6 to 1.9.7 no default changes and no change in behaviour: the longest test suite is split in two for the
+Windows CI. The harness fingerprint changes: update between cycles. See `CHANGELOG.md`.
+
+From 1.9.5 to 1.9.6 no default changes. The counterproof selects the variants of a describe matrix for a test named
+`<describe> > <title>` (one optional level before the title in its `-t` filter). The harness fingerprint changes:
+update between cycles. See `CHANGELOG.md`.
+
+From 1.9.4 to 1.9.5 no default changes. The source title of an `it` run by a describe matrix may also carry the
+`describe` titles of the source (`<describe> > <title>` for `<describe> > <target> > <title> (<target>)`), with the
+same proofs as in 1.9.4. The harness fingerprint changes: update between cycles. See `CHANGELOG.md`.
+
+From 1.9.3 to 1.9.4 no default changes. A vitest test named by the source title of its `it` covers its variants (an
+`it` run once per target by a describe matrix, the title with the suffix ` (<target>)`): each variant must be red on
+the declared text, as the JSON of one more whole-file run of the counterproof at test-red shows (the text log never
+prints a green, skipped or todo case). A name that matches no case of the log but looks like reds of its file is the STOP
+`nome_non_attribuito`, with the name to write. The harness fingerprint changes: update between cycles. See
+`CHANGELOG.md`.
+
+From 1.9.2 to 1.9.3 no default changes, and one new outcome. With `--worktree` (so `--no-dev`) a cycle whose only
+open checks are the DEV items of its plan (`[e2e-locator:` lines and the new `[dev: <ID>]` items of the test plan)
+ends `DEV_PENDING`, exit 5, instead of `NEEDS_VERIFICATION`: it is never counted as `IMPLEMENTED`, and a chain with a
+`DEV_PENDING` ring never closes as done. A test changed on a finding of the review is accepted with proof, under the
+same switch `ciclo.correzione_test`; for a vitest test any change to the body of the test stops the cycle. The reds
+of vitest are read as vitest prints them, and a ring's code is judged on its code: a chain whose code changed after its
+closing waits instead of closing. The harness fingerprint changes: update between cycles. See `CHANGELOG.md`.
+
+From 1.9.1 to 1.9.2 no default changes. The counterproof of a module without `copia` (a single-root Node project, for
+example) now finds the dependencies in its copy: the copy's `node_modules` holds one read-only link per entry of the
+project's own, so `npx vitest` runs the local vitest instead of going to the network. See `CHANGELOG.md`.
+
+From 1.9.0 to 1.9.1 no default changes. In test-red the judge of a test-data deviation also receives the plan rows of
+the other tests of the same file, and its inputs can go in one file that `plan-check.sh giudizio` composes, so the
+session copies nothing by hand; the guard reads the phase scope from the repository root. The harness fingerprint
+changes: update between cycles. See `CHANGELOG.md`.
+
+From 1.8.x to 1.9.0 two defaults change. At `std` and `full` (and for a plan without `Test level:`) the cycle runs the
+**build** of the modules it touched that declare `comandi.build`, and the closing requires it: a cycle that closed
+`IMPLEMENTED` without a build now ends at most `NEEDS_VERIFICATION` (above, «Useful options»). A defective acceptance
+test written by test-red can be corrected in implement/fix with a proof (above, «Deviations accepted with a proof»)
+instead of stopping. `ciclo.build_chiusura: false` and `ciclo.correzione_test: false` (or `FIC_BUILD_CHIUSURA=0`,
+`FIC_CORREZIONE_TEST=0`) give back 1.8; a `maat.json` that sets either key declares `"harness": ">=1.9"`. `maat-doctor`
+says, with an `INFO` line, when a project takes these defaults without having chosen them. The harness fingerprint
+changes: update **between** cycles, never during one. Specs, approved plans, `maat.json` and the run dirs are read as
+before; the new files appear only in a run dir of 1.9. See `CHANGELOG.md`.
+
+From 1.7.x to 1.8.0 the default changes: a STOP that a script judges resumable is relaunched by the driver (above,
+«When a phase stops: resumes»), test-red accepts judged deviations of test data and writes additive stubs in existing
+files, the guard denies an `Agent`/`Task` launched in the background in a sub-session, `lint2` refuses a plan whose red on the base is
+a compilation error, and a module at the repository root runs its counterproofs. `ciclo.riprese: 0` gives back the
+STOPs of 1.7. The harness fingerprint changes: update **between** cycles, never during one (a cycle in progress stops
+with «harness changed»). Specs, approved plans and `maat.json` are read as before, and a 1.7 run dir goes on: no
+resume is counted in it. See `CHANGELOG.md`.
 
 From 1.6.x to 1.7.0 the default changes: a **new** cycle on a small plan takes the small size by itself (above, «The
 size of the cycle»); `--full` gives the flow of 1.6. A cycle started with 1.6 goes on exactly as in 1.6, flags
@@ -302,8 +401,8 @@ claude plugin update maat@maat --scope project
 ```
 
 Then restart Claude Code and run the check: the version line must say OK with version 1.5.1. `claude plugin update`
-accepts a lower version (no need to uninstall and install again). To come back to 1.7.0, the same two commands with
-`#v1.7.0`.
+accepts a lower version (no need to uninstall and install again). To come back to 1.9.3, the same two commands with
+`#v1.9.3`.
 
 - **A cycle in progress** stops with «harness changed», as after any change of version, with the remedy of always:
   `bash "<MAAT_ROOT>/scripts/run-phase.sh" --harness-fp > <run dir>/harness.fp`, run from the project folder (on
@@ -335,7 +434,7 @@ yourself.
 | Platform | Status |
 |---|---|
 | Linux | verified with all tests at every push (the CI, on a Linux with no Windows tools) |
-| Windows with WSL | verified in CI at every push, in Git Bash, in 5 jobs of about 16–22 minutes; left out there, with the reason in `tools/suite-gruppi-windows.list`: the oracle (its logic does not depend on the platform; it runs on Linux and macOS) and the four suites below. The four suites that need `rsync` and `flock` (`test-fast`, `counterproof`, `vitest-classify`, `comandi-equivalenza`) run in WSL, which the CI runner does not have: they are run by hand from WSL before each release |
+| Windows with WSL | verified in CI at every push, in Git Bash, in 7 jobs, the longest about 25 minutes; left out there, with the reason in `tools/suite-gruppi-windows.list`: the oracle (its logic does not depend on the platform; it runs on Linux and macOS) and the four suites below. The four suites that need `rsync` and `flock` (`test-fast`, `counterproof`, `vitest-classify`, `comandi-equivalenza`) run in WSL, which the CI runner does not have: they are run by hand from WSL before each release |
 | Windows without WSL | verified by the same CI: the runner has no WSL, so the fallbacks without WSL are what runs there |
 | Mac | verified in CI at every push, with bash and the GNU tools from Homebrew (see «Before you start»); `counterproof` itself runs there, in its serial mode; only the tests of its parallel step need at least 4 CPUs, and on a smaller runner those tests are `SALTATO` with the reason |
 

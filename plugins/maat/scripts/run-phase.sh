@@ -46,8 +46,10 @@
 # appended to the prompt ("DEVIAZIONI DIFENSIVE (driver, run-phase.sh): …" line): one that is not purely defensive is a major.
 # FINALIZE (harness-pt08): after a review that exited 0, script/fic/finalize.sh signs the final state (confirms
 # IMPLEMENTED only with the evidence at the current key, otherwise NEEDS_VERIFICATION): outcome in .finalize.
-# Fail-closed: finalize missing or exited with a code other than 0/1/3/4 -> .esito = "PHASE RESULT review: STOP —
+# Fail-closed: finalize missing or exited with a code other than 0/1/3/4/5 -> .esito = "PHASE RESULT review: STOP —
 # finalize non eseguito|fallito"; and cycle-state.sh does not give DONE without a recent Finalize: IMPLEMENTED line.
+# 1.9.3 (S8): finalize gets --no-dev only with FIC_NO_DEV=1, which the driver always sets (1 with its --no-dev, empty
+# otherwise); its exit 5 is DEV_PENDING written (NOT IMPLEMENTED).
 # Finalize runs after result.json is written and receives --copertura log/<label>.result.json (harness-pt09).
 # REVIEW IN PARALLEL WITH VERIFICATION (harness-pt09). Review phase: the tree key is computed (review-surface.sh
 # tree; with driver counterproofs also the sha256 of counterproof/mutations.json) and they start TOGETHER, in
@@ -114,6 +116,9 @@
 #   the phase is not in the outcome schema). Writes <run-dir>/chiusura.txt: "Chiusura: IMPLEMENTED — base <b> ·
 #   tree <t> · gates PASS · e2e <…> · <ora UTC>" or "Chiusura: NEEDS_VERIFICATION — <motivo> · <ora UTC>", and
 #   log/<label>.esito. The mother is DONE (cycle-state.sh) only with the former, on the current code.
+#   1.9.3 (S8): with FIC_NO_DEV=1 and a cause (driver.py causa-dev: a ring DEV_PENDING, or the e2e list not empty) the
+#   e2e sub-session does not start; green gates → "Chiusura: DEV_PENDING — base <b> · tree <t> · gates PASS (<ev>) · e2e
+#   NOT RUN (--no-dev): <spec…> · dev: <ring>:<tokens>; … · <UTC>" and an OK outcome (never DONE for the mother).
 #
 # HARNESS FINGERPRINT (pt03; incident ux-1..4: harness modified by another session under a running cycle).
 # At the first launch of a cycle (run dir with no phases run: no .running, no .exit other than
@@ -192,7 +197,9 @@
 # driver's verification: targeted gates.sh (std level, the plan's test files + touched.txt; outcome in .gates) and
 # `plan-check.sh rossi` on the evidence (.rossi, <run-dir>/test-red/rossi.json): every test red on its own
 # assertion, no import/collection errors, no green, no existing suite in conflict; otherwise .esito =
-# "PHASE RESULT test-red: STOP — …" (originale= below). Closing OK: test-red/stubs.json, test-red/tests.txt,
+# "PHASE RESULT test-red: STOP — …" (originale= below). 1.8.1: a STOP whose only cause are conflicts of an existing
+# suite gets ONE second round (secondo_giro): red in one round only = unstable test (AVVISO), red in both = STOP
+# «(confirmed on two rounds)». Closing OK: test-red/stubs.json, test-red/tests.txt,
 # " · tests <fp>" in the Approved basis (plan-check.sh basis --write-tests) and gen (absorbed counterproofs, L2).
 # After implement and fix OK: the acceptance test files compared with test-red/tests.txt; different ->
 # .esito STOP «deviazione: test di accettazione modificati» regardless of the report (stubs do not count), except for a
@@ -202,6 +209,11 @@
 # <run-dir>/staging/, <run-dir>/staging.fp = plan fingerprint at launch. A test-red that finds the staging with
 # the current plan fingerprint -> copies the scope files into the tree (staging -> staging.copiato), no
 # subsession, and the verification; different fingerprint -> staging discarded, the subsession writes the tests.
+# PLAN PHASE OF A RING k >= 2 (1.9.3, S9; L6): before the subsession `plan-check.sh basis --citati-inizio` writes
+# log/<label>.citati-pre (k-1 open and already reviewed APPROVED: its snapshot and the working tree now); at the end of
+# an OK plan phase `plan-check.sh basis --write-citati` appends " · citati <fp>" to the Approved basis when every plan
+# label of the run dir confirms it, and the State is read again if the spec changed. A failure is an AVVISO: no citati
+# = the L6 rule of 1.9.2 (safe side).
 #
 # To update THIS file while a cycle is running: write a copy and `mv` it over the original.
 # Rewriting it in place is dangerous: bash rereads the script from disk while executing it.
@@ -691,7 +703,9 @@ rm -f "$ex" "$dir/log/$label.esito" "$log.result" "$log.pos" "$log.pending" "$di
   "$dir/log/$label.result.json" "$dir/log/$label.finalize" "$dir/log/$label.parallelo" "$dir/log/$label.counterproof" \
   "$dir/log/$label.spec-pre" "$dir/log/$label.gates.scartato" "$dir/log/$label.counterproof.scartato" \
   "$dir/log/$label.corsie" "$dir/log/$label.cambiati" "$dir/log/$label.posteriori" "$dir/log/$label".corsia-* \
-  "$dir/log/$label.cambiati-fase" "$dir/log/$label.altri-flussi" "$dir/log/$label.avvisi" "$dir/log/$label.touched-pre"
+  "$dir/log/$label.cambiati-fase" "$dir/log/$label.altri-flussi" "$dir/log/$label.avvisi" "$dir/log/$label.touched-pre" \
+  "$dir/log/$label.citati-pre" \
+  "$dir/log/$label.anello" "$dir/log/$label.anello.prev"
 : > "$log"
 printf '%s' "${notes:+$notes
 }" > "$err"
@@ -706,6 +720,11 @@ TR="$dir/test-red"
 if [ "$phase" = test-red ] || [ "$phase" = test-stage ]; then   # harness-pt11: format 2 only
   { [ -f "$SPEC_F" ] && bash "$PC" contract "$SPEC_F" 2>/dev/null | tr -d '\r' | grep -qx 'Plan format: 2'; } ||
     { echo "$(msg run-phase.format2_only phase="$phase" spec="$SPEC_F")" | tee -a "$err" >&2; finish 2; }
+fi
+# 1.9.3 (S9): the state of ring k-1 at the start of a plan phase, BEFORE the subsession (see PLAN PHASE OF A RING)
+if [ "$phase" = plan ] && [ -f "$SPEC_F" ]; then
+  bash "$PC" basis --citati-inizio "$SPEC_F" --out "$dir/log/$label.citati-pre" >> "$err" 2>&1 ||
+    echo "AVVISO: $(msg run-phase-193.citati_pre_failed label="$label")" >> "$err"
 fi
 
 # --- harness fingerprint: recorded at the first launch, checked at every later phase ---
@@ -787,7 +806,7 @@ STOP_CMD=""
 if [ -f "$STOP_PY" ]; then STOP_CMD="\"$FIC_PY\" \"$(cd "$(dirname "$STOP_PY")" && { pwd -W 2>/dev/null || pwd; })/stop-hook.py\""
 else echo "AVVISO: $(msg run-phase.stop_hook_missing stop="$STOP_PY")" >> "$err"; fi
 SETTINGS=$("$FIC_PY" -c 'import json, sys
-h = {"PreToolUse": [{"matcher": "Bash|Edit|Write|NotebookEdit|MultiEdit", "hooks": [{"type": "command", "command": sys.argv[1]}]}]}
+h = {"PreToolUse": [{"matcher": "Bash|Edit|Write|NotebookEdit|MultiEdit|Agent|Task", "hooks": [{"type": "command", "command": sys.argv[1]}]}]}
 if sys.argv[2]:
     h["Stop"] = [{"hooks": [{"type": "command", "command": sys.argv[2]}]}]
 print(json.dumps({"hooks": h}))' "$HOOK_CMD" "$STOP_CMD")
@@ -927,7 +946,9 @@ is_ring() { # is the spec of this run dir listed in the Figlie: (Children:) line
 # launched (start of a ring, review of a ring) or a STOP outcome (end of a phase), never an OK outcome with state= empty.
 cycle_state_read() { # <spec>: the output in cso; 1 = no State: line, the reason in cs_why (text after "Next: STOP — ")
   local rc
-  cso=$(bash "$HERE/cycle-state.sh" "$1" 2>>"$err"); rc=$?
+  local cs_nd=()   # 1.9.3 (review of S8): the driver's --no-dev (FIC_NO_DEV=1, always set by it) reaches the table here too
+  [ "${FIC_NO_DEV:-}" = 1 ] && cs_nd=(--no-dev)   # S8-CS-NODEV
+  cso=$(bash "$HERE/cycle-state.sh" "$1" ${cs_nd[@]+"${cs_nd[@]}"} 2>>"$err"); rc=$?
   cso=${cso//$'\r'/}; cs_why=""
   grep -q '^State: ' <<< "$cso" && return 0
   cs_why=$(printf '%s\n' "$cso" | sed -n 's/^Next: //p' | head -1); cs_why=${cs_why#STOP — }
@@ -962,25 +983,484 @@ chiusura_prep() {
   chz_e2e=$(printf '%s\n' $chz_e2e | grep . | sort -u | tr '\n' ' ' | sed 's/ $//')
 }
 
+# 1.8.0 (A1): the test-data deviations of test-red (DEV_PY). «ammesse <result.json> <jsonl> <originale 0|1>»: exit 0
+# when the ONLY cause of the
+# STOP of `valida` is deviations — esito OK, bloccato_su none, every deviation test-data:/dati-test: or difensiva:/
+# defensive:, at least one test-data — printing «motivo\t<motivo>» then one test-data deviation per line; else exit 1.
+# «giudice <jsonl> <out> <diff> <run dir> <root> <input file>…»: the first call of the MAIN session (transcript.py) to
+# Agent/Task with subagent_type maat:spec-plan-reviewer-light whose prompt holds every input verbatim (CR removed) and
+# that has a result that is not an asynchronous launch: its text into <out>, prints «ok»; else «mai» (no call of that
+# type), «incompleto <n>» (the input files missing in the prompt, 1-based) or «asincrono» (no result in the foreground).
+# 1.8.1 (G2-2, R6-R8): the LAST input (the diff) is also satisfied by the line «diff file: <p> · sha256 <s>» of
+# `plan-check.sh diff-test --file`: <s> the sha256 of <diff> (the stdout of diff-test, recomputed here), <p> resolving
+# to <run dir>/test-red/diff-test-<s[:16]>.diff (relative paths on <root>), that file still with sha256 <s>, at most
+# 2000 lines of at most 2000 characters, and a Read of <p> by the sub-agent of THAT call (transcript.chiamate_figlie)
+# without offset, without limit or with limit ≥ its lines, with a result not in error. Anything else: input missing.
+# 1.9.1 (C2): a call whose prompt has a «judge file: <p> · sha256 <s>» line (plan-check.sh giudizio) is judged on that file
+# only: the prompt holds that line and the fixed sentence and nothing else («extra»); <p> is the path computed here for
+# DEV_TN (<run dir>/test-red/giudizio-<Tn>-<s[:16]>.md); the file has sha256 <s>, ONE «deviation: » line, and is byte for
+# byte the blocks of DEV_BLOCCHI + that line + the recomputed diff; a whole Read of it by the sub-agent of that call.
+# Otherwise «incompleto giudizio:<why>» (frase, percorso, file, sha, contenuto, tn, read). The judged line goes to
+# DEV_TESTO_OUT. Without the line: the inline form above, unchanged.
+# 1.9.0 (K6a, K0.3) «ammesse-impl <result.json> <jsonl> <originale 0|1>»: the same for implement/fix and the family
+# «test-difettoso: » / «defective-test: » (every deviation of the family or defensive, at least one of the family).
+# 1.9.0 (K6a, K0.5) «giudice --tutti <jsonl> <out prefix> <run dir> <root> <n> {<k> <diff> <input file>…}×n»: one group of
+# input files per deviation (the last one its diff, also satisfied by «diff file:» as above). EVERY call of the main
+# session to maat:spec-plan-reviewer-light counts, complete or not: «mai» (none, or a deviation without a complete
+# call), «incompleto <n>» (only incomplete calls: the inputs missing in the first, 1-based), «rifiutato» (an incomplete
+# call next to a complete one, or a complete call without a foreground result not in error with «Deviation verdict:
+# ACCEPT»), «extra» (the prompt of a complete call, its inputs taken out once, holds non-blank characters), else «ok»
+# and the result of the last complete call of deviation k in <out prefix><k>.result.
+DEV_PY='
+import importlib.util, json, os, re, sys
+sys.dont_write_bytecode = True
+one = lambda s: " ".join(str(s).split())
+if sys.argv[1] in ("ammesse", "ammesse-impl"):
+    # 1.9.3 (S5): ammesse-impl admits the union of the two implement families (defective-test, finding-test)
+    fam = ("test-data: ", "dati-test: ") if sys.argv[1] == "ammesse" else \
+        ("test-difettoso: ", "defective-test: ", "rilievo-test: ", "finding-test: ")
+    d = json.load(open(sys.argv[2], encoding="utf-8"))
+    dev = [one(x) for x in d.get("deviazioni") or [] if str(x).strip()]
+    td = [x for x in dev if x.startswith(fam)]
+    ok = d.get("esito") == "OK" and one(d.get("bloccato_su") if d.get("bloccato_su") is not None else "-").lower() in ("nessuno", "none") \
+        and td and all(x.startswith(fam + ("difensiva: ", "defensive: ")) for x in dev)  # AMMESSE-FAMIGLIA
+    if ok and sys.argv[4] == "0":   # no originale=: valida saw no PHASE RESULT line in the text (structured_output only)
+        res = None
+        for ln in open(sys.argv[3], encoding="utf-8", errors="replace"):
+            try:
+                ev = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(ev, dict) and ev.get("type") == "result":
+                res = ev
+        txt = (res or {}).get("result") or ""
+        ok = res is not None and not any(l.strip().startswith(("PHASE RESULT", "ESITO FASE")) for l in str(txt).splitlines())
+    if not ok:
+        sys.exit(1)
+    sys.stdout.buffer.write(("motivo\t%s\n" % one(d.get("motivo") or "")[:300] + "".join(x + "\n" for x in td)).encode("utf-8"))
+    sys.exit(0)
+s = importlib.util.spec_from_file_location("transcript_rp", os.path.join(os.environ["MAAT_SCRIPTS_PY"], "transcript.py"))
+tr = importlib.util.module_from_spec(s); s.loader.exec_module(tr)
+import hashlib, posixpath
+tutti = sys.argv[2] == "--tutti"
+A = sys.argv[3:] if tutti else sys.argv[2:]
+rr = tr.righe(A[0])
+leggi = lambda f: open(f, encoding="utf-8", errors="replace").read().replace("\r", "")
+if tutti:   # A = jsonl, out prefix, run dir, root, n, then n groups «k diff input…»
+    G, a = [], A[5:]
+    for _g in range(int(A[4])):
+        if a[0] == "j":   # 1.9.3 (S5): «j <Tn> <diff> <blocks> <deviation text>», a deviation judged by its judge file
+            G.append((open(a[2], "rb").read(), None, (a[1], open(a[3], "rb").read(), leggi(a[4]))))
+            a = a[5:]
+            continue
+        k = int(a[0])
+        G.append((open(a[1], "rb").read(), [leggi(f) for f in a[2:2 + k]], None))
+        a = a[2 + k:]
+    RUND, ROOT = A[2], A[3]
+else:
+    G = [(open(A[2], "rb").read(), [leggi(f) for f in A[5:]], None)]
+    RUND, ROOT = A[3], A[4]
+calls = [c for c in tr.chiamate(rr) if c["name"] in tr.AGENT_TOOLS and c["input"].get("subagent_type") == "maat:spec-plan-reviewer-light"]
+if not calls:
+    print("mai"); sys.exit(0)
+def chiave(x):   # R8: one form for a path — \ → /, C:/… = /c/… = /mnt/c/… (drive letter lower case), relative on the root
+    x = str(x).replace("\\", "/")
+    if not re.match(r"^(/|[A-Za-z]:/)", x):
+        x = ROOT.replace("\\", "/").rstrip("/") + "/" + x
+    m = re.match(r"^(?:([A-Za-z]):|/mnt/([a-z])(?=/|$)|/([A-Za-z])(?=/|$))(.*)$", x)
+    if m:
+        x = "/%s/%s" % ((m.group(1) or m.group(2) or m.group(3)).lower(), m.group(4).lstrip("/"))
+    return posixpath.normpath(x)
+def per_file(c, p, dd):   # G2-2 (b): the diff as a file the sub-agent of THIS call Read whole; the line, or None
+    sha = hashlib.sha256(dd).hexdigest()
+    atteso = os.path.join(RUND, "test-red", "diff-test-%s.diff" % sha[:16])
+    try:
+        txt = dd.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    rl = txt.split("\n")
+    if rl and rl[-1] == "":
+        rl.pop()
+    if len(rl) > 2000 or any(len(l) > 2000 for l in rl):   # R7: the limits of Read
+        return None
+    try:
+        if hashlib.sha256(open(atteso, "rb").read()).hexdigest() != sha:
+            return None
+    except OSError:
+        return None
+    posti = {chiave(atteso), chiave(os.path.realpath(atteso))}
+    for m in re.finditer(r"^diff file: (.+?) \u00b7 sha256 ([0-9a-f]{64})[ \t]*$", p, re.M):
+        if m.group(2) != sha or chiave(m.group(1)) not in posti:
+            continue
+        for f in tr.chiamate_figlie(rr, c["id"]):   # READ-DEL-GIUDICE
+            fi = f["input"]
+            lim = fi.get("limit")
+            if f["name"] == "Read" and isinstance(fi.get("file_path"), str) and chiave(fi["file_path"]) in posti \
+                    and "offset" not in fi and ("limit" not in fi or (type(lim) is int and lim >= len(rl))) \
+                    and any(not err for _n, _t, err, _a in f["results"]):
+                return m.group(0)
+    return None
+def mancano(c, p, dd, ii):   # (the missing inputs, 1-based, as strings; the «diff file:» line that stands for the diff)
+    miss = [str(k + 1) for k, x in enumerate(ii) if x not in p]  # INGRESSI-DEL-GIUDICE
+    fl = None
+    if miss and miss[-1] == str(len(ii)):   # R8: only the LAST input, the diff
+        fl = per_file(c, p, dd)
+        if fl is not None:
+            miss = miss[:-1]
+    return miss, fl
+FRASE = "Read that file whole with Read before judging: it holds your instructions, the plan rows, the deviation and the diff."
+JF = re.compile(r"^judge file: (.+?) \u00b7 sha256 ([0-9a-f]{64})[ \t]*$", re.M)
+def pulito(p, ms):   # 1.9.1 (C2) PROMPT-PULITO: beside the one «judge file:» line only its fixed sentence and spaces
+    if len(ms) > 1:
+        return "extra"
+    q = p[:ms[0].start()] + p[ms[0].end():]
+    if FRASE not in q:
+        return "incompleto giudizio:frase"
+    if re.sub(r"\s", "", q.replace(FRASE, "", 1)):
+        return "extra"
+    return None
+def giudizio(c, p, dd):   # 1.9.1 (C2): the judge file of plan-check.sh giudizio; None without a «judge file:» line
+    ms = list(JF.finditer(p))
+    if not ms:
+        return None
+    e = pulito(p, ms)
+    if e:
+        return e, None
+    return verifica_file(c, ms[0], os.environ.get("DEV_TN", ""), open(os.environ["DEV_BLOCCHI"], "rb").read(), dd,
+                         r"^(test-data|dati-test): *")
+def verifica_file(c, m, tn, blocchi, dd, pref):   # 1.9.3 (S5): the checks of a clean judge file for <tn>, shared
+    # GIUDIZIO-PERCORSO: the path the driver computes for the Tn of THIS deviation, never the one of the prompt;
+    # its 16 hex = the head of the sha256 of the line
+    sha = m.group(2)
+    mm = re.match(r"^giudizio-(.+)-([0-9a-f]{16})\.md$", posixpath.basename(m.group(1).replace("\\", "/")))
+    if not tn or not mm or mm.group(1) != tn or mm.group(2) != sha[:16]:
+        return "incompleto giudizio:percorso", None
+    atteso = os.path.join(RUND, "test-red", "giudizio-%s-%s.md" % (tn, sha[:16]))
+    posti = {chiave(atteso), chiave(os.path.realpath(atteso))}
+    if chiave(m.group(1)) not in posti:
+        return "incompleto giudizio:percorso", None
+    try:
+        b = open(atteso, "rb").read()
+    except OSError:
+        return "incompleto giudizio:file", None
+    if hashlib.sha256(b).hexdigest() != sha:
+        return "incompleto giudizio:sha", None
+    try:
+        t = b.decode("utf-8")
+    except UnicodeDecodeError:
+        return "incompleto giudizio:contenuto", None
+    dl = [l for l in t.split("\n") if l.startswith("deviation: ")]
+    if len(dl) != 1:
+        return "incompleto giudizio:contenuto", None
+    riga = dl[0][len("deviation: "):]
+    # GIUDIZIO-RICOMPOSTO: the whole file again from the blocks computed NOW, the one line and the recomputed diff,
+    # byte for byte (never a containment check)
+    if blocchi + ("deviation: %s\n" % riga).encode("utf-8") + dd != b:
+        return "incompleto giudizio:contenuto", None
+    if not re.match(re.escape(tn) + r"[ \t]*\u2014", re.sub(pref, "", riga)):
+        return "incompleto giudizio:tn", None
+    rl = t.split("\n")
+    if rl and rl[-1] == "":
+        rl.pop()
+    if len(rl) > 2000 or any(len(l) > 2000 for l in rl):   # GIUDIZIO-LIMITI: the limits of Read, as per_file (R7)
+        return "incompleto giudizio:read", None
+    for f in tr.chiamate_figlie(rr, c["id"]):   # READ-DEL-GIUDICE, as per_file
+        fi = f["input"]
+        lim = fi.get("limit")
+        if f["name"] == "Read" and isinstance(fi.get("file_path"), str) and chiave(fi["file_path"]) in posti \
+                and "offset" not in fi and ("limit" not in fi or (type(lim) is int and lim >= len(rl))) \
+                and any(not err for _n, _t, err, _a in f["results"]):
+            return "ok", riga
+    return "incompleto giudizio:read", None
+if tutti:
+    ACC = re.compile(r"^[ \t>*_`-]*Deviation verdict:[ \t*_`]*(.*?)[ \t*_`]*$", re.M)
+    compl, incompl, esito = [], [], ""
+    for c in calls:
+        p = tr.testo(c["input"].get("prompt")).replace("\r", "")
+        ms = list(JF.finditer(p))
+        js = [g for g, x in enumerate(G) if x[2] is not None]
+        if ms and not js:   # 1.9.1 (C2): the same PROMPT-PULITO here; a clean judge file is not an input of this branch (fail-closed)
+            print(pulito(p, ms) or "incompleto giudizio:ramo"); sys.exit(0)
+        if ms:   # 1.9.3 (S5): the judge file of a «j» group, with ITS Tn, blocks and diff, and the declared text
+            e = pulito(p, ms)
+            if e:
+                print(e); sys.exit(0)
+            why = None
+            for g in js:
+                st, riga = verifica_file(c, ms[0], G[g][2][0], G[g][2][1], G[g][0], r"^(rilievo-test|finding-test): *")
+                if st == "ok" and " ".join(riga.split()) == " ".join(G[g][2][2].split()):   # TESTO-DICHIARATO
+                    compl.append((c, g, False))
+                    break
+                why = why or (st if st != "ok" else "incompleto giudizio:testo")
+            else:
+                incompl.append([why[len("incompleto "):]])
+            continue
+        best = None
+        for g, (dd, ii, J) in enumerate(G):
+            if J is not None:
+                continue
+            miss, fl = mancano(c, p, dd, ii)
+            if not miss:
+                q = p
+                for x in ii + ([fl] if fl else []):
+                    q = q.replace(x, "", 1)
+                compl.append((c, g, re.sub(r"\s", "", q) != ""))   # EXTRA-NEL-PROMPT
+                best = None
+                break
+            if best is None or len(miss) < len(best):
+                best = miss
+        else:
+            incompl.append(best if best is not None else ["giudizio:file"])   # S5: only judge-file groups, no file
+    res = {}
+    if not compl:
+        print("incompleto " + ",".join(incompl[0])); sys.exit(0)
+    if incompl:   # TUTTE-LE-CHIAMATE: a call of the judge in the phase that is not complete
+        print("rifiutato"); sys.exit(0)
+    for c, g, extra in compl:
+        ok = [t for _n, t, err, asin in c["results"] if not asin and not err]
+        v = ACC.findall(ok[-1]) if ok else []
+        if not v or not re.match(r"ACCEPT\b(?!\s*\|)", v[-1]):   # OGNI-CHIAMATA-ACCEPT
+            print("rifiutato"); sys.exit(0)
+        if extra:
+            esito = esito or "extra"
+        res[g] = ok[-1]
+    if esito:
+        print(esito); sys.exit(0)
+    if len(res) != len(G):   # a deviation without a complete call of its own
+        print("mai"); sys.exit(0)
+    for g, t in res.items():
+        open("%s%d.result" % (A[1], g + 1), "w", encoding="utf-8").write(t)
+    print("ok"); sys.exit(0)
+dd, ii, _J = G[0]
+esito = "asincrono"
+for c in calls:
+    p = tr.testo(c["input"].get("prompt")).replace("\r", "")
+    g = giudizio(c, p, dd)
+    if g is not None:
+        if g[0] != "ok":
+            esito = g[0]
+            continue
+        for _n, t, err, asin in c["results"]:
+            if not asin and not err:
+                open(A[1], "w", encoding="utf-8").write(t)
+                open(os.environ["DEV_TESTO_OUT"], "w", encoding="utf-8").write(g[1])
+                print("ok"); sys.exit(0)
+        continue
+    miss, _fl = mancano(c, p, dd, ii)
+    if miss:
+        esito = "incompleto " + ",".join(miss)
+        continue
+    for _n, t, err, asin in c["results"]:
+        if not asin and not err:
+            open(A[1], "w", encoding="utf-8").write(t)
+            print("ok"); sys.exit(0)
+print(esito)
+'
+# The checks of the test-data deviations after the usual verification (A1, all needed; the first that fails is the
+# STOP): every acceptance test «dimostrato» in rossi.json; for each deviation its Tn a row of the plan, the judge in the
+# foreground with the row, its traceability rows, the deviation and the diff RECOMPUTED here with `plan-check.sh diff-test`
+# (the worker's command) in its prompt, and `plan-check.sh deviazione` ACCETTATA on its result. Writes
+# log/<label>.deviazioni-test («<text>\t<verdict>\t<sha256 of the diff>») and the lines of log/deviazioni-accettate.txt.
+pc_root() { # the repository root of plan-check.sh (its repo_root): the base of the relative path of «diff file:»
+  if [ -n "${PLAN_CHECK_ROOT:-}" ]; then printf '%s' "$PLAN_CHECK_ROOT"; else git -C "$(dirname "$SPEC_F")" rev-parse --show-toplevel 2>/dev/null || pwd; fi
+}
+deviazioni_test() { # $1 = file with the test-data deviations (one per line); prints the cause of a STOP, nothing if accepted
+  local d tn k=0 dl rc st out vd sha gt tmp="$dir/log/$label.deviazioni-test.tmp" pfx="$dir/log/$label.dev"
+  "$FIC_PY" -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8")).get("test") or {}
+sys.exit(0 if d and all(isinstance(v, dict) and v.get("esito") == "dimostrato" for v in d.values()) else 1)' "$TR/rossi.json" 2>>"$err" ||
+    { msg run-phase-180.dev_not_proven; return 0; }   # DEV-DIMOSTRATI
+  : > "$tmp"
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    k=$((k + 1))
+    tn=$(printf '%s\n' "$d" | sed -n 's/^\(test-data\|dati-test\): *\([A-Za-z0-9._-]*\) *—.*/\2/p')
+    [ -n "$tn" ] || { msg run-phase-180.dev_no_tn d="$d"; return 0; }
+    out=$(bash "$PC" deviazione - "$SPEC_F" "$tn" 2>>"$err" | tr -d '\r'); rc=$?
+    [ $rc -eq 0 ] || { printf '%s\n' "$out" | sed -n 's/^Deviazione: STOP — //p' | head -1; return 0; }
+    printf '%s' "$(printf '%s\n' "$out" | sed -n 's/^test row: //p')" > "$pfx$k.row"
+    printf '%s\n' "$out" | sed -n 's/^trace row: //p' > "$pfx$k.traces"
+    printf '%s\n' "$out" | sed -n 's/^other row: //p' > "$pfx$k.others"   # 1.9.1 (C1): the other tests of the file
+    # 1.8.1 (G2-2): the text WITHOUT its family prefix (the regex of tn above): a substring of both forms, so the
+    # prompt may hold it with or without the label; .deviazioni-test and deviazioni-accettate.txt keep $d (R9)
+    printf '%s' "$(printf '%s\n' "$d" | sed 's/^\(test-data\|dati-test\): *//')" > "$pfx$k.text"   # TESTO-SENZA-PREFISSO
+    bash "$PC" diff-test "$SPEC_F" "$(printf '%s\n' "$out" | sed -n 's/^test file: //p')" --run-dir "$dir" > "$pfx$k.diff" 2>>"$err" &&
+      [ -s "$pfx$k.diff" ] || { msg run-phase-180.dev_no_diff tn="$tn"; return 0; }
+    printf '%s' "$(cat "$pfx$k.diff")" > "$pfx$k.diff-in"   # the diff as the prompt holds it: without the final newline
+    printf '%s' "$(printf '%s\n' "$out" | sed -n 's/^judge instructions: //p')" > "$pfx$k.instr"   # the fixed block (review)
+    [ -s "$pfx$k.instr" ] || { msg run-phase-180.dev_no_diff tn="$tn"; return 0; }
+    local inputs=("$pfx$k.instr" "$pfx$k.row") l j=0
+    while IFS= read -r l; do j=$((j + 1)); printf '%s' "$l" > "$pfx$k.trace$j"; inputs+=("$pfx$k.trace$j"); done < "$pfx$k.traces"
+    j=0
+    while IFS= read -r l; do j=$((j + 1)); printf '%s' "$l" > "$pfx$k.other$j"; inputs+=("$pfx$k.other$j"); done < "$pfx$k.others"
+    inputs+=("$pfx$k.text" "$pfx$k.diff-in")
+    # 1.9.1 (C2): the blocks of `deviazione -` as plan-check.sh giudizio writes them (the judge file is recomposed from
+    # them); the text the judge read comes back in $pfx$k.giudicato
+    printf '%s\n' "$out" > "$pfx$k.blocchi"; rm -f "$pfx$k.giudicato"
+    st=$(DEV_TN=$tn DEV_BLOCCHI=$(maat_cygm "$pfx$k.blocchi" 2>/dev/null || printf '%s' "$pfx$k.blocchi") \
+      DEV_TESTO_OUT=$(maat_cygm "$pfx$k.giudicato" 2>/dev/null || printf '%s' "$pfx$k.giudicato") \
+      MAAT_SCRIPTS_PY=$(maat_cygm "$MAAT_SCRIPTS" 2>/dev/null || printf '%s' "$MAAT_SCRIPTS") "$FIC_PY" -c "$DEV_PY" giudice "$log" "$pfx$k.result" \
+      "$pfx$k.diff" "$dir" "$(pc_root)" "${inputs[@]}" 2>>"$err" | tr -d '\r')
+    case "$st" in
+      ok) ;;
+      mai) msg run-phase-180.dev_judge_never tn="$tn"; return 0 ;;   # GIUDICE-CHIAMATO
+      extra) msg run-phase-191.dev_judge_extra tn="$tn"; return 0 ;;
+      "incompleto giudizio:"*) msg run-phase-191.dev_judge_file tn="$tn" why="${st#incompleto giudizio:}"; return 0 ;;
+      incompleto*) msg run-phase-180.dev_judge_input tn="$tn" which="${st#incompleto }"; return 0 ;;
+      *) msg run-phase-180.dev_judge_async tn="$tn"; return 0 ;;
+    esac
+    out=$(bash "$PC" deviazione "$pfx$k.result" "$SPEC_F" "$tn" 2>>"$err" | tr -d '\r'); rc=$?
+    [ $rc -eq 0 ] || { printf '%s\n' "$out" | sed -n 's/^Deviazione: STOP — //p' | head -1; return 0; }  # DEVIAZIONE-ACCETTATA
+    vd=$(tr -d '\r' < "$pfx$k.result" | sed -n 's/^[ \t>*_`-]*Deviation verdict:[ \t*_`]*//p' | tail -1 | sed 's/[ \t*_`]*$//')
+    sha=$(sha256sum < "$pfx$k.diff" | cut -c1-64)
+    # 1.9.1 (C2, decision 1): judged by file, the text the judge read; a different text in the result is not a STOP, the
+    # column 1 stays the declared one (driver.py and cycle-report.py match on it) and a 4th column «giudicato=<text>»
+    # keeps the judged one for the review. The comparison squeezes runs of spaces and tabs into one space on both sides
+    # (tr -s): the same text with other spacing is the same deviation, no 4th column; any other difference keeps it
+    gt=""
+    if [ -s "$pfx$k.giudicato" ]; then
+      gt=$(tr -d '\r\n' < "$pfx$k.giudicato" | sed 's/^\(test-data\|dati-test\): *//')
+      [ "$(printf '%s' "$gt" | tr -s ' \t' ' ')" != "$(printf '%s\n' "$d" | sed 's/^\(test-data\|dati-test\): *//' | tr -s ' \t' ' ')" ] || gt=""
+    fi
+    if [ -n "$gt" ]; then printf '%s\t%s\t%s\tgiudicato=%s\n' "$d" "$vd" "$sha" "$gt" >> "$tmp"
+    else printf '%s\t%s\t%s\n' "$d" "$vd" "$sha" >> "$tmp"; fi
+  done < "$1"
+  mv -f "$tmp" "$dir/log/$label.deviazioni-test"
+  { [ -f "$dir/log/deviazioni-accettate.txt" ] && tr -d '\r' < "$dir/log/deviazioni-accettate.txt" | grep -v "^$label	"
+    awk -F'\t' -v l="$label" '{ print l "\t" $1 "\t" $2 ($4 != "" ? "\t" $4 : "") }' "$dir/log/$label.deviazioni-test"; } > "$dir/log/deviazioni-accettate.txt.tmp" &&
+    mv -f "$dir/log/deviazioni-accettate.txt.tmp" "$dir/log/deviazioni-accettate.txt"
+}
+# 1.8.1 (G2-1): the second round of verify_red (RED2_PY). «ammesso <rossi.json>»: exit 0 when the STOP of rossi has
+# only suite conflicts (len(conflitti) == len(conflitti_suite) > 0: no static conflict, no vitest summary) and every
+# acceptance test is dimostrato or sonda_smentita. «confronta <rossi1.json> <rossi2.json> <U>»: exit 1 when round 2 is
+# not comparable (unreadable, BLOCKED, a conflict without identity, an outcome of a T different from round 1); else
+# prints «P <n>» (the identities red in both rounds) and writes U, those red in one round only, one per line.
+RED2_PY='
+import json, sys
+def load(p):
+    try:
+        d = json.load(open(p, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
+def pura(d):
+    c, cs, t = d.get("conflitti"), d.get("conflitti_suite"), d.get("test")
+    return (isinstance(c, list) and isinstance(cs, list) and isinstance(t, dict) and bool(t) and len(c) == len(cs)
+            and all(isinstance(x, dict) and isinstance(x.get("id"), str) for x in cs)
+            and all(isinstance(v, dict) and v.get("esito") in ("dimostrato", "sonda_smentita") for v in t.values()))
+if sys.argv[1] == "ammesso":
+    d = load(sys.argv[2])
+    sys.exit(0 if d is not None and d.get("esito") == "STOP" and pura(d) and d["conflitti"] else 1)
+d1, d2 = load(sys.argv[2]), load(sys.argv[3])
+if d1 is None or d2 is None or d2.get("esito") not in ("OK", "STOP") or not pura(d1) or not pura(d2):
+    sys.exit(1)
+if {k: v.get("esito") for k, v in d1["test"].items()} != {k: v.get("esito") for k, v in d2["test"].items()}:  # ESITI-UGUALI
+    sys.exit(1)
+c1 = [x["id"] for x in d1["conflitti_suite"]]
+c2 = [x["id"] for x in d2["conflitti_suite"]]
+p = set(c1) & set(c2)
+u = [x for x in dict.fromkeys(c1 + c2) if x not in p]
+open(sys.argv[4], "w", encoding="utf-8", newline="\n").write("".join(x + "\n" for x in u))
+print("P %d" % len(p))
+'
+# 1.8.1 (G2-1, R1-R5): after a rossi STOP whose only cause are suite conflicts, ONE second round: the evidence of round 1
+# renamed <ev>.giro1 (kept; gates.sh does not reuse its key), round 1 kept in log/<label>.gates1, .rossi1, .rossi1.json;
+# the same gates.sh -> .gates2, rossi -> .rossi2. P (red in both) empty -> rossi a third time on the evidence of round 2
+# with --instabili U, into .rossi and rossi.json, one AVVISO per unstable test; P not empty -> the STOP of round 2,
+# «(confirmed on two rounds)». The round that decides also writes .gates and .rossi (classifica compares .rossi with
+# rossi.json). Round 2 not usable or not comparable -> the STOP of round 1, restored (fail-closed). Declared limit (R5):
+# a real conflict that is also unstable is reported as unstable. Sets rc and conf of verify_red.
+giro1_resta() { # $1 = why round 2 is not used
+  avviso "AVVISO: $(msg run-phase-181.round2_kept why="$1" label="$label")"
+  cp -f "$dir/log/$label.gates1" "$g"; cp -f "$dir/log/$label.rossi1" "$ro"; cp -f "$dir/log/$label.rossi1.json" "$TR/rossi.json"
+}
+secondo_giro() {
+  local g2="$dir/log/$label.gates2" r2="$dir/log/$label.rossi2" u="$dir/log/$label.instabili" ev2 rc2 cmp id
+  "$FIC_PY" -c "$RED2_PY" ammesso "$TR/rossi.json" 2>>"$err" || return 0   # SECONDO-GIRO-AMMESSO
+  cp -f "$g" "$dir/log/$label.gates1" && cp -f "$ro" "$dir/log/$label.rossi1" && cp -f "$TR/rossi.json" "$dir/log/$label.rossi1.json" || return 0
+  rm -rf "$ev.giro1"
+  mv "$ev" "$ev.giro1" 2>>"$err" || { giro1_resta "$(msg run-phase-181.r2_no_evidence)"; return 0; }   # EVIDENZA-GIRO1
+  FIC_BUILD_CHIUSURA=0 FIC_GATES_ROOT="$FIC_REPO" bash "$GATES" --run-dir "$dir" std ${files[@]+"${files[@]}"} > "$g2" 2>&1; rc2=$?  # NO-BUILD-RED
+  echo "exit=$rc2 livello=std ($(msg run-phase.red_level))" >> "$g2"
+  ev2=$(sed -n 's/^gates: esito=.* evidence=\(.\{2,\}\)$/\1/p' "$g2" | tail -1)
+  if [ -z "$ev2" ] || [ "$ev2" = - ] || grep -q '^gates: esito=BLOCKED' "$g2"; then
+    giro1_resta "$(msg run-phase-181.r2_no_evidence)"; return 0
+  fi
+  bash "$PC" rossi "$SPEC_F" --evidence "$ev2" --run-dir "$dir" ${INTERO_ARG[@]+"${INTERO_ARG[@]}"} > "$r2" 2>&1; rc2=$?
+  [ $rc2 -le 1 ] || { giro1_resta "$(msg run-phase-181.r2_no_evidence)"; return 0; }
+  cmp=$("$FIC_PY" -c "$RED2_PY" confronta "$dir/log/$label.rossi1.json" "$TR/rossi.json" "$u" 2>>"$err" | tr -d '\r')
+  case $cmp in "P "[0-9]*) ;; *) giro1_resta "$(msg run-phase-181.r2_differ)"; return 0 ;; esac
+  cp -f "$g2" "$g"
+  if [ "$cmp" = "P 0" ]; then
+    bash "$PC" rossi "$SPEC_F" --evidence "$ev2" --run-dir "$dir" --instabili "$u" ${INTERO_ARG[@]+"${INTERO_ARG[@]}"} > "$ro" 2>&1; rc=$?
+    while IFS= read -r id; do
+      [ -n "$id" ] && avviso "AVVISO: $(msg run-phase-181.unstable id="$id")"
+    done < "$u"
+  else
+    cp -f "$r2" "$ro"; rc=$rc2; conf=" $(msg run-phase-181.confirmed)"   # CONFERMATO-DUE-GIRI
+  fi
+}
+# 1.9.4 (review 2): a vitest name claims the variants of a describe matrix only on the whole-file JSON of its test file
+# (plan-check.sh rossi --intero): the text log never prints a green, skipped or todo case. The files rossi.json lists
+# in intero_richiesto run once with the counterproof (s2_cp, the whole-file run of VISTO), then rossi again on the same
+# evidence; INTERO_ARG goes to the second round too. A run that gives no record leaves the variants unclaimed (STOP)
+INTERO_ARG=()
+intero_rossi() { # $1 = evidence, $2 = output of rossi → rossi again with --intero, sets rc
+  local fl f n=0 j idir="$dir/log/$label.intero"
+  fl=$("$FIC_PY" -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+print("\n".join(x for x in d.get("intero_richiesto") or [] if isinstance(x, str)))' "$TR/rossi.json" 2>>"$err" | tr -d '\r')
+  [ -n "$fl" ] || return 0
+  rm -rf "$idir"; mkdir -p "$idir"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    n=$((n + 1))
+    if j=$(s2_cp "intero-$n" "$FIC_REPO" "$f" "" vitest) && [ -f "$j" ]; then cp -f "$j" "$idir/"   # INTERO-RUN
+    else avviso "AVVISO: $(msg run-phase-194.intero_failed file="$f" why="counterproof.sh: $(tail -1 "$dir/log/$label.intero-$n.out" 2>/dev/null)")"; fi
+  done <<< "$fl"
+  INTERO_ARG=(--intero "$idir")
+  bash "$PC" rossi "$SPEC_F" --evidence "$1" --run-dir "$dir" "${INTERO_ARG[@]}" > "$2" 2>&1; rc=$?
+}
 # --- driver verification for test-red (harness-pt11, see TEST-RED PHASE): prints the final outcome of the phase ---
 verify_red() { # $1 = outcome of the subsession (ESITO line, possibly originale=)
-  local e1 g="$dir/log/$label.gates" ro="$dir/log/$label.rossi" ev rc files=() why=""
+  local e1 g="$dir/log/$label.gates" ro="$dir/log/$label.rossi" ev rc files=() why="" devf="" esci="$1"
   e1=$(printf '%s\n' "$1" | sed -n 1p)
-  printf '%s\n' "$e1" | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: OK' || { printf '%s\n' "$1"; return 0; }
+  if ! printf '%s\n' "$e1" | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: OK'; then
+    # 1.8.0 (A1): the STOP of `valida` whose only cause is test-data deviations enters the verification (VERIFY-RED-
+    # DEVIAZIONI); with originale= the OK line of the session, without (only structured_output) one synthesized
+    devf="$dir/log/$label.dev-ammesse"
+    local orig; orig=$(printf '%s\n' "$1" | sed -n 's/^originale=//p' | head -1)
+    if printf '%s\n' "$e1" | grep -Eq '^PHASE RESULT test-red: STOP — ' && [ -f "$dir/log/$label.result.json" ] &&
+       { [ -z "$orig" ] || { printf '%s\n' "$e1" | grep -Eq '^PHASE RESULT test-red: STOP — JSON: ' &&
+                              printf '%s\n' "$orig" | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: OK'; }; } &&
+       "$FIC_PY" -c "$DEV_PY" ammesse "$dir/log/$label.result.json" "$log" "$([ -n "$orig" ] && echo 1 || echo 0)" > "$devf" 2>>"$err"; then
+      tr -d '\r' < "$devf" | sed -n '2,$p' > "$devf.elenco"
+      e1=$orig
+      [ -n "$e1" ] || e1="PHASE RESULT test-red: OK — $(tr -d '\r' < "$devf" | sed -n '1s/^motivo	//p')"  # RIGA-OK-SINTETIZZATA
+      esci=$e1
+    else
+      rm -f "$devf"; printf '%s\n' "$1"; return 0
+    fi
+  fi
   # writes of the phase outside its scope (also via Bash, which the guard does not see): tree before and after
   local t0 t1 fuori c="$dir/log/$label.cambiati-fase" a="$dir/log/$label.altri-flussi" nm="" nrc=0 p
   t0=$(cat "$dir/log/$label.pre-tree" 2>/dev/null); t1=$(cat "$dir/log/$label.post-tree" 2>/dev/null)
   if [ -z "$t0" ] || [ -z "$t1" ]; then why="$(msg run-phase.red_no_attr)"
   else
+    # (B12-B13 review) the files of the run dir itself (when it lies in the repository and is not gitignored) are the
+    # harness's own, never a write of the phase
+    local rdp; rdp=$(cd "$dir" 2>/dev/null && pwd); rdp=${rdp#"$(cd "$FIC_REPO" && pwd)"/}
     (cd "$FIC_REPO" && git -c core.quotePath=false diff --name-only --no-renames "$t0" "$t1") 2>/dev/null | tr -d '\r' |
-      grep -vxF -f "$dir/log/$label.scope" | grep -v '^$' > "$c"   # SCOPE-DOPO-LA-FASE
+      grep -vxF -f "$dir/log/$label.scope" | grep -v '^$' | { [ -n "$rdp" ] && [ "${rdp#/}" = "$rdp" ] && grep -vF -- "$rdp/" || cat; } > "$c"   # SCOPE-DOPO-LA-FASE
     # OTHER FLOWS: an out-of-scope path that the subsession never named belongs to another flow
     : > "$a"
-    if [ -s "$c" ]; then
+    if [ -n "$devf" ] && [ -s "$c" ]; then  # DEV-SOLO-SCOPE: before do-not-touch.txt / touched.txt are rewritten
+      why="$(msg run-phase-180.dev_outside files="$(head -5 "$c" | paste -sd, -)")"
+    elif [ -s "$c" ]; then
       nm=$(nominati "$c"); nrc=$?
       [ $nrc -eq 0 ] && printf '%s\n' "$nm" | awk -F'\t' '$1 == "mai" { print $2 }' > "$a"
     fi
-    fuori=$(grep -vxF -f "$a" "$c" | head -5 | paste -sd, -)
+    fuori=""; [ -n "$why" ] || fuori=$(grep -vxF -f "$a" "$c" | head -5 | paste -sd, -)
     if [ -n "$fuori" ]; then
       why="$(msg run-phase.red_outside out="$fuori")"
       [ $nrc -ne 0 ] && why="$why ($(msg run-phase.red_names))"
@@ -1007,33 +1487,100 @@ verify_red() { # $1 = outcome of the subsession (ESITO line, possibly originale=
       fi
     else rm -f "$a"; fi
   fi
+  # 1.8.0 (D4): the `stub` files of accept (existing production files) changed only by extension, on the diff
+  # pre-tree -> post-tree taken with -w --ignore-blank-lines (a realignment of gofmt/rustfmt/prettier removes nothing)
+  local stubf=() sd="" arc ao
+  if [ -z "$why" ]; then
+    mapfile -t stubf < <(bash "$PC" accept "$SPEC_F" 2>/dev/null | tr -d '\r' | sed -n 's/^stub //p')
+    if [ ${#stubf[@]} -gt 0 ]; then
+      sd="$dir/log/$label.stub-diff"
+      # (B12-B13 review) where indentation is syntax (.py, .yml, .yaml) only the end-of-line spaces are ignored: a
+      # dedent of `return a` out of an `if` is a removed and an added line, not an invisible change
+      local sw=() si=() f_
+      for f_ in "${stubf[@]}"; do case "${f_,,}" in *.py|*.yml|*.yaml) si+=("$f_") ;; *) sw+=("$f_") ;; esac; done  # INDENTAZIONE
+      if ! { [ ${#sw[@]} -eq 0 ] || (cd "$FIC_REPO" && git -c core.quotePath=false diff -w --ignore-blank-lines --no-renames \
+                 --no-color --no-ext-diff "$t0" "$t1" -- "${sw[@]}"); } > "$sd" 2>>"$err" ||
+         ! { [ ${#si[@]} -eq 0 ] || (cd "$FIC_REPO" && git -c core.quotePath=false diff --ignore-space-at-eol --ignore-blank-lines \
+                 --no-renames --no-color --no-ext-diff "$t0" "$t1" -- "${si[@]}"); } >> "$sd" 2>>"$err"; then
+        why="$(msg run-phase-180.stub_diff label="$label")"
+      elif [ -s "$sd" ]; then
+        ao=$(bash "$PC" additivo "$SPEC_F" --diff "$sd" 2>>"$err"); arc=$?
+        case $arc in
+          0) ;;
+          1) why=$(printf '%s\n' "$ao" | tr -d '\r' | grep . | head -3 | paste -sd';' - | sed 's/;/; /g') ;;  # STUB-ADDITIVO
+          *) why="$(msg run-phase-180.stub_diff label="$label")" ;;
+        esac
+      fi
+    fi
+  fi
   mapfile -t files < <({ bash "$PC" accept "$SPEC_F" 2>/dev/null | tr -d '\r' | sed -n 's/^test //p'
                          [ -f "$dir/touched.txt" ] && tr -d '\r' < "$dir/touched.txt"; } | grep -v '^$' | LC_ALL=C sort -u)
   if [ -n "$why" ]; then :
   elif [ ! -f "$GATES" ]; then why="$(msg run-phase.red_no_gates gates="$GATES")"
   else
-    FIC_GATES_ROOT="$FIC_REPO" bash "$GATES" --run-dir "$dir" std ${files[@]+"${files[@]}"} > "$g" 2>&1; rc=$?
+    FIC_BUILD_CHIUSURA=0 FIC_GATES_ROOT="$FIC_REPO" bash "$GATES" --run-dir "$dir" std ${files[@]+"${files[@]}"} > "$g" 2>&1; rc=$?  # NO-BUILD-RED
     echo "exit=$rc livello=std ($(msg run-phase.red_level))" >> "$g"
     ev=$(sed -n 's/^gates: esito=.* evidence=\(.\{2,\}\)$/\1/p' "$g" | tail -1)
     if [ -z "$ev" ] || [ "$ev" = - ]; then why="$(msg run-phase.red_no_evidence rc="$rc" label="$label")"
     else
       bash "$PC" rossi "$SPEC_F" --evidence "$ev" --run-dir "$dir" > "$ro" 2>&1; rc=$?
+      INTERO_ARG=(); [ $rc -eq 1 ] && intero_rossi "$ev" "$ro"   # 1.9.4 (review 2): INTERO
+      # 1.8.0 (B11, D3): the probes of rossi. limite_dimostrato: the STOP says the limit is proven (exit as every
+      # STOP: classifica reads the class UMANO from rossi.json); sonda_smentita: not a STOP, an AVVISO (the review sees it)
+      local lim sm
+      lim=$(tr -d '\r' < "$ro" | sed -n 's/^rosso \([^:]*\): limite_dimostrato.*/\1/p' | paste -sd, - | sed 's/,/, /g')
+      sm=$(tr -d '\r' < "$ro" | sed -n 's/^rosso \([^:]*\): sonda_smentita.*/\1/p' | paste -sd, - | sed 's/,/, /g')
+      [ -n "$sm" ] && avviso "AVVISO: $(msg run-phase-180.probe_disproved tests="$sm")"
+      local conf=""
+      [ $rc -eq 1 ] && [ -z "$lim" ] && secondo_giro   # 1.8.1 (G2-1): only suite conflicts -> one second round
       case $rc in
         0) ;;
         1) why=$(tr -d '\r' < "$ro" | sed -n 's/^rossi: esito=STOP — //p' | tail -1)
-           why="$(msg run-phase.red_not_proven why="${why:-$(msg run-phase.not_proven)}" label="$label")" ;;
+           if [ -n "$lim" ]; then why="$(msg run-phase-180.red_limit tests="$lim" label="$label")"  # LIMITE-NELLO-STOP
+           else why="$(msg run-phase.red_not_proven why="${why:-$(msg run-phase.not_proven)}" label="$label")$conf"; fi ;;
         *) why="$(msg run-phase.red_blocked det="$(tr -d '\r' < "$ro" | sed -n 's/^rossi: esito=[A-Z]* — //p' | tail -1)" label="$label")" ;;
       esac
     fi
   fi
+  if [ -z "$why" ] && [ -n "$devf" ]; then   # 1.8.0 (A1): the test-data deviations, judged on verified input
+    why=$(deviazioni_test "$devf.elenco")  # CONTROLLI-DEVIAZIONE
+  fi
   if [ -z "$why" ]; then   # closing OK: stubs, test fingerprint (also in the basis), absorbed counterproofs (L2)
     mkdir -p "$TR"; rm -f "$TR/tests.red.txt"   # base of the prescribed changes (tests_guard): that of THIS test-red
-    { bash "$PC" stubs "$SPEC_F" --run-dir "$dir" && bash "$PC" tests "$SPEC_F" | tr -d '\r' > "$TR/tests.txt" &&
+    { bash "$PC" stubs "$SPEC_F" --run-dir "$dir" ${sd:+--diff "$sd"} && bash "$PC" tests "$SPEC_F" | tr -d '\r' > "$TR/tests.txt" &&
       bash "$PC" basis "$SPEC_F" --write-tests && bash "$PC" gen "$SPEC_F" --run-dir "$dir"; } >> "$ro" 2>&1 ||
       why="$(msg run-phase.red_closing label="$label")"
   fi
-  if [ -z "$why" ]; then printf '%s\n' "$1"
+  if [ -z "$why" ]; then printf '%s\n' "$esci"
   else printf 'PHASE RESULT test-red: STOP — %s\noriginale=%s\n' "$why" "$e1"; fi
+}
+# --- 1.8.0 (D4.5, DA7): a STOP of test-red parks the files the phase wrote (its scope only) in <run-dir>/staging/<path>
+# (staging.fp = plan fingerprint, staging.origine = stop) and brings them back to the pre-tree (git cat-file of the
+# blob of the .pre-tree for an existing file, removal for a new one): the tree handed over never holds half-written
+# tests or stubs. The next test-red copies them back (S3) and launches the subsession all the same (ORIGINE-STOP).
+parcheggia() { # $1 = outcome of test-red after verify_red; prints it, the STOP line with where the files are
+  local e1 t0 t1 p n=0 resto
+  e1=$(printf '%s\n' "$1" | sed -n 1p); resto=$(printf '%s\n' "$1" | sed -n '2,$p')
+  printf '%s\n' "$e1" | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: STOP' || { printf '%s\n' "$1"; return 0; }
+  t0=$(cat "$dir/log/$label.pre-tree" 2>/dev/null); t1=$(cat "$dir/log/$label.post-tree" 2>/dev/null)
+  if [ -z "$t0" ] || [ -z "$t1" ] || [ ! -f "$dir/log/$label.scope" ]; then
+    avviso "AVVISO: $(msg run-phase-180.park_no_tree label="$label")"; printf '%s\n' "$1"; return 0
+  fi
+  rm -rf "$dir/staging"
+  while IFS= read -r p; do
+    [ -n "$p" ] && grep -qxF -- "$p" "$dir/log/$label.scope" || continue   # PARCHEGGIO-SOLO-SCOPE
+    if [ -f "$FIC_REPO/$p" ]; then mkdir -p "$dir/staging/$(dirname "$p")" && cp -p "$FIC_REPO/$p" "$dir/staging/$p"; fi
+    if (cd "$FIC_REPO" && git cat-file -e "$t0:$p") 2>/dev/null; then
+      mkdir -p "$FIC_REPO/$(dirname "$p")" && (cd "$FIC_REPO" && git cat-file blob "$t0:$p") > "$FIC_REPO/$p"
+    else rm -f "$FIC_REPO/$p"; fi
+    n=$((n + 1))
+  done < <(cd "$FIC_REPO" && git -c core.quotePath=false diff --name-only --no-renames "$t0" "$t1" 2>/dev/null | tr -d '\r')  # PARCHEGGIO
+  if [ $n -gt 0 ]; then
+    echo "$plan_fp" > "$dir/staging.fp"; echo stop > "$dir/staging.origine"
+    e1="$e1 · $(msg run-phase-180.parked n="$n" dir="$dir")"
+  fi
+  printf '%s\n' "$e1"; [ -n "$resto" ] && printf '%s\n' "$resto"
+  return 0
 }
 # --- after implement/fix: the acceptance tests are those of test-red (harness-pt11) ---
 # PRESCRIBED CHANGE (typical case: a plan step changes a helper in a file that also contains an acceptance
@@ -1132,8 +1679,32 @@ for p in [x.strip() for x in open(cambiati, encoding="utf-8") if x.strip()]:
         nv(T("run-phase.tg_not_found") + ", ".join(nonvisti))
     else:
         print("ok\t%s\t%s\t%s" % (p, bl, ", ".join(ns)))'
+# 1.9.3 (S5): a fix that changed acceptance test files without declaring them, each linked to a finding of the last
+# review (plan-check.sh rilievi-test on the .pre-tree of the first fix after it): prints the cause run-phase-193.
+# tg_undeclared and writes log/<label>.rt-non-dichiarato («<file>\t<key>\t<Tn>», read by the driver for the next fix);
+# exit 1 (nothing) otherwise, or with the family switched off. The STOP stays: only its cause changes.
+tg_rilievo() { # $1 = the changed acceptance files, one per line
+  local on rv alb out f l ks="" mk="$dir/log/$label.rt-non-dichiarato"
+  [ "$phase" = fix ] && [ -n "$1" ] || return 1
+  on=$(PROJECT_ROOT=$FIC_REPO "$FIC_PY" "$MAAT_SCRIPTS/maat-config.py" opzione correzione_test 2>>"$err" | tr -d '\r')
+  [ "$on" = 1 ] || return 1
+  rv=$(rt_review); [ -n "$rv" ] && alb=$(rt_albero "$rv") && [ -n "$alb" ] || return 1
+  out=$(bash "$PC" rilievi-test "$SPEC_F" --run-dir "$dir" --review "$rv" --albero "$alb" 2>>"$err" | tr -d '\r') || return 1
+  : > "$mk.tmp"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    l=$(printf '%s\n' "$out" | awk -F'\t' -v f="$f" '$3 == f { print; exit }')
+    [ -n "$l" ] || { rm -f "$mk.tmp"; return 1; }
+    printf '%s\t%s\t%s\n' "$f" "${l%%	*}" "$(printf '%s\n' "$l" | cut -f2)" >> "$mk.tmp"
+    ks="$ks${ks:+,}${l%%	*}"
+  done <<< "$1"
+  [ -s "$mk.tmp" ] || { rm -f "$mk.tmp"; return 1; }
+  mv -f "$mk.tmp" "$mk"
+  msg run-phase-193.tg_undeclared k="$ks" files="$(printf '%s\n' "$1" | grep . | paste -sd, -)"
+}
 tests_guard() { # $1 = outcome; prints the outcome, STOP if an acceptance test file changed (PRESCRIBED CHANGE above)
-  local e1 now ch t="$dir/log/.gen-tests.$$" out fuori camb trees=() f bt
+  local e1 now ch t="$dir/log/.gen-tests.$$" out fuori camb trees=() f bt x
+  rm -f "$dir/log/$label.rt-non-dichiarato"
   [ -f "$TR/tests.txt" ] && [ -f "$SPEC_F" ] || { printf '%s\n' "$1"; return 0; }
   now=$(bash "$PC" tests "$SPEC_F" 2>/dev/null | tr -d '\r')
   [ "$now" = "$(tr -d '\r' < "$TR/tests.txt")" ] && { printf '%s\n' "$1"; return 0; }   # CONFRONTO-TEST-ACCETTAZIONE
@@ -1167,12 +1738,617 @@ tests_guard() { # $1 = outcome; prints the outcome, STOP if an acceptance test f
       printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$(msg run-phase.tg_not_recorded files="$(printf '%s\n' "$ch" | paste -sd, -)" label="$label")" "$e1"
       return 0
     fi
+    if x=$(tg_rilievo "$ch"); then   # 1.9.3 (S5): asked by a finding but not declared: the same STOP, another cause
+      printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$x" "$e1"
+      return 0
+    fi
     if [ -n "$camb" ]; then
       printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$(msg run-phase.tg_deviation files="$camb")" "$e1"
       return 0
     fi
   fi
   printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$(msg run-phase.tg_deviation files="$(printf '%s\n' "$ch" | paste -sd, - | sed 's/^$/?/')")" "$e1"
+}
+
+# --- 1.9.0 (K6a, S2): DEFECTIVE ACCEPTANCE TEST, a deviation of implement/fix accepted with a proof ---
+# The STOP of `valida` («STOP — JSON: …» with originale= the OK line, or the structured output alone) whose only cause
+# is deviations «test-difettoso: »/«defective-test: » (and defensive ones) enters the verification (DEV_PY ammesse-impl),
+# unless the family is switched off (maat-config.py opzione correzione_test = 0: the STOP of 1.8, byte for byte). Then,
+# under the same lock: the gates of the phase (K0.4; no evidence or BLOCKED -> STOP run-phase-190.gates), the script
+# proofs D1-D8 and the judge (s2_prove, K6b), and on acceptance the register (registro_impl, K0.6) and the AVVISO; any
+# failed check -> «PHASE RESULT <phase>: STOP — <why>» with originale= the line of the session.
+difetto() { # $1 = outcome after valida; prints it, or the outcome decided by the verification
+  local e1 orig devf="$dir/log/$label.dev-impl" on ev why
+  e1=$(printf '%s\n' "$1" | sed -n 1p); orig=$(printf '%s\n' "$1" | sed -n 's/^originale=//p' | head -1)
+  printf '%s\n' "$e1" | grep -Eq "^PHASE RESULT $phase: STOP — " && [ -f "$dir/log/$label.result.json" ] &&
+    { [ -z "$orig" ] || { printf '%s\n' "$e1" | grep -Eq "^PHASE RESULT $phase: STOP — JSON: " &&
+                           printf '%s\n' "$orig" | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: OK'; }; } &&
+    "$FIC_PY" -c "$DEV_PY" ammesse-impl "$dir/log/$label.result.json" "$log" "$([ -n "$orig" ] && echo 1 || echo 0)" > "$devf" 2>>"$err" ||
+    { rm -f "$devf"; printf '%s\n' "$1"; return 0; }   # AMMISSIONE-IMPL
+  on=$(PROJECT_ROOT=$FIC_REPO "$FIC_PY" "$MAAT_SCRIPTS/maat-config.py" opzione correzione_test 2>>"$err" | tr -d '\r')
+  if [ "$on" != 1 ]; then   # FAMIGLIA-SPENTA: the STOP of 1.8 unchanged (the notice only in the stderr of the phase)
+    echo "AVVISO: $(msg run-phase-190.off fam=test-difettoso k=ciclo.correzione_test)" >> "$err"
+    rm -f "$devf"; printf '%s\n' "$1"; return 0
+  fi
+  tr -d '\r' < "$devf" | sed -n '2,$p' > "$devf.elenco"
+  [ -n "$orig" ] || orig="PHASE RESULT $phase: OK — $(tr -d '\r' < "$devf" | sed -n '1s/^motivo	//p')"
+  ev=$(run_gates)   # GATE-PRIMA: the following review reuses this evidence (same key)
+  if [ -z "$ev" ] || [ "$ev" = - ] || grep -q '^gates: esito=BLOCKED' "$dir/log/$label.gates" 2>/dev/null; then
+    why="$(msg run-phase-190.gates label="$label")"
+  else
+    why=$(s2_prove "$devf.elenco" "$ev")
+  fi
+  if [ -n "$why" ]; then
+    : > "$dir/log/$label.dev-impl.stop"   # the guard after it must not replace the cause (VERIFICA-DECIDE)
+    printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$why" "$orig"; return 0
+  fi
+  printf '%s\n' "$orig"
+}
+# K0.6: the register of the accepted deviations: log/<label>.deviazioni-impl («text\tverdict\tsha256 of the proofs»,
+# from <tmp>), its lines in log/deviazioni-accettate.txt (as 1.8.0, the review receives them), the note in the changelog
+# of the plan (DIFENSIVE_PY nota with run-phase-190.note_corrected, outside the fingerprint: restored if the basis moves)
+registro_impl() { # $1 = file of the lines «text\tverdict\tsha»
+  local sp="${dir%.run}.md" b0 b1 rc
+  mv -f "$1" "$dir/log/$label.deviazioni-impl" || return 1
+  { [ -f "$dir/log/deviazioni-accettate.txt" ] && tr -d '\r' < "$dir/log/deviazioni-accettate.txt" | grep -v "^$label	"
+    awk -F'\t' -v l="$label" '{ print l "\t" $1 "\t" $2 }' "$dir/log/$label.deviazioni-impl"; } > "$dir/log/deviazioni-accettate.txt.tmp" &&
+    mv -f "$dir/log/deviazioni-accettate.txt.tmp" "$dir/log/deviazioni-accettate.txt"
+  [ -f "$sp" ] || return 0
+  cut -f1 "$dir/log/$label.deviazioni-impl" > "$dir/log/$label.note-impl"
+  b0=$(bash "$PC_SH" basis "$sp" 2>/dev/null | tr -d '\r' | grep '^Basis: ')
+  cp "$sp" "$dir/log/$label.note-impl.spec-pre"
+  "$FIC_PY" -c "$DIFENSIVE_PY" nota "$sp" "$label" "$dir/log/$label.note-impl" corretto 2>>"$err"; rc=$?
+  b1=$(bash "$PC_SH" basis "$sp" 2>/dev/null | tr -d '\r' | grep '^Basis: ')
+  if [ $rc -ne 0 ] || [ -z "$b0" ] || [ "$b0" != "$b1" ]; then cp "$dir/log/$label.note-impl.spec-pre" "$sp"; fi
+  rm -f "$dir/log/$label.note-impl.spec-pre" "$dir/log/$label.note-impl"
+  return 0
+}
+# K0.3/K0.6: the corrections of <Tn> already accepted in this cycle: the lines «Deviazione accettata: <label> · <family> ·
+# <Tn> · sha=…» of driver.log (written by the driver, K4) and those of deviazioni-accettate.txt whose text is of the
+# family for <Tn> (deleting the file does not lower the count). Prints the label of the first one, nothing if none.
+gia_corretto() { # $1 = Tn
+  # 1.9.3 (S5): a Tn is corrected at most once per cycle, whatever the family (rilievo-test / finding-test too)
+  { tr -d '\r' < "$dir/driver.log" 2>/dev/null | sed -n 's/.*Deviazione accettata: \([^ ]*\) · \(test-difettoso\|defective-test\|rilievo-test\|finding-test\) · '"$1"' · .*/\1/p'
+    tr -d '\r' < "$dir/log/deviazioni-accettate.txt" 2>/dev/null |
+      awk -F'\t' -v t="$1" '{ d = $2; sub(/^(test-difettoso|defective-test|rilievo-test|finding-test): (corsia [0-9]+: |lane [0-9]+: )?/, "", d) }
+        $2 ~ /^(test-difettoso|defective-test|rilievo-test|finding-test): / && index(d, t " ") == 1 { print $1 }'; } | head -1
+}
+# 1.9.0 (K6b, S2 D1-D8): the helper of the proofs (S2_PY, the run dir files as input, prints one answer):
+#   forma <deviation>                → «<Tn>\t<class>» (prefix, «corsia k: » / «lane k: » removed); exit 1 not in its form or
+#                                      <why> over 200 characters
+#   info <rossi.json> <Tn>           → «<file>\t<name>» of rossi.json (test-red), exit 1 missing
+#   runner <file>                    → the controprova runner of its module in maat.json (pytest, vitest, …; «-» none)
+#   esito <esiti.json> <Tn>          → «<esito>\t<riga_errore>» of esiti; exit 1 unreadable
+#   candidati <es1> <es2> <file> <id> → the cases of <file> red in BOTH rounds, other than <id>, in the order of the
+#                                      first report: «<test_id>» per line (at most 4: the 4th only to say there are more)
+#   caso <json> <file> <test_id>     → «<esito>\t<complete 0|1>\t<riga_errore>» of the case: an esiti.json (casi,
+#                                      file_completi) or an <id>.json of counterproof in whole-file mode (casi,
+#                                      casi_completo, and the file itself verde or rosso); a case absent → «absent»
+#                                      (never green)
+#   cp <id.json>                     → the esito of a counterproof result, «-» unreadable
+#   visto <id.json> <name>           → 1.9.4 (C): «verde» only if the whole-file result (vitest) is complete, has no
+#                                      error of the file itself (file_fallito false; absent = failed) and every case
+#                                      claimed by <name> is verde; else absent · incompleto · fallito · the first other
+#                                      esito of a claimed case · «-» unreadable
+#   (1.9.3, N2-c.4: the expected texts of a Tn and the paths of «### File toccati» come from plan-check.sh attesi and
+#   toccati, the parser of the plan: no second reading here)
+S2_PY='
+import json, os, re, sys
+sys.dont_write_bytecode = True
+a = sys.argv[1:]
+def jl(p):
+    try:
+        return json.load(open(p, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+if a[0] == "forma":
+    d = " ".join(a[1].split())
+    m = re.match(r"^(?:test-difettoso|defective-test): (?:(?:corsia|lane) [0-9]+: )?([A-Za-z0-9._-]+) — (\S+) — (.+)$", d) or \
+        re.match(r"^(?:rilievo-test|finding-test): ([A-Za-z0-9._-]+) — ([0-9a-f]{8}) — (.+)$", d)   # 1.9.3 (S5): Tn, key
+    if not m or len(m.group(3)) > 200:   # FORMA-PERCHE
+        sys.exit(1)
+    print("%s\t%s" % (m.group(1), m.group(2)))
+elif a[0] == "info":
+    t = ((jl(a[1]) or {}).get("test") or {}).get(a[2])
+    if not isinstance(t, dict) or not t.get("file") or not t.get("nome"):
+        sys.exit(1)
+    print("%s\t%s" % (t["file"], t["nome"]))
+elif a[0] == "runner":
+    import importlib.util
+    s = importlib.util.spec_from_file_location("maat_config", os.environ["MAAT_CONFIG_PY"])
+    mc = importlib.util.module_from_spec(s); s.loader.exec_module(mc)
+    try:
+        cfg, _p = mc.carica()
+        r = mc.risolto(cfg)
+    except mc.Uscita:
+        print("-"); sys.exit(0)
+    k = mc.instrada(r, a[1])
+    m = next((x for x in r["moduli"] if k and x["nome"] == k[0] and k[1] == "radice"), None)
+    print(((m or {}).get("controprova") or {}).get("runner") or "-")
+elif a[0] == "esito":
+    t = ((jl(a[1]) or {}).get("test") or {}).get(a[2])
+    if not isinstance(t, dict):
+        sys.exit(1)
+    print("%s\t%s" % (t.get("esito"), " ".join(str(t.get("riga_errore") or "").split())))
+elif a[0] == "candidati":
+    c1 = ((jl(a[1]) or {}).get("casi") or {}).get(a[3]) or []
+    c2 = {c.get("test_id"): c.get("esito") for c in (((jl(a[2]) or {}).get("casi") or {}).get(a[3]) or [])}
+    out = [c["test_id"] for c in c1 if c.get("esito") == "rosso" and c.get("test_id") != a[4] and c2.get(c.get("test_id")) == "rosso"]
+    print("\n".join(out[:4]))
+elif a[0] == "caso":
+    d = jl(a[1]) or {}
+    if "casi_completo" in d:   # counterproof, whole-file mode: complete only if the file itself ran (FILE-INTERO-ESEGUITO:
+        # verde or rosso; rosso_raccolta = an error of the file, afterAll or a hook, bloccato, … never count).
+        # Declared limit: a file with an error of the file (afterAll) AND a red case is «rosso», not «rosso_raccolta»
+        # (counterproof.sh): the error of the hook does not stop V there.
+        casi, comp = d.get("casi") or [], d.get("casi_completo") is True and d.get("esito") in ("verde", "rosso")
+    else:
+        casi, comp = (d.get("casi") or {}).get(a[2]) or [], a[2] in (d.get("file_completi") or [])
+    c = next((x for x in casi if x.get("test_id") == a[3]), None)
+    if c is None:
+        print("absent\t%d\t" % comp)
+    else:
+        print("%s\t%d\t%s" % (c.get("esito"), comp, " ".join(str(c.get("riga_errore") or c.get("messaggio") or "").split())[:300]))
+elif a[0] == "cp":
+    print((jl(a[1]) or {}).get("esito") or "-")
+elif a[0] == "visto":
+    # 1.9.4 (C, VISTO): the vitest log never lists the cases of a green file, so a green Tn is seen in the whole-file
+    # result of the counterproof: the file ran (casi_completo, no error of the file itself; never its esito: other
+    # cases skipped are a file that ran) and every case claimed by the name of the plan (as vitest_mio) is verde
+    import importlib.util
+    s = importlib.util.spec_from_file_location("nomi_test", os.environ["NOMI_TEST_PY"])
+    nt = importlib.util.module_from_spec(s); s.loader.exec_module(nt)
+    d = jl(a[1])
+    casi = d.get("casi") if isinstance(d, dict) else None
+    if not isinstance(casi, list) or "casi_completo" not in d:
+        print("-")
+    elif d.get("casi_completo") is not True:
+        print("incompleto")
+    elif d.get("file_fallito") is not False:  # VISTO-FILE
+        print("fallito")
+    elif not casi or not all(isinstance(c.get("segmenti"), list) for c in casi):
+        print("absent")
+    else:
+        var = nt.matrice(a[2], [c["segmenti"] for c in casi])   # 1.9.4 (review): variants only in a matrix, as vitest_mio
+        mio = [c for c in casi if (var or nt.variante(a[2], c["segmenti"]) is None) and (c.get("test_id") == a[2]
+               or nt.relazione(a[2], None, nt.SEP_VITEST, segmenti=c["segmenti"], varianti=var) in ("uguale", "discendente"))]
+        nv = [c.get("esito") or "-" for c in mio if c.get("esito") != "verde"]
+        print("absent" if not mio else nv[0] if nv else "verde")
+'
+s2py() { MAAT_CONFIG_PY="$MAAT_SCRIPTS/maat-config.py" NOMI_TEST_PY="$MAAT_SCRIPTS/nomi_test.py" PROJECT_ROOT=$FIC_REPO \
+  "$FIC_PY" -c "$S2_PY" "$@" 2>>"$err" | tr -d '\r'; }
+# the proof worktrees of this phase, one per line in log/<label>.prova-wt (the subshells add to it): removed at the end,
+# on a STOP and on a signal (trap in s2_prove)
+s2_pulisci() { local w
+  [ -f "$dir/log/$label.prova-wt" ] || return 0
+  while IFS= read -r w; do [ -n "$w" ] && MAIN=$FIC_REPO WT_TAG=run-phase wt_prova_rimuovi "$w" >>"$err" 2>&1; done < "$dir/log/$label.prova-wt"
+  rm -f "$dir/log/$label.prova-wt"; }
+# MAIN=$FIC_REPO (a declared choice, interface (a) of K0): the proof worktrees are worktrees of the tree of the phase and
+# take its dependencies (dep_links, preparati, deps_diff compared with ITS working tree): the same dependencies as the
+# main tree the gates of the phase ran on, never those of another checkout.
+s2_albero() { # $1 = suffix of the worktree, $2 = tree to apply, $3 = file of Tn, $4 = its content → prints the worktree
+  local w rc
+  w=$(MAIN=$FIC_REPO WT_TAG=run-phase wt_prova_crea "$label-$1" "$(git -C "$FIC_REPO" rev-parse HEAD 2>>"$err")" 2>>"$err"); rc=$?
+  [ -n "$w" ] && printf '%s\n' "$w" >> "$dir/log/$label.prova-wt"
+  [ $rc -eq 0 ] && [ -n "$w" ] || return 1
+  MAIN=$FIC_REPO WT_TAG=run-phase wt_prova_albero "$w" "$2" >>"$err" 2>&1 || return 1
+  mkdir -p "$(dirname "$w/$3")" && cp "$4" "$w/$3" || return 1
+  printf '%s\n' "$w"
+}
+s2_gate() { # $1 = suffix (.prova-a, .prova-a2, .prova-b, .verde2), $2 = root, $3 = file of Tn, $4 = prefix of the files of
+  # the deviation (log/<label>.dif-<Tn>) → esiti in <prefix>$1.esiti.json: one per deviation (its sha in the register)
+  local r="$dir/log/$label$1" e
+  rm -rf "$r"; rm -f "$4$1.esiti.json"; mkdir -p "$r"
+  FIC_BUILD_CHIUSURA=0 FIC_GATES_ROOT="$2" bash "$GATES" --run-dir "$r" std "$3" > "$r.gates" 2>&1  # NO-BUILD-PROVA
+  e=$(sed -n 's/^gates: esito=.* evidence=\(.\{2,\}\)$/\1/p' "$r.gates" | tail -1)
+  { [ -n "$e" ] && [ "$e" != - ] && ! grep -q '^gates: esito=BLOCKED' "$r.gates"; } || return 1
+  bash "$PC" esiti "$SPEC_F" --evidence "$e" --out "$4$1.esiti.json" --run-dir "$dir" > "$r.esiti" 2>>"$err"
+}
+s2_cp() { # $1 = name, $2 = PROJECT_ROOT, $3 = file, $4 = test_id ("" = the whole file), $5 = runner → prints the <id>.json
+  local c="$dir/log/$label.$1" nm
+  rm -rf "$c"; mkdir -p "$c"
+  if [ -n "$4" ]; then
+    nm=$4; [ "$5" = pytest ] && nm=${4#"$3::"}
+    "$FIC_PY" -c 'import json, sys; json.dump([{"id": sys.argv[1], "file": sys.argv[2], "simbolo": sys.argv[3], "test": {"percorso": sys.argv[2], "nome": sys.argv[3]}, "rosso_se": {"test_id": sys.argv[4]}}], open(sys.argv[5], "w", encoding="utf-8"))' \
+      "$1" "$3" "$nm" "$4" "$c/mutations.json" 2>>"$err"
+  else
+    "$FIC_PY" -c 'import json, sys; json.dump([{"id": sys.argv[1], "file": sys.argv[2], "intero": True, "test": {"percorso": sys.argv[2]}}], open(sys.argv[3], "w", encoding="utf-8"))' \
+      "$1" "$3" "$c/mutations.json" 2>>"$err"
+  fi
+  PROJECT_ROOT=$2 bash "$CP_SH" --senza-mutazione "$c/mutations.json" > "$c.out" 2>&1
+  case $? in 0|2) printf '%s\n' "$c/$1.json" ;; *) return 1 ;; esac   # 3 environment, 5 copy not restored, 64 usage
+}
+s2_file() { # $1 = class or family (messages), $2 = Tn → prints the cause of a STOP and exits 1; nothing when it holds
+  # D1: the acceptance files changed are files of the declared T only; no other file beyond the plan; never a shared one
+  local cl=$1 tn=$2 tf pf fuori rc x
+  tf=$(cat "$dir/log/$label.dif-files" 2>/dev/null)
+  pf=$(bash "$PC" toccati "$SPEC_F" 2>>"$err"); rc=$?   # 1.9.3 (N2-c.4): the paths of File toccati as the plan parser reads them
+  [ $rc -eq 0 ] || { msg run-phase-190.d_proof c="$cl" tn="$tn" why="plan-check toccati exit $rc"; return 1; }   # TOCCATI-EXIT
+  pf=$(printf '%s\n' "$pf" | tr -d '\r')
+  fuori=$(printf '%s\n' "$(cat "$dir/log/$label.dif-changed")" | grep -v '^$' | while IFS= read -r x; do
+      case "${x##*/}" in conftest.py|setup*|vitest.setup*|*fixture*) echo "$x"; continue ;; esac
+      case "/$x/" in */fixtures/*|*/__fixtures__/*) echo "$x"; continue ;; esac
+      if printf '%s\n' "$(cat "$dir/log/$label.dif-acc")" | grep -qxF -- "$x"; then
+        printf '%s\n' "$tf" | grep -qxF -- "$x" || echo "$x"
+      else printf '%s\n' "$pf" | grep -qxF -- "$x" || echo "$x"; fi
+    done | head -5 | paste -sd, -)
+  [ -z "$fuori" ] || { msg run-phase-190.d_files files="$fuori"; return 1; }   # FILE-DELLA-FASE
+}
+s2_una() { # $1 = Tn, $2 = class, $3 = deviation, $4 = evidence of the phase, $5 = file of the judge inputs (one path per line)
+  local tn=$1 cl=$2 d=$3 ev=$4 inl=$5 path nome rn oldf pt cur out rc k tr why w x e1 e2 r1 a1 a2 tnid v vs vcp p1 p2
+  local pd="$dir/log/$label.dif-$tn" attesi vf1 vf2
+  : > "$pd.visti"   # 1.9.4 (C): the JSON files VISTO reads in THIS call, one per line: they enter the sha of the proofs
+  IFS=$'\t' read -r path nome < <(s2py info "$TR/rossi.json" "$tn") || true
+  [ -n "${path:-}" ] && [ -n "${nome:-}" ] || { msg run-phase-190.d_proof c="$cl" tn="$tn" why="rossi.json"; return; }
+  rn=$(s2py runner "$path")
+  case "$cl:$rn:$path" in   # CLASSE-LINGUAGGIO: pytest for .py, vitest for JS/TS
+    *:pytest:*.py|*:vitest:*.js|*:vitest:*.jsx|*:vitest:*.mjs|*:vitest:*.cjs|*:vitest:*.ts|*:vitest:*.tsx|*:vitest:*.mts|*:vitest:*.cts) ;;
+    *) msg run-phase-190.d_class c="$cl ($rn, $path)"; return ;;
+  esac
+  # the judge inputs plan-check computes: fixed instructions, test row, trace rows, defect line
+  out=$(bash "$PC" deviazione - "$SPEC_F" "$tn" --famiglia test-difettoso --classe "$cl" 2>>"$err" | tr -d '\r'); rc=$?
+  if [ $rc -ne 0 ]; then
+    printf '%s\n' "$out" | grep -qx 'controllo: d_class' && { msg run-phase-190.d_class c="$cl"; return; }
+    x=$(printf '%s\n' "$out" | sed -n 's/^Deviazione: STOP — //p' | head -1)
+    [ -n "$x" ] || x=$(msg run-phase-190.d_proof c="$cl" tn="$tn" why="plan-check deviazione exit $rc")   # DEVIAZIONE-EXIT
+    printf '%s\n' "$x"; return
+  fi
+  # 1.9.3 (N2-c.4): the expected texts as rossi reads them (plan-check.sh attesi), fail-closed like deviazione
+  attesi=$(bash "$PC" attesi "$SPEC_F" "$tn" 2>>"$err"); rc=$?
+  [ $rc -eq 0 ] || { msg run-phase-190.d_proof c="$cl" tn="$tn" why="plan-check attesi exit $rc"; return; }   # ATTESI-EXIT
+  attesi=$(printf '%s\n' "$attesi" | tr -d '\r')
+  x=$(s2_file "$cl" "$tn") || { printf '%s\n' "$x"; return; }   # D1 (1.9.3, S5: shared with R2 of s2_rilievo)
+  # D1, D2, D8: plan-check.sh corretto between the version of test-red (its .post-tree) and the current file
+  pt=$(ls "$dir"/log/*-test-red.post-tree 2>/dev/null | LC_ALL=C sort | tail -1); pt=$([ -n "$pt" ] && tr -d '\r\n' < "$pt")
+  oldf="$pd.old"
+  [ -n "$pt" ] && git -C "$FIC_REPO" cat-file blob "$pt:$path" > "$oldf" 2>>"$err" && [ -f "$FIC_REPO/$path" ] ||
+    { msg run-phase-190.d_transform tn="$tn" why="test-red post-tree"; return; }
+  bash "$PC" corretto "$SPEC_F" "$tn" --classe "$cl" --vecchio "$oldf" --nuovo "$FIC_REPO/$path" --run-dir "$dir" > "$pd.corretto" 2>&1; rc=$?
+  case $rc in
+    0) tr=$(tr -d '\r' < "$pd.corretto" | grep '^trasformazione: ' | head -1) ;;
+    1) k=$(tr -d '\r' < "$pd.corretto" | sed -n 's/^violazione \([a-z_]*\): \(.*\)$/\1\t\2/p' | head -1)
+       x=${k#*	}; k=${k%%	*}
+       case $k in   # VIOLAZIONE-DI-CORRETTO: the key of the first violation
+         d_outside) msg run-phase-190.d_outside f="$path" tn="$tn" ;;
+         d_skip) msg run-phase-190.d_skip m="$x" ;;
+         d_assert) msg run-phase-190.d_assert tn="$tn" t="$x" ;;
+         *) msg run-phase-190.d_transform tn="$tn" why="$x" ;;
+       esac; return ;;
+    *) msg run-phase-190.d_transform tn="$tn" why="plan-check.sh corretto exit $rc"; return ;;
+  esac
+  [ -n "$tr" ] || { msg run-phase-190.d_transform tn="$tn" why="-"; return; }
+  # D3: tree A = the current tree with the file of Tn at the version of test-red; two rounds of gates on its file
+  cur=$(tree_now) && [ -n "$cur" ] || { msg run-phase-190.d_tree why="tree"; return; }
+  w=$(s2_albero a "$cur" "$path" "$oldf") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_wt n=A)"; return; }
+  s2_gate .prova-a "$w" "$path" "$pd" && s2_gate .prova-a2 "$w" "$path" "$pd" || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_gates n=A)"; return; }
+  a1=$(s2py esito "$pd.prova-a.esiti.json" "$tn"); a2=$(s2py esito "$pd.prova-a2.esiti.json" "$tn")
+  e1=${a1%%	*} e2=${a2%%	*}
+  if [ "$e1" != verde ] || [ "$e2" != verde ]; then   # D3-A: the old Tn green in its file in both rounds
+    for x in "$a1" "$a2"; do
+      case ${x%%	*} in rosso_import|rosso_raccolta|rosso_simbolo) msg run-phase-190.d_old_load tn="$tn"; return ;; esac
+    done
+    for x in "$a1" "$a2"; do
+      r1=${x#*	}
+      case ${x%%	*} in verde) continue ;; esac
+      if [ -n "$r1" ] && printf '%s\n' "$r1" | grep -qF -f <(printf '%s\n' "$attesi" | grep -v '^$'); then
+        msg run-phase-190.d_on_text tn="$tn"; return   # D3-TESTO: the code is at fault
+      fi
+    done
+    msg run-phase-190.d_proof c="$cl" tn="$tn" why="A: $e1, $e2"; return
+  fi
+  if [ "$rn" = vitest ]; then   # 1.9.4 (C): the text log never lists a green file: the old Tn seen green in a whole-file
+    # run on tree A ($w is still tree A here); ta-<Tn>: one folder per Tn of the phase
+    x=$(s2_cp "ta-$tn" "$w" "$path" "" vitest) && printf '%s\n' "$x" >> "$pd.visti" && e1=$(s2py visto "$x" "$nome") || e1="counterproof exit"
+    [ "$e1" = verde ] || { msg run-phase-194.green_unseen tn="$tn" where="$(msg run-phase-194.where_a)" e="$e1"; return; }   # VISTO-A
+  fi
+  # D5:the new Tn green in its file on the gates of the phase (K0.4) and on a second round in the tree of the phase
+  rm -f "$pd.fase.esiti.json"
+  bash "$PC" esiti "$SPEC_F" --evidence "$ev" --out "$pd.fase.esiti.json" --run-dir "$dir" > "$pd.fase.esiti" 2>>"$err" ||
+    { msg run-phase-190.not_green tn="$tn" e="plan-check esiti exit $?"; return; }   # ESITI-FASE
+  s2_gate .verde2 "$FIC_REPO" "$path" "$pd" || { msg run-phase-190.not_green tn="$tn" e="$(msg run-phase-190.why_gates n=verde2)"; return; }
+  p1=$(s2py esito "$pd.fase.esiti.json" "$tn"); p2=$(s2py esito "$pd.verde2.esiti.json" "$tn")
+  [ "${p1%%	*}" = verde ] && [ "${p2%%	*}" = verde ] || { msg run-phase-190.not_green tn="$tn" e="${p1%%	*}, ${p2%%	*}"; return; }   # VERDE-DUE-GIRI
+  # D3 (b): the victim V, a case of the file of Tn red in both rounds on A, at most 3 candidates
+  tnid=$nome; [ "$rn" = pytest ] && tnid="$path::$nome"
+  mapfile -t vs < <(s2py candidati "$pd.prova-a.esiti.json" "$pd.prova-a2.esiti.json" "$path" "$tnid" | grep -v '^$')
+  local vic="" vwhy="" vnew1 vnew2 valone j=0 n4="" tnsolo
+  [ ${#vs[@]} -gt 3 ] && n4=" ($(msg run-phase-190.why_more))"
+  for v in "${vs[@]:0:3}"; do
+    j=$((j + 1)); vf1=""; vf2=""
+    vcp=$(s2_cp "v$j" "$w" "$path" "$v" "$rn") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_cp v="$v")"; return; }
+    valone=$(s2py cp "$vcp")
+    [ "$valone" = verde ] || { vwhy="$v: $valone"; continue; }   # V-DA-SOLO: red alone too = a defect of the code
+    if [ "$rn" = vitest ]; then   # the text log does not list an all-green file: two runs of the whole file
+      x=$(s2_cp "f1-$j" "$FIC_REPO" "$path" "" "$rn") && vf1=$x && vnew1=$(s2py caso "$x" "$path" "$v") || vnew1="absent	0	"
+      x=$(s2_cp "f2-$j" "$FIC_REPO" "$path" "" "$rn") && vf2=$x && vnew2=$(s2py caso "$x" "$path" "$v") || vnew2="absent	0	"
+    else
+      vnew1=$(s2py caso "$pd.fase.esiti.json" "$path" "$v"); vnew2=$(s2py caso "$pd.verde2.esiti.json" "$path" "$v")
+    fi
+    case "$vnew1|$vnew2" in   # V-NEL-FILE-NUOVO: present, verde, its file complete, in both rounds (absence is never green)
+      "verde	1	"*"|verde	1	"*) vic=$v; break ;;
+    esac
+    vwhy="$v: ${vnew1%%	*}, ${vnew2%%	*}"
+  done
+  [ -n "$vic" ] || { msg run-phase-190.d_victim tn="$tn" why="${vwhy:-$(msg run-phase-190.why_none)}$n4"; return; }
+  if [ "$rn" = vitest ]; then   # 1.9.4 (C): the new Tn seen green in the two whole-file runs of the chosen victim (no run
+    # more). The folders f1-<j>, f2-<j> are per victim, not per Tn: copied into the files of THIS Tn, so that another
+    # deviation of the phase cannot overwrite them before the sha of its proofs
+    { [ -n "$vf1" ] && [ -n "$vf2" ] && cp "$vf1" "$pd.f1.json" && cp "$vf2" "$pd.f2.json" &&
+      printf '%s\n%s\n' "$pd.f1.json" "$pd.f2.json" >> "$pd.visti"; } 2>>"$err" || { vf1=""; vf2=""; }
+    e1="counterproof exit"; e2=$e1
+    [ -n "$vf1" ] && e1=$(s2py visto "$pd.f1.json" "$nome") && e2=$(s2py visto "$pd.f2.json" "$nome")
+    x=$e1; [ "$e1" = verde ] && x=$e2
+    [ "$x" = verde ] || { msg run-phase-194.green_unseen tn="$tn" where="$(msg run-phase-194.where_fase)" e="$x"; return; }   # VISTO-FASE
+  fi
+  # D3 (b) 3:the new Tn green alone (the tree of the phase, mirror copy) — and in its file, above (D5)
+  x=$(s2_cp tn "$FIC_REPO" "$path" "$tnid" "$rn") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_cp v="$tn")"; return; }
+  tnsolo=$(s2py cp "$x")
+  [ "$tnsolo" = verde ] || { msg run-phase-190.not_green tn="$tn" e="$tnsolo"; return; }   # TN-DA-SOLO
+  # D4: tree B = the post-tree of the last test-red with the file of Tn in the new version: Tn red on its assertion
+  w=$(s2_albero b "$pt" "$path" "$FIC_REPO/$path") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_wt n=B)"; return; }
+  s2_gate .prova-b "$w" "$path" "$pd" || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_gates n=B)"; return; }
+  x=$(s2py esito "$pd.prova-b.esiti.json" "$tn")
+  [ "${x%%	*}" = dimostrato ] || { msg run-phase-190.d_stub tn="$tn" e="${x%%	*}"; return; }   # ROSSO-SULLO-STUB
+  # D7: the inputs of the judge, recomputed here as the phase had them (one file each; the diff last, with its canonical
+  # bytes): the blocks of plan-check deviazione, the trasformazione: line of corretto, the diff from the post-tree
+  local q="$pd.in" i=0
+  w_in() { i=$((i + 1)); printf '%s' "$1" > "$q$i"; echo "$q$i" >> "$inl"; }
+  : > "$inl"
+  w_in "$(printf '%s\n' "$out" | sed -n 's/^judge instructions: //p')"
+  w_in "$(printf '%s\n' "$out" | sed -n 's/^test row: //p')"
+  while IFS= read -r x; do w_in "$x"; done < <(printf '%s\n' "$out" | sed -n 's/^trace row: //p')
+  while IFS= read -r x; do w_in "$x"; done < <(printf '%s\n' "$out" | sed -n 's/^other row: //p')   # 1.9.1 (C1)
+  w_in "$(printf '%s\n' "$out" | grep '^defect: ' | head -1)"
+  # (D7, amendment of 23/11) the victim and the outcomes of D3 are computed here AFTER the phase: script proofs, never
+  # inputs of the judge (the phase could not paste them); they go into correzioni.json for the review
+  w_in "$tr"
+  bash "$PC" diff-test "$SPEC_F" "$path" --run-dir "$dir" --dal-post > "$pd.diff" 2>>"$err" && [ -s "$pd.diff" ] ||
+    { msg run-phase-190.d_transform tn="$tn" why="diff-test --dal-post"; return; }
+  printf '%s' "$(cat "$pd.diff")" > "$pd.diff-in"; echo "$pd.diff-in" >> "$inl"
+  # what correzioni.json records for this T (written on acceptance): the outcomes as measured above, never constants
+  local va1 va2
+  va1=$(s2py caso "$pd.prova-a.esiti.json" "$path" "$vic"); va2=$(s2py caso "$pd.prova-a2.esiti.json" "$path" "$vic")
+  "$FIC_PY" -c 'import hashlib, json, sys
+h = lambda p: hashlib.sha256(open(p, "rb").read().replace(b"\r", b"")).hexdigest()
+jl = lambda p: json.load(open(p, encoding="utf-8"))
+t = lambda p, k: (jl(p).get("test") or {}).get(k) or {}
+a = sys.argv
+e = lambda x: x.split("\t")[0]
+json.dump({"test": a[1], "file": a[2], "classe": a[3], "sha256_vecchio": h(a[4]), "sha256_nuovo": h(a[5]),
+           "A": [{k: t(p, a[1]).get(k) for k in ("esito", "messaggio", "posizione")} for p in (a[6], a[7])],
+           "B": {k: t(a[8], a[1]).get(k) for k in ("esito", "messaggio", "posizione")},
+           "vittima": {"test_id": a[9], "nel_file_con_tn_vecchio": [e(a[12]), e(a[13])], "da_sola": a[14],
+                       "nel_file_con_tn_nuovo": [e(a[15]), e(a[16])]},
+           "tn_nuovo": {"da_solo": a[17], "nel_file": [e(a[18]), e(a[19])]},
+           "trasformazione": a[10]}, open(a[11], "w", encoding="utf-8"), ensure_ascii=False, indent=1)' \
+    "$tn" "$path" "$cl" "$oldf" "$FIC_REPO/$path" "$pd.prova-a.esiti.json" "$pd.prova-a2.esiti.json" \
+    "$pd.prova-b.esiti.json" "$vic" "$tr" "$pd.correzione.json" "$va1" "$va2" "$valone" "$vnew1" "$vnew2" \
+    "$tnsolo" "$p1" "$p2" 2>>"$err"
+}
+# --- 1.9.3 (S5): an acceptance test changed by the fix because a finding of the review asks for it ---
+# «rilievo-test: <Tn> — <key> — <why>» (finding-test: ), fix phase only, the same switch ciclo.correzione_test. The
+# finding is data of the driver (log/<review>.result.json, its key as driver.py chiavi_rilievi), Tn mapped on the tree
+# the review saw by plan-check.sh rilievi-test; the proofs R1-R6 in s2_rilievo, the judge with its judge file.
+rt_review() { # the label of the last review before this phase with a result.json; nothing without one
+  local n=$((10#${label%%-*})) l best=""
+  for l in $(ls "$dir/log" 2>/dev/null | sed -n 's/^\([0-9][0-9]*-review[^.]*\)\.result\.json$/\1/p' | sort -n); do
+    [ $((10#${l%%-*})) -lt "$n" ] && best=$l
+  done
+  printf '%s' "$best"
+}
+rt_albero() { # $1 = review label → the .pre-tree of the first fix after it (the tree that review saw); exit 1 without one
+  local r=$((10#${1%%-*})) l
+  for l in $(ls "$dir/log" 2>/dev/null | sed -n 's/^\([0-9][0-9]*-fix[^.]*\)\.pre-tree$/\1/p' | sort -n); do
+    [ $((10#${l%%-*})) -gt "$r" ] && { tr -d '\r\n' < "$dir/log/$l.pre-tree"; return 0; }
+  done
+  return 1
+}
+s2_rilievo() { # $1 = Tn, $2 = key of the finding, $3 = deviation, $4 = evidence of the phase, $5 = file of the judge inputs
+  # (written here: the blocks and the declared text). R1-R6 in this order; the first that fails prints the STOP cause
+  local tn=$1 k=$2 d=$3 ev=$4 inl=$5 path nome rn rv alb oldf pt out rc x tr w p1 p2 tnid tnsolo vv
+  local pd="$dir/log/$label.dif-$tn"
+  : > "$pd.visti"   # 1.9.4 (C): the JSON files VISTO reads in THIS call (as s2_una)
+  IFS=$'\t' read -r path nome < <(s2py info "$TR/rossi.json" "$tn") || true
+  [ -n "${path:-}" ] && [ -n "${nome:-}" ] || { msg run-phase-190.d_proof c=rilievo-test tn="$tn" why="rossi.json"; return; }
+  rn=$(s2py runner "$path")
+  case "$rn:$path" in   # CLASSE-LINGUAGGIO, as s2_una
+    pytest:*.py|vitest:*.js|vitest:*.jsx|vitest:*.mjs|vitest:*.cjs|vitest:*.ts|vitest:*.tsx|vitest:*.mts|vitest:*.cts) ;;
+    *) msg run-phase-190.d_class c="rilievo-test ($rn, $path)"; return ;;
+  esac
+  # R1: the link recomputed NOW from the result.json of the review (the last before this fix) on the .pre-tree of the
+  # first fix after it: the declared key and Tn are one of its lines
+  rv=$(rt_review); alb=""; [ -n "$rv" ] && alb=$(rt_albero "$rv")
+  { [ -n "$alb" ] && bash "$PC" rilievi-test "$SPEC_F" --run-dir "$dir" --review "$rv" --albero "$alb" 2>>"$err" | tr -d '\r' | cut -f1,2 | grep -qxF "$k	$tn"; } || { msg run-phase-193.rt_link k="$k" tn="$tn"; return; }   # R1-COLLEGAMENTO
+  # R2: the acceptance files changed after test-red are files of the declared Tn only, never a shared one (D1)
+  x=$(s2_file rilievo-test "$tn") || { printf '%s\n' "$x"; return; }
+  # R3: plan-check.sh corretto --classe rilievo between the version of test-red (its .post-tree) and the current file
+  pt=$(ls "$dir"/log/*-test-red.post-tree 2>/dev/null | LC_ALL=C sort | tail -1); pt=$([ -n "$pt" ] && tr -d '\r\n' < "$pt")
+  oldf="$pd.old"
+  [ -n "$pt" ] && git -C "$FIC_REPO" cat-file blob "$pt:$path" > "$oldf" 2>>"$err" && [ -f "$FIC_REPO/$path" ] ||
+    { msg run-phase-190.d_transform tn="$tn" why="test-red post-tree"; return; }
+  bash "$PC" corretto "$SPEC_F" "$tn" --classe rilievo --vecchio "$oldf" --nuovo "$FIC_REPO/$path" --run-dir "$dir" > "$pd.corretto" 2>&1; rc=$?
+  case $rc in
+    0) tr=$(tr -d '\r' < "$pd.corretto" | grep '^trasformazione: ' | head -1) ;;
+    1) x=$(tr -d '\r' < "$pd.corretto" | sed -n 's/^violazione \([a-z_]*\): \(.*\)$/\1\t\2/p' | head -1)
+       case ${x%%	*} in
+         d_outside) msg run-phase-190.d_outside f="$path" tn="$tn" ;;
+         d_skip) msg run-phase-190.d_skip m="${x#*	}" ;;
+         d_assert) msg run-phase-190.d_assert tn="$tn" t="${x#*	}" ;;
+         *) msg run-phase-190.d_transform tn="$tn" why="${x#*	}" ;;
+       esac; return ;;
+    *) msg run-phase-190.d_transform tn="$tn" why="plan-check.sh corretto exit $rc"; return ;;
+  esac
+  [ -n "$tr" ] || { msg run-phase-190.d_transform tn="$tn" why="-"; return; }
+  # R4: tree B = the post-tree of the last test-red with the file of Tn in the new version: Tn red on its assertion
+  w=$(s2_albero b "$pt" "$path" "$FIC_REPO/$path") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_wt n=B)"; return; }   # R4
+  s2_gate .prova-b "$w" "$path" "$pd" || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_gates n=B)"; return; }   # R4
+  x=$(s2py esito "$pd.prova-b.esiti.json" "$tn")   # R4
+  [ "${x%%	*}" = dimostrato ] || { msg run-phase-190.d_stub tn="$tn" e="${x%%	*}"; return; }   # R4 ROSSO-SULLO-STUB
+  # R5: green on the gates of the phase and on a second round (VERDE-DUE-GIRI), and alone (TN-DA-SOLO)
+  rm -f "$pd.fase.esiti.json"
+  bash "$PC" esiti "$SPEC_F" --evidence "$ev" --out "$pd.fase.esiti.json" --run-dir "$dir" > "$pd.fase.esiti" 2>>"$err" ||
+    { msg run-phase-190.not_green tn="$tn" e="plan-check esiti exit $?"; return; }
+  s2_gate .verde2 "$FIC_REPO" "$path" "$pd" || { msg run-phase-190.not_green tn="$tn" e="$(msg run-phase-190.why_gates n=verde2)"; return; }
+  p1=$(s2py esito "$pd.fase.esiti.json" "$tn"); p2=$(s2py esito "$pd.verde2.esiti.json" "$tn")
+  [ "${p1%%	*}" = verde ] && [ "${p2%%	*}" = verde ] || { msg run-phase-190.not_green tn="$tn" e="${p1%%	*}, ${p2%%	*}"; return; }
+  if [ "$rn" = vitest ]; then   # 1.9.4 (C): the new Tn seen green in a whole-file run on the tree of the phase (tf-<Tn>)
+    x=$(s2_cp "tf-$tn" "$FIC_REPO" "$path" "" vitest) && printf '%s\n' "$x" >> "$pd.visti" && vv=$(s2py visto "$x" "$nome") || vv="counterproof exit"
+    [ "$vv" = verde ] || { msg run-phase-194.green_unseen tn="$tn" where="$(msg run-phase-194.where_fase)" e="$vv"; return; }   # VISTO-R5
+  fi
+  tnid=$nome; [ "$rn" = pytest ] && tnid="$path::$nome"
+  x=$(s2_cp tn "$FIC_REPO" "$path" "$tnid" "$rn") || { msg run-phase-190.d_tree why="$(msg run-phase-190.why_cp v="$tn")"; return; }
+  tnsolo=$(s2py cp "$x")
+  [ "$tnsolo" = verde ] || { msg run-phase-190.not_green tn="$tn" e="$tnsolo"; return; }
+  # R6: the inputs of the judge recomputed here — the blocks of plan-check deviazione (with the finding of THIS review and
+  # the trasformazione: line of R3), the declared text, the diff from the post-tree — for its judge file (DEV_PY «j»)
+  out=$(bash "$PC" deviazione - "$SPEC_F" "$tn" --famiglia rilievo-test --rilievo "$k" --run-dir "$dir" --review "$rv" 2>>"$err" | tr -d '\r'); rc=$?
+  if [ $rc -ne 0 ]; then
+    x=$(printf '%s\n' "$out" | sed -n 's/^Deviazione: STOP — //p' | head -1)
+    printf '%s\n' "${x:-$(msg run-phase-190.d_proof c=rilievo-test tn="$tn" why="plan-check deviazione exit $rc")}"; return
+  fi
+  printf '%s\n' "$out" | grep -qxF -- "$tr" || { msg run-phase-190.d_transform tn="$tn" why="$tr"; return; }
+  printf '%s\n' "$out" > "$pd.blocchi"; printf '%s' "$d" > "$pd.devtext"
+  bash "$PC" diff-test "$SPEC_F" "$path" --run-dir "$dir" --dal-post > "$pd.diff" 2>>"$err" && [ -s "$pd.diff" ] ||
+    { msg run-phase-190.d_transform tn="$tn" why="diff-test --dal-post"; return; }
+  printf '%s\n' "$pd.blocchi" "$pd.devtext" > "$inl"
+  # what correzioni.json records for this T (written on acceptance): the finding, the outcomes as measured above
+  "$FIC_PY" -c 'import hashlib, json, sys
+h = lambda p: hashlib.sha256(open(p, "rb").read().replace(b"\r", b"")).hexdigest()
+def jl(p):
+    try:
+        return json.load(open(p, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+t = lambda p, k: (jl(p).get("test") or {}).get(k) or {}
+a = sys.argv
+f = next((x for x in jl(a[6]).get("finding") or [] if hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:8] == a[3]), {})
+e = lambda x: x.split("\t")[0]
+json.dump({"test": a[1], "file": a[2], "famiglia": "rilievo-test",
+           "rilievo": {"chiave": a[3], "review": a[13], "severita": f.get("severita"), "file": f.get("file"), "riga": f.get("riga"), "testo": f.get("testo")},
+           "sha256_vecchio": h(a[4]), "sha256_nuovo": h(a[5]),
+           "B": {k: t(a[7], a[1]).get(k) for k in ("esito", "messaggio", "posizione")},
+           "tn_nuovo": {"da_solo": a[9], "nel_file": [e(a[10]), e(a[11])]}, "trasformazione": a[12]},
+          open(a[8], "w", encoding="utf-8"), ensure_ascii=False, indent=1)' \
+    "$tn" "$path" "$k" "$oldf" "$FIC_REPO/$path" "$dir/log/$rv.result.json" "$pd.prova-b.esiti.json" "$pd.correzione.json" \
+    "$tnsolo" "$p1" "$p2" "$tr" "$rv" 2>>"$err"
+}
+s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = evidence of the gates of the phase
+  local f=$1 ev=$2 d tn cl x why g=0 tmp="$dir/log/$label.deviazioni-impl.tmp" args=() visti=" " vd sha st
+  local inl l2 t0
+  trap 's2_pulisci' EXIT
+  trap 's2_pulisci; exit 143' TERM INT
+  declare -F wt_prova_crea >/dev/null || { MAIN=$FIC_REPO WT_TAG=run-phase . "$MAAT_SCRIPTS/worktree-lib.sh" >>"$err" 2>&1 ||
+    { msg run-phase-190.d_tree why="worktree-lib.sh"; return; }; }
+  # the files of the phase (pre-tree -> now) and the acceptance files changed after test-red (the ch of tests_guard)
+  t0=$(tr -d '\r\n' < "$dir/log/$label.pre-tree" 2>/dev/null)
+  x=$(tree_now)
+  local rdp; rdp=$(cd "$dir" 2>/dev/null && pwd); rdp=${rdp#"$(cd "$FIC_REPO" && pwd)"/}   # the run dir: the harness's own files
+  [ -n "$t0" ] && [ -n "$x" ] && (cd "$FIC_REPO" && git -c core.quotePath=false diff --name-only --no-renames "$t0" "$x") 2>>"$err" | tr -d '\r' |
+    { [ -n "$rdp" ] && [ "${rdp#/}" = "$rdp" ] && grep -vF -- "$rdp/" || cat; } > "$dir/log/$label.dif-changed" ||
+    { msg run-phase-190.d_tree why="pre-tree"; return; }
+  diff <(tr -d '\r' < "$TR/tests.txt") <(bash "$PC" tests "$SPEC_F" 2>/dev/null | tr -d '\r') | sed -n 's/^[<>] [0-9A-Za-z]*  //p' | LC_ALL=C sort -u > "$dir/log/$label.dif-acc"
+  : > "$dir/log/$label.dif-files"; : > "$tmp"
+  local devs=(); mapfile -t devs < <(grep -v '^$' "$f")   # read once: the proofs below must not consume it
+  for d in ${devs[@]+"${devs[@]}"}; do   # FORMA, CLASSE, UNA-VOLTA: before any proof
+    local dfam; case "$d" in rilievo-test:*|finding-test:*) dfam=rilievo-test ;; *) dfam=test-difettoso ;; esac   # not in x: x takes the output of forma
+    x=$(s2py forma "$d") || { msg run-phase-190.form fam="$dfam" d="$d"; return; }
+    tn=${x%%	*}; cl=${x#*	}
+    case "$d" in
+      rilievo-test:*|finding-test:*)   # 1.9.3 (S5): a finding exists only for the fix (implement: STOP); cl = its key
+        [ "$phase" = fix ] || { msg run-phase-193.rt_phase phase="$phase"; return; } ;;
+      *) case " stato-condiviso shared-state patch-non-ripristinata unrestored-patch " in *" $cl "*) ;; *) msg run-phase-190.d_class c="$cl"; return ;; esac ;;
+    esac
+    case "$visti" in *" $tn "*) msg run-phase-190.d_once tn="$tn" label="$label"; return ;; esac
+    visti="$visti$tn "
+    x=$(gia_corretto "$tn"); [ -z "$x" ] || { msg run-phase-190.d_once tn="$tn" label="$x"; return; }   # D6
+    IFS=$'\t' read -r x _ < <(s2py info "$TR/rossi.json" "$tn") && echo "$x" >> "$dir/log/$label.dif-files"
+  done
+  local pd rc cj=()
+  for d in "${devs[@]}"; do
+    x=$(s2py forma "$d"); tn=${x%%	*}; cl=${x#*	}; g=$((g + 1))
+    pd="$dir/log/$label.dif-$tn"; inl="$pd.ingressi"
+    rm -f "$inl" "$pd".*   # nothing of a previous round (or written by the session) stands for a proof of this one
+    case "$d" in
+      rilievo-test:*|finding-test:*) why=$(s2_rilievo "$tn" "$cl" "$d" "$ev" "$inl"); rc=$? ;;   # 1.9.3 (S5): R1-R6
+      *) why=$(s2_una "$tn" "$cl" "$d" "$ev" "$inl"); rc=$? ;;
+    esac
+    [ -z "$why" ] || { s2_pulisci; printf '%s\n' "$why"; return; }
+    # CONFERMA-POSITIVA: accepted only when s2_una ran to its end: exit 0 and the correzione.json it has just written
+    [ $rc -eq 0 ] && [ -s "$pd.correzione.json" ] && [ -s "$inl" ] ||
+      { s2_pulisci; msg run-phase-190.d_proof c="$cl" tn="$tn" why="correzione.json"; return; }
+    cj+=("$pd.correzione.json")
+    case "$d" in   # 1.9.3 (S5): a finding-test deviation is judged by its judge file (group «j» of giudice --tutti)
+      rilievo-test:*|finding-test:*) args+=(j "$tn" "$pd.diff" "$pd.blocchi" "$pd.devtext"); continue ;;
+    esac
+    args+=("$(grep -c . "$inl")" "$pd.diff")
+    while IFS= read -r l2; do args+=("$l2"); done < "$inl"
+  done
+  s2_pulisci
+  # D7: the judge, every call of the phase (giudice --tutti), then plan-check deviazione on the result of each.
+  # Declared limit (two lanes): only $log is read; with lanes it holds the merged result, not the calls of the lane
+  # sessions (log/<label>.corsia-<k>.jsonl), so the judge is never found there → STOP «giudice mai» (fail-closed).
+  st=$(MAAT_SCRIPTS_PY=$(maat_cygm "$MAAT_SCRIPTS" 2>/dev/null || printf '%s' "$MAAT_SCRIPTS") "$FIC_PY" -c "$DEV_PY" giudice --tutti "$log" \
+       "$dir/log/$label.dif" "$dir" "$(pc_root)" "$g" "${args[@]}" 2>>"$err" | tr -d '\r')
+  g=0
+  for d in "${devs[@]}"; do
+    x=$(s2py forma "$d"); tn=${x%%	*}; cl=${x#*	}; g=$((g + 1))
+    local fam=test-difettoso; case "$d" in rilievo-test:*|finding-test:*) fam=rilievo-test ;; esac
+    case $st in
+      ok) ;;
+      extra) msg run-phase-190.judge_extra; return ;;
+      incompleto*) msg run-phase-190.judge fam="$fam" tn="$tn" st="$st" which="${st#incompleto }"; return ;;
+      *) msg run-phase-190.judge fam="$fam" tn="$tn" st="$st" which="-"; return ;;
+    esac
+    if [ "$fam" = rilievo-test ]; then   # 1.9.3 (S5): ACCEPT, the requirements of Tn, «Finding:» the declared key
+      x=$(bash "$PC" deviazione "$dir/log/$label.dif$g.result" "$SPEC_F" "$tn" --famiglia rilievo-test --rilievo "$cl" \
+          --run-dir "$dir" --review "$(rt_review)" 2>>"$err" | tr -d '\r'); rc=$?
+    else
+    x=$(bash "$PC" deviazione "$dir/log/$label.dif$g.result" "$SPEC_F" "$tn" --famiglia test-difettoso --classe "$cl" 2>>"$err" | tr -d '\r'); rc=$?
+    fi
+    if [ $rc -ne 0 ] || ! printf '%s\n' "$x" | grep -qx 'Deviazione: ACCETTATA'; then   # GIUDICE-ACCETTA
+      printf '%s\n' "$x" | grep -qx 'controllo: d_class' && { msg run-phase-190.d_class c="$cl"; return; }
+      why=$(printf '%s\n' "$x" | sed -n 's/^Deviazione: STOP — //p' | head -1)
+      [ -n "$why" ] || why=$(msg run-phase-190.d_proof c="$cl" tn="$tn" why="plan-check deviazione exit $rc")
+      printf '%s\n' "$why"; return
+    fi
+    vd=$(tr -d '\r' < "$dir/log/$label.dif$g.result" | sed -n 's/^[ \t>*_`-]*Deviation verdict:[ \t*_`]*//p' | tail -1 | sed 's/[ \t*_`]*$//')
+    pd="$dir/log/$label.dif-$tn"   # the sha of the proofs of THIS deviation (its files, s2_gate)
+    # 1.9.4 (C, Decision 13): and the JSON files VISTO read for it, as listed in its .visti (never a path rebuilt or «if it
+    # exists»): empty for pytest, the sha of 1.9.3
+    local vj=(); [ -f "$pd.visti" ] && mapfile -t vj < <(grep -v '^$' "$pd.visti")
+    if [ "$fam" = rilievo-test ]; then   # 1.9.3 (S5): its proofs (no tree A, no victim)
+      sha=$(cat "$pd.corretto" "$pd.diff" "$pd.prova-b.esiti.json" "$pd.verde2.esiti.json" ${vj[@]+"${vj[@]}"} 2>>"$err" | sha256sum | cut -c1-64)
+    else
+    sha=$(cat "$pd.corretto" "$pd.diff" "$pd.prova-a.esiti.json" "$pd.prova-a2.esiti.json" "$pd.prova-b.esiti.json" \
+          "$pd.verde2.esiti.json" ${vj[@]+"${vj[@]}"} 2>>"$err" | sha256sum | cut -c1-64)
+    fi
+    printf '%s\t%s\t%s\n' "$d" "$vd" "$sha" >> "$tmp"
+  done
+  # K6b point 5: the fingerprint re-recorded by the script (the commands of test-red); then tests_guard sees it equal
+  mkdir -p "$TR"
+  { [ -f "$TR/tests.red.txt" ] || cp "$TR/tests.txt" "$TR/tests.red.txt"; } &&
+    bash "$PC" tests "$SPEC_F" 2>>"$err" | tr -d '\r' > "$TR/tests.txt.nuovo" && mv -f "$TR/tests.txt.nuovo" "$TR/tests.txt" &&
+    bash "$PC" basis "$SPEC_F" --write-tests >> "$err" 2>&1 && bash "$PC" gen "$SPEC_F" --run-dir "$dir" >> "$err" 2>&1 ||
+    { msg run-phase-190.not_recorded; return; }   # RIREGISTRA
+  "$FIC_PY" -c 'import json, sys
+c = {}
+try:
+    c = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, ValueError):
+    pass
+for p in sys.argv[2:]:
+    d = json.load(open(p, encoding="utf-8"))
+    c[d["test"]] = d
+open(sys.argv[1] + ".tmp", "w", encoding="utf-8").write(json.dumps(c, ensure_ascii=False, indent=1) + "\n")' \
+    "$TR/correzioni.json" "${cj[@]}" 2>>"$err" && mv -f "$TR/correzioni.json.tmp" "$TR/correzioni.json"
+  registro_impl "$tmp"
+  while IFS=$'\t' read -r d vd sha; do
+    x=$(s2py forma "$d")
+    case "$d" in   # 1.9.3 (S5): the notice of a test corrected on a finding names its key
+      rilievo-test:*|finding-test:*) avviso "AVVISO: $(msg run-phase-193.ok_finding tn="${x%%	*}" k="${x#*	}" d="$d")" ;;
+      *) avviso "AVVISO: $(msg run-phase-190.ok_corrected tn="${x%%	*}" d="$d")" ;;
+    esac
+  done < "$dir/log/$label.deviazioni-impl"
 }
 
 # --- lanes (harness-pt13): see LANES at the top ---
@@ -1266,7 +2442,8 @@ if prob:
     sys.exit(0)
 def dev_corsia(k, d):   # the defensive prefix stays at the start (DEFENSIVE DEVIATIONS): "difensiva: corsia k: …"
     s = " ".join(str(d).split())
-    for pre in ("difensiva: ", "defensive: "):   # the prefix as written (1.3.0: the English one too)
+    # the prefix as written (1.3.0: the English one too); 1.9.0 (K6a, K0.2): also that of a defective test
+    for pre in ("difensiva: ", "defensive: ", "test-difettoso: ", "defective-test: "):  # PREFISSO-IN-TESTA
         if s.startswith(pre):
             return T("run-phase.lane_dev_pre", pre=pre, k=k, d=s[len(pre):])
     return T("run-phase.lane_item", k=k, d=d)
@@ -1349,15 +2526,18 @@ if [ "$phase" = test-red ] || [ "$phase" = test-stage ]; then
   scope="$dir/log/$label.scope"
   plan_fp=$(bash "$PC" basis "$SPEC_F" 2>/dev/null | tr -d '\r' | sed -n 's/^Basis: .*plan \([0-9a-f]*\).*/\1/p')
   if [ "$phase" = test-red ]; then
-    bash "$PC" accept "$SPEC_F" 2>>"$err" | tr -d '\r' | sed -n 's/^\(test\|nuovo\) //p' > "$scope"
+    bash "$PC" accept "$SPEC_F" 2>>"$err" | tr -d '\r' | sed -n 's/^\(test\|nuovo\|stub\) //p' > "$scope"
   else   # test-stage: only <run-dir>/staging/, tied to the fingerprint of the candidate plan
     mkdir -p "$dir/staging"
     sa=$(cd "$dir" && pwd); sa=$(maat_cygm "$sa" 2>/dev/null || printf '%s' "$sa")
     sr=$(maat_cygm "$FIC_REPO" 2>/dev/null || printf '%s' "$FIC_REPO")
     printf '%s/staging/\n' "${sa#"$sr"/}" > "$scope"
-    echo "$plan_fp" > "$dir/staging.fp"
+    echo "$plan_fp" > "$dir/staging.fp"; rm -f "$dir/staging.origine"   # 1.8.0: parked by test-stage, not by a STOP
   fi
-  FIC_SCOPE=$(maat_cygm "$scope" 2>/dev/null || printf '%s' "$scope"); export FIC_SCOPE
+  # 1.9.1 (C4): absolute, so the guard does not open it against the session's current folder (a `cd` into evidence/
+  # made an in-scope Edit denied)
+  sab="$(cd "$(dirname "$scope")" && pwd)/$(basename "$scope")"
+  FIC_SCOPE=$(maat_cygm "$sab" 2>/dev/null || printf '%s' "$sab"); export FIC_SCOPE
   if [ "$phase" = test-red ] && { [ -d "$dir/staging" ] || [ -f "$dir/staging.fp" ]; }; then
     sfp=$([ -f "$dir/staging.fp" ] && tr -d '\r\n' < "$dir/staging.fp")
     if [ -n "$sfp" ] && [ "$sfp" = "$plan_fp" ] && [ -d "$dir/staging" ]; then   # CONFRONTO-IMPRONTA-STAGING
@@ -1369,10 +2549,22 @@ if [ "$phase" = test-red ] || [ "$phase" = test-stage ]; then
         else echo "AVVISO: S3: $(msg run-phase.s3_outside r="$r")" >> "$err"; fi
       done < <(find "$dir/staging" -type f | LC_ALL=C sort)
       rm -rf "$dir/staging.copiato"; mv "$dir/staging" "$dir/staging.copiato"; rm -f "$dir/staging.fp"
-      [ $nst -gt 0 ] && staged=1
+      # 1.8.0 (D4.5, DA7): files parked by a STOP of test-red (staging.origine=stop): copied back, and the subsession is
+      # launched all the same (they are not the proof of a finished phase, only the work to resume)
+      if [ "$(tr -d '\r\n' < "$dir/staging.origine" 2>/dev/null)" = stop ]; then  # ORIGINE-STOP
+        echo "S3: $(msg run-phase-180.s3_stop n="$nst")" >> "$err"
+      else
+        [ $nst -gt 0 ] && staged=1
+      fi
+      rm -f "$dir/staging.origine"
       echo "S3: $(msg run-phase.s3_copied n="$nst" fp="$sfp")" >> "$err"
     else
-      rm -rf "$dir/staging" "$dir/staging.fp"
+      if [ "$(tr -d '\r\n' < "$dir/staging.origine" 2>/dev/null)" = stop ] && [ -d "$dir/staging" ]; then  # SCARTATO-CONSERVATO
+        # (B12-B13 review) files parked by a STOP are work, not a cache: kept in staging.scartato (the last one)
+        rm -rf "$dir/staging.scartato"; mv "$dir/staging" "$dir/staging.scartato"
+        echo "AVVISO: S3: $(msg run-phase-180.s3_kept fp="${sfp:-$(msg run-phase.missing)}")" >> "$err"
+      fi
+      rm -rf "$dir/staging" "$dir/staging.fp" "$dir/staging.origine"
       echo "S3: $(msg run-phase.s3_discarded fp="${sfp:-$(msg run-phase.missing)}" plan="${plan_fp:-$(msg cycle-state.not_computable)}")" >> "$err"
     fi
   fi
@@ -1392,6 +2584,15 @@ if [ "$phase" = review ] && [ -s "$dir/log/deviazioni-difensive.txt" ]; then
   { cat "$prompt"; printf '\n%s\n' "DEVIAZIONI DIFENSIVE (driver, run-phase.sh): $dir/log/deviazioni-difensive.txt — $(msg run-phase.defensive_prompt)"; tr -d '\r' < "$dir/log/deviazioni-difensive.txt"; } > "$dir/log/$label.prompt-difensive"
   prompt="$dir/log/$label.prompt-difensive" stdin_file="$dir/log/$label.prompt-difensive"
 fi
+# 1.8.0 (A1): the test-data deviations accepted in test-red, the same way (the review writes them in its section
+# «Deviazioni di test accettate»: the instruction is the text of the line, outside the base load of the review)
+if [ "$phase" = review ] && [ -s "$dir/log/deviazioni-accettate.txt" ]; then
+  # 1.9.0 (K6a): the text of the two families when a defective-test deviation is in the list, that of 1.8.0 otherwise
+  acp=$(msg run-phase-180.accepted_prompt); grep -Eq '	(test-difettoso|defective-test): ' "$dir/log/deviazioni-accettate.txt" && acp=$(msg run-phase-190.accepted_prompt)
+  grep -Eq '	(rilievo-test|finding-test): ' "$dir/log/deviazioni-accettate.txt" && acp=$(msg run-phase-193.accepted_prompt)   # 1.9.3 (S5)
+  { cat "$prompt"; printf '\n%s\n' "DEVIAZIONI DI TEST ACCETTATE (driver, run-phase.sh): $dir/log/deviazioni-accettate.txt — $acp"; tr -d '\r' < "$dir/log/deviazioni-accettate.txt"; } > "$dir/log/$label.prompt-deviazioni"  # PROMPT-DEVIAZIONI
+  prompt="$dir/log/$label.prompt-deviazioni" stdin_file="$dir/log/$label.prompt-deviazioni"
+fi
 ring_stop() { echo "$1" | tee -a "$err" >&2; rm -f "$dir/log/$label.running"; finish 7; }
 ring=0 prompt0=$prompt
 ring_prompt() {
@@ -1399,7 +2600,13 @@ ring_prompt() {
   { [ -f "$dir/touched.txt" ] && tr -d '\r' < "$dir/touched.txt"; } | grep . > "$dir/log/$label.anello.paths"
   if [ -s "$dir/log/$label.anello.paths" ] && rt=$(tree_now) && [ -n "$rt" ] \
      && ridx=$(cd "$FIC_REPO" && bash "$RS" diff --from "$rb" --to "$rt" --paths-file "$dir/log/$label.anello.paths" --out "$rd" 2>>"$err"); then
-    { cat "$prompt0"; printf '\n%s\n%s\n' "DIFF DELL'ANELLO (driver, run-phase.sh): $rd — $(msg run-phase.ring_prompt rb="$rb" rt="$rt")" "$ridx"; } > "$dir/log/$label.prompt-anello"
+    # 1.9.3 (S4): the ring's base this review sees (driver.py _codice: RING-BASE-MOVED) and PREV, the files of the
+    # previous rings outside this ring's touched.txt (the --prev-file of the driver's check, here for the reviewer's)
+    printf 'base=%s\ntree=%s\n' "$rb" "$rt" > "$dir/log/$label.anello"
+    printf '%s\n' "$cso" | sed -n 's/^Anelli precedenti: //p' | head -1 | sed 's/ — .*//; s/^(.*)$//' | tr ' ' '\n' | grep . \
+      | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(LC_ALL=C sort -u "$dir/log/$label.anello.paths") > "$dir/log/$label.anello.prev"
+    { cat "$prompt0"; printf '\n%s\n%s\n%s\n' "DIFF DELL'ANELLO (driver, run-phase.sh): $rd — $(msg run-phase.ring_prompt rb="$rb" rt="$rt")" "$ridx" \
+        "$(msg run-phase-193.ring_prompt_check rb="$rb" prev="$dir/log/$label.anello.prev" files="$(tr '\n' ' ' < "$dir/log/$label.anello.prev" | sed 's/ $//')")"; } > "$dir/log/$label.prompt-anello"
     prompt="$dir/log/$label.prompt-anello" stdin_file="$dir/log/$label.prompt-anello"
   else
     ring_stop "STOP — catena: $(msg run-phase.ring_no_diff rb="$rb" dir="${dir}")"
@@ -1418,8 +2625,19 @@ fi
 code=0 skip_cl=0 chz_ev="" esito=""
 if [ "$phase" = chiusura ]; then   # full gates on the final tree; the subsession only for the children's e2e
   chiusura_prep
+  # 1.9.3 (S8): with the driver's --no-dev (FIC_NO_DEV=1) the cause of a DEV_PENDING closing, causa_dev of driver.py (the
+  # same function mother_next reads): a ring DEV_PENDING or this e2e list → no e2e sub-session, Chiusura: DEV_PENDING
+  chz_cdev="" chz_ce2e=""
+  if [ -z "$chz_fail" ] && [ "${FIC_NO_DEV:-}" = 1 ]; then
+    chz_cz=$("$FIC_PY" "$DRV" causa-dev "$(maat_cygm "${dir%.run}.md" 2>/dev/null || printf '%s' "${dir%.run}.md")" $chz_e2e 2>>"$err")
+    chz_crc=$?; chz_cz=${chz_cz//$'\r'/}
+    if [ $chz_crc -ne 0 ]; then chz_fail="$(msg run-phase-193.chz_dev_fail rc="$chz_crc")"
+    else
+      chz_cdev=$(printf '%s\n' "$chz_cz" | sed -n 's/^dev\t//p'); chz_ce2e=$(printf '%s\n' "$chz_cz" | sed -n 's/^e2e\t//p')
+    fi
+  fi
   [ -z "$chz_fail" ] && chz_ev=$(run_gates)
-  if [ -z "$chz_fail" ] && [ -n "$chz_e2e" ] && grep -q '^exit=0 ' "$dir/log/$label.gates" 2>/dev/null; then
+  if [ -z "$chz_fail" ] && [ -n "$chz_e2e" ] && [ -z "$chz_cdev$chz_ce2e" ] && grep -q '^exit=0 ' "$dir/log/$label.gates" 2>/dev/null; then
     stdin_file="$dir/log/$label.prompt"
     { cat "$prompt"; printf '\n%s\n' "E2E DELLA CATENA: $chz_e2e"; } > "$stdin_file"
   else
@@ -1539,10 +2757,14 @@ T = _m.T   # the message catalog (msg_py)
 one = lambda s: " ".join(str(s).split())
 if sys.argv[1] == "estrai":
     dev = [one(x) for x in json.load(open(sys.argv[2], encoding="utf-8")).get("deviazioni") or [] if str(x).strip()]
-    if dev and all(x.startswith(("difensiva: ", "defensive: ")) for x in dev):
-        print("\n".join(dev))
+    # 1.9.0 (K6a): next to defective-test deviations (accepted: this runs only on an OK outcome) the defensive ones
+    if dev and all(x.startswith(("difensiva: ", "defensive: ", "test-difettoso: ", "defective-test: ", "rilievo-test: ", "finding-test: ")) for x in dev):
+        dif = [x for x in dev if x.startswith(("difensiva: ", "defensive: "))]
+        if dif:
+            print("\n".join(dif))
     sys.exit(0)
 spec, label, elenco = sys.argv[2:5]
+corretto = len(sys.argv) > 5 and sys.argv[5] == "corretto"   # 1.9.0 (K6a): the note of an accepted defective test
 raw = open(spec, "rb").read().decode("utf-8")
 nl = "\r\n" if "\r\n" in raw else "\n"
 righe = raw.replace("\r\n", "\n").split("\n")
@@ -1560,7 +2782,9 @@ for i, l in enumerate(righe):
         ultima = i
 if ultima < 0:
     sys.exit(3)
-note = [T("run-phase.def_note", label=label, text=one(t)) for t in open(elenco, encoding="utf-8").read().splitlines() if t.strip()]
+RT = ("rilievo-test: ", "finding-test: ")   # 1.9.3 (S5): the note of a test corrected on a finding of the review
+note = [(T("run-phase-193.note_finding", label=label, text=one(t)) if corretto and one(t).startswith(RT) else
+         T("run-phase-190.note_corrected", label=label, text=one(t)) if corretto else T("run-phase.def_note", label=label, text=one(t))) for t in open(elenco, encoding="utf-8").read().splitlines() if t.strip()]
 note = [n for n in note if n not in righe]
 if note:
     righe[ultima + 1:ultima + 1] = note
@@ -1595,7 +2819,7 @@ if [ $code -eq 0 ] && [ "$phase" != chiusura ]; then
 fi
 # Finalize (harness-pt08): after a finished review, the final state is signed by the script, before .esito
 # records the end-of-phase State; AFTER result.json, because it merges its coverage (harness-pt09).
-# Fail-closed: finalize missing, or exited with a code other than 0/1/3/4 -> .esito = STOP (below).
+# Fail-closed: finalize missing, or exited with a code other than 0/1/3/4/5 -> .esito = STOP (below).
 FINALIZE=${FIC_FINALIZE:-$MAAT_SCRIPTS/finalize.sh}
 fin_fail=""
 if [ "$phase" = review ] && [ $code -eq 0 ] && [ -f "${dir%.run}.md" ]; then
@@ -1603,15 +2827,23 @@ if [ "$phase" = review ] && [ $code -eq 0 ] && [ -f "${dir%.run}.md" ]; then
     fin_fail="finalize non eseguito ($(msg run-phase.fin_missing fin="$FINALIZE"))"; echo "$fin_fail" > "$dir/log/$label.finalize"
   else
     cop_args=(); [ -f "$dir/log/$label.result.json" ] && cop_args=(--copertura "$dir/log/$label.result.json")
+    [ "${FIC_NO_DEV:-}" = 1 ] && cop_args+=(--no-dev)   # 1.9.3 (S8): only the driver's --no-dev (it always sets FIC_NO_DEV)
     FIC_GATES="$GATES" FIC_GATES_ROOT="$FIC_REPO" bash "$FINALIZE" --level "$(gates_level)" ${cop_args[@]+"${cop_args[@]}"} "$dir" > "$dir/log/$label.finalize" 2>&1
     frc=$?
     echo "exit=$frc" >> "$dir/log/$label.finalize"
-    case $frc in 0|1|3|4) ;; *) fin_fail="finalize fallito ($(msg run-phase.fin_failed rc="$frc" label="$label"))" ;; esac
+    # 0|1|3|4 as before; 5 = DEV_PENDING written (1.9.3, S8); any other exit is a STOP (fail-closed: fin_fail)
+    case $frc in 0|1|3|4|5) ;; *) fin_fail="finalize fallito ($(msg run-phase.fin_failed rc="$frc" label="$label"))" ;; esac
   fi
 fi
 # driver counterproofs with the mirror not restored (counterproof.sh exit 5): we stop, as in the worker
 if [ "$phase" = review ] && [ "$(sed -n 's/^exit=//p' "$dir/log/$label.counterproof" 2>/dev/null | tail -1)" = 5 ]; then
   fin_fail="counterproof.sh exit 5: $(msg run-phase.cp_mirror label="$label")${fin_fail:+; $fin_fail}"
+fi
+# (B12-B13 review, DA7) a test-red that ends technically (subsession exit != 0, killed, no outcome) is parked as well:
+# the .post-tree is already written (close_pre above); its line is an AVVISO in the phase stderr
+if [ "$phase" = test-red ] && { [ $code -ne 0 ] || [ -z "${esito:-}" ]; }; then  # PARCHEGGIO-TECNICO
+  pk=$(parcheggia "PHASE RESULT test-red: STOP — $(msg run-phase-180.park_technical code="$code")" | sed -n 1p)
+  case "$pk" in *" · "*) echo "AVVISO: ${pk##* · }" >> "$err" ;; esac
 fi
 if [ $code -eq 0 ]; then
   if [ -n "$fin_fail" ]; then
@@ -1621,8 +2853,9 @@ originale=$orig}"
   fi
   if [ -n "$esito" ]; then   # harness-pt11: red-test verification (test-red), acceptance tests unchanged (implement/fix)
     case "$phase" in
-      test-red) esito=$(verify_red "$esito") ;;
-      implement|fix) esito=$(tests_guard "$esito") ;;
+      test-red) esito=$(verify_red "$esito"); esito=$(parcheggia "$esito") ;;
+      implement|fix) rm -f "$dir/log/$label.dev-impl.stop"; esito=$(difetto "$esito")   # 1.9.0 (K6a): S2 before the guard
+        [ -f "$dir/log/$label.dev-impl.stop" ] || esito=$(tests_guard "$esito") ;;   # a STOP of the verification keeps its cause
     esac
   fi
   # INTERNAL READER (1.5.1): the state of the spec is read BEFORE the defensive deviations are recorded, to decide the
@@ -1635,12 +2868,27 @@ originale=$orig}"
   cs_stop() { orig=$(printf '%s\n' "$esito" | sed -n 's/^originale=//p' | head -1); [ -n "$orig" ] ||
     orig=$(printf '%s\n' "$esito" | sed -n '1p'); cs_ok=0; esito="PHASE RESULT $phase: STOP — $cs_why${orig:+
 originale=$orig}"; }
-  if [ -n "$esito" ] && [ -f "$sp_md" ]; then cycle_state_read "$sp_md" || cs_stop; fi
+  if [ -n "$esito" ] && [ -f "$sp_md" ]; then
+    # (final review 1.8.0, R4/DA7) a test-red OK turned into a STOP here was not parked above (parcheggia parks only a
+    # STOP line, and only once: a second call would copy the restored tree over the parked files): park it now
+    cs_gia=$(printf '%s\n' "$esito" | sed -n 1p | grep -Ec '^(PHASE RESULT|ESITO FASE) [^:]*: STOP')
+    cycle_state_read "$sp_md" || {
+      cs_stop
+      if [ "$phase" = test-red ] && [ "$cs_gia" = 0 ]; then esito=$(parcheggia "$esito"); fi  # PARCHEGGIO-CS-STOP
+    }
+  fi
   case "$phase" in implement|fix)   # DEFENSIVE DEVIATIONS: recorded only on an OK outcome (before the state)
     if [ $cs_ok -eq 1 ] && printf '%s\n' "$esito" | sed -n 1p | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: OK'; then
       sp_sum=$(cksum < "$sp_md" 2>/dev/null)
       difensive
       if [ -f "$sp_md" ] && [ "$(cksum < "$sp_md" 2>/dev/null)" != "$sp_sum" ]; then cycle_state_read "$sp_md" || cs_stop; fi
+    fi ;;
+  plan)   # 1.9.3 (S9): " · citati <fp>" recorded on an OK plan phase of a ring (before the state); a failure = AVVISO
+    if [ $cs_ok -eq 1 ] && [ -f "$sp_md" ] && printf '%s\n' "$esito" | sed -n 1p | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: OK'; then
+      sp_sum=$(cksum < "$sp_md" 2>/dev/null)
+      bash "$PC" basis --write-citati "$sp_md" --run-dir "$dir" >> "$err" 2>&1 ||
+        { ct_rc=$?; avviso "AVVISO: $(msg run-phase-193.citati_failed label="$label" rc="$ct_rc")"; }
+      if [ -f "$sp_md" ] && [ "$(cksum < "$sp_md" 2>/dev/null)" != "$sp_sum" ]; then cycle_state_read "$sp_md" || cs_stop; fi   # CITATI-STATO
     fi ;;
   esac
   if [ -n "$esito" ]; then
@@ -1657,7 +2905,7 @@ if [ "$phase" = chiusura ]; then
       || chz_why="$(msg run-phase.chz_gates g="$(sed -n 's/^gates: esito=\([A-Z]*\).*/\1/p' "$dir/log/$label.gates" 2>/dev/null | tail -1)" label="$label")"
   fi
   chz_e2e_st="$(msg run-phase.chz_e2e_none)"
-  if [ -z "$chz_why" ] && [ -n "$chz_e2e" ]; then
+  if [ -z "$chz_why" ] && [ -n "$chz_e2e" ] && [ -z "$chz_cdev$chz_ce2e" ]; then
     chz_res=$(grep '"type":"result"' "$log" 2>/dev/null | tail -1)
     if [ $code -eq 0 ] && printf '%s' "$chz_res" | grep -Eq '(PHASE RESULT|ESITO FASE) chiusura: OK' && ! printf '%s' "$chz_res" | grep -q '"is_error":true'; then
       chz_e2e_st="OK ($chz_e2e)"
@@ -1665,7 +2913,10 @@ if [ "$phase" = chiusura ]; then
   fi
   chz_now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   chz_tree=""; [ -z "$chz_why" ] && { chz_tree=$(tree_now) || chz_tree=""; [ -n "$chz_tree" ] || chz_why="$(msg run-phase.chz_no_tree)"; }
-  if [ -z "$chz_why" ]; then
+  if [ -z "$chz_why" ] && [ -n "$chz_cdev$chz_ce2e" ]; then   # 1.9.3 (S8): gates green, only the DEV part missing
+    printf 'Chiusura: DEV_PENDING — base %s · tree %s · gates PASS (%s) · e2e NOT RUN (--no-dev): %s · dev: %s · %s\n' "$(cat "$dir/base.txt")" "$chz_tree" "${chz_ev:--}" "${chz_ce2e:--}" "${chz_cdev:--}" "$chz_now" > "$dir/chiusura.txt"
+    chz_esito="PHASE RESULT chiusura: OK — $(msg run-phase-193.chz_dev e2e="${chz_ce2e:--}" dev="${chz_cdev:--}")"
+  elif [ -z "$chz_why" ]; then
     printf 'Chiusura: IMPLEMENTED — base %s · tree %s · gates PASS (%s) · e2e %s · %s\n' "$(cat "$dir/base.txt")" "$chz_tree" "${chz_ev:--}" "$chz_e2e_st" "$chz_now" > "$dir/chiusura.txt"
     chz_esito="PHASE RESULT chiusura: OK — $(msg run-phase.chz_ok e2e="$chz_e2e_st")"
   else

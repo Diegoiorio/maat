@@ -36,9 +36,11 @@ trap 'rm -rf "$T"' EXIT
 check() { if eval "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; sed 's/^/    /' "$T/out" 2>/dev/null; fi; }
 cygm() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }
 WIN=0; case "${OSTYPE:-}:$(uname -s 2>/dev/null)" in *msys*|*cygwin*|*:MINGW*|*:MSYS*|*:CYGWIN*) WIN=1 ;; esac
-# 1.6.0: a folder is left out also when its listing has a wsl entry that `-e` does not see (an app execution alias of
-# WindowsApps is a reparse point: Git Bash does not stat it, Python's shutil.which finds it; on some CI runners)
-PATH_SENZA_WSL=$(out=""; IFS=:; for d in $PATH; do { [ -e "$d/wsl.exe" ] || [ -e "$d/wsl" ] || ls -A "$d" 2>/dev/null | grep -qixE 'wsl(\.exe)?'; } && continue; out+="${out:+:}$d"; done; printf '%s' "$out")
+# 1.6.0: a folder is left out also when its listing has a wsl entry that `-e` does not see; 1.8.0 (CI): also when the
+# doctor's Python finds one (shutil.which, os.listdir) or a new bash does (`command -v`), recomputed right before each
+# case — senza_wsl of lib/senza-wsl.sh, shared with senza-wsl.test.sh and phase-events.test.sh
+. "$HERE/lib/senza-wsl.sh"
+PATH_SENZA_WSL=$(senza_wsl)
 
 mkdir -p "$T/bin" "$T/home/.claude" "$T/py38"
 printf '#!/bin/sh\necho "2.1.285 (Claude Code)"\n' > "$T/bin/claude"
@@ -59,7 +61,9 @@ printf '#!/bin/sh\nexit 0\n' > "$P/run-test.sh"
 : > "$P/run-test.py"
 : > "$P/a.test.js"
 : > "$P/dati/x"
-(cd "$P" && git init -q && git -c core.autocrlf=false add -A && git -c user.email=t@t -c user.name=t commit -qm init) || { echo "repo sintetico non creato" >&2; exit 2; }
+# 1.8.2 (D1): core.autocrlf false in the project itself, so the system config of Git for Windows (core.autocrlf=true) does
+# not add the line-ending WARNING to every case; section 27 tests it
+(cd "$P" && git init -q && git config core.autocrlf false && git -c core.autocrlf=false add -A && git -c user.email=t@t -c user.name=t commit -qm init) || { echo "repo sintetico non creato" >&2; exit 2; }
 CFG=$P/.claude/maat.json
 
 variante() { # <name> <Python code on c> -> varied maat.json file (outside the project)
@@ -214,16 +218,40 @@ V8=$(variante copia-anche 'c["moduli"][0]["copia_anche"] = ["dati", "non-esiste"
 caso_copia_anche() { DOCX=${1:-} doc MAAT_CONFIG="$V8"; [ "$rc" = 1 ] && ha "^MANCA copia_anche del modulo m: non-esiste non esiste" && ha "^OK copia_anche del modulo m: dati"; }
 check "copia_anche verso una cartella inesistente -> MANCA (e la cartella vera OK)" 'caso_copia_anche'
 
+# --- 8b. (1.8.0, A4, DA3) copia at the root of the repository: not supported, said before the cycle (ATTENZIONE with the
+#     remedy); the module at the root without copia (the base project) has no such line. Counterproof at the end.
+V8B=$(variante copia-radice 'c["moduli"][0]["copia"] = {"test": "true {test}"}')
+caso_copia_radice() { DOCX=${1:-} doc MAAT_CONFIG="$V8B"; ha "^ATTENZIONE modulo m: copia con radice_pacchetti alla radice del repository non e' supportata \(1\.8\.0\): la controprova si ferma con exit 64 e test-fast\.sh rifiuta la copia — per la controprova usa un modulo senza copia \(alla radice gira\), o metti radice_pacchetti in una sottocartella$"; }
+check "copia alla radice -> ATTENZIONE col rimedio" 'caso_copia_radice'
+doc
+check "  modulo alla radice senza copia -> nessuna riga sulla copia alla radice" '! ha "copia con radice_pacchetti alla radice"'
+
 # --- 9. Windows without WSL: copia_wsl auto, nativo modules --------------------------------------------------------------
 V9=$(variante wsl-auto 'c["piattaforma"]["copia_wsl"] = "auto"')
-caso_wsl_assente() { DOCX=${1:-} DPATH=$PATH_SENZA_WSL doc MAAT_CONFIG="$V9"; [ "$rc" = 0 ] && ha "^OK WSL assente: copia veloce dei test non disponibile \(wsl\.exe fuori dal PATH\)"; }
-caso_piattaforma() { DOCX=${1:-} DPATH=$PATH_SENZA_WSL doc -- --piattaforma; [ "$rc" = 0 ] && [ "$(tr -d '\r' < "$T/out")" = windows-senza-wsl ]; }
+caso_wsl_assente() { PATH_SENZA_WSL=$(senza_wsl); DOCX=${1:-} DPATH=$PATH_SENZA_WSL doc MAAT_CONFIG="$V9"; [ "$rc" = 0 ] && ha "^OK WSL assente: copia veloce dei test non disponibile \(wsl\.exe fuori dal PATH\)"; }
+caso_piattaforma() { PATH_SENZA_WSL=$(senza_wsl); DOCX=${1:-} DPATH=$PATH_SENZA_WSL doc -- --piattaforma; [ "$rc" = 0 ] && [ "$(tr -d '\r' < "$T/out")" = windows-senza-wsl ]; }
 if [ "$WIN" = 1 ]; then
   check "copia_wsl auto, moduli nativi, PATH senza wsl -> exit 0 con «WSL assente»" 'caso_wsl_assente'
   caso_wsl_assente || (   # detail of a red: which wsl the Python of the doctor finds on that PATH, and from which folder
     . "$HERE/python.sh" >/dev/null 2>&1   # in a subshell: python.sh does not change the shell of the test
     echo "    wsl per shutil.which con il PATH senza wsl: $(PATH="$T/bin:$PATH_SENZA_WSL" "$FIC_PY" -c 'import shutil; print(shutil.which("wsl"), shutil.which("wsl.exe"))' 2>&1)" )
   check "--piattaforma con PATH senza wsl -> windows-senza-wsl" 'caso_piattaforma'
+  # the Python decision of senza_wsl (SENZA-WSL-PY): a folder first in the PATH with a wsl that only Python sees, as
+  # the alias of those runners (wsl.cmd: shutil.which finds it through PATHEXT, the doctor too; `-e` and the listing of
+  # bash look for wsl and wsl.exe only). Counterproof: senza_wsl without that line keeps the folder, the doctor finds
+  # that wsl (it exits 0) and WSL is not missing -> red
+  mkdir -p "$T/wsl-solo-py"; printf '@exit /b 0\r\n' > "$T/wsl-solo-py/wsl.cmd"
+  caso_solo_py() { # <function computing the PATH without wsl>
+    local p; p=$(PATH="$T/wsl-solo-py:$PATH" "$1")
+    DPATH=$p doc MAAT_CONFIG="$V9"; [ "$rc" = 0 ] && ha "^OK WSL assente: copia veloce dei test non disponibile \(wsl\.exe fuori dal PATH\)"
+  }
+  check "  un wsl che vede solo Python (wsl.cmd in testa al PATH): la cartella tolta, exit 0 con «WSL assente»" \
+    '! [ -e "$T/wsl-solo-py/wsl.exe" ] && ! [ -e "$T/wsl-solo-py/wsl" ] && ! ls -A "$T/wsl-solo-py" | grep -qixE "wsl(\.exe)?" &&
+     [ -n "$(PATH="$T/wsl-solo-py" "$FIC_PY" -c "import shutil; print(shutil.which(\"wsl\") or \"\")")" ] && caso_solo_py senza_wsl'
+  MUT=$(sed -n '/^senza_wsl() {$/,/^}$/p' "$HERE/lib/senza-wsl.sh" | sed '1s/^senza_wsl()/senza_wsl_mut()/; s/^\( *\)\[ .* || continue   # SENZA-WSL-PY$/\1:   # SENZA-WSL-PY tolto/')
+  eval "$MUT"
+  check "controprova: senza_wsl senza la decisione di Python (SENZA-WSL-PY) -> la cartella resta, WSL non manca: rosso" \
+    'printf "%s\n" "$MUT" | grep -q "SENZA-WSL-PY tolto" && ! printf "%s\n" "$MUT" | grep -q "|| continue   # SENZA-WSL-PY$" && ! caso_solo_py senza_wsl_mut && ! ha "WSL assente"'
 else
   echo "SALTATO [WSL assente, --piattaforma windows-senza-wsl]: la piattaforma non è Windows (uname/OSTYPE)"
   DPATH=$PATH doc -- --piattaforma
@@ -233,6 +261,7 @@ fi
 # --- 10. wsl module without WSL (or outside Windows) -----------------------------------------------------------------------
 V10=$(variante modulo-wsl 'c["moduli"][0]["ambiente"] = "wsl"')
 caso_modulo_wsl() {
+  PATH_SENZA_WSL=$(senza_wsl)
   DOCX=${1:-} DPATH=$PATH_SENZA_WSL doc MAAT_CONFIG="$V10"
   [ "$rc" = 1 ] || return 1
   if [ "$WIN" = 1 ]; then ha "^MANCA modulo m ambiente: wsl ma WSL assente: i suoi gate saranno BLOCKED — metti \`ambiente: nativo\` o installa WSL"
@@ -461,6 +490,89 @@ else ATT26='^OK controprove del modulo m: (rsync|flock) assente: (copia|lock) di
 doc MAAT_CONFIG="$V26"
 check "  giro vero su questa macchina: $ATT26" '[ "$rc" = 0 ] && ha "$ATT26" && ! ha "^ATTENZIONE controprove"'
 
+# --- 27. (1.8.2, D1) line endings: the checkout can write CRLF -> ATTENZIONE (never MANCA); silent when .gitattributes
+#     decides for * (eol=, -text, binary). GIT_CONFIG_NOSYSTEM: only the project's config counts here.
+caso_eol() { # <name> <.gitattributes text or -> <git config key=value…>: the doctor on a copy of $P, rc and $T/out
+  local d="$T/eol-$1" a=$2 kv; shift 2
+  rm -rf "$d"; cp -r "$P" "$d" || return 2
+  [ "$a" = - ] || printf '%s\n' "$a" > "$d/.gitattributes"
+  for kv in "$@"; do git -C "$d" config "${kv%%=*}" "${kv#*=}" || return 2; done
+  DP=$d doc GIT_CONFIG_NOSYSTEM=1
+}
+EOL_ATT='^ATTENZIONE fine riga: git può estrarre questo progetto in CRLF \('
+caso_eol autocrlf - core.autocrlf=true
+check "1.8.2 core.autocrlf=true senza .gitattributes -> ATTENZIONE col rimedio, exit 0" '[ "$rc" = 0 ] && ha "${EOL_ATT}core\.autocrlf=true\).* — metti \* text=auto eol=lf nel \.gitattributes" && ! ha "^MANCA fine riga"'
+caso_eol text-auto '* text=auto' core.eol=crlf
+check "1.8.2 * text=auto con core.eol=crlf -> ATTENZIONE" '[ "$rc" = 0 ] && ha "${EOL_ATT}core\.eol=crlf\)"'
+caso_eol eol-lf '* text=auto eol=lf' core.autocrlf=true
+check "1.8.2 * text=auto eol=lf -> nessuna riga" '[ "$rc" = 0 ] && ! ha "fine riga"'
+caso_eol meno-text '* -text' core.autocrlf=true
+check "1.8.2 * -text -> nessuna riga" '[ "$rc" = 0 ] && ! ha "fine riga"'
+caso_eol eol-crlf '* eol=crlf' core.autocrlf=true
+check "1.8.2 * eol=crlf (il progetto ha deciso) -> nessuna riga" '[ "$rc" = 0 ] && ! ha "fine riga"'
+caso_eol autocrlf-en - core.autocrlf=true; DP=$T/eol-autocrlf-en doc GIT_CONFIG_NOSYSTEM=1 MAAT_LINGUA=en
+check "1.8.2 en: WARNING in inglese" '[ "$rc" = 0 ] && ha "^WARNING line endings: Git can check out this project with CRLF \(core\.autocrlf=true\)" && ! ha "fine riga"'
+
+# --- 28. (1.9.0, K2) the correction with proof of defective tests is on by default: an INFO line (never MANCA, not counted)
+#     when "harness" admits 1.8 (absent or older than 1.9) and ciclo.correzione_test is not set; preparati missing from
+#     the main tree -> ATTENZIONE prova_senza_preparazione
+INFO_K2='^INFO la correzione con prova dei test difettosi della 1\.9 è accesa per default; per spegnerla: ciclo\.correzione_test false$'
+caso_default_on() { DOCX=${1:-} doc; [ "$rc" = 0 ] && ha "$INFO_K2" && ha '^maat-doctor: [0-9]+ OK, 0 ATTENZIONE, 0 MANCA$'; }
+check "1.9.0 senza harness né ciclo.correzione_test -> INFO default_on, exit 0, riepilogo invariato" 'caso_default_on'
+V28=$(variante harness18 'c["harness"] = ">=1.8"; c["ciclo"] = {"riprese": 1}')
+doc MAAT_CONFIG="$V28"
+check "1.9.0 harness >=1.8 senza la chiave -> INFO default_on" 'ha "$INFO_K2"'
+V28b=$(variante harness19 'c["harness"] = ">=1.9"; c["ciclo"] = {"correzione_test": False}')
+doc MAAT_CONFIG="$V28b"
+check "1.9.0 harness >=1.9 con ciclo.correzione_test -> nessuna INFO" '! ha "^INFO la correzione"'
+V28c=$(variante harness19t 'c["harness"] = ">=1.9"; c["ciclo"] = {"correzione_test": True}')
+doc MAAT_CONFIG="$V28c"
+check "1.9.0 harness >=1.9 con ciclo.correzione_test true -> nessuna INFO" '! ha "^INFO la correzione"'
+doc MAAT_LINGUA=en
+check "1.9.0 en: INFO default_on in inglese" 'ha "^INFO the 1\.9 correction of defective tests with proof is on by default; to switch it off: ciclo\.correzione_test false$"'
+# review of K2: the real trigger of prova_senza_preparazione — the module declares preparati and they are missing from
+# the main tree (the proof worktree would have to run the preparazione): ATTENZIONE with the hint, the real reader
+V28d=$(variante prep-assenti 'c["moduli"][0]["preparati"] = ["guida.txt", "gen/**"]; c["moduli"][0]["preparazione"] = "bash run-test.sh"')
+caso_prova_prep() { DOCX=${1:-} doc MAAT_CONFIG="$V28d"; ha '^ATTENZIONE modulo m: i preparati \(guida\.txt\) mancano nel tree principale: per correggere con prova un test di accettazione difettoso il worktree di prova dovrà lanciare la preparazione \(se fallisce: STOP come in 1\.8\); lanciala ora: bash run-test\.sh$' && ! ha '^MANCA modulo m: i preparati'; }
+check "1.9.0 preparati assenti nel tree principale -> ATTENZIONE prova_senza_preparazione col rimedio" 'caso_prova_prep'
+cp -r "$P" "$T/p28"; : > "$T/p28/guida.txt"; DP=$T/p28 doc MAAT_CONFIG="$V28d"
+check "1.9.0 preparati presenti nel tree principale -> nessuna riga prova_senza_preparazione" '! ha "mancano nel tree principale"'
+doc MAAT_CONFIG="$V28d" MAAT_LINGUA=en
+check "1.9.0 en: prova_senza_preparazione in inglese" 'ha "^WARNING module m: the preparati \(guida\.txt\) are missing from the main tree: to correct a defective acceptance test with proof the proof worktree will have to run the preparazione"'
+
+# --- 29. (1.9.0, K8) the build at closing: (a) INFO build_on (a module with comandi.build, ciclo.build_chiusura not set);
+#     (b) ATTENZIONE build_missing (git ls-files has files that compile, no comandi.build; tests and .d.ts do not count);
+#     (c) ATTENZIONE build_untracked (an output folder of the build in the tree, not ignored by git). Never MANCA.
+k8p() { # <name> <files to add and track…>: a copy of $P with those files (empty) tracked
+  local d="$T/k8-$1" f; shift
+  rm -rf "$d"; cp -r "$P" "$d" || return 2
+  for f in "$@"; do mkdir -p "$d/$(dirname "$f")"; : > "$d/$f"; done
+  [ $# -eq 0 ] || git -C "$d" add -- "$@" || return 2
+  printf '%s' "$d"; }
+V29=$(variante build 'c["moduli"][0]["comandi"]["build"] = "bash run-test.sh"')
+caso_build_on() { DOCX=${1:-} doc MAAT_CONFIG="$V29"; [ "$rc" = 0 ] && ha '^INFO il modulo m dichiara comandi\.build: dalla 1\.9 il build gira anche in std e la chiusura lo richiede \(ciclo\.build_chiusura false = 1\.8\)$' && ! ha '^MANCA'; }
+check "1.9.0 modulo con comandi.build senza ciclo.build_chiusura -> INFO build_on" 'caso_build_on'
+V29b=$(variante build-falso 'c["moduli"][0]["comandi"]["build"] = "bash run-test.sh"; c["harness"] = ">=1.9"; c["ciclo"] = {"build_chiusura": False}')
+doc MAAT_CONFIG="$V29b"
+check "1.9.0 modulo con comandi.build e chiave false -> nessuna INFO build_on" '! ha "^INFO il modulo m dichiara comandi"'
+D29=$(k8p ts src/x.ts src/x.test.ts)
+caso_build_missing() { DOCX=${1:-} DP=$D29 doc; ha '^ATTENZIONE il modulo m ha file che si compilano \(\.ts\) ma nessun comandi\.build: il ciclo non può verificare il build$' && ! ha '^MANCA il modulo m ha file'; }
+check "1.9.0 un .ts tracciato e nessun comandi.build -> ATTENZIONE build_missing" 'caso_build_missing'
+D29b=$(k8p solo-test src/x.test.ts src/y.spec.ts types/z.d.ts)
+DP=$D29b doc
+check "1.9.0 solo test .ts e .d.ts -> nessuna build_missing" '! ha "file che si compilano"'
+D29c=$(k8p vue src/A.vue src/b.go); DP=$D29c doc
+check "1.9.0 .vue e .go -> build_missing con le estensioni" 'ha "^ATTENZIONE il modulo m ha file che si compilano \(\.vue, \.go\)"'
+D29d=$(k8p non-tracciato); mkdir -p "$D29d/src"; : > "$D29d/src/x.ts"; DP=$D29d doc
+check "1.9.0 un .ts non tracciato (git ls-files) -> nessuna build_missing" '! ha "file che si compilano"'
+D29e=$(k8p uscita); mkdir -p "$D29e/dist"; : > "$D29e/dist/app.js"
+caso_build_untracked() { DOCX=${1:-} DP=$D29e doc MAAT_CONFIG="$V29"; ha '^ATTENZIONE modulo m: l.uscita del build \(dist\) non è ignorata da git: un build cambierebbe l.albero e bloccherebbe i gate$'; }
+check "1.9.0 dist/ nel tree non ignorata -> ATTENZIONE build_untracked" 'caso_build_untracked'
+printf 'dist/\n' > "$D29e/.gitignore"; DP=$D29e doc MAAT_CONFIG="$V29"
+check "1.9.0 dist/ ignorata dal .gitignore -> nessuna build_untracked" '! ha "uscita del build"'
+DP=$D29 doc MAAT_LINGUA=en MAAT_CONFIG="$V29"
+check "1.9.0 en: INFO build_on in inglese" 'ha "^INFO module m declares comandi\.build: since 1\.9 the build runs at std too and closing requires it"'
+
 # --- en (1.4.0): MAAT_LINGUA=en, the levels printed as OK|WARNING|MISSING (D3), the text from the catalog, no Italian ---
 IT_DOC='ATTENZIONE|MANCA|guardia:|guardia (di|non)|cartella|modulo|negat|sonda|agganciat|versione|richiesto|scrivibile|assente|valido| del | non '
 doc MAAT_LINGUA=en
@@ -483,6 +595,8 @@ mutante() { # <name> <sed expression> -> path of the mutated doctor (with the pl
 }
 m=$(mutante copia-anche 's/ok = os.path.isdir(posixpath.join(ROOT, mc.norm(d)))/ok = True/')
 check "controprova: copia_anche senza controllo -> la cartella inesistente passa, rosso" '[ -n "$m" ] && ! caso_copia_anche "$m"'
+m=$(mutante copia-radice 's/    if m.get("copia") and not mc.norm(m\["radice_pacchetti"\]):   # COPIA-RADICE/    if False:   # COPIA-RADICE/')
+check "controprova (1.8.0, A4): senza il controllo della copia alla radice -> niente ATTENZIONE, rosso" '[ -n "$m" ] && ! caso_copia_radice "$m"'
 m=$(mutante modulo-wsl 's/elif amb == "wsl" and not wsl:/elif False:/; s/if amb == "wsl" and not WIN:/if False:/')
 check "controprova: modulo wsl senza la riga MANCA -> rosso" '[ -n "$m" ] && ! caso_modulo_wsl "$m"'
 m=$(mutante sonda 's/ok = any(x.search(cmd) for _p, x in rx)/ok = True/')
@@ -504,6 +618,16 @@ m=$(mutante schema-db 's/^            if i is not None and not locale\[i\]:$/   
 check "controprova: comando del progetto non cercato nel PATH -> schema_db_comando OK, rosso" '[ -n "$m" ] && ! caso_schema_db "$m"'
 m=$(mutante verifica 's/^            if script and not os.path.isfile(assoluto(script, base)):$/            if False:/')
 check "controprova: script di verifica_remota non cercato -> OK, rosso" '[ -n "$m" ] && ! caso_verifica "$m"'
+m=$(mutante default-on 's/    if (cfg.get("ciclo") or {}).get("correzione_test") is None and ammette_18:   # DEFAULT-ON-190/    if False:   #/')
+check "controprova (1.9.0): senza la riga default_on -> rosso" '[ -n "$m" ] && ! caso_default_on "$m"'
+m=$(mutante prova-prep 's/^        if not ok:   # PROVA-SENZA-PREP-190$/        if False:   #/')
+check "controprova (1.9.0): senza la riga prova_senza_preparazione -> rosso" '[ -n "$m" ] && ! caso_prova_prep "$m"'
+m=$(mutante build-on 's/    if ha_build and "build_chiusura" not in (cfg.get("ciclo") or {}):   # BUILD-ON-190/    if False:   #/')
+check "controprova (1.9.0, K8): senza la riga build_on -> rosso" '[ -n "$m" ] && ! caso_build_on "$m"'
+m=$(mutante build-missing 's/            e = next((x for x in BUILD_EST if b.endswith(x)), None)/            e = None/')
+check "controprova (1.9.0, K8): senza la ricerca delle estensioni -> niente build_missing, rosso" '[ -n "$m" ] && ! caso_build_missing "$m"'
+m=$(mutante build-untracked 's/                if not ig:   # BUILD-UNTRACKED-190/                if False:   #/')
+check "controprova (1.9.0, K8): senza il controllo di git check-ignore -> niente build_untracked, rosso" '[ -n "$m" ] && ! caso_build_untracked "$m"'
 m=$(mutante suite 's/ok = any(t == nome or t.endswith("\/" + nome) for t in tracciati) or os.path.isfile(assoluto(nome, ROOT))/ok = True/')
 check "controprova: guardia.suite non cercata -> nessuna ATTENZIONE, rosso" '[ -n "$m" ] && ! caso_suite "$m"'
 m=$(mutante catena 's/^        if x in SEPARA:$/        if False:/')

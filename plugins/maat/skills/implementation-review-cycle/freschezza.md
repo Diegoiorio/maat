@@ -10,6 +10,12 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-surface.sh" check \
   --exclude-file <excluded file> --fingerprint <recorded fp>
 ```
 
+**Ring k > 1 of a chain** (the context has `DIFF DELL'ANELLO (driver, run-phase.sh): … base anello <rb>` and the line
+after the index): add `--surface-base <rb> --prev-file <file>` to this `check` and to every other one of the review
+(Step 3 too). The driver judges the ring with the same arguments: without them the previous rings' files look like
+new surface, the approval goes stale on them and you would write `NEEDS_VERIFICATION` for nothing; a previous ring's
+file changed after its closing is not this ring's to review (the driver stops on it).
+
 **The contract first.** If the section has a `Reviewed contract:` line and it differs from the
 current `Basis:` of `plan-check.sh basis`, the spec or the plan changed after this review: the old
 verdict answers a question nobody is asking any more. Run a **full-scope** round (Step 2), whatever

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """driver.py — deterministic orchestrator of /full-implementation-cycle (harness-pt14, block 1).
 
-    driver.py next <spec.md>                   the resume table, the answer of cycle-state.sh (State/Next)
+    driver.py next <spec.md> [--no-dev]        the resume table, the answer of cycle-state.sh (State/Next); 1.9.3 (S8):
+                                               --no-dev (a parameter, never the environment) for rows 12d and C2-dev
+    driver.py causa-dev <madre.md> [<e2e>…]    (1.9.3, S8) causa_dev of a chain's closing with --no-dev: «dev<TAB><ring>:
+                                               <tokens>; …» and «e2e<TAB><spec…>», nothing without a cause (run-phase.sh)
     driver.py run <spec.md> [--max-fasi N] [--dry-run] [-- <flags forwarded to the phases>…]
                                                the state machine: next -> phase -> next … until DONE/STOP/WAIT
     driver.py valida <log.jsonl> <schema> <fase> <result.json>
@@ -10,9 +13,15 @@
                                                1.5.1 `equiv --impronta`. `equiv` and `certificato` (the proof against
                                                the bash engine) are gone in 1.6.0: the proof is the expected outputs
                                                of the public corpus, tools/esempi-equiv/attese/
+    (1.8.0, B8) classifica(fase, run_fs, label, spec_fs): the class of a finished phase (OK, OK-DEVIAZIONE,
+                                               RIPRENDIBILE, UMANO, TECNICO); `run` calls it on every STOP (B9), the
+                                               Open decisions pass the check of their type (B10)
     driver.py righe [<cap>]                    instruction lines loaded per phase; exit 1 if the BASE load of one
                                                exceeds the cap (default 300); separately, with no cap, the conditional files,
                                                the load with plan writing (autore.md) and that of the sub-agents
+    driver.py codice <spec.md>                 (1.9.3, S4) «Code: <FRESH|STALE|UNKNOWN|LEGACY|n/a>» and the lines of the
+                                               check: the code of the spec (IMPLEMENTED, NEEDS_VERIFICATION, DEV_PENDING),
+                                               with the ring's base for a ring of a chain; plan-check.sh closed, finalize.sh
 
 CHAINS in `run`: a WAIT naming a ring makes the driver go on with that spec; the DONE of a ring brings it
 back to the mother (which names the next ring or the closing). Same budget, same anti-loop; a hand-over
@@ -57,8 +66,11 @@ check it through python.sh (fic_py_min_ok). So that the check is always reached,
 PYTHON 3.7 (no walrus, no match, no `X | Y` types, no str.removeprefix): an older interpreter must reach the STOP, not a
 SyntaxError.
 
-EXITS of `run`: 0 DONE · 1 STOP · 2 usage · 3 WAIT (chain) · 4 phase running (RUNNING) or lock occupato (BUSY).
-The end line is "Driver result: <DONE|STOP|WAIT|BUSY|RUNNING|DRY-RUN> — …" (1.3.0; up to 1.2.x "Esito driver:", with
+EXITS of `run`: 0 DONE · 1 STOP · 2 usage · 3 WAIT (chain) · 4 phase running (RUNNING) or lock occupato (BUSY) ·
+5 DEV_PENDING (1.9.3, S8: with --no-dev every evidence but the DEV items of the plan; NOT IMPLEMENTED. The exit 5 of
+run-phase.sh, guard not active, is another program's code: it ends as a STOP). `--no-dev` in the flags is the
+parameter no_dev of `next` and FIC_NO_DEV ("1" or "", always set, never inherited) for run-phase.sh.
+The end line is "Driver result: <DONE|STOP|WAIT|BUSY|RUNNING|DRY-RUN|DEV_PENDING> — …" (1.3.0; up to 1.2.x "Esito driver:", with
 OCCUPATO and IN CORSO). The phase result lines are read in both languages (PHASE RESULT / ESITO FASE).
 Events: "driver: …" lines on stdout and in <run-dir>/driver.log.
 
@@ -70,12 +82,15 @@ that enters State.
 
 Variables: FIC_BASH (bash to use) · FIC_CYCLE_STATE (a script instead of our own `next` in `run`, tests) ·
 FIC_RUN_PHASE (run-phase.sh instead of the real one, tests) · FIC_CONTEXT_PACK (context-pack.sh; "-" = skipped) · FIC_MAX_FASI (default budget, 12) ·
-FIC_DRIVER_ROOT (harness root instead of MAAT_ROOT: a mutated copy of the plugin, test counterproofs).
+FIC_DRIVER_ROOT (harness root instead of MAAT_ROOT: a mutated copy of the plugin, test counterproofs) ·
+FIC_RIPRESE (1.8.0: the resumes per phase type, instead of ciclo.riprese of maat.json; 0 = the STOP of 1.7).
 Test: driver.test.sh.
 """
+import collections
 import datetime
 import fnmatch
 import hashlib
+import io
 import json
 import os
 import posixpath
@@ -328,9 +343,18 @@ def _json_rule(p):
     try:
         d = json.load(open(p, encoding="utf-8"))
         one = lambda s: " ".join(str(s).split())[:300]
-        dev = [one(x) for x in (d.get("deviazioni") or []) if str(x).strip()]
+        # (B12-B13 review) the deviations whole (whitespace compressed): truncated only for the text of the line
+        dev = [" ".join(str(x).split()) for x in (d.get("deviazioni") or []) if str(x).strip()]  # DEV-INTERE
         bs = one(d.get("bloccato_su") if d.get("bloccato_su") is not None else "(assente)")
-        if [x for x in dev if not x.startswith(DIFENSIVA)]:
+        # 1.8.0 (A1): in test-red only, a test-data deviation counts as a difensiva when log/<label>.deviazioni-test
+        # (written by run-phase.sh after the judge, on verified input) accepts it; cmd_valida does not change
+        acc = _accettate(p[:-len(".result.json")] + ".deviazioni-test") \
+            if d.get("fase") == "test-red" and p.endswith(".result.json") else set()
+        # 1.9.0 (K4): in implement/fix the same for a defective-test deviation accepted in log/<label>.deviazioni-impl
+        acc_i = _accettate(p[:-len(".result.json")] + ".deviazioni-impl") \
+            if d.get("fase") in FASI_IMPL and p.endswith(".result.json") else set()
+        dev_i = [x for x in dev if not (x.startswith(TEST_DIFETTOSO + TEST_RILIEVO) and x in acc_i)]  # JSON-RULE-IMPL
+        if [x for x in dev_i if not x.startswith(DIFENSIVA) and not (x.startswith(TEST_DATA) and x in acc)]:  # JSON-RULE-TEST-DATA
             s = "STOP|" + T("cycle-state.json_dev", n=len(dev), devs=one("; ".join(dev)))
         elif bs.lower() not in NESSUNO:
             s = "STOP|" + T("cycle-state.json_blocked") + bs
@@ -350,18 +374,253 @@ class _Next(Exception):
         self.msg = msg
 
 
+# ─────────────────────────────────────────────────────────────── the code of a spec (1.9.3, S4)
+# The Feature status for which the code is checked: `next` (row 13; DEV_PENDING for row 12d of S8, which never occurs
+# before S8) and `driver.py codice` (closed of plan-check.sh, the promotion of finalize.sh: NEEDS_VERIFICATION too).
+CODICE_NEXT = ("IMPLEMENTED", "DEV_PENDING")
+CODICE_CMD = ("IMPLEMENTED", "NEEDS_VERIFICATION", "DEV_PENDING")
+
+
+def _rev_line(review, key):
+    rx = re.compile("^" + key + r":[ \t\n\r\f\v]*")
+    for l in review:
+        mm = rx.match(l)
+        if mm:
+            return l[mm.end():]
+    return ""
+
+
+def _rev_list(review, h):
+    res, on = [], False
+    for l in review:
+        if l == h + ":":
+            on = True
+            continue
+        if on and (re.match(r"^[ \t]*$", l) or l.startswith("Excluded:") or l.startswith("Scope:")
+                   or l.startswith("</details>")):
+            break
+        if on:
+            res.append(l)
+    return res
+
+
+def _catena(spec_fs):
+    """The chain of a ring (a spec listed by a mother of the same folder, the first mother that lists it):
+    {madre, k, n, prev, prev_fs, before, after_fs}; None for a mother or a spec outside a chain. It reads files only."""
+    if _cfiglie(spec_fs):
+        return None
+    SPEC = shown(spec_fs)
+    CDIR_fs, CDIR = os.path.dirname(spec_fs), posixpath.dirname(SPEC)
+    CNAME = posixpath.basename(SPEC)
+    CNAME = CNAME[:-3] if CNAME.endswith(".md") and CNAME != ".md" else CNAME
+    try:
+        cand = sorted(os.listdir(CDIR_fs))
+    except OSError:
+        cand = []
+    for n in cand:
+        p = os.path.join(CDIR_fs, n)
+        if not fnmatch.fnmatchcase(n, "spec-*.md") or not os.path.isfile(p):
+            continue
+        try:
+            with open(p, "rb") as fh:
+                if not re.search(rb"(?:^|\n)(?:Figlie|Children):", fh.read()):
+                    continue
+        except OSError:
+            continue
+        if n[:-3] == CNAME:
+            continue
+        l = _cfiglie(p)
+        if CNAME not in l:
+            continue
+        k = l.index(CNAME) + 1
+        res = {"madre": CDIR + "/" + n, "k": k, "n": len(l), "before": l[:k - 1], "prev": "", "prev_fs": "",
+               "after_fs": os.path.join(CDIR_fs, l[k] + ".md") if k < len(l) else ""}
+        if k > 1:
+            res["prev"], res["prev_fs"] = CDIR + "/" + l[k - 2] + ".md", os.path.join(CDIR_fs, l[k - 2] + ".md")
+        return res
+    return None
+
+
+def _touched(run_fs):
+    return {l for l in _records((_read(os.path.join(run_fs, "touched.txt")) or "").replace("\r", "")) if l}
+
+
+def _prev_files(spec_fs, cat):
+    """PREV: the files of the touched.txt of the rings before this one that are not in its own touched.txt."""
+    if not cat:
+        return []
+    cdir = os.path.dirname(spec_fs)
+    prima = set()
+    for c in cat["before"]:
+        prima |= _touched(os.path.join(cdir, c + ".run"))
+    return sorted(prima - _touched(spec_fs[:-3] + ".run" if spec_fs.endswith(".md") else spec_fs + ".run"))
+
+
+def _solo_prev(code_out, prev):
+    """The NEW-SURFACE paths when every path of the delta on the manifest and every NEW-SURFACE (at least one) is in
+    prev; otherwise []. Only the check with the delta listed (not the fallback on the fingerprint)."""
+    righe = code_out.split("\n")
+    if not any(l.strip() == "Status: STALE" for l in righe):
+        return []
+    delta, nuove, on = [], [], False
+    for l in righe:
+        s = l.strip()
+        if s.startswith("Delta ("):
+            on = True
+            continue
+        if not on:
+            continue
+        if not l.startswith("    ") or "\t" not in s:
+            if s.startswith("Test signals") or s.startswith("Gate-only"):
+                break
+            continue
+        w, _, p = s.partition("\t")
+        if w == "NEW-SURFACE":
+            nuove.append(p)
+        elif w != "EXCLUDED-CHANGED":
+            delta.extend(p.split("\t"))
+    ps = set(prev)
+    if nuove and all(p in ps for p in nuove + delta):
+        return nuove
+    return []
+
+
+def _codice(spec_fs, tmp, stati):
+    """(code, code_out) of the review section of the spec: FRESH | STALE | UNKNOWN | LEGACY, or n/a when the Feature
+    status is not one of stati. For a ring k >= 2 of a chain the surface starts at the ring's base (the last .post-tree
+    of ring k-1) and the files of the previous rings are never known (PREV); for a ring whose successor started the
+    current tree is its own last .post-tree; a ring base moved after the review of k is STALE (RING-BASE-MOVED). NO
+    RECURSION: it reads files and runs review-surface.sh and git only, never plan-check.sh closed/basis nor next."""
+    review = _review_lines(_read(spec_fs) or "")
+    fstatus, snap = _rev_line(review, "Feature status"), _rev_line(review, "Reviewed snapshot")
+    if not fstatus.startswith(tuple(stati)):
+        return "n/a", ""
+    if not snap:
+        return "LEGACY", ""
+    scope, excl = _rev_list(review, "Scope"), [re.sub(r" — .*", "", l) for l in _rev_list(review, "Excluded")]
+    scope_f, excl_f = os.path.join(tmp, "scope"), os.path.join(tmp, "excl")
+    for f, ls in ((scope_f, scope), (excl_f, excl)):
+        with open(f, "wb") as fh:
+            fh.write(_enc("".join(l + "\n" for l in ls)))
+    mb = re.match(r".*base ([0-9a-f]{7,})", snap)
+    mt = re.match(r".*tree ([0-9a-f]{7,})", snap)
+    mf = re.match(r".*fingerprint ([0-9a-f]{7,})", snap)
+    b, t, f = (mb.group(1) if mb else ""), (mt.group(1) if mt else ""), (mf.group(1) if mf else "")
+    if not b or not t or not scope:
+        return "UNKNOWN", "  " + T("cycle-state.code_unreadable")
+    args = [BASH, _fw(RS), "check", "--base", b, "--tree", t, "--paths-file", _fw(scope_f),
+            "--exclude-file", _fw(excl_f)] + (["--fingerprint", f] if f else [])
+    cat = _catena(spec_fs)
+    run_fs = (spec_fs[:-3] if spec_fs.endswith(".md") else spec_fs) + ".run"
+    if cat and cat["prev_fs"]:
+        rb = _cpost(cat["prev_fs"][:-3] + ".run")
+        if rb:
+            rl = _labels(run_fs, "review")
+            an = _read(os.path.join(run_fs, "log", rl[-1] + ".anello")) if rl else None
+            if an is not None:
+                vb = [x[5:].strip() for x in _records(an.replace("\r", "")) if x.startswith("base=")]
+                if (vb[0] if vb else "") != rb:   # RING-BASE-MOVED
+                    mo = T("cycle-state-193.ring_base_moved", prev=cat["k"] - 1, k=cat["k"])
+                    return "STALE", "  RING-BASE-MOVED\t%s → %s — %s" % (vb[0] if vb else "-", rb, mo)
+            pf = os.path.join(tmp, "prev")
+            with open(pf, "wb") as fh:
+                fh.write(_enc("".join(l + "\n" for l in _prev_files(spec_fs, cat))))
+            args += ["--surface-base", rb]  # S4-SURFACE-BASE
+            if "--surface-base" in args:
+                args += ["--prev-file", _fw(pf)]  # S4-PREV-FILE
+    if cat and cat["after_fs"] and any(n.endswith(".pre-tree") for n in _names(cat["after_fs"][:-3] + ".run")):
+        post = _cpost(run_fs)
+        if post:
+            args += ["--current-tree", post]  # S4-CURRENT-TREE
+    co = _subst(_run(args, cwd=os.path.dirname(spec_fs), merge=True)[1])
+    sts = [l[8:] for l in co.split("\n") if l.startswith("Status: ")]
+    s0 = sts[0] if sts else ""
+    code = "FRESH" if s0.startswith("FRESH") else "STALE" if s0.startswith("STALE") else "UNKNOWN"
+    return code, _subst("\n".join("  " + l for l in co.split("\n") if not l.startswith("Current tree:")))
+
+
+def cmd_codice(argv):
+    """driver.py codice <spec>: «Code: <FRESH|STALE|UNKNOWN|LEGACY|n/a>» and the lines of the check (1.9.3, S4)."""
+    if len(argv) != 1 or not os.path.isfile(argv[0]):
+        print(T("driver-193.usage_codice"), file=sys.stderr)
+        return 2
+    tmp = tempfile.mkdtemp(prefix="fic-driver-")
+    try:
+        code, out = _codice(os.path.abspath(argv[0]), tmp, CODICE_CMD)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    sys.stdout.write("Code: " + code + "\n" + (out + "\n" if out else ""))
+    return 0
+
+
 # ─────────────────────────────────────────────────────────────── next (cycle-state.sh table)
-def cycle_state(spec_arg):
-    """The lines cycle-state.sh <spec> prints, the last one is "Next: …". Same table, same scripts."""
+def cycle_state(spec_arg, no_dev=False):
+    """The lines cycle-state.sh <spec> prints, the last one is "Next: …". Same table, same scripts. no_dev (1.9.3, S8):
+    the driver's --no-dev, a parameter (never os.environ): rows 12d and C2-dev."""
     spec_fs = os.path.abspath(spec_arg)
     tmp = tempfile.mkdtemp(prefix="fic-driver-")
     try:
-        return _cycle_state(spec_fs, tmp)
+        return _cycle_state(spec_fs, tmp, no_dev)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _cycle_state(spec_fs, tmp):
+# ─────────────────────────────────────────────────────────────── DEV pending (1.9.3, S8)
+E2E_LOC = re.compile(r"^[ \t]*(?:[-*]|[0-9]+\.)[ \t]+\[e2e-locator:[ \t]*([^\]]*)\]")   # the sed of chiusura_prep
+
+
+def _dev_tok(spec_fs):
+    """The tokens of the «Finalize: DEV_PENDING — … · dev: <tokens> · <UTC>» line of a spec (finalize.sh, S8)."""
+    f = _rev_line(_review_lines(_read(spec_fs) or ""), "Finalize")
+    mm = re.match(r"DEV_PENDING\b.* · dev: (.*?) · [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\s*$", f)
+    return mm.group(1).strip() if mm else ""
+
+
+def _chz_e2e(cdir_fs, figlie):
+    """The e2e of a chain's closing: the [e2e-locator: <spec>] lines of the rings, as run-phase.sh chiusura_prep reads
+    them (the whole file, sorted, unique)."""
+    out = set()
+    for c in figlie:
+        for l in (_read(os.path.join(cdir_fs, c + ".md")) or "").replace("\r", "").split("\n"):
+            mm = E2E_LOC.match(l)
+            if mm and mm.group(1).strip():
+                out.add(mm.group(1).strip())
+    return sorted(out)
+
+
+def causa_dev(anelli, e2e):
+    """THE cause of a DEV_PENDING closing (S8, point 6), the same function for writing it (run-phase.sh, through
+    `driver.py causa-dev`) and for reading it (mother_next): anelli = [(ring, tokens)] of the rings `closed` gives 5,
+    e2e = the closing's e2e list. ("", "") = no cause."""
+    dev = "; ".join("%s:%s" % (c, t or "-") for c, t in anelli)
+    return (dev, " ".join(e2e)) if (dev or e2e) else ("", "")
+
+
+def _closed_rc(p, cwd):
+    """plan-check.sh closed <p> --dev-pendente: 0 closed, 5 closed with DEV pending (S8), 1 open (any other exit)."""
+    rc = _run([BASH, _fw(PC), "closed", p, "--dev-pendente"], cwd=cwd)[0]
+    return rc if rc in (0, 5) else 1
+
+
+def cmd_causa_dev(argv):
+    """driver.py causa-dev <mother> [<e2e spec>…]: the cause of a DEV_PENDING closing, causa_dev (run-phase.sh passes its
+    own e2e list, chz_e2e). Two lines «dev\t…», «e2e\t…» («-» when empty), nothing without a cause; exit 0."""
+    if not argv or not os.path.isfile(argv[0]):
+        print(T("driver-193.usage_causa_dev"), file=sys.stderr)
+        return 2
+    m_fs = os.path.abspath(argv[0])
+    cdir_fs, cdir = os.path.dirname(m_fs), posixpath.dirname(shown(m_fs))
+    anelli = []
+    for c in _cfiglie(m_fs):
+        if _closed_rc(cdir + "/" + c + ".md", cdir_fs) == 5:
+            anelli.append((c, _dev_tok(os.path.join(cdir_fs, c + ".md"))))
+    dev, e2e = causa_dev(anelli, [x for x in argv[1:] if x.strip()])
+    if dev or e2e:
+        sys.stdout.write("dev\t%s\ne2e\t%s\n" % (dev or "-", e2e or "-"))
+    return 0
+
+
+def _cycle_state(spec_fs, tmp, no_dev=False):
     SPEC = shown(spec_fs)
     RUN = (SPEC[:-3] if SPEC.endswith(".md") else SPEC) + ".run"
     run_fs = (spec_fs[:-3] if spec_fs.endswith(".md") else spec_fs) + ".run"
@@ -431,8 +690,15 @@ def _cycle_state(spec_fs, tmp):
             fh.write(_enc("".join(l + "\n" for l in ls)))
 
     # --- chains ---
-    def cclosed(p):
-        return _run([BASH, _fw(PC), "closed", p], cwd=cwd)[0] == 0
+    crcs = {}
+
+    def crc(p):   # 1.9.3 (S8): the exit of `closed --dev-pendente` (0, 5 or 1), once per spec
+        if p not in crcs:
+            crcs[p] = _closed_rc(p, cwd)
+        return crcs[p]
+
+    def cclosed(p, dev_ok):   # 1.9.3 (S8): a DEV_PENDING ring (5) is closed only with dev_ok = no_dev
+        return crc(p) == 0 or (dev_ok and crc(p) == 5)
 
     CDIR_fs, CDIR = os.path.dirname(spec_fs), posixpath.dirname(SPEC)
     CNAME = posixpath.basename(SPEC)
@@ -441,31 +707,10 @@ def _cycle_state(spec_fs, tmp):
     ring_k = ring_n = 0
     ring_madre = ring_prev = ring_prev_fs = ring_base = ring_now = ""
     ring_before = []
-    if not figlie:
-        try:
-            cand = sorted(os.listdir(CDIR_fs))
-        except OSError:
-            cand = []
-        for n in cand:
-            p = os.path.join(CDIR_fs, n)
-            if not fnmatch.fnmatchcase(n, "spec-*.md") or not os.path.isfile(p):
-                continue
-            try:
-                with open(p, "rb") as fh:
-                    if not re.search(rb"(?:^|\n)(?:Figlie|Children):", fh.read()):
-                        continue
-            except OSError:
-                continue
-            if n[:-3] == CNAME:
-                continue
-            l = _cfiglie(p)
-            if CNAME not in l:
-                continue
-            k = l.index(CNAME) + 1
-            ring_madre, ring_k, ring_n, ring_before = CDIR + "/" + n, k, len(l), l[:k - 1]
-            if k > 1:
-                ring_prev, ring_prev_fs = CDIR + "/" + l[k - 2] + ".md", os.path.join(CDIR_fs, l[k - 2] + ".md")
-            break
+    catena = None if figlie else _catena(spec_fs)   # 1.9.3 (S4): the discovery, shared with _codice
+    if catena:
+        ring_madre, ring_k, ring_n, ring_before = catena["madre"], catena["k"], catena["n"], catena["before"]
+        ring_prev, ring_prev_fs = catena["prev"], catena["prev_fs"]
     if ring_prev:
         ring_base = _cpost(ring_prev_fs[:-3] + ".run")
         ring_now = _subst(_run([BASH, _fw(RS), "tree"], cwd=cwd)[1])
@@ -474,8 +719,10 @@ def _cycle_state(spec_fs, tmp):
         for c in figlie:
             if not os.path.isfile(os.path.join(CDIR_fs, c + ".md")):
                 chain_state += c + " assente;"
-            elif cclosed(CDIR + "/" + c + ".md"):
+            elif crc(CDIR + "/" + c + ".md") == 0:
                 chain_state += c + " chiuso;"
+            elif crc(CDIR + "/" + c + ".md") == 5:
+                chain_state += c + " dev-pendente;"
             else:
                 chain_state += c + " aperto;"
         chain_state += _first_line(os.path.join(run_fs, "chiusura.txt"))
@@ -524,26 +771,9 @@ def _cycle_state(spec_fs, tmp):
         tl = _labels(run_fs, "test-red")
         tr_label = tl[-1] if tl else ""
 
-    # --- code (only for IMPLEMENTED) ---
-    code, code_out = "n/a", ""
-    if fstatus.startswith("IMPLEMENTED"):
-        if not snap:
-            code = "LEGACY"
-        else:
-            mb = re.match(r".*base ([0-9a-f]{7,})", snap)
-            mt = re.match(r".*tree ([0-9a-f]{7,})", snap)
-            mf = re.match(r".*fingerprint ([0-9a-f]{7,})", snap)
-            b, t, f = (mb.group(1) if mb else ""), (mt.group(1) if mt else ""), (mf.group(1) if mf else "")
-            if not b or not t or not scope:
-                code, code_out = "UNKNOWN", "  " + T("cycle-state.code_unreadable")
-            else:
-                args = [BASH, _fw(RS), "check", "--base", b, "--tree", t, "--paths-file", _fw(scope_f),
-                        "--exclude-file", _fw(excl_f)] + (["--fingerprint", f] if f else [])
-                co = _subst(_run(args, cwd=cwd, merge=True)[1])
-                sts = [l[8:] for l in co.split("\n") if l.startswith("Status: ")]
-                s0 = sts[0] if sts else ""
-                code = "FRESH" if s0.startswith("FRESH") else "STALE" if s0.startswith("STALE") else "UNKNOWN"
-                code_out = _subst("\n".join("  " + l for l in co.split("\n") if not l.startswith("Current tree:")))
+    # --- code (IMPLEMENTED, and DEV_PENDING for row 12d of S8): 1.9.3 (S4) the single function _codice, also
+    # `driver.py codice` (closed, finalize) ---
+    code, code_out = _codice(spec_fs, tmp, CODICE_NEXT)
 
     out = ["Plan status: " + (plan_raw or "(assente)"), "Plan basis: " + basis]
     if figlie:
@@ -583,6 +813,17 @@ def _cycle_state(spec_fs, tmp):
         out.append(code_out)
     out.append("Last code phase: " + (last_label or "(nessuna)") + (" · " + last_esito if last_esito else "")
                + (" · result.json: %s — %s" % (json_esito, json_why) if json_esito else ""))
+    # --- resumes (1.8.0, B9): only registered .ripresa files count; the last phase launched, stopped, with one taken at
+    # this State, gives the first two rows of the table ---
+    rip_reg, rip_ign = riprese(run_fs) if has_log else ([], [])
+    for l in rip_ign:
+        out.append("AVVISO: " + T("driver-180.ripresa_ignorata", label=l, run=RUN))
+    rip_last = None
+    labs_all = _labels(run_fs, ".") if has_log else []
+    if labs_all:
+        d = dict(rip_reg).get(labs_all[-1])
+        if d and d.get("state") == STATE and re.match(RIGA_STOP, _first_line(log(labs_all[-1] + ".esito"))):
+            rip_last = (labs_all[-1], d)
     out.append("State: " + STATE)
 
     # --- decision ---
@@ -634,7 +875,9 @@ def _cycle_state(spec_fs, tmp):
                 return
             raise _Next("WAIT — catena: " + T("cycle-state.ring_plan_wait", k=ring_k, prev=ring_k - 1, pn=pn,
                                                   pst=pst or T("cycle-state.no_plan")))
-        if not cclosed(ring_prev):
+        if not cclosed(ring_prev, no_dev):
+            if crc(ring_prev) == 5:   # 1.9.3 (S8): DEV_PENDING without --no-dev: promoted first
+                raise _Next("WAIT — catena: " + T("cycle-state-193.ring_impl_wait_dev", k=ring_k, prev=ring_k - 1, pn=pn))
             raise _Next("WAIT — catena: " + T("cycle-state.ring_impl_wait", k=ring_k, prev=ring_k - 1, pn=pn))
         if any(n.endswith(".pre-tree") for n in names):
             return
@@ -650,12 +893,17 @@ def _cycle_state(spec_fs, tmp):
         for i, c in enumerate(figlie, 1):
             if not os.path.isfile(os.path.join(CDIR_fs, c + ".md")):
                 nxt("STOP — catena: " + T("cycle-state.child_missing", c=c, i=i, n=n))
-            if not cclosed(CDIR + "/" + c + ".md"):
+            if not cclosed(CDIR + "/" + c + ".md", no_dev):
                 nxt("WAIT — catena: " + T("cycle-state.ring_open", i=i, n=n, c=c))
+        # 1.9.3 (S8): the rings closed with DEV pending (closed = 5, only with no_dev past the WAIT above)
+        anelli = [(c, _dev_tok(os.path.join(CDIR_fs, c + ".md"))) for c in figlie if crc(CDIR + "/" + c + ".md") == 5]
         cz = _first_line(os.path.join(run_fs, "chiusura.txt"))
         if cz == "":
             nxt("CHIUSURA — " + T("cycle-state.chain_closing", n=n))
-        if cz.startswith("Chiusura: IMPLEMENTED"):
+        if cz.startswith(("Chiusura: IMPLEMENTED", "Chiusura: DEV_PENDING")):
+            dev_cz = cz.startswith("Chiusura: DEV_PENDING")
+            if not dev_cz and anelli:   # Chiusura: IMPLEMENTED counts only if every ring's closed gives 0  # S8-CHZ-IMPL
+                nxt("CHIUSURA — " + T("cycle-state-193.chain_redo_dev", dev=causa_dev(anelli, [])[0]))
             mb = re.match(r".*base ([0-9a-f]{7,})", cz)
             mt = re.match(r".*tree ([0-9a-f]{7,})", cz)
             cp = [l for l in _records((_read(os.path.join(run_fs, "touched.txt")) or "").replace("\r", "")) if l]
@@ -668,8 +916,13 @@ def _cycle_state(spec_fs, tmp):
                                  "--paths-file", _fw(pf)], cwd=cwd)[1])
                 sts = [l[8:] for l in o.split("\n") if l.startswith("Status: ")]
                 s = sts[0] if sts else ""
-            if s.startswith("FRESH"):
+            if s.startswith("FRESH") and not dev_cz:
                 nxt("DONE — " + T("cycle-state.chain_done", n=n))
+            if s.startswith("FRESH"):   # Chiusura: DEV_PENDING, never DONE: the same cause that wrote it, or again
+                dev, e2e = causa_dev(anelli, _chz_e2e(CDIR_fs, figlie)) if no_dev else ("", "")  # S8-CAUSA-LETTA
+                if dev or e2e:
+                    nxt("DEV-PENDING — " + T("cycle-state-193.chain_dev", n=n, dev=dev or "-", e2e=e2e or "-"))
+                nxt("CHIUSURA — " + T("cycle-state-193.chain_dev_gone", st=s))
             nxt("CHIUSURA — " + T("cycle-state.chain_redo", st=s or T("cycle-state.unreadable")))
         nxt("STOP — " + T("cycle-state.chain_failed", why=cz[len("Chiusura: "):] if cz.startswith("Chiusura: ") else cz,
                           run=RUN))
@@ -685,13 +938,15 @@ def _cycle_state(spec_fs, tmp):
         if json_esito == "STOP" and last_state and last_state == STATE:
             nxt("STOP — " + T("cycle-state.json_stop", label=last_label, why=json_why, run=RUN))
 
-    def finalize_gap():
-        if not new_regime:
+    def finalize_gap(attesa="IMPLEMENTED"):
+        # 1.9.3 (S8): the expected word, DEV_PENDING for row 12d — which is signed by finalize.sh only, so it needs the
+        # signature in every regime (fail-closed: a hand-written DEV_PENDING is never accepted)
+        if not new_regime and attesa == "IMPLEMENTED":
             return ""
         f = line("Finalize")
         if f == "":
             return T("cycle-state.fin_unsigned_none")
-        if not f.startswith("IMPLEMENTED"):
+        if not f.startswith(attesa):
             return T("cycle-state.fin_unsigned", f=f)
         mm = re.match(r".*snapshot ([0-9a-f]{12})", f)
         if not mm:
@@ -752,6 +1007,19 @@ def _cycle_state(spec_fs, tmp):
                 nxt("STOP — " + T("cycle-state.testred_stop", label=tr_label, l=l1, run=RUN))
         nxt("TEST-RED — " + T("cycle-state.testred"))
 
+    def testred_json_stop():
+        # 1.8.0 (A1, row 7d): the last test-red, after the last implement/fix, with a result.json that _json_rule calls
+        # STOP (a test-data deviation that log/<label>.deviazioni-test does not accept) at this State -> STOP
+        if not tr_label or (last_label and _numkey(last_label) > _numkey(tr_label)):
+            return
+        rj, ep = log(tr_label + ".result.json"), log(tr_label + ".esito")
+        if not os.path.isfile(rj) or not os.path.isfile(ep):
+            return
+        s = _subst("\n".join(r[6:] for r in _records((_read(ep) or "").replace("\r", "")) if r.startswith("state=")))
+        jr = _json_rule(rj)
+        if s and s == STATE and not jr.startswith("OK|"):  # TESTRED-JSON-STOP
+            nxt("STOP — " + T("cycle-state-180.testred_json", label=tr_label, why=jr.split("|", 1)[-1] or "-", run=RUN))
+
     def touched_excluded():
         tp = os.path.join(run_fs, "touched.txt")
         if not (os.path.isfile(tp) and os.path.getsize(tp) > 0 and excl):
@@ -765,6 +1033,14 @@ def _cycle_state(spec_fs, tmp):
     try:
         if review_both:
             nxt("STOP — " + T("cycle-state.review_both"))
+        if rip_last:   # R1, R2 (1.8.0): above the rows of 1.7
+            l, d = rip_last
+            w = RIPRESA_PAROLA.get(d.get("fase"))
+            if d.get("esito") == "rilancio" and w and riprese_max(_radice_git(cwd), out.append) > 0:  # RIPRESA-RILANCIO
+                nxt("%s — %s" % (w, T("cycle-state-180.ripresa", n=d.get("n_fase"), max=d.get("max"),
+                                       causa=d.get("causa"))))
+            if d.get("esito") in ("limite", "senza-progresso"):  # RIPRESA-STOP
+                nxt("STOP — " + T("cycle-state-180.ripresa_stop", label=l, why=messaggio_ripresa(d), run=RUN))
         if figlie:
             mother_next()
         if has_review and not has_plan:
@@ -775,6 +1051,20 @@ def _cycle_state(spec_fs, tmp):
             if has_review:
                 nxt("STOP — " + T("cycle-state.plan_reopened", plan=plan_raw))
             if plan == "DRAFT":
+                # R3 (1.8.0): the last plan phase stopped at its resume limit (or without progress) at this State:
+                # STOP, otherwise a second invocation would relaunch the plan without counting it
+                lp = _labels(run_fs, "plan") if has_log else []
+                dp = dict(rip_reg).get(lp[-1]) if lp else None
+                if dp and dp.get("esito") in ("limite", "senza-progresso") and dp.get("state") == STATE:  # DRAFT-LIMITE
+                    nxt("STOP — " + T("cycle-state-180.ripresa_stop", label=lp[-1], why=messaggio_ripresa(dp), run=RUN))
+                # R4 (B9 fix 2): the last plan phase printed OK on a spec still DRAFT, a final UMANO STOP the driver
+                # registered in driver.log at this State: STOP again (a phase cannot write that line)
+                # (final review) state=sha:<h> (State not computed then): this State while the spec file has hash h;
+                # state=- (neither computed) counts as this State, fail-closed, with its own remedy
+                su = stop_umani(run_fs).get(lp[-1]) if lp else None
+                if su is not None and (su in (STATE, "-") or (su.startswith("sha:") and su == impronta_spec(spec_fs))):  # DRAFT-STOP-UMANO
+                    nxt("STOP — " + (T("cycle-state-180.stop_umano", label=lp[-1], run=RUN) if su != "-" else
+                                     T("cycle-state-180.stop_umano_ignoto", label=lp[-1], run=RUN)))
                 nxt("PLAN — " + T("cycle-state.plan_draft"))
             nxt("STOP — " + T("cycle-state.plan_nhd"))
         if plan != "APPROVED":
@@ -785,6 +1075,7 @@ def _cycle_state(spec_fs, tmp):
             nxt("STOP — " + T("cycle-state.basis_stale", basis=basis))
         if not has_review:
             test_red_gate()
+            testred_json_stop()
             json_stop()
             if last_ok("implement"):
                 to_review(T("cycle-state.impl_done", label=last_label))
@@ -804,6 +1095,20 @@ def _cycle_state(spec_fs, tmp):
                 to_review(T("cycle-state.fix_done", label=last_label))
             budget_fix()
             nxt("FIX — Review status: NEEDS_CHANGES")
+        if rstatus.startswith("APPROVED") and fstatus.startswith("DEV_PENDING"):   # 12d (1.9.3, S8)
+            if code == "FRESH":
+                fg = finalize_gap("DEV_PENDING")
+                if fg:
+                    nxt("REVIEW — " + T("cycle-state.fin_gap", fg=fg, fin=mostra(os.path.join(HERE, "finalize.sh"))))
+                if no_dev:   # S8-12D-NODEV
+                    nxt("DEV-PENDING — " + T("cycle-state-193.dev_pending", tok=_dev_tok(spec_fs) or "-"))
+                nxt("REVIEW — " + T("cycle-state-193.dev_promote"))
+            if code == "STALE" and ring_k >= 2 and ring_base:   # RING-PREV-CHANGED, as row 13
+                cambiati = _solo_prev(code_out, _prev_files(spec_fs, catena))
+                if cambiati:
+                    nxt("STOP — catena: " + T("cycle-state-193.ring_prev_changed", files=" ".join(cambiati), k=ring_k,
+                                              touched=RUN + "/touched.txt"))
+            nxt("REVIEW — " + T("cycle-state.code_changed", code=code))
         if fstatus.startswith("NEEDS_VERIFICATION"):
             nxt("REVIEW — NEEDS_VERIFICATION: " + T("cycle-state.nv_attempt"))
         if rstatus.startswith("APPROVED") and fstatus.startswith("IMPLEMENTED"):
@@ -815,6 +1120,11 @@ def _cycle_state(spec_fs, tmp):
                 nxt("DONE — " + T("cycle-state.done_fresh"))
             if code == "LEGACY":
                 nxt("DONE — " + T("cycle-state.done_legacy"))
+            if code == "STALE" and ring_k >= 2 and ring_base:   # RING-PREV-CHANGED (1.9.3, S4 point 4)
+                cambiati = _solo_prev(code_out, _prev_files(spec_fs, catena))
+                if cambiati:
+                    nxt("STOP — catena: " + T("cycle-state-193.ring_prev_changed", files=" ".join(cambiati), k=ring_k,
+                                              touched=RUN + "/touched.txt"))
             nxt("REVIEW — " + T("cycle-state.code_changed", code=code))
         nxt("STOP — " + T("cycle-state.unknown", rs=rstatus, fs=fstatus))
     except _Next as e:
@@ -956,6 +1266,876 @@ def result_errors(path, fase):
     if not errs and isinstance(obj, dict) and obj.get("fase") != fase:
         errs = [T("driver.result_phase", fase=repr(obj.get("fase")), phase=fase)]
     return errs
+
+
+# ─────────────────────────────────────────────────────────────── the class of a finished phase (1.8.0, B8)
+# classifica(fase, run_fs, label, spec_fs) -> Classe(classe, regola, causa, prova, decisioni, declassate): it reads files
+# (log/<label>.exit, .esito, .result.json, .gates, .rossi, .jsonl, .deviazioni-test, test-red/rossi.json, driver.log, the
+# spec) and, for the checks of the decision types (B10), runs plan-check.sh skeleton and e1 again; it writes nothing. `run` calls it
+# after every launched phase, OK lines too (B9, resumes below; B9 review). Evaluation order, the first that holds (spec §Tassonomia):
+#   TECNICO        .exit missing or != 0 · no PHASE RESULT line in .esito · a phase with `valida` (plan, test-red,
+#                  implement, review, fix) ended STOP without result.json (invalid output) · result.json invalid ·
+#                  gates or rossi BLOCKED · (1.8.1) .exit != 0 with an API error in the last `result` event of
+#                  log/<label>.jsonl: rule `api`, the usage limit or the error in the cause (errore_api)
+#   UMANO proven   plan NEEDS HUMAN DECISION with every `Open decision:` valid · test-red: rossi of this label with a
+#                  limite_dimostrato or a conflict with the suite, a deviation neither difensiva nor test-data, a STOP
+#                  with a test-data deviation not accepted in log/<label>.deviazioni-test · review Review status NEEDS
+#                  HUMAN DECISION
+#   OK-DEVIAZIONE  test-red OK whose test-data deviations are all accepted in log/<label>.deviazioni-test
+#   OK             a PHASE RESULT OK line whose result.json holds (the rule of _json_rule); not holding -> UMANO; a plan
+#                  OK line while Plan status is DRAFT or NEEDS HUMAN DECISION -> UMANO (fail-closed)
+#   RIPRENDIBILE   only on a STOP: (a) plan with Plan status DRAFT; (b) plan NEEDS HUMAN DECISION with an Open
+#                  decision absent or not valid; (c) test-red: rossi of this label with a missing symbol; (d) ONLY plan
+#                  and test-red: the jsonl shows an agent or a background job still open at a closing of the session
+#                  (transcript.py aperti_alla_chiusura). In implement, review, fix the same case stays UMANO.
+#   UMANO          every other STOP (fail-closed)
+# Open decision (D3): «Open decision: <type> — <text>» (Decisione aperta:), in the plan zone below Plan status, the type
+# in TIPI_DECISIONE (either language); `spec` with a code anchor path:line is not valid (it is a `proof`); since B10 a
+# decision of a valid form is valid only if it passes the check of its type (_verifica_decisione, below), the
+# non-mechanical types are valid and their STOP says NON_VERIFICATA. `regola` is a token for the driver and the tests (same in every
+# language), `causa` the text for a person, `prova` the file that shows it (relative to the run dir, or the spec).
+CLASSI = ("OK", "OK-DEVIAZIONE", "RIPRENDIBILE", "UMANO", "TECNICO")
+# decisioni (B8 review): for the rule `decisione`, the <text> of the Open decisions concerned (the valid ones for UMANO,
+# the not valid ones for RIPRENDIBILE: the whole value when it is not in the form <type> — <text>); for the rule
+# `simbolo` the missing symbols, sorted (DA9); else (). declassate (B10-B11 review): for a RIPRENDIBILE `decisione`, the
+# texts of the not valid decisions that are a claim about the code (_declassabile), the only ones a .ripresa declassifies
+Classe = collections.namedtuple("Classe", "classe regola causa prova decisioni declassate", defaults=((), ()))
+TEST_DATA = ("test-data: ", "dati-test: ")
+# 1.9.0 (K4): the family of a defective acceptance test corrected with proof in implement/fix (run-phase.sh verifies it
+# and writes log/<label>.deviazioni-impl); the prefix is the same in every language of the catalog, like test-data
+TEST_DIFETTOSO = ("test-difettoso: ", "defective-test: ")
+FAMIGLIA_DIFETTOSO = "test-difettoso"   # token of the «Deviazione accettata:» line of driver.log, every language
+# 1.9.3 (S5): an acceptance test changed by the fix because a finding of the review asks for it, accepted with proof by
+# run-phase.sh (s2_rilievo) in the same log/<label>.deviazioni-impl; its token in driver.log
+TEST_RILIEVO = ("rilievo-test: ", "finding-test: ")
+FAMIGLIA_RILIEVO = "rilievo-test"
+FASI_IMPL = ("implement", "fix")
+DEV_ACCETTATA_RIGA = "Deviazione accettata: "   # prefix of the driver.log line (K0.6), every language
+FASI_VALIDA =("plan", "test-red", "implement", "review", "fix")   # the phases whose outcome passes through `valida`
+FASI_RIPRESA = ("plan", "test-red")   # (d): the only phases with a resume procedure
+TIPI_DECISIONE = {"cut": "cut", "taglio": "cut", "budget": "budget", "scope": "scope", "ambito": "scope",
+                  "proof": "proof", "prova": "proof", "recurrence": "recurrence", "ricorrenza": "recurrence",
+                  "dispute": "dispute", "disputa": "dispute", "partial": "partial", "parziale": "partial",
+                  "spec": "spec"}
+DECISIONE_RX = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:Open decision|Decisione aperta):[ \t]*(.*?)[ \t]*$")
+DECISIONE_CORPO = re.compile(r"^(\S+)[ \t]+—[ \t]+(\S.*)$")
+ANCORA_RX = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]+:[0-9]+")   # a code anchor path:line
+_MODULI = {}
+
+
+def _modulo(nome, file):
+    """a script of the harness next to the driver (ROOT/scripts), imported once"""
+    if nome not in _MODULI:
+        import importlib.util
+        sp = importlib.util.spec_from_file_location(nome, os.path.join(HERE, file))
+        m = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(m)
+        _MODULI[nome] = m
+    return _MODULI[nome]
+
+
+def _zona_piano(spec_fs):
+    """the lines of the plan zone of the spec outside the fences (the zone "plan" of plan-check.sh annotate: not the
+    changelog, not the review)"""
+    res, zone, inf = [], "above", False
+    for l in _records((_read(spec_fs) or "").replace("\r", "")):
+        fence = bool(FENCE.match(l))
+        if not inf and not fence:
+            if zone == "above" and re.match(r"## (Piano di implementazione|Implementation plan)", l):
+                zone = "plan"
+            elif zone in ("plan", "changelog") and re.match(r"## (Review implementazione|Implementation review)", l):
+                zone = "review"
+            elif zone == "plan" and re.match(r"###[ \t]+([0-9]+\.[ \t]*)?(Changelog revisione piano|Plan review changelog)", l):
+                zone = "changelog"
+            elif zone == "changelog" and re.match(r"##?#?[ \t]", l):
+                zone = "plan"
+        if fence:
+            inf = not inf
+            continue
+        if zone == "plan" and not inf:
+            res.append(l)
+    return res
+
+
+def _stato_piano(spec_fs):
+    """(Plan status value, [the Open decision lines below it, their value]) of the plan zone"""
+    zona = _zona_piano(spec_fs)
+    for i, l in enumerate(zona):
+        if l.startswith("Plan status:"):
+            dd = [m.group(1) for x in zona[i + 1:] for m in [DECISIONE_RX.match(x)] if m]
+            return l[len("Plan status:"):].strip(" \t"), dd
+    return "", []
+
+
+def _testo_decisione(v):
+    """the <text> of an Open decision value: the part after «<type> — », the whole value without that form"""
+    m = DECISIONE_CORPO.match(v)
+    return m.group(2) if m else v
+
+
+def _declassabile(v):
+    """True when the Open decision value is a claim about the code (D3.1): of type `proof`, or `spec` with a code anchor
+    path:line. A form or a type not valid is not (reading chosen in the B10-B11 review: fail-closed, no probe can be
+    born of a line that does not say what it claims)"""
+    m = DECISIONE_CORPO.match(v)
+    tipo = TIPI_DECISIONE.get(m.group(1).strip("`*").lower()) if m else None
+    return tipo == "proof" or (tipo == "spec" and bool(ANCORA_RX.search(m.group(2))))  # DECLASSA-SOLO-PROOF
+
+
+def _decisione(v):
+    """(canonical type, text, "") of a valid Open decision, or (None, None, cause of the invalidity)"""
+    m = DECISIONE_CORPO.match(v)
+    if not m:
+        return None, None, T("driver-180.c_dec_form", d=v[:200])
+    tipo = TIPI_DECISIONE.get(m.group(1).strip("`*").lower())
+    if not tipo:
+        return None, None, T("driver-180.c_dec_type", t=m.group(1)[:60])
+    a = ANCORA_RX.search(m.group(2))
+    if tipo == "spec" and a:  # SPEC-CON-ANCORA
+        return None, None, T("driver-180.c_dec_anchor", a=a.group(0))
+    return tipo, m.group(2), ""
+
+
+# The checks of the types (1.8.0, B10, D3). A check is MECHANICAL only if the plan phase cannot falsify it with lines it
+# writes itself: only a script the driver runs again, the spec above the plan (the phase cannot touch it: lint
+# --baseline) and the jsonl of the phase count.
+#   cut     `plan-check.sh skeleton <spec>` run again: exit 1 with «Scheletro: SOPRA IL TETTO» (a Split: rejected in the
+#           spec gives exit 0)
+#   budget  in the jsonl of the plan phases of the run dir (main sessions) at least BUDGET_RISULTATI results of
+#           maat:spec-plan-reviewer (round 1 of 3 + 3 S2 pairs; reruns count too: a declared limit); small size: a result
+#           of maat:spec-plan-reviewer-light on which `plan-check.sh e1` gives E1: STOP. The giri= of the metric line
+#           does not count
+#   scope   the text quotes a line of the spec above the plan, under Out of scope / Fuori ambito / Constraints / Vincoli
+#           (whitespace compressed, list marker dropped, at least AMBITO_MIN characters), and names a requirement ID of
+#           the spec (RF|CA|FR|AC|R<n>, in the requirement sections: Requisiti…, Requirements…, acceptance criteria)
+#   proof   every `Executed proof: `<command>` → «<excerpt>»` line (Prova eseguita:) below the decision, at least one:
+#           transcript.py finds in the jsonl of THIS phase (main session) a Bash call with exactly that command whose
+#           result contains the excerpt; the command runs code of the repository: refused when, past `cd <dir> &&|;`,
+#           VAR=… assignments, env/command/exec/time/nice, a leading `{`/`(` and into `sh -c '…'`, it starts with a
+#           command of STAMPA (or git grep/show), or when the excerpt is literally in the command or
+#           in the spec above the plan. Still falsifiable with effort (`python -c` that builds the string): a declared
+#           limit, the command is quoted in the STOP
+#   recurrence, dispute, partial, spec: NOT mechanical (DA6 extended): valid, and the STOP says NON_VERIFICATA
+PROVA_RX = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:Executed proof|Prova eseguita):[ \t]*(.*?)[ \t]*$")
+PROVA_CORPO = re.compile(r"^`(.+)`[ \t]*→[ \t]*«(.+)»$")
+STAMPA = ("echo", "printf", "cat", "true", ":", "sed", "awk", "grep", "head", "tail", "tee",
+          "rg", "nl", "less", "more", "cut", "tr")   # B10-B11 review: the read-only commands prove nothing either
+STAMPA_GIT = ("grep", "show")
+NON_MECCANICI = ("recurrence", "dispute", "partial", "spec")
+NON_VERIFICATA = "decisione non verificata da script"   # a token, the same in every language (cycle-report.py reads it)
+# the driver.log line of a final STOP on such a decision: «<UTC> Decisione non verificata da script: <label> · <cause>»,
+# read by cycle-report.py and by the review prompt (DECISIONE NON VERIFICATA (driver): …)
+NON_VERIFICATA_RIGA = "Decisione non verificata da script: "
+# (B9 fix 2) the driver.log line of a final UMANO STOP on an OK line of a plan phase (a plan OK on a spec still DRAFT):
+# «<UTC> Stop umano: <label> · regola=<rule> · state=<State after the phase>». The phases do not write driver.log (the
+# guard denies it); row R4 of `next` reads it: DRAFT and the last plan label stopped so at this State -> STOP, not PLAN.
+# (final review 1.8.0) State not computable after the phase: state=sha:<sha256[:12] of the spec file>, equal only while
+# the spec file has that hash; neither computable: state=- (fail-closed: a STOP until a person removes the line)
+STOP_UMANO_RIGA = "Stop umano: "
+STOP_UMANO_RX = re.compile(r" Stop umano: (\S+) · regola=\S+ · state=([0-9a-f]+|sha:[0-9a-f]{12}|-)$")
+# (1.8.1, G2-3) the driver.log line of a STOP on the usage limit of a sub-session (the last `result` event of its jsonl):
+# «<UTC> Limite d'uso: <label> · <api_error> · <api_error_status>», a protocol prefix the same in every language. It is
+# not a human STOP: no «Stop umano:» line, and the relaunch after the reset runs the same phase again from the start
+LIMITE_USO_RIGA = "Limite d'uso: "
+
+
+def impronta_spec(spec_fs):
+    """«sha:<sha256[:12] of the bytes of the spec file>», or "" if it cannot be read (the identity of a Stop umano: line
+    whose State could not be computed)"""
+    try:
+        with open(spec_fs, "rb") as fh:
+            return "sha:" + hashlib.sha256(fh.read()).hexdigest()[:12]
+    except OSError:
+        return ""
+
+
+def stato_stop_umano(righe, spec_fs):
+    """the state= of a Stop umano: line: the State of the lines of next, else the identity of the spec file, else «-»"""
+    st = next((l[7:].strip() for l in righe if l.startswith("State: ")), "")
+    return st if re.fullmatch(r"[0-9a-f]+", st) else (impronta_spec(spec_fs) or "-")
+
+
+AMBITO_H = re.compile(r"^#+[ \t]+(?:[0-9]+\.[ \t]*)?(?:Out of scope|Fuori ambito|Constraints|Vincoli)\b", re.I)
+# (B10-B11 review) also «## Requisiti» / «## Requirements» and the ids R<n> of the Maat specs
+REQ_H = re.compile(r"^##[ \t]+(?:[0-9]+\.[ \t]*)?(?:requisiti|criteri di accettazione|(?:functional )?requirements"
+                   r"|acceptance criteria)", re.I)
+REQ_ID = re.compile(r"^(?:###+[ \t]+|[ \t]*(?:[-*]|[0-9]+\.)[ \t]+|[ \t]*\|[ \t]*)?[*_`]*((?:RF|CA|FR|AC|R)[0-9]+(?:\.[0-9]+)*)")
+AMBITO_MIN = 8
+REVISORE, REVISORE_LIGHT, BUDGET_RISULTATI = "maat:spec-plan-reviewer", "maat:spec-plan-reviewer-light", 9
+
+
+def _sopra_piano(spec_fs):
+    """the lines of the spec above the plan section, outside the fences (what the plan phase cannot change)"""
+    res, inf = [], False
+    for l in _records((_read(spec_fs) or "").replace("\r", "")):
+        if FENCE.match(l):
+            inf = not inf
+            continue
+        if not inf and re.match(r"## (Piano di implementazione|Implementation plan)", l):
+            break
+        if not inf:
+            res.append(l)
+    return res
+
+
+def _decisioni_e_prove(spec_fs):
+    """[(Open decision value, [Executed proof values below it, before the next Open decision])] of the plan zone,
+    below Plan status (the same lines as _stato_piano)"""
+    zona, res = _zona_piano(spec_fs), []
+    i = next((k for k, l in enumerate(zona) if l.startswith("Plan status:")), None)
+    for l in (zona[i + 1:] if i is not None else []):
+        m = DECISIONE_RX.match(l)
+        if m:
+            res.append((m.group(1), []))
+            continue
+        p = PROVA_RX.match(l)
+        if p and res:
+            res[-1][1].append(p.group(1))
+    return res
+
+
+_PREFISSI_CMD = (   # what runs nothing by itself before the command (B10-B11 review: more ways around the filter)
+    re.compile(r"cd[ \t]+(?:\"[^\"]*\"|'[^']*'|[^ \t;&|]+)[ \t]*(?:&&|;)[ \t]*"),
+    re.compile(r"[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|[^ \t]*)[ \t]+"),
+    # (B12-B13 review) with their path (/usr/bin/env), their options and a numeric argument (timeout 5, nice -n 5)
+    re.compile(r"(?:\S*/)?(?:env|command|exec|time|nice|builtin|timeout|stdbuf|xargs|nohup)"
+               r"(?:[ \t]+(?:-[A-Za-z-]+(?:=\S*)?(?:[ \t]+[0-9]+)?|[0-9]+(?:\.[0-9]+)?[smhd]?))*[ \t]+"),  # PREFISSO-ENV
+    re.compile(r"[{(][ \t]*"),  # PREFISSO-GRAFFA
+    re.compile(r"\\(?=[A-Za-z])"),   # \cat: the alias bypass
+)
+_SHELL_C = re.compile(r"(?:\S*/)?(?:ba|da|z)?sh(?:[ \t]+-[A-Za-z]+)*?[ \t]+(?:-[A-Za-z]*c[A-Za-z]*)[ \t]+"
+                      r"(?:'([^']*)'|\"([^\"]*)\")")
+# git and its global options before the subcommand (-C dir, -c k=v, --no-pager, -P, --git-dir=…, --work-tree …)
+_GIT_SUB = re.compile(r"(?:\S*/)?git(?:[ \t]+(?:-[Cc][ \t]+\S+|--?[A-Za-z][\w-]*=\S+|--(?:git-dir|work-tree|namespace)[ \t]+\S+"
+                      r"|--?[A-Za-z][\w-]*))*[ \t]+([A-Za-z][\w-]*)")
+
+
+def _comando_stampa(cmd):
+    """True when the command, past `cd <dir> &&` (or `;`), VAR=… assignments, env/command/exec/time/nice, a leading `{`
+    or `(`, and into `bash|sh -c '…'`, starts with a command that only prints or reads (STAMPA, `git grep`, `git show`)"""
+    t = cmd.strip()
+    for _giro in range(20):
+        m = next((r.match(t) for r in _PREFISSI_CMD if r.match(t)), None)
+        if m:
+            t = t[m.end():]
+            continue
+        s = _SHELL_C.match(t)
+        if s:   # the script of sh -c is the command
+            t = (s.group(1) if s.group(1) is not None else s.group(2)).strip()
+            continue
+        break
+    w = re.match(r"[^ \t;&|()<>{}]+", t)
+    if not w:
+        return True
+    p = os.path.basename(w.group(0).strip("\"'"))
+    if p == "git":   # git grep / git show print what is already in the repository
+        g = _GIT_SUB.match(t)  # GIT-OPZIONI
+        return bool(g) and g.group(1) in STAMPA_GIT
+    return p in STAMPA  # FILTRO-STAMPA
+
+
+def _verifica_prova(v, run_fs, label, spec_fs):
+    """(True, "") when the Executed proof value holds (format, transcript, filter), else (False, cause)"""
+    m = PROVA_CORPO.match(v)
+    if not m:
+        return False, T("driver-180.c_proof_form", p=v[:200])
+    cmd, estr = m.group(1), m.group(2)
+    if _comando_stampa(cmd):
+        return False, T("driver-180.c_proof_print", c=cmd[:200])
+    if estr in cmd or estr in "\n".join(_sopra_piano(spec_fs)):
+        return False, T("driver-180.c_proof_copied", e=estr[:200])
+    tr = _modulo("transcript", "transcript.py")
+    try:
+        trov = tr.bash_trovato(tr.righe(os.path.join(run_fs, "log", label + ".jsonl")), cmd, estr)  # PROVA-NEL-JSONL
+    except OSError:
+        trov = None
+    if not trov:
+        return False, T("driver-180.c_proof_absent", c=cmd[:200], f="log/%s.jsonl" % label)
+    return True, ""
+
+
+def _verifica_budget(run_fs):
+    tr = _modulo("transcript", "transcript.py")
+    pp = [p for p in (os.path.join(run_fs, "log", l + ".jsonl") for l in _labels(run_fs, r"-plan$")) if os.path.isfile(p)]
+    try:
+        n = tr.conta_risultati(pp, REVISORE)
+        light = [t for p in pp for c in tr.chiamate(tr.righe(p))
+                 if c["name"] in tr.AGENT_TOOLS and c["input"].get("subagent_type") == REVISORE_LIGHT
+                 for _n, t, err, asin in c["results"] if not err and not asin]
+    except OSError:
+        return False, T("driver-180.c_budget_short", n="-", min=BUDGET_RISULTATI)
+    if n >= BUDGET_RISULTATI:  # BUDGET-CONTATO
+        return True, ""
+    for t in light:   # the small size: its one round said STOP, by the script
+        fd, tmp = tempfile.mkstemp(suffix=".txt")
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(_enc(t))
+            rc, out = _run([BASH, _fw(PC), "e1", _fw(tmp)])
+        finally:
+            os.remove(tmp)
+        if rc == 0 and any(l.startswith("E1: STOP") for l in out.replace("\r", "").split("\n")):
+            return True, ""
+    return False, T("driver-180.c_budget_short", n=n, min=BUDGET_RISULTATI)
+
+
+def _verifica_ambito(testo, spec_fs):
+    sopra = _sopra_piano(spec_fs)
+    citabili, ids, sez_amb, sez_req = [], set(), False, False
+    for l in sopra:
+        if re.match(r"^#+[ \t]", l):
+            sez_amb, sez_req = bool(AMBITO_H.match(l)), bool(REQ_H.match(l))
+            continue
+        if sez_amb:
+            c = " ".join(re.sub(r"^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]+", "", l).split())
+            if len(c) >= AMBITO_MIN:
+                citabili.append(c)
+        if sez_req:
+            m = REQ_ID.match(l)
+            if m:
+                ids.add(m.group(1))
+    t = " ".join(testo.split())
+    if not any(c in t for c in citabili):  # AMBITO-CITATO
+        return False, T("driver-180.c_scope_line")
+    if not any(re.search(r"(?<![A-Za-z0-9.])" + re.escape(i) + r"(?![0-9]|\.[0-9])", t) for i in ids):
+        return False, T("driver-180.c_scope_req")
+    return True, ""
+
+
+def _verifica_decisione(tipo, testo, prove, run_fs, label, spec_fs):
+    """(True, "") when the decision of a valid form holds its type's check (mechanical types), else (False, cause);
+    the non-mechanical types are always (True, "")"""
+    if tipo == "proof":
+        if not prove:
+            return False, T("driver-180.c_proof_none")
+        for p in prove:
+            ok, why = _verifica_prova(p, run_fs, label, spec_fs)
+            if not ok:
+                return False, why
+        return True, ""
+    if tipo == "budget":
+        return _verifica_budget(run_fs)
+    if tipo == "cut":
+        rc, out = _run([BASH, _fw(PC), "skeleton", _fw(spec_fs)], cwd=os.path.dirname(spec_fs))
+        if rc == 1 and "Scheletro: SOPRA IL TETTO" in out:  # TAGLIO-RIESEGUITO
+            return True, ""
+        return False, T("driver-180.c_cut_skeleton", rc=rc)
+    if tipo == "scope":
+        return _verifica_ambito(testo, spec_fs)
+    return True, ""
+
+
+def _rossi_di(run_fs, label):
+    """test-red/rossi.json if it is the one of this label (its line «rossi: esito=…» is the last one of
+    log/<label>.rossi), else None: a rossi.json of an earlier test-red is never read for this one"""
+    ro = _read(os.path.join(run_fs, "log", label + ".rossi"))
+    if ro is None:
+        return None
+    try:
+        d = json.load(open(os.path.join(run_fs, "test-red", "rossi.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    rr = [l for l in ro.replace("\r", "").split("\n") if l.startswith("rossi: esito=")]
+    if not isinstance(d, dict) or not rr or rr[-1] != "rossi: esito=%s — %s" % (d.get("esito"), d.get("riassunto")):
+        return None  # ROSSI-DI-QUESTA-FASE
+    return d
+
+
+def _accettate(p):
+    """the deviation texts of log/<label>.deviazioni-test (B13: «<text>\\t<verdict>\\t<sha256 of the diff>», one per
+    line) whose verdict is ACCEPT, whitespace compressed"""
+    acc = set()
+    for l in (_read(p) or "").replace("\r", "").split("\n"):
+        f = l.split("\t")
+        if len(f) >= 2 and re.match(r"ACCEPT\b(?!\s*\|)", f[1].strip()):  # ACCEPT-NON-MODELLO (not the echoed template)
+            acc.add(" ".join(f[0].split()))
+    return acc
+
+
+def righe_dev_impl(run_fs, label):
+    """1.9.0 (K4, K0.6): the driver.log lines of the defective-test deviations accepted in log/<label>.deviazioni-impl,
+    «Deviazione accettata: <label> · test-difettoso · <Tn> · sha=<sha256[:12] of the file>», one per accepted deviation
+    in the order of the file; [] without the file"""
+    p = os.path.join(run_fs, "log", label + ".deviazioni-impl")
+    try:
+        with open(p, "rb") as fh:
+            b = fh.read()
+    except OSError:
+        return []
+    sha, acc, out = hashlib.sha256(b).hexdigest()[:12], _accettate(p), []
+    for l in b.decode("utf-8", "replace").replace("\r", "").split("\n"):
+        t = " ".join(l.split("\t")[0].split())
+        if t in acc and t.startswith(TEST_DIFETTOSO + TEST_RILIEVO):
+            tn = t.split(": ", 1)[1].split(" — ", 1)[0].strip()
+            fam = FAMIGLIA_RILIEVO if t.startswith(TEST_RILIEVO) else FAMIGLIA_DIFETTOSO   # 1.9.3 (S5)
+            r = "%s%s · %s · %s · sha=%s" % (DEV_ACCETTATA_RIGA, label, fam, tn, sha)
+            if r not in out:
+                out.append(r)
+    return out
+
+
+def righe_rilievi(spec_fs, run_fs, label, root):
+    """1.9.3 (S5): the lines of the prompt of the fix <label>: «RILIEVO SU TEST DI ACCETTAZIONE (driver): <key> · <Tn> ·
+    <file>:<riga|-> — <text, at most 200> — <what to do>» for every blocker/major finding of the last review before it
+    that plan-check.sh rilievi-test links to an acceptance test (on the .pre-tree of the first fix after that review,
+    otherwise the current tree: the one this fix starts from), and «TEST CAMBIATO SENZA DICHIARAZIONE (driver): <file> —
+    <key> · <Tn> — …» when the last fix after that review stopped on such a change (log/<fix>.rt-non-dichiarato of
+    run-phase.sh). "" without a review, or when a command fails (no line: the family then has no link, fail-closed)"""
+    n = int(label.split("-")[0])
+    rv = [l for l in _labels(run_fs, r"-review") if int(l.split("-")[0]) < n
+          and os.path.isfile(os.path.join(run_fs, "log", l + ".result.json"))]
+    if not rv:
+        return ""
+    r, nr = rv[-1], int(rv[-1].split("-")[0])
+    fx = [l for l in _labels(run_fs, r"-fix") if nr < int(l.split("-")[0]) < n]
+    pre = [l for l in fx if os.path.isfile(os.path.join(run_fs, "log", l + ".pre-tree"))]
+    if pre:
+        tree = (_read(os.path.join(run_fs, "log", pre[0] + ".pre-tree")) or "").strip()
+    else:
+        rc, tree = _run([BASH, _fw(RS), "tree"], cwd=root)
+        tree = _subst(tree).strip() if rc == 0 else ""
+    if not re.match(r"^[0-9a-f]{40,64}$", tree):
+        return ""
+    rc, out = _run([BASH, _fw(PC), "rilievi-test", _rel(spec_fs, root), "--run-dir", _rel(run_fs, root), "--review", r,
+                    "--albero", tree], cwd=root)
+    if rc != 0:
+        return ""
+    try:
+        ff = json.load(open(os.path.join(run_fs, "log", r + ".result.json"), encoding="utf-8")).get("finding") or []
+    except (OSError, ValueError, AttributeError):
+        return ""
+    testi = {hashlib.sha256(_enc(json.dumps(f, sort_keys=True, ensure_ascii=False))).hexdigest()[:8]:
+             " ".join(str(f.get("testo") or "").split())[:200] for f in ff if isinstance(f, dict)}
+    righe = ""
+    for l in out.replace("\r", "").split("\n"):
+        c = l.split("\t")
+        if len(c) == 4 and c[0] in testi:
+            righe += "RILIEVO SU TEST DI ACCETTAZIONE (driver): %s · %s · %s:%s — %s — %s\n" % (
+                c[0], c[1], c[2], c[3], testi[c[0]], T("driver-193.prompt_finding"))
+    if fx:
+        for l in (_read(os.path.join(run_fs, "log", fx[-1] + ".rt-non-dichiarato")) or "").replace("\r", "").split("\n"):
+            c = l.split("\t")
+            if len(c) == 3:
+                righe += "TEST CAMBIATO SENZA DICHIARAZIONE (driver): %s — %s · %s — %s\n" % (
+                    c[0], c[1], c[2], T("driver-193.prompt_undeclared"))
+    return righe
+
+
+def errore_api(run_fs, label):
+    """(1.8.1, G2-3) the API error of the sub-session: the LAST event `type == "result"` of log/<label>.jsonl, when it
+    has `api_error_status` or `api_error`, as {"limite": usage limit?, "e": api_error, "s": status, "msg": result text};
+    None without the file, if it cannot be read, without a result event or when that event has neither field. Usage
+    limit: status 429, api_error usage_limit_reached or rate_limit*"""
+    ultimo = None
+    try:
+        with open(os.path.join(run_fs, "log", label + ".jsonl"), encoding="utf-8", errors="replace") as fh:  # LEGGE-JSONL
+            for ln in fh:
+                if '"result"' not in ln:
+                    continue
+                try:
+                    o = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(o, dict) and o.get("type") == "result":
+                    ultimo = o
+    except OSError:
+        return None
+    if ultimo is None:
+        return None
+    st, er = ultimo.get("api_error_status"), ultimo.get("api_error")
+    if st in (None, "") and not er:
+        return None
+    er, st = str(er or "-"), "-" if st in (None, "") else str(st)
+    return {"limite": st == "429" or er == "usage_limit_reached" or er.startswith("rate_limit"), "e": er, "s": st,
+            "msg": " ".join(str(ultimo.get("result") or "").split())[:200]}
+
+
+def causa_api(a):
+    """the cause of a STOP on the API error a of errore_api, for a person"""
+    if a["limite"]:
+        return T("driver-181.usage_limit", msg=a["msg"])
+    return T("driver-181.api_error", e=a["e"], s=a["s"], msg=a["msg"])
+
+
+def classifica(fase, run_fs, label, spec_fs):
+    log = lambda s: os.path.join(run_fs, "log", label + s)
+    rel = lambda s: "log/" + label + s
+    one = lambda s: " ".join(str(s).split())
+    # --- TECNICO ---
+    ex = (_read(log(".exit")) or "").strip()
+    if ex != "0":
+        a = errore_api(run_fs, label)   # 1.8.1 (G2-3): the usage limit or the API error, not a mute exit
+        if a:
+            return Classe("TECNICO", "api", causa_api(a), rel(".jsonl"))
+        return Classe("TECNICO", "exit", T("driver-180.c_exit", rc=ex or "-"), rel(".exit"))
+    esito = _first_line(log(".esito"))
+    ok, stop = bool(re.match(RIGA_OK, esito)), bool(re.match(RIGA_STOP, esito))
+    if not ok and not stop:
+        return Classe("TECNICO", "esito", T("driver-180.c_esito", f=rel(".esito")), rel(".esito"))
+    rj = log(".result.json")
+    obj = None
+    if os.path.isfile(rj):
+        errs = result_errors(rj, fase)
+        if errs:
+            return Classe("TECNICO", "result", T("driver.result_invalid", label=label, errs="; ".join(errs[:3])),
+                          rel(".result.json"))
+        obj = json.load(open(rj, encoding="utf-8"))
+    elif fase in FASI_VALIDA:   # valida writes result.json for every valid output: none = output not valid
+        return Classe("TECNICO", "result", T("driver-180.c_no_result", esito=esito[:300]), rel(".esito"))
+    g = [l for l in (_read(log(".gates")) or "").replace("\r", "").split("\n") if l.startswith("gates: esito=")]
+    rossi = _rossi_di(run_fs, label) if fase == "test-red" else None
+    if (g and g[-1].startswith("gates: esito=BLOCKED")) or (rossi and rossi.get("esito") == "BLOCKED"):
+        return Classe("TECNICO", "blocked", T("driver-180.c_blocked", esito=esito[:300]),
+                      rel(".gates") if g and g[-1].startswith("gates: esito=BLOCKED") else "test-red/rossi.json")
+    devs = [one(x) for x in (obj or {}).get("deviazioni") or [] if str(x).strip()]
+    td = [d for d in devs if d.startswith(TEST_DATA)]
+    altre = [d for d in devs if not d.startswith(DIFENSIVA) and not d.startswith(TEST_DATA)]
+    # 1.9.0 (K4): implement/fix, the defective-test family and the deviations that are neither difensiva nor of it
+    tdi = [d for d in devs if d.startswith(TEST_DIFETTOSO)] if fase in FASI_IMPL else []
+    # 1.9.3 (S5): the finding-test family next to it, in the order of the deviations
+    tdi = [d for d in devs if d in tdi or (fase in FASI_IMPL and d.startswith(TEST_RILIEVO))]  # CLASSIFICA-RILIEVO
+    altre_i = [d for d in devs if not d.startswith(DIFENSIVA) and not d.startswith(TEST_DIFETTOSO + TEST_RILIEVO)]
+    stato, decs = _stato_piano(spec_fs) if fase == "plan" else ("", [])
+    nhd = stato.startswith("NEEDS HUMAN DECISION")
+    # B10: every decision of a valid form also passes the check of its type; the not valid ones (form or check), with
+    # their cause, make the STOP RIPRENDIBILE. Only a claim about the code is declassified (D3.1, B10-B11 review): a
+    # `proof` that did not hold, a `spec` with a code anchor (it is a proof); a falsified budget / cut / scope, an absent
+    # line, a form or type not valid are relaunched with the generic line, no declassata (no probe can be born of them)
+    esami = []
+    if fase == "plan" and nhd and decs:
+        for d, prove in _decisioni_e_prove(spec_fs):
+            tipo, testo, why = _decisione(d)
+            if tipo:
+                vale, why = _verifica_decisione(tipo, testo, prove, run_fs, label, spec_fs)
+                if not vale:  # CONTROLLO-DEL-TIPO
+                    tipo = None
+            esami.append((d, tipo, testo if tipo else _testo_decisione(d), why, not tipo and _declassabile(d)))
+    # --- UMANO proven ---
+    if fase == "plan" and nhd and esami:
+        if all(e[1] for e in esami):  # DECISIONE-VALIDA
+            nonm = sorted(set(e[1] for e in esami if e[1] in NON_MECCANICI))
+            causa = T("driver-180.c_decision", d="; ".join("%s — %s" % (e[1], e[2][:200]) for e in esami))
+            if nonm:   # valid, but no script verified it: the STOP says so (the token is the same in every language)
+                causa += " · %s: %s" % (NON_VERIFICATA, ", ".join(nonm))
+                dk = declassate_registro(run_fs)   # DA10: from driver.log, a deleted .ripresa does not erase it
+                if dk:  # DOPO-DECLASSATA
+                    causa += " · " + T("driver-180.c_after_declassed", k=", ".join(dk))
+            return Classe("UMANO", "decisione", causa, spec_fs, tuple(e[2] for e in esami))
+    if fase == "test-red":
+        tt = (rossi or {}).get("test") if isinstance((rossi or {}).get("test"), dict) else {}
+        dk = set(k for _l, r in riprese(run_fs)[0] for k in r.get("declassata") or []) if tt else set()
+        lim = [t for t, v in sorted(tt.items()) if isinstance(v, dict) and v.get("esito") == "limite_dimostrato"
+               and isinstance(v.get("sonda"), dict) and v["sonda"].get("decisione") in dk]  # LIMITE-CON-RIPRESA
+        if lim:
+            return Classe("UMANO", "limite", T("driver-180.c_limit", tests=", ".join(lim)), "test-red/rossi.json")
+        if rossi and rossi.get("conflitti"):
+            return Classe("UMANO", "conflitto", T("driver-180.c_conflict", c=one(rossi["conflitti"][0])[:300]),
+                          "test-red/rossi.json")
+        if altre:
+            return Classe("UMANO", "deviazione", T("driver-180.c_deviation", d="; ".join(altre)[:300]),
+                          rel(".result.json"))
+        if stop and td:   # a test-data deviation the judge did not accept, on a STOP: before (c) and (d)
+            fuori = [d for d in td if d not in _accettate(log(".deviazioni-test"))]
+            if fuori:  # DEVIAZIONE-RIFIUTATA
+                return Classe("UMANO", "deviazione-test", T("driver-180.c_dev_not_accepted", d="; ".join(fuori)[:300]),
+                              rel(".result.json"))
+    if fase == "review":
+        rs = next((l[len("Review status:"):].strip() for l in _review_lines(_read(spec_fs) or "")
+                   if l.startswith("Review status:")), "")
+        if rs.startswith("NEEDS HUMAN DECISION"):
+            return Classe("UMANO", "review", "Review status: NEEDS HUMAN DECISION", spec_fs)
+    # --- OK-DEVIAZIONE, OK ---
+    if ok:
+        if fase == "plan" and (nhd or stato.startswith("DRAFT")):   # an OK line on a plan not approved  # PIANO-OK
+            return Classe("UMANO", "piano", T("driver-180.c_plan_ok", s=stato[:100]), spec_fs)
+        if fase == "test-red" and td:
+            acc = _accettate(log(".deviazioni-test"))
+            fuori = [d for d in td if d not in acc]
+            if not fuori and not altre and obj.get("esito") == "OK" and one(obj.get("bloccato_su")).lower() in NESSUNO:
+                return Classe("OK-DEVIAZIONE", "deviazione-test", T("driver-180.c_ok_dev", n=len(td)),
+                              rel(".deviazioni-test"))
+            return Classe("UMANO", "deviazione-test", T("driver-180.c_dev_not_accepted", d="; ".join(fuori or td)[:300]),
+                          rel(".result.json"))
+        if tdi:   # 1.9.0 (K4): every non-difensiva deviation of the family, every one accepted by script and judge
+            acc = _accettate(log(".deviazioni-impl"))
+            fuori = [d for d in tdi if d not in acc]
+            if not fuori and not altre_i and obj.get("esito") == "OK" and one(obj.get("bloccato_su")).lower() in NESSUNO:
+                return Classe("OK-DEVIAZIONE", "deviazione-impl", T("driver-190.c_ok_dev_impl", n=len(tdi)),
+                              rel(".deviazioni-impl"))  # OK-DEVIAZIONE-IMPL
+            return Classe("UMANO", "deviazione-impl", T("driver-190.c_dev_impl", d="; ".join(fuori or altre_i)[:300]),
+                          rel(".result.json"))
+        jr = _json_rule(rj) if obj is not None else "OK|"
+        if not jr.startswith("OK|"):   # an OK line that its result.json does not hold (fail-closed)
+            return Classe("UMANO", "json", jr.split("|", 1)[-1] or esito[:300], rel(".result.json"))
+        return Classe("OK", "ok", esito[:300], rel(".esito"))
+    # --- RIPRENDIBILE (STOP only) ---
+    if fase == "plan" and stato.startswith("DRAFT"):  # RIPRESA-DRAFT
+        return Classe("RIPRENDIBILE", "draft", T("driver-180.c_draft"), rel(".result.json"))
+    if fase == "plan" and nhd:
+        why = T("driver-180.c_dec_absent") if not esami else next(e[3] for e in esami if not e[1])
+        return Classe("RIPRENDIBILE", "decisione", why, spec_fs, tuple(e[2] for e in esami if not e[1]),
+                      tuple(e[2] for e in esami if not e[1] and e[4]))
+    if fase == "test-red" and rossi:
+        # B12: the token rosso_simbolo of rossi (which also applies the module's regexes of maat.json) and its
+        # «simbolo»: the driver does not match the messages again, so rossi and classifica cannot diverge
+        sim, simboli = [], []
+        for t, v in sorted(((rossi.get("test") or {}) if isinstance(rossi.get("test"), dict) else {}).items()):
+            if not isinstance(v, dict):
+                continue
+            if v.get("esito") == "rosso_simbolo":  # ROSSO-SIMBOLO
+                simboli.append(one(v.get("simbolo") or v.get("messaggio") or v.get("motivo") or "")[:120])
+                sim.append("%s: %s" % (t, simboli[-1]))
+        if sim:   # decisioni: the missing symbols (DA9: the progress of a test-red resume)
+            return Classe("RIPRENDIBILE", "simbolo", T("driver-180.c_symbol", s="; ".join(sim)[:400]),
+                          "test-red/rossi.json", tuple(sorted(set(simboli))))
+    if fase in FASI_RIPRESA:  # RIPRESA-SOLO-PLAN-TEST-RED
+        tr = _modulo("transcript", "transcript.py")
+        try:
+            ap = tr.aperti_alla_chiusura(tr.righe(log(".jsonl")))
+        except OSError:
+            ap = []
+        if ap:
+            return Classe("RIPRENDIBILE", "aperti", T("driver-180.c_open", ids=", ".join(ap)), rel(".jsonl"))
+    if fase == "test-red" and td:   # a STOP whose test-data deviations were all accepted: the phase's own cause
+        return Classe("UMANO", "deviazione-test", esito[:300], rel(".result.json"))
+    if tdi:   # 1.9.0 (K4): a STOP with a defective-test deviation (run-phase did not accept it): the cause of the .esito
+        return Classe("UMANO", "deviazione-impl", esito[:300], rel(".result.json"))
+    return Classe("UMANO", "stop", esito[:300], rel(".esito"))
+
+
+# ─────────────────────────────────────────────────────────────── resumes (1.8.0, B9)
+# A STOP that classifica calls RIPRENDIBILE makes the driver write log/<label>.ripresa ON THE STOPPED PHASE (before the
+# relaunch), one «campo=valore» per line, plus one «declassata: <key>» line per Open decision made non-valid (D3):
+#   classe= regola= fase= causa= prova= esito=rilancio|limite|senza-progresso n=<resumes of the cycle after this one>
+#   n_fase=<of this phase type> max=<ciclo.riprese> state=<State at the STOP> piano=<plan fingerprint> rilievi=<keys|->
+# and the same write in driver.log: «Ripresa: <label> · esito=… · n=… · declassata=<keys|-> · sha=<sha256[:12] of the
+# file>»: driver.log is the driver's register, the phases do not write it, and the sha binds the line to the content. A
+# .ripresa without its line is ignored (by `next` R1/R2, the progress check and the relaunch), with an AVVISO from
+# `next`. Limits per CYCLE (DA5), COUNTED FROM THE LINES of driver.log (DA10, B9 review: deleting or editing a .ripresa
+# never lowers the count; R1, lint2 and rossi use only a file that matches its line): ciclo.riprese per phase type
+# (default 2; 0 = the behaviour of 1.7), RIPRESE_CICLO in all; only esito=rilancio counts. Progress: the same plan
+# fingerprint and the same open findings as the previous resume of the same phase type -> senza-progresso; for test-red
+# (DA9) the open findings also carry sha256[:8] of the sorted missing symbols (rule simbolo), else of the cause.
+RIPRESE_DEFAULT, RIPRESE_CICLO = 2, 3
+RIPRESA_PAROLA = {"plan": "PLAN", "test-red": "TEST-RED"}   # the phases with a resume procedure, their Next word
+
+
+def _radice_git(d):
+    rc, top = _run(["git", "rev-parse", "--show-toplevel"], cwd=d)
+    return os.path.normpath(_subst(top)) if rc == 0 and top.strip() else d
+
+
+_AVVISI_RIPRESE = set()   # the AVVISO of an unreadable ciclo.riprese, once per process
+
+
+def riprese_max(root, avvisa=None):
+    """ciclo.riprese: FIC_RIPRESE (digits) > maat.json of the project (MAAT_CONFIG, else <root>/.claude/maat.json) >
+    RIPRESE_DEFAULT. A value that cannot be read (FIC_RIPRESE not a number, maat.json invalid) -> 0: no resumes, the
+    STOP of 1.7 (fail-closed), said once per process with an AVVISO to `avvisa` (B9 review)."""
+    r = _riprese_max(root)
+    if r[1] and avvisa and r[1] not in _AVVISI_RIPRESE:
+        _AVVISI_RIPRESE.add(r[1])
+        avvisa("AVVISO: " + T("driver-180.riprese_illeggibili", why=r[1]))
+    return r[0]
+
+
+def _riprese_max(root):
+    v = os.environ.get("FIC_RIPRESE", "")
+    if v:
+        return (int(v), "") if v.isdigit() else (0, "FIC_RIPRESE=" + v[:40])
+    saved, sys.stderr = sys.stderr, io.StringIO()   # the reader's errors belong to maat-config valida, not here
+    try:
+        mc = _modulo("maat_config_driver", "maat-config.py")
+        mj = os.environ.get("MAAT_CONFIG") or os.path.join(root, ".claude", "maat.json")
+        try:
+            cfg, _p = mc.carica(mj)
+        except mc.Uscita as u:
+            return (RIPRESE_DEFAULT, "") if u.codice == 4 else (0, shown(mj))
+    except Exception:
+        return 0, "maat-config.py"
+    finally:
+        sys.stderr = saved
+    r = (cfg.get("ciclo") or {}).get("riprese", RIPRESE_DEFAULT)
+    return (r, "") if isinstance(r, int) and not isinstance(r, bool) and r >= 0 else (0, "ciclo.riprese=%s" % r)
+
+
+def chiave_decisione(t):
+    """the key of an Open decision text: sha256 of the text with whitespace compressed, trimmed, lower case, 8 hex"""
+    return hashlib.sha256(_enc(" ".join(t.split()).lower())).hexdigest()[:8]
+
+
+def impronta_piano(spec_fs):
+    """the plan fingerprint of a resume: sha256 of the lines of the plan zone (not the changelog, not the review), 12 hex"""
+    return hashlib.sha256(_enc("\n".join(_zona_piano(spec_fs)))).hexdigest()[:12]
+
+
+def chiavi_rilievi(rj):
+    """the keys of the open findings of a result.json (`finding`, each one sha256 of its JSON, 8 hex), sorted, or «-»"""
+    try:
+        ff = json.load(open(rj, encoding="utf-8")).get("finding") or []
+    except (OSError, ValueError, AttributeError):
+        ff = []
+    kk = sorted({hashlib.sha256(_enc(json.dumps(f, sort_keys=True, ensure_ascii=False))).hexdigest()[:8] for f in ff})
+    return ",".join(kk) or "-"
+
+
+def _ripresa_testo(d):
+    campi = ("classe", "regola", "fase", "causa", "prova", "esito", "n", "n_fase", "max", "state", "piano", "rilievi")
+    return "".join("%s=%s\n" % (k, " ".join(str(d.get(k, "")).split())) for k in campi) + "".join(
+        "declassata: %s\n" % k for k in d.get("declassata") or [])
+
+
+def _ripresa_riga(label, d, sha):
+    return "Ripresa: %s · esito=%s · n=%s · declassata=%s · sha=%s" % (
+        label, d.get("esito"), d.get("n"), ",".join(d.get("declassata") or []) or "-", sha)
+
+
+def _ripresa_leggi(t):
+    d = {"declassata": []}
+    for l in t.replace("\r", "").split("\n"):
+        if l.startswith("declassata: "):
+            d["declassata"].append(l[len("declassata: "):].strip())
+        elif "=" in l:
+            k, _, v = l.partition("=")
+            d.setdefault(k, v)
+    return d
+
+
+def riprese(run_fs):
+    """([(label, record)] of the REGISTERED .ripresa files in label order, [labels of the ignored ones])"""
+    log_t = (_read(os.path.join(run_fs, "driver.log")) or "").replace("\r", "")
+    righe = set(l.split(" ", 1)[1] for l in log_t.split("\n") if " Ripresa: " in l)
+    reg, ign = [], []
+    for n in sorted((n for n in _names(run_fs) if n.endswith(".ripresa")), key=_numkey):
+        label = n[:-len(".ripresa")]
+        b = (_read(os.path.join(run_fs, "log", n)) or "").replace("\r", "")
+        d = _ripresa_leggi(b)
+        if _ripresa_riga(label, d, hashlib.sha256(_enc(b)).hexdigest()[:12]) in righe:  # RIPRESA-REGISTRATA
+            reg.append((label, d))
+        else:
+            ign.append(label)
+    return reg, ign
+
+
+def stop_umani(run_fs):
+    """{label: State} of the final UMANO STOPs on an OK line of a plan phase, from the «Stop umano:» lines of driver.log
+    (B9 fix 2; the last line of a label wins)"""
+    out = {}
+    for l in (_read(os.path.join(run_fs, "driver.log")) or "").replace("\r", "").split("\n"):
+        m = STOP_UMANO_RX.search(l)
+        if m:
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def rilanci_registro(run_fs):
+    """the labels of the resumes esito=rilancio of the cycle, from the «Ripresa:» lines of driver.log (DA10: whatever
+    the files say), in order, each once"""
+    out = []
+    for l in (_read(os.path.join(run_fs, "driver.log")) or "").replace("\r", "").split("\n"):
+        m = re.search(r" Ripresa: (\S+) · esito=rilancio · ", l)
+        if m and m.group(1) not in out:
+            out.append(m.group(1))
+    return out
+
+
+def declassate_registro(run_fs):
+    """the keys declassified in the cycle, from the declassata= field of the «Ripresa:» lines of driver.log (DA10: a
+    deleted or edited .ripresa does not erase them), sorted"""
+    kk = set()
+    for l in (_read(os.path.join(run_fs, "driver.log")) or "").replace("\r", "").split("\n"):
+        m = re.search(r" Ripresa: \S+ · esito=\S+ · n=\S* · declassata=(\S+) · ", l)
+        if m and m.group(1) != "-":
+            kk.update(k for k in m.group(1).split(",") if k)
+    return sorted(kk)
+
+
+def n_rilanci(run_fs):
+    return len(rilanci_registro(run_fs))  # CONTA-DAL-REGISTRO
+
+
+def scrivi_ripresa(run_fs, label, d, ev):
+    b = _ripresa_testo(d)
+    with open(os.path.join(run_fs, "log", label + ".ripresa"), "wb") as fh:
+        fh.write(_enc(b))
+    ev(_ripresa_riga(label, d, hashlib.sha256(_enc(b)).hexdigest()[:12]))
+
+
+def chiave_causa(fase, c):
+    """DA9: the part of the open findings of a test-red resume: sha256[:8] of the sorted missing symbols (rule simbolo,
+    Classe.decisioni), else of the cause with whitespace compressed; "" for the other phases"""
+    if fase != "test-red":
+        return ""
+    base = "\n".join(sorted(set(c.decisioni))) if c.regola == "simbolo" and c.decisioni else " ".join(c.causa.split())
+    return hashlib.sha256(_enc(base)).hexdigest()[:8]
+
+
+def decidi_ripresa(fase, run_fs, label, spec_fs, c, state, rmax, root=None):
+    """the record of a RIPRENDIBILE STOP: rilancio, or limite / senza-progresso (a final UMANO STOP)"""
+    reg = [d for _l, d in riprese(run_fs)[0]]
+    ril = rilanci_registro(run_fs)  # LIMITI-DAL-REGISTRO
+    n_tot, n_fase = len(ril), len([l for l in ril if _phase_of(l) == fase])
+    ril_k = chiavi_rilievi(os.path.join(run_fs, "log", label + ".result.json"))
+    kc = chiave_causa(fase, c)
+    pv = _rel(c.prova, root) if root and os.path.isabs(c.prova) else c.prova   # never an absolute path in the prompt
+    d = {"classe": c.classe, "regola": c.regola, "fase": fase, "causa": c.causa, "prova": pv, "max": rmax,
+         "state": state, "piano": impronta_piano(spec_fs), "rilievi": ril_k + (";" + kc if kc else ""),  # CAUSA-TEST-RED
+         "declassata": [chiave_decisione(t) for t in c.declassate] if c.regola == "decisione" else []}  # DECLASSATA
+    prec = [x for x in reg if x.get("fase") == fase]
+    if kc:   # DA9: the progress of a test-red resume is its cause only (plan and findings hardly change there)
+        uguale = bool(prec) and (prec[-1].get("rilievi") or "").rsplit(";", 1)[-1] == kc  # PROGRESSO-TEST-RED
+    else:
+        uguale = bool(prec) and prec[-1].get("piano") == d["piano"] and prec[-1].get("rilievi") == d["rilievi"]
+    if uguale:  # PROGRESSO
+        d.update(esito="senza-progresso", n=n_tot, n_fase=n_fase)
+    elif n_fase >= rmax or n_tot >= RIPRESE_CICLO:  # LIMITE-RIPRESE
+        d.update(esito="limite", n=n_tot, n_fase=n_fase)
+    else:
+        d.update(esito="rilancio", n=n_tot + 1, n_fase=n_fase + 1)
+    return d
+
+
+def ripresa_in_corso(run_fs, fase, state):
+    """the registered record that makes this launch of `fase` a resume: the last phase launched is a STOP of the same
+    phase with a .ripresa esito=rilancio taken at this State; else None"""
+    labs = _labels(run_fs, ".")
+    if not labs:
+        return None
+    reg = dict(riprese(run_fs)[0])
+    d = reg.get(labs[-1])
+    if d and d.get("esito") == "rilancio" and d.get("fase") == fase and d.get("state") == state \
+            and re.match(RIGA_STOP, _first_line(os.path.join(run_fs, "log", labs[-1] + ".esito"))):
+        return d
+    return None
+
+
+def riga_ripresa(rip, spec_fs, label=None):
+    """the prompt line of a relaunch: «RIPRESA (driver): <n>/<max> — <cause> — open findings: <file>»; for declassified
+    Open decisions (B10, D3) «RIPRESA (driver): <n>/<max> — <human decision without an executed proof> — decisione
+    <key>: <text> (<cause>) — open findings: <file>», one «decisione <key>: <text>» per declassata: key of the .ripresa
+    (the text from the spec, whose State is the one of the STOP). For the rule decisione the file of the open findings is
+    the result.json of the stopped phase <label> (its proof is the spec, which holds no findings: B10-B11 review)"""
+    testa = "RIPRESA (driver): %s/%s — " % (rip.get("n_fase"), rip.get("max"))
+    kk = rip.get("declassata") or []
+    f = "log/%s.result.json" % label if label and rip.get("regola") == "decisione" else rip.get("prova")  # RILIEVI-RESULT
+    if rip.get("regola") == "simbolo":   # B12 (D4.3): the missing stubs, and what to do with them
+        return testa + "%s — %s\n" % (rip.get("causa"), T("driver-180.ripresa_stub"))  # RIGA-STUB
+    if rip.get("regola") != "decisione" or not kk:
+        return testa + "%s — %s\n" % (rip.get("causa"), T("driver-180.ripresa_aperti", f=f))
+    testi = {}
+    for d, _p in _decisioni_e_prove(spec_fs):
+        testi.setdefault(chiave_decisione(_testo_decisione(d)), _testo_decisione(d))
+    return testa + "%s — %s (%s) — %s\n" % (T("driver-180.ripresa_decisione"), " — ".join(
+        "decisione %s: %s" % (k, " ".join(testi.get(k, "?").split())[:300]) for k in kk), rip.get("causa"),
+        T("driver-180.ripresa_aperti", f=f))
+
+
+def messaggio_ripresa(d):
+    """the reason of a final STOP that a resume became (limite, senza-progresso)"""
+    if d.get("esito") == "senza-progresso":
+        return T("driver-180.ripresa_senza", causa=d.get("causa"))
+    return T("driver-180.ripresa_limite", n=d.get("n"), tot=RIPRESE_CICLO, nf=d.get("n_fase"), max=d.get("max"),
+             fase=d.get("fase"), causa=d.get("causa"))
 
 
 # ─────────────────────────────────────────────────────────────── implement batches and lanes (step 5)
@@ -1647,7 +2827,7 @@ def cmd_run(argv):
     cpk = os.environ.get("FIC_CONTEXT_PACK") or CPK
     spec_fs, entrati = None, set()
     visti = set()   # (spec, State) from which we already moved to another spec of the chain without launching anything
-    prev, launched = None, 0
+    prev, launched, avvisi = None, 0, set()
 
     def entra(p):
         nonlocal spec_fs, name, run_fs, root, ev
@@ -1677,6 +2857,7 @@ def cmd_run(argv):
     if fd:
         ev("AVVISO: " + T("driver-engine.fic_driver_tolta", v=fd))
     cs_test = os.environ.get("FIC_CYCLE_STATE", "")
+    no_dev = "--no-dev" in flags   # 1.9.3 (S8): from the flags only, never from the environment
 
     while True:
         if spec_fs not in entrati:
@@ -1685,12 +2866,17 @@ def cmd_run(argv):
                              and not os.path.isfile(os.path.join(run_fs, "log", n[:-8] + ".exit")))
             if running:
                 return fine("RUNNING", T("driver.running", label=running[-1]), 4)
-        out = _next_da_script(cs_test, spec_fs) if cs_test else cycle_state(spec_fs)
+        out = _next_da_script(cs_test, spec_fs, no_dev) if cs_test else cycle_state(spec_fs, no_dev)
         state = next((l[7:] for l in out if l.startswith("State: ")), "")
         nx = out[-1][6:] if out and out[-1].startswith("Next: ") else ""
         word = nx.split(" ", 1)[0]
+        for l in out:   # 1.8.0: a .ripresa not registered in driver.log, said once per invocation
+            if l.startswith("AVVISO: ") and l not in avvisi:
+                avvisi.add(l)
+                ev(l)
         ev("Next: " + nx)
-        if prev is not None and word == prev[0] and state == prev[1]:  # ANTI-LOOP
+        nrip = n_rilanci(run_fs)   # 1.8.0: the key of the anti-loop is (word, state, resumes of the cycle)
+        if prev is not None and word == prev[0] and state == prev[1] and nrip == prev[3]:  # ANTI-LOOP
             return fine("STOP", T("driver.antiloop", label=prev[2], state=state, next=nx), 1)
         # M2: the chain. WAIT naming a ring -> that ring; DONE of a ring -> the mother, which names the
         # next ring or the closing. Same budget, same anti-loop; a hand-over already made with no launches
@@ -1699,7 +2885,7 @@ def cmd_run(argv):
         if word == "WAIT":
             m = re.search(r"\((spec-[A-Za-z0-9._-]+)\)", nx)
             dest = os.path.join(os.path.dirname(spec_fs), m.group(1) + ".md") if m else ""
-        elif word == "DONE":
+        elif word in ("DONE", "DEV-PENDING"):   # 1.9.3 (S8): the DEV-PENDING of a ring goes back to the mother as DONE
             m = next((re.match(r"Catena: anello [0-9]+/[0-9]+ di (spec-[A-Za-z0-9._-]+)$", l) for l in out
                       if l.startswith("Catena: anello ")), None)
             dest = os.path.join(os.path.dirname(spec_fs), m.group(1) + ".md") if m else ""
@@ -1712,6 +2898,8 @@ def cmd_run(argv):
             continue
         if word == "DONE":
             return fine("DONE", nx, 0)
+        if word == "DEV-PENDING":   # 1.9.3 (S8): never DONE, never exit 0
+            return fine("DEV_PENDING", T("driver-193.dev_done", what=nx.split(" — ", 1)[-1]), 5)
         if word == "WAIT":
             return fine("WAIT", nx, 3)
         if word == "STOP":
@@ -1734,7 +2922,7 @@ def cmd_run(argv):
             if azione == "stop":
                 return fine("STOP", perche, 1)
             if azione == "riapri":   # E2: the plan phase again, with --full, before anything else
-                if prev is not None and prev[0] == "PLAN" and prev[1] == state:
+                if prev is not None and prev[0] == "PLAN" and prev[1] == state and prev[3] == nrip:
                     return fine("STOP", T("driver.antiloop", label=prev[2], state=state, next=nx), 1)
                 word, fase, riapertura = "PLAN", "plan", perche
                 ev("Next: PLAN — " + T("driver-170.e2_reopen"))
@@ -1760,12 +2948,34 @@ def cmd_run(argv):
             extra = "RIAPERTURA (driver): %s — %s\n" % (riapertura, T("driver-170.e2_reopen"))
         elif fase == "review" and piccola:
             extra = "TAGLIA (driver): piccola — %s\n" % T("driver-170.review_line")
+        rmax = riprese_max(root, ev)
+        rip = ripresa_in_corso(run_fs, fase, state) if rmax > 0 else None   # resumes off: never the line  # RIGA-SE-ATTIVE
+        if rip:   # 1.8.0: the relaunch of a stopped phase, with the file of its open findings
+            extra += riga_ripresa(rip, spec_fs, _labels(run_fs, ".")[-1])
+        if fase == "review":   # B11: a probe disproved in test-red: the declassified claim next to its row
+            trl = _labels(run_fs, r"-test-red$")
+            ro = _rossi_di(run_fs, trl[-1]) if trl else None
+            dk = set(k for _l, r in riprese(run_fs)[0] for k in r.get("declassata") or []) if ro else set()
+            for tid, v in sorted(((ro or {}).get("test") or {}).items() if isinstance((ro or {}).get("test"), dict) else []):
+                s = v.get("sonda") if isinstance(v, dict) and v.get("esito") == "sonda_smentita" else None
+                if isinstance(s, dict) and s.get("decisione") in dk:  # SMENTITA-CON-RIPRESA
+                    extra += "SONDA SMENTITA (driver): %s — %s — decisione %s — %s\n" % (
+                        tid, " ".join(str(s.get("affermazione")).split())[:300], s.get("decisione"),
+                        T("driver-180.review_disproved"))
+        if fase == "fix":   # 1.9.3 (S5): the findings of the review on acceptance tests, mapped by the driver
+            extra += righe_rilievi(spec_fs, run_fs, label, root)
+        if fase == "review":   # B10: the human decisions of the plan that no script verified, for the reviewer
+            for l in (_read(os.path.join(run_fs, "driver.log")) or "").replace("\r", "").split("\n"):
+                if " " + NON_VERIFICATA_RIGA in l:
+                    extra += "DECISIONE NON VERIFICATA (driver): %s — %s\n" % (
+                        l.split(NON_VERIFICATA_RIGA, 1)[1], T("driver-180.review_unverified"))
         os.makedirs(os.path.join(run_fs, "prompts"), exist_ok=True)
         pf = os.path.join(run_fs, "prompts", label + ".md")
         with open(pf, "wb") as fh:
             fh.write(_enc(" ".join(["/maat:full-implementation-cycle", "--worker=" + fase, name] + pflags) + "\n"
                           + (riga_lotti + "\n" if riga_lotti else "") + extra))
         env = dict(os.environ)
+        env["FIC_NO_DEV"] = "1" if no_dev else ""   # 1.9.3 (S8): always set, never inherited  # S8-FIC-NO-DEV
         if corsie:
             env["FIC_CORSIE"] = _fw(corsie)
         if fase == "implement" and piccola:   # 1.7.0: the small size has a single lane
@@ -1797,9 +3007,54 @@ def cmd_run(argv):
         if prc != 0:
             why = {2: T("driver.rp2"), 3: T("driver.rp3"), 5: T("driver.rp5"),
                    6: T("driver.rp6")}.get(prc) or T("driver.rp_other", rc=prc)
-            return fine("STOP", "run-phase exit %d (%s): %s" % (prc, why, _tail(err)), 1)
+            # 1.8.1 (G2-3): the usage limit (or another API error) of the sub-session is the reason, from its jsonl;
+            # the usage limit also gets its driver.log line. No error and no stderr: «(stderr vuoto)», never nothing
+            a, t = errore_api(run_fs, label), _tail(err)
+            if a and a["limite"]:
+                ev("%s%s · %s · %s" % (LIMITE_USO_RIGA, label, a["e"], a["s"]))  # RIGA-LIMITE-USO
+            causa = causa_api(a) + (" · " + t if t else "") if a else t or T("driver-181.stderr_empty")
+            return fine("STOP", "run-phase exit %d (%s): %s" % (prc, why, causa), 1)
+        if fase in FASI_IMPL and re.match(RIGA_OK, esito):
+            # 1.9.0 (K4, K0.6): an accepted defective-test correction is registered in driver.log, whatever ciclo.riprese:
+            # the count of one correction per test per cycle (run-phase.sh) reads these lines too
+            ci = classifica(fase, run_fs, label, spec_fs)
+            if ci.classe == "OK-DEVIAZIONE" and ci.regola == "deviazione-impl":
+                for r in righe_dev_impl(run_fs, label):  # RIGA-DEVIAZIONE-ACCETTATA
+                    ev(r)
+        if rmax > 0 and re.match(RIGA_OK, esito):
+            # B9 review: classifica after an OK line too (a plan OK on a DRAFT spec is UMANO, not the uncounted DRAFT ->
+            # PLAN row of 1.7); OK and OK-DEVIAZIONE go on, TECNICO goes on to the checks of 1.7 below
+            c = classifica(fase, run_fs, label, spec_fs)  # CLASSIFICA-OK
+            if c.classe == "UMANO":
+                pv = c.prova if os.path.isabs(c.prova) else os.path.join(run_fs, c.prova)
+                if fase == "plan":   # B9 fix 2: registered, so that the next invocation stops too (row R4 of next)
+                    st_ok = stato_stop_umano(_next_da_script(cs_test, spec_fs, no_dev) if cs_test else cycle_state(spec_fs, no_dev),
+                                             spec_fs)  # STATO-STOP-UMANO
+                    ev("%s%s · regola=%s · state=%s" % (STOP_UMANO_RIGA, label, c.regola, st_ok))  # STOP-UMANO-REGISTRATO
+                if c.regola == "decisione" and NON_VERIFICATA in c.causa:   # B10-B11 review: as on a STOP line
+                    ev("%s%s · %s" % (NON_VERIFICATA_RIGA, label, " ".join(c.causa.split())[:600]))  # NON-VERIFICATA-OK
+                return fine("STOP", esito + " · " + c.causa + " · " + T("driver-180.prova", f=_rel(pv, root)), 1)
         if re.match(RIGA_STOP, esito):
-            return fine("STOP", esito, 1)
+            # 1.8.0 (§Tassonomia): the class of the STOP. TECNICO as in 1.7; UMANO final, with its proof; RIPRENDIBILE:
+            # .ripresa on this phase, then the relaunch through `next` (row R1) or a final STOP at the limit
+            c = classifica(fase, run_fs, label, spec_fs) if rmax > 0 else None  # CLASSIFICA
+            if c is None or c.classe == "TECNICO":
+                return fine("STOP", esito, 1)
+            if c.classe != "RIPRENDIBILE":
+                pv = c.prova if os.path.isabs(c.prova) else os.path.join(run_fs, c.prova)
+                if c.regola == "decisione":   # B10: the decisions and what verified them (or not) in the line
+                    if NON_VERIFICATA in c.causa:   # the register cycle-report.py and the review prompt read
+                        ev("%s%s · %s" % (NON_VERIFICATA_RIGA, label, " ".join(c.causa.split())[:600]))
+                    return fine("STOP", esito + " · " + c.causa + " · " + T("driver-180.prova", f=_rel(pv, root)), 1)
+                return fine("STOP", esito + " · " + T("driver-180.prova", f=_rel(pv, root)), 1)
+            st_stop = next((l[7:] for l in (_next_da_script(cs_test, spec_fs, no_dev) if cs_test else cycle_state(spec_fs, no_dev))
+                            if l.startswith("State: ")), "")
+            d = decidi_ripresa(fase, run_fs, label, spec_fs, c, st_stop, rmax, root)
+            scrivi_ripresa(run_fs, label, d, ev)
+            if d["esito"] != "rilancio":
+                return fine("STOP", messaggio_ripresa(d), 1)
+            prev = (word, state, label, nrip)
+            continue
         rj = os.path.join(run_fs, "log", label + ".result.json")
         if os.path.isfile(rj):
             errs = result_errors(rj, fase)
@@ -1827,8 +3082,18 @@ def cmd_run(argv):
                         if mo:
                             da = mo.group(1)
                             break
-                return fine("STOP", T("driver.nv_done", what=da or T("driver.nv_no_detail")), 1)
-        prev = (word, state, label)
+                # 1.9.3 (S7): why finalize.sh did not promote it (its line «promozione: no — <reason>»)
+                pn = [l[len("promozione: no — "):] for l in _records((_read(os.path.join(run_fs, "log", label + ".finalize"))
+                                                                     or "").replace("\r", ""))
+                      if l.startswith("promozione: no — ")]
+                # 1.9.3 (S8): with --no-dev, why it did not become DEV_PENDING either (its line «DEV_PENDING: no — <reason>»)
+                pn += [l[len("DEV_PENDING: no — "):] for l in _records((_read(os.path.join(run_fs, "log", label + ".finalize"))
+                                                                       or "").replace("\r", ""))
+                       if l.startswith("DEV_PENDING: no — ")]
+                pn = ["; ".join(pn)] if pn else []
+                return fine("STOP", T("driver.nv_done", what=da or T("driver.nv_no_detail")) +
+                            (T("driver-193.nv_not_promoted", why=pn[0]) if pn else ""), 1)
+        prev = (word, state, label, nrip)
 
 
 # ─────────────────────────────────────────────────────────────── corpus fingerprint and helpers of the tests
@@ -1837,9 +3102,10 @@ def _hash(p):
     return hashlib.sha256(d).hexdigest()
 
 
-def _next_da_script(cs, spec_fs):
-    """The lines of the script cs (FIC_CYCLE_STATE, tests only): the source of Next/State instead of our own `next`."""
-    _, o = _run([BASH, _fw(cs), shown(spec_fs)])
+def _next_da_script(cs, spec_fs, no_dev=False):
+    """The lines of the script cs (FIC_CYCLE_STATE, tests only): the source of Next/State instead of our own `next`
+    (1.9.3, S8: with --no-dev it gets the option, as `next` does)."""
+    _, o = _run([BASH, _fw(cs), shown(spec_fs)] + (["--no-dev"] if no_dev else []))
     return _subst(o.replace("\r", "")).split("\n")
 
 
@@ -1937,11 +3203,15 @@ def main(argv):
         return _uso()
     cmd, rest = argv[0], argv[1:]
     if cmd == "next":
+        nd = "--no-dev" in rest   # 1.9.3 (S8): a parameter of next (cycle-state.sh --no-dev), never the environment
+        rest = [a for a in rest if a != "--no-dev"]
         if len(rest) != 1 or not os.path.isfile(rest[0]):
             print(T("driver.usage_next"), file=sys.stderr)
             return 2
-        sys.stdout.write("\n".join(cycle_state(rest[0])) + "\n")
+        sys.stdout.write("\n".join(cycle_state(rest[0], nd)) + "\n")
         return 0
+    if cmd == "causa-dev":
+        return cmd_causa_dev(rest)
     if cmd == "run":
         return cmd_run(rest)
     if cmd == "valida":
@@ -1950,6 +3220,8 @@ def main(argv):
         return cmd_valida(*rest)
     if cmd == "impronta":
         return cmd_impronta(rest)
+    if cmd == "codice":
+        return cmd_codice(rest)
     if cmd == "righe":
         return cmd_righe(rest)
     return _uso()

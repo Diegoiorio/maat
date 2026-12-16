@@ -218,6 +218,33 @@ if [ "$RAD" = "$PKG" ]; then GROUP=""; else GROUP=${RAD#"$PKG"/}; fi   # the roo
 G=${GROUP:+/$GROUP}                                                  # "$DST$G" = the module root in the copy
 SRC=$(cd "$ROOT/$PKG" 2>/dev/null && pwd) || { echo "vitest-fast: $(msg test-fast.pkg_missing pkg="$PKG" root="$ROOT")" >&2; exit 64; }
 export MAAT_MODULO=$MODULO   # the copia commands and a nested call of the reader see the same module
+# 1.9.3 (S11): the module's copia_anche (single reader), folders of the repository its tests read as data. One that
+# CONTAINS radice_pacchetti (".", the repo root, a parent of the module) is refused before any copy: copying it would
+# sync most of the repository from /mnt/c and, with --delete, rewrite the copy of the module outside the manifest.
+CA_DIRS=()
+anche_leggi() {
+  local tutto idx a
+  tutto=$(mc leggi --tutto) || return 1
+  idx=$(printf '%s\n' "$tutto" | awk -F'\t' -v m="$MODULO" '$1 ~ /^moduli\.[0-9]+\.nome$/ && $2 == m { split($1, x, "."); print x[2]; exit }')
+  [ -n "$idx" ] || return 1
+  while IFS= read -r a; do
+    a=${a//\\//}; while [ "${a#./}" != "$a" ]; do a=${a#./}; done
+    while [ "${a%/}" != "$a" ]; do a=${a%/}; done
+    [ "$a" = . ] && a=""
+    CA_DIRS+=("$a")
+  done < <(printf '%s\n' "$tutto" | awk -F'\t' -v p="moduli.$idx.copia_anche." 'index($1, p) == 1 { print $2 }')
+}
+anche_leggi || { echo "vitest-fast: esito=BLOCKED ($(msg test-fast-193.anche_failed a="maat.json")) luogo=-"; exit 3; }
+for a in ${CA_DIRS[@]+"${CA_DIRS[@]}"}; do
+  # 1.9.3 (review): only a relative path inside the repository (the rel_ok rule of counterproof.sh): an absolute one, a
+  # drive letter or a «..» segment would make the rsync --delete below write outside the copy
+  if [ "${a#/}" != "$a" ] || [[ $a =~ ^[A-Za-z]: ]] || [[ /$a/ == */../* ]]; then   # ANCHE-PERCORSO
+    echo "vitest-fast: esito=BLOCKED ($(msg test-fast-193.anche_path a="$a" module="$MODULO")) luogo=-"; exit 3
+  fi
+  if [ -z "$a" ] || [ "$PKG" = "$a" ] || [ "${PKG#"$a"/}" != "$PKG" ]; then   # ANCHE-CONTIENE
+    echo "vitest-fast: esito=BLOCKED ($(msg test-fast-193.anche_contains a="${a:-.}" pkg="$PKG" module="$MODULO")) luogo=-"; exit 3
+  fi
+done
 
 # Destination, dependency fingerprint and seeding: fic-mirror.sh, shared with counterproof.sh (same copy,
 # same lock). Copy of the repository ROOT: ~/fic-mirror for the main tree, ~/fic-mirror-<hash> for a
@@ -428,10 +455,10 @@ classify_extra() {
       printf '  UNRESOLVED  %s\n' "${paths[@]}"
       has_unres=1; continue
     fi
-    intro=$(comm -23 <(printf '%s
+    intro=$(LC_ALL=C comm -23 <(printf '%s
 ' "$cur" | grep -v '^$') <(printf '%s
 ' "$base_msgs" | grep -v '^$'))
-    pre=$(comm -12 <(printf '%s
+    pre=$(LC_ALL=C comm -12 <(printf '%s
 ' "$cur" | grep -v '^$') <(printf '%s
 ' "$base_msgs" | grep -v '^$'))
     if [ -n "$pre" ]; then
@@ -809,6 +836,16 @@ if ! cmp -s "$TMPD/src" "$TMPD/dst"; then
     non_disponibile "$(msg test-fast.misaligned_after)" "$@"
   }
 fi
+
+# 1.9.3 (S11): the copia_anche folders of the module, next to the copy of radice_pacchetti (the same relative path from the
+# copy of the repo root), aligned with --delete --checksum at every run, under the same lock and outside the manifest, as
+# counterproof.sh does in its mirror. A folder inside radice_pacchetti is already there; one missing in the source is skipped.
+for a in ${CA_DIRS[@]+"${CA_DIRS[@]}"}; do
+  [ "${a#"$PKG"/}" != "$a" ] && continue
+  [ -d "$ROOT/$a" ] || continue
+  { mkdir -p "$MIRROR/$a" && rsync -a --delete --checksum --exclude=node_modules "$ROOT/$a/" "$MIRROR/$a/"; } ||   # COPIA-ANCHE
+    { echo "vitest-fast: esito=BLOCKED ($(msg test-fast-193.anche_failed a="$a")) luogo=copia"; exit 3; }
+done
 
 echo "vitest-fast: luogo=copia"
 if [ "$SYNC" = completo ]; then echo "vitest-fast: sync=completo"; else echo "vitest-fast: sync=incrementale ($(msg test-fast.sync_incr n="$SYNC_N"))"; fi

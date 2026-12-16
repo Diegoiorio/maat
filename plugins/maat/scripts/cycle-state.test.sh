@@ -262,13 +262,27 @@ ring() { # $1 spec, $2 Plan status, $3 file cited by the plan
   { printf '%s\n' "# Anello" "Dipende da: x" "Interfaccia per: nessuna" "## Requisiti funzionali" "1. RF1 — a"
     printf '%s\n' "## Piano di implementazione" "Plan status: $2" "Test level: std" "Superfici a rischio: nessuna" "### Passi" "1. Modificare \`$3\`."; } > "$1"
 }
-# EFP: fingerprint of the empty Reviewed snapshot (the fixture has none), as finalize.sh writes it
-EFP=$(printf '' | sha256sum | cut -c1-12)
-closed() { # $1 spec, $2 Scope, $3 Excluded, [$4 senza-finalize] — closed ring = fresh Finalize: IMPLEMENTED
-  local fz="Finalize: IMPLEMENTED — snapshot $EFP — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# 1.9.3 (S4): a closed ring has a real Reviewed snapshot (HEAD, the working tree at the closing) and the Finalize: computed
+# on it, as finalize.sh writes it: `closed` and row 13 also check the code (driver.py codice). SFP: its fingerprint.
+SFP=""
+closed() { # $1 spec, $2 Scope, $3 Excluded, [$4 senza-finalize] — closed ring = Reviewed snapshot + fresh Finalize: IMPLEMENTED
+  local sn fz
+  sn="base $(git rev-parse HEAD) · tree $(bash "$RS" tree)"; SFP=$(printf '%s' "$sn" | sha256sum | cut -c1-12)
+  fz="Finalize: IMPLEMENTED — snapshot $SFP — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   [ "${4:-}" = senza-finalize ] && fz=""
   printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: IMPLEMENTED" ${fz:+"$fz"} "Verification: VERIFIED" \
-  "Review rounds: 1/3 · post-approval NEEDS_CHANGES: 0/1" "" "<details><summary>Manifest</summary>" "" "Scope:" "$2" "" "Excluded:" "$3" "" "</details>" >> "$1"; }
+  "Reviewed snapshot: $sn" "Review rounds: 1/3 · post-approval NEEDS_CHANGES: 0/1" "" "<details><summary>Manifest</summary>" "" "Scope:" "$2" "" "Excluded:" "$3" "" "</details>" >> "$1"; }
+# counterproofs of S4 on a copy of the driver: the line with the marker of _codice becomes `pass`
+s4mut() { mkdir -p "$O/s4/lib"; sed "s/^\( *\).*# $1\$/\1pass/" "$HERE/driver.py" > "$O/s4/driver.py"
+  cp "$HERE/maat_paths.py" "$HERE/maat_msg.py" "$O/s4/"; cp "$HERE/lib/messages.tsv" "$O/s4/lib/"; ! cmp -s "$HERE/driver.py" "$O/s4/driver.py"; }
+s4next() { FIC_DRIVER_ROOT="$(cd "$HERE/.." && pwd)" FIC_DRIVER_PY="$O/s4/driver.py" bash "$CS" "$1" 2>&1 | sed -n 's/^Next: //p'; }
+s4closed() { FIC_DRIVER_ROOT="$(cd "$HERE/.." && pwd)" FIC_DRIVER_PY="$O/s4/driver.py" bash "$PC" closed "$1" >/dev/null 2>&1; }
+s4cp() { # $1 description, $2 marker, $3 spec, $4 regex the mutant's Next must match (the original's test would fail)
+  local o; if ! s4mut "$2"; then fail=$((fail + 1)); echo "FAIL [controprova $1: la mutazione $2 si applica]"; return; fi
+  o=$(s4next "$3"); if printf '%s\n' "$o" | grep -Eq -- "$4"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL [controprova $1] atteso /$4/ dal mutante"; printf '    %s\n' "$o"; fi; }
+pcc() { # $1 spec, $2 description, $3 expected exit of plan-check.sh closed (0 CHIUSO, 1 APERTO)
+  local o rc; o=$(bash "$PC" closed "$1" 2>&1); rc=$?
+  if [ $rc -eq "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL [$2] closed: atteso exit $3, avuto $rc"; printf '    %s\n' "$o"; fi; }
 out_has() { # $1 spec, $2 description, $3 regex on a line of the output
   local out; out=$(bash "$CS" "$1" 2>&1)   # output first: grep -q in a pipe with pipefail would give SIGPIPE
   if printf '%s\n' "$out" | grep -Eq -- "$3"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL [$2] manca /$3/"; printf '%s\n' "$out" | sed 's/^/    /'; fi
@@ -287,22 +301,34 @@ SP=$KA; expect "anello 1: una spec normale → IMPLEMENT" "^IMPLEMENT"
 # ring 1 closes: its work (src/a.py) stays in the working tree, the commit is the user's
 printf 'uno-anello1\n' > src/a.py
 mkdir -p "$RA/log"; printf 'src/a.py\n' > "$RA/touched.txt"; bash "$RS" tree > "$RA/log/02-implement.post-tree"
-closed "$KA" src/a.py "" senza-finalize
+closed "$KA" src/a.py src/c.py senza-finalize
 SP=$MA; expect "B1: anello 1 APPROVED+IMPLEMENTED senza Finalize → la madre resta in WAIT su di lui" "^WAIT — catena: anello 1/2 \(spec-m-1-a\) non chiuso"
 SP=$KB; expect "B1: anello 1 senza Finalize → l'implement dell'anello 2 aspetta" "^WAIT — catena: l'implement dell'anello 2 aspetta l'anello 1"
 sed -i "s/^Feature status: IMPLEMENTED\$/&\nFinalize: IMPLEMENTED — snapshot 000000000000 — vecchia · $(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$KA"
 SP=$MA; expect "B1: Finalize su un altro snapshot → la madre resta in WAIT" "^WAIT — catena: anello 1/2 \(spec-m-1-a\) non chiuso"
 SP=$KB; expect "B1: Finalize su un altro snapshot → l'anello 2 aspetta" "^WAIT — catena: l'implement dell'anello 2 aspetta l'anello 1"
-sed -i "s/snapshot 000000000000 — vecchia/snapshot $EFP — firmato/" "$KA"
+sed -i "s/snapshot 000000000000 — vecchia/snapshot $SFP — firmato/" "$KA"
 SP=$MA; expect "madre: anello 2 ancora aperto → WAIT" "^WAIT — catena: anello 2/2 \(spec-m-2-b\) non chiuso"
 SP=$KB; expect "anello 1 chiuso, tree = .post-tree di 1 → IMPLEMENT" "^IMPLEMENT"
 out_has "$KB" "file dell'anello precedente: stessa catena, non altri flussi" "^Anelli precedenti: src/a.py — stessa catena, anello precedente"
 out_has "$KB" "base dell'anello = .post-tree dell'anello 1" "^Base anello: $(cat "$RA/log/02-implement.post-tree")$"
 printf 'src/a.py\nsrc/b.py\n' > "$RA/touched.txt"
 expect "L6: file citato da 2 nel touched.txt di 1 (approvato mentre 1 implementava) → STALE, giro delta" "^STOP — spec o piano cambiati .*STALE \(touched: src/b.py\)"
+# 1.9.3 (S9): plan of 2 approved after the code of 1 was reviewed, with "citati" (the cited files as it read them, the
+# format of plan-check.sh basis --write-citati): the same content in the .post-tree of 1 → IMPLEMENT instead of the STOP
+C9=$(printf 'src/b.py %s\n' "$(git rev-parse -q --verify "$(cat "$RA/log/02-implement.post-tree"):src/b.py")" | sha256sum | cut -c1-12)
+sed -i "s/^Approved basis: .*/& · citati $C9/" "$KB"
+expect "S9: citati uguale al .post-tree di 1 → IMPLEMENT invece dello STOP (touched)" "^IMPLEMENT"
+sed -i "s/ · citati $C9\$/ · citati 000000000000/" "$KB"
+expect "  S9 controprova: citati diverso dal .post-tree di 1 → STOP (citati: src/b.py)" "^STOP — spec o piano cambiati .*STALE \(citati: src/b.py\)"
+sed -i "s/ · citati 000000000000\$//" "$KB"
 printf 'src/a.py\n' > "$RA/touched.txt"
-printf 'mano umana\n' > src/b.py
-expect "anello 2 all'avvio con il tree diverso dal .post-tree di 1 → STOP" "^STOP — catena: il working tree .* non e' il .post-tree dell'anello 1"
+# 1.9.3 (S4): a change to a file the review of ring 1 excluded (src/c.py) leaves ring 1 closed: the tree check stops
+printf 'mano umana\n' > src/c.py
+expect "anello 2 all'avvio con il tree diverso dal .post-tree di 1 (file escluso dalla review di 1) → STOP" "^STOP — catena: il working tree .* non e' il .post-tree dell'anello 1"
+rm -f src/c.py; printf 'mano umana\n' > src/b.py
+expect "1.9.3 (S4): file non escluso cambiato dopo la chiusura di 1, anello 2 non partito → l'anello 1 non e' chiuso" "^WAIT — catena: l'implement dell'anello 2 aspetta l'anello 1"
+pcc "$KA" "  e closed dice APERTO (il codice dell'anello 1 e' cambiato dopo la firma)" 1
 git checkout -q -- src/b.py; expect "  controprova: tree riportato com'era → IMPLEMENT" "^IMPLEMENT"
 # ring 2 works: its surface is only its own diff, not that of ring 1
 mkdir -p "$RB/log"; bash "$RS" tree > "$RB/log/03-implement.pre-tree"; printf 'altro-anello2\n' > src/b.py
@@ -310,17 +336,69 @@ out_has "$KB" "la review dell'anello 2 vede solo il suo diff (base = .post-tree 
 printf 'mano umana dopo\n' > src/c.py
 expect "anello gia' partito (.pre-tree): il controllo del tree non si ripete" "^IMPLEMENT"
 rm -f src/c.py
+# 1.9.3 (S4): a file shared by the two rings, changed by ring 2 (started): ring 1 is judged on its final tree, its .post-tree
+printf 'a-anello2\n' > src/a.py
+pcc "$KA" "S4 file condiviso: anello 2 partito cambia src/a.py, closed dell'anello 1 → CHIUSO (tree finale = suo .post-tree)" 0
+SP=$MA; expect "S4 file condiviso: la madre non torna sull'anello 1" "^WAIT — catena: anello 2/2 \(spec-m-2-b\) non chiuso"
+s4cp "senza --current-tree, il file condiviso rende aperto l'anello 1" S4-CURRENT-TREE "$MA" "^WAIT — catena: anello 1/2 \(spec-m-1-a\) non chiuso"
+if s4closed "$KA"; then fail=$((fail + 1)); echo "FAIL [controprova: senza --current-tree closed dell'anello 1 resta CHIUSO]"; else pass=$((pass + 1)); fi
+printf 'uno-anello1\n' > src/a.py
 bash "$RS" tree > "$RB/log/03-implement.post-tree"; printf 'src/b.py\n' > "$RB/touched.txt"
 closed "$KB" src/b.py src/a.py
-expect "anello 2: la review esclude src/a.py (anello precedente, non nel suo touched.txt) → DONE, nessuno STOP" "^DONE"
+SP=$KB; expect "anello 2: la review esclude src/a.py (anello precedente, non nel suo touched.txt) → DONE, nessuno STOP" "^DONE"
+# 1.9.3 (S4), the case of the report: the review of ring 2 does not write src/a.py anywhere (Excluded empty)
+ring "$KB" APPROVED src/b.py; with_basis; closed "$KB" src/b.py ""
+expect "S4 caso della segnalazione: anello 2 chiuso con Excluded vuoto → DONE (la superficie parte dalla base dell'anello)" "^DONE"
+pcc "$KB" "  e closed dell'anello 2 → CHIUSO (stessa risposta)" 0
+# without --surface-base src/a.py is NEW-SURFACE although unchanged: REVIEW, or the STOP of row 13 (a PREV file)
+s4cp "senza --surface-base il caso della segnalazione non e' piu' DONE" S4-SURFACE-BASE "$KB" "^(REVIEW|STOP — catena)"
 SP=$MA; expect "anelli chiusi, nessuna chiusura → CHIUSURA (la madre non e' IMPLEMENTED)" "^CHIUSURA — 2 anelli chiusi"
 mkdir -p "$RM"; printf 'src/a.py\nsrc/b.py\n' > "$RM/touched.txt"
 printf 'Chiusura: NEEDS_VERIFICATION — gates FAIL · 2026-09-29T00:00:00Z\n' > "$RM/chiusura.txt"
 expect "chiusura non riuscita → STOP col recupero" "^STOP — chiusura della catena non riuscita .*chiusura.txt.visto"
 printf 'Chiusura: IMPLEMENTED — base %s · tree %s · gates PASS · e2e non richiesto · 2026-09-29T00:00:00Z\n' "$(git rev-parse HEAD)" "$(bash "$RS" tree)" > "$RM/chiusura.txt"
 expect "chiusura IMPLEMENTED sul codice attuale → DONE" "^DONE — catena chiusa"
-printf 'cambiato dopo\n' > src/a.py; expect "codice della catena cambiato dopo la chiusura → CHIUSURA" "^CHIUSURA — codice della catena cambiato"
-rm -rf "$RA" "$RB" "$RM" "$MA" "$KA" "$KB"; SP=.claude/.ai-workflow/spec-x.md; reset
+# 1.9.3 (S4): this case changes on purpose (up to 1.9.2: CHIUSURA, code nobody reviewed signed by the closing)
+printf 'cambiato dopo\n' > src/a.py
+expect "S4: file dell'anello 1 cambiato a catena chiusa → la madre aspetta l'anello 2 (non CHIUSURA)" "^WAIT — catena: anello 2/2 \(spec-m-2-b\) non chiuso"
+SP=$KB; expect "  e l'anello 2 si ferma col file e il rimedio (nessuna review lo vedrebbe)" "^STOP — catena: .*\(src/a.py\).*touched.txt"
+pcc "$KB" "  closed dell'anello 2 → APERTO" 1
+printf 'src/b.py\nsrc/a.py\n' > "$RB/touched.txt"
+expect "  con src/a.py aggiunto al touched.txt dell'anello 2 → REVIEW (entra nel suo diff)" "^REVIEW"
+printf 'src/b.py\n' > "$RB/touched.txt"; printf 'uno-anello1\n' > src/a.py; printf 'b cambiato\n' > src/b.py
+expect "  src/b.py (file proprio dell'anello 2) cambiato → REVIEW come per una spec qualunque" "^REVIEW"
+printf 'altro-anello2\n' > src/b.py
+ring "$KB" APPROVED src/b.py; with_basis; closed "$KB" src/b.py src/a.py; printf 'cambiato dopo\n' > src/a.py
+expect "  stesso caso con src/a.py in Excluded: dell'anello 2 → STOP" "^STOP — catena: .*\(src/a.py\)"
+SP=$MA; expect "    e la madre aspetta l'anello 2" "^WAIT — catena: anello 2/2 \(spec-m-2-b\) non chiuso"
+# 1.9.3 (S4): a file of ring 1 changed by hand after its closing and BEFORE the review of ring 2, which writes it in Scope:
+ring "$KB" APPROVED src/b.py; SP=$KB; with_basis; closed "$KB" "src/b.py"$'\n'"src/a.py" ""
+expect "S4: file dell'anello 1 in Scope: dell'anello 2 (non nel suo touched.txt) → STOP — catena" "^STOP — catena: .*\(src/a.py\)"
+pcc "$KB" "  closed dell'anello 2 → APERTO" 1
+SP=$MA; expect "  la madre aspetta l'anello 2, mai CHIUSURA" "^WAIT — catena: anello 2/2 \(spec-m-2-b\) non chiuso"
+s4cp "senza --prev-file l'anello 2 con src/a.py in Scope: torna DONE" S4-PREV-FILE "$KB" "^DONE"
+s4cp "  e la madre torna a CHIUSURA" S4-PREV-FILE "$MA" "^CHIUSURA"
+ring "$KB" APPROVED src/b.py; SP=$KB; with_basis; closed "$KB" src/b.py src/a.py
+s4cp "senza --prev-file l'anello 2 con src/a.py in Excluded: torna DONE" S4-PREV-FILE "$KB" "^DONE"
+expect "  sull'originale: STOP — catena" "^STOP — catena: .*\(src/a.py\)"
+# 1.9.3 (S4 2.4): the base of the ring recorded by the last review of ring 2 (log/<label>.anello) and the current one
+printf 'uno-anello1\n' > src/a.py; ring "$KB" APPROVED src/b.py; with_basis; closed "$KB" src/b.py ""
+expect "S4 2.4: nessun .anello → DONE come prima" "^DONE"
+: > "$RB/log/04-review.jsonl"; touch -d '2020-01-01T00:00:00Z' "$RB/log/04-review.jsonl"
+printf 'base=%s\ntree=%s\n' "$(cat "$RA/log/02-implement.post-tree")" "$(bash "$RS" tree)" > "$RB/log/04-review.anello"
+expect "S4 2.4: .anello con la base attuale → DONE" "^DONE"
+printf 'base=0123456789abcdef0123456789abcdef01234567\ntree=x\n' > "$RB/log/04-review.anello"
+expect "S4 2.4: base dell'anello cambiata dopo la review → REVIEW" "^REVIEW"
+out_has "$KB" "  con la riga RING-BASE-MOVED" $'^  RING-BASE-MOVED\t0123456789abcdef0123456789abcdef01234567 → '
+# counterproof (1.9.3, review): the check of _codice off (its if never holds) → the same ring 2 is DONE again
+mkdir -p "$O/s4/lib"; sed 's/^\( *\)if .*# RING-BASE-MOVED$/\1if False:/' "$HERE/driver.py" > "$O/s4/driver.py"
+cp "$HERE/maat_paths.py" "$HERE/maat_msg.py" "$O/s4/"; cp "$HERE/lib/messages.tsv" "$O/s4/lib/"
+if cmp -s "$HERE/driver.py" "$O/s4/driver.py"; then fail=$((fail + 1)); echo "FAIL [controprova RING-BASE-MOVED: la mutazione non si applica]"
+else o=$(s4next "$KB"); if printf '%s\n' "$o" | grep -q '^DONE'; then pass=$((pass + 1))
+  else fail=$((fail + 1)); echo "FAIL [controprova RING-BASE-MOVED: senza il controllo l'anello 2 deve tornare DONE]"; printf '    %s\n' "$o"; fi; fi
+pcc "$KB" "  closed dell'anello 2 → APERTO" 1
+rm -f "$RB/log/04-review.anello"; expect "  .anello assente → nessun cambio (DONE)" "^DONE"
+rm -rf "$RA" "$RB" "$RM" "$MA" "$KA" "$KB" "$O/s4"; SP=.claude/.ai-workflow/spec-x.md; reset
 
 # --- 1.3.0: "Children:" next to "Figlie:" (mother and ring discovery; both lines: the first one wins) ---
 printf '%s\n' "# M" "Children: spec-m-1-a, spec-m-2-b" "## Functional requirements" "1. FR1 — a" > "$MA"
@@ -423,6 +501,84 @@ echo 0000 > "$RUN/harness.fp"
 { above; plan "NEEDS HUMAN DECISION"; } > "$SP"; expect "harness cambiato ma STOP della tabella → resta quello" "^STOP — decisione aperta"
 unset MAAT_ROOT
 if [ "$fdr_prima" = __non_impostata__ ]; then unset FIC_DRIVER_ROOT; else export FIC_DRIVER_ROOT="$fdr_prima"; fi
+reset
+
+# --- 1.8.0 (B9): rows R1-R3, the resumes. A stopped phase with its .ripresa, registered in driver.log as driver.py run
+# writes it (the line with the sha of the file); the State recorded is the current one unless said otherwise.
+ripresa() { # $1 label, $2 phase, $3 esito, $4 state, [$5 = noreg: no line in driver.log]
+  mkdir -p "$RUN/log"; : > "$RUN/log/$1.jsonl"
+  printf 'PHASE RESULT %s: STOP — round 1 not collected\nstate=%s\n' "$2" "$4" > "$RUN/log/$1.esito"
+  printf '%s\n' "classe=RIPRENDIBILE" "regola=draft" "fase=$2" "causa=piano non approvato (DRAFT)" "prova=log/$1.result.json" \
+    "esito=$3" "n=1" "n_fase=1" "max=2" "state=$4" "piano=000000000000" "rilievi=-" > "$RUN/log/$1.ripresa"
+  local sha; sha=$(sha256sum "$RUN/log/$1.ripresa" | cut -c1-12)
+  [ "${5:-}" = noreg ] || echo "2026-11-16T10:00:00Z Ripresa: $1 · esito=$3 · n=1 · declassata=- · sha=$sha" >> "$RUN/driver.log"
+}
+reset; { above; plan DRAFT; } > "$SP"
+ripresa 01-plan plan rilancio "$(state)"; expect "R1: plan fermato con .ripresa rilancio registrata, State uguale" "^PLAN — ripresa 1/2 \(piano non approvato \(DRAFT\)\)$"
+FIC_RIPRESE=0 expect "R1 spenta (FIC_RIPRESE=0): la riga di oggi" "^PLAN — piano in DRAFT$"
+reset; ripresa 01-plan plan rilancio "$(state)" noreg; expect "R1: .ripresa senza la riga in driver.log → ignorata, la riga di oggi" "^PLAN — piano in DRAFT$"
+out=$(bash "$CS" "$SP" 2>&1)
+if printf '%s\n' "$out" | grep -q "^AVVISO: .*01-plan.ripresa non è registrato in driver.log: ignorato$" &&
+   [ "$(printf '%s\n' "$out" | grep -n '^AVVISO: ' | cut -d: -f1)" -lt "$(printf '%s\n' "$out" | grep -n '^State: ' | cut -d: -f1)" ]; then pass=$((pass + 1))
+else fail=$((fail + 1)); echo "FAIL [R1: l AVVISO del .ripresa ignorato, sopra State:]"; printf '%s\n' "$out" | sed 's/^/    /'; fi
+reset; ripresa 01-plan plan rilancio 000000000000; expect "R1: .ripresa di un altro State → la riga di oggi" "^PLAN — piano in DRAFT$"
+reset; ripresa 01-plan plan limite "$(state)"; expect "R2: .ripresa limite, State uguale → STOP" "^STOP — 01-plan fermata: limite delle riprese: 1/3 nel ciclo, 1/2 per plan: piano non approvato \(DRAFT\)"
+reset; ripresa 01-plan plan senza-progresso "$(state)"; expect "R2: .ripresa senza-progresso → STOP" "^STOP — 01-plan fermata: ripresa senza progresso"
+reset; ripresa 01-plan plan limite "$(state)"; sed -i 's/^Contesto\.$/Contesto cambiato./' "$SP"; expect "R2: limite ma la spec cambiata (State diverso) → la riga di oggi" "^PLAN — piano in DRAFT$"
+# R3: the last phase is not the plan (a later label without .ripresa), the last plan stopped at the limit: still STOP
+reset; { above; plan DRAFT; } > "$SP"; ripresa 01-plan plan limite "$(state)"; esito 02-review "PHASE RESULT review: OK — x" "$(state)"
+expect "R3: DRAFT e l ultima plan con .ripresa limite, State uguale → STOP (non PLAN)" "^STOP — 01-plan fermata: limite delle riprese"
+# R4 (B9 fix 2): the last plan printed OK on a spec still DRAFT, a final UMANO STOP that driver.py run registered
+stopumano() { # $1 label, $2 state
+  mkdir -p "$RUN/log"; : > "$RUN/log/$1.jsonl"; printf 'PHASE RESULT plan: OK — done\nstate=x\n' > "$RUN/log/$1.esito"
+  echo "2026-11-16T10:00:00Z Stop umano: $1 · regola=piano · state=$2" >> "$RUN/driver.log"; }
+reset; { above; plan DRAFT; } > "$SP"; stopumano 01-plan "$(state)"
+expect "R4: DRAFT e l ultima plan con «Stop umano:» registrato in driver.log, State uguale → STOP (non PLAN)" "^STOP — 01-plan ha dato OK su un piano ancora DRAFT"
+reset; { above; plan DRAFT; } > "$SP"; stopumano 01-plan -
+expect "R4 (review B12-B13): «Stop umano:» scritto con state=- (State ignoto) → STOP (fail-closed)" "^STOP — 01-plan ha dato OK su un piano ancora DRAFT"
+expect "  (review finale) state=-: il rimedio detto, cambiare la spec non basta, una persona cancella la riga" "né lo State né il file della spec erano leggibili.*una persona cancella la riga di 01-plan da .*driver.log$"
+sed -i 's/^Contesto\.$/Contesto cambiato./' "$SP"
+expect "  (review finale) state=-: anche con la spec cambiata resta STOP (fail-closed)" "^STOP — 01-plan ha dato OK su un piano ancora DRAFT"
+# (final review 1.8.0) State not computable when the line was written: state=sha:<sha256[:12] of the spec file>, equal
+# only while the spec file has that hash
+reset; { above; plan DRAFT; } > "$SP"; stopumano 01-plan "sha:$(sha256sum "$SP" | cut -c1-12)"
+expect "R4 (review finale): state=sha:<impronta della spec> e la spec invariata → STOP" "^STOP — 01-plan ha dato OK su un piano ancora DRAFT \(uno STOP finale, in .*driver.log\): approva"
+sed -i 's/^Contesto\.$/Contesto cambiato./' "$SP"
+expect "R4 (review finale): state=sha:<impronta> e la spec cambiata → PLAN (lo STOP si toglie cambiando la spec)" "^PLAN — piano in DRAFT$"
+reset; { above; plan DRAFT; } > "$SP"; stopumano 01-plan 000000000000
+expect "R4: «Stop umano:» di un altro State (la spec e cambiata) → PLAN come oggi" "^PLAN — piano in DRAFT$"
+reset; { above; plan DRAFT; } > "$SP"; stopumano 01-plan "$(state)"; : > "$RUN/log/02-plan.jsonl"
+expect "R4: «Stop umano:» di una plan che non e l ultima → PLAN come oggi" "^PLAN — piano in DRAFT$"
+reset; { above; plan APPROVED; } > "$SP"; ripresa 01-test-red test-red rilancio "$(state)"
+expect "R1: test-red fermato con .ripresa rilancio → TEST-RED" "^TEST-RED — ripresa 1/2 \(piano non approvato \(DRAFT\)\)$"
+# counterproofs on a copy of the driver (FIC_DRIVER_PY): R1 and R3 off → the rows of 1.7
+csmut() { sed "$1" "$HERE/driver.py" > "$O/driver.py"; cp "$HERE/maat_paths.py" "$HERE/maat_msg.py" "$O/"; mkdir -p "$O/lib"; cp "$HERE/lib/messages.tsv" "$O/lib/"; ! cmp -s "$HERE/driver.py" "$O/driver.py"; }
+if csmut 's/^\( *\)if d.get("esito") == "rilancio" and w and .*# RIPRESA-RILANCIO$/\1if False:/'; then
+  reset; { above; plan APPROVED; } > "$SP"; ripresa 01-test-red test-red rilancio "$(state)"
+  o=$(FIC_DRIVER_ROOT="$(cd "$HERE/.." && pwd)" FIC_DRIVER_PY="$O/driver.py" bash "$CS" "$SP" 2>&1 | sed -n 's/^Next: //p')
+  if printf '%s\n' "$o" | grep -q "^TEST-RED — ripresa"; then fail=$((fail + 1)); echo "FAIL [controprova R1: senza la riga il test-red non e ripreso]"; else pass=$((pass + 1)); fi
+else fail=$((fail + 1)); echo "FAIL [controprova R1: la mutazione si applica]"; fi
+if csmut 's/^\( *\)if dp and .*# DRAFT-LIMITE$/\1if False:/'; then
+  reset; { above; plan DRAFT; } > "$SP"; ripresa 01-plan plan limite "$(state)"; esito 02-review "PHASE RESULT review: OK — x" "$(state)"
+  o=$(FIC_DRIVER_ROOT="$(cd "$HERE/.." && pwd)" FIC_DRIVER_PY="$O/driver.py" bash "$CS" "$SP" 2>&1 | sed -n 's/^Next: //p')
+  if printf '%s\n' "$o" | grep -q "^PLAN — piano in DRAFT$"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL [controprova R3: senza la riga DRAFT → PLAN scavalca il limite]"; printf '    %s\n' "$o"; fi
+else fail=$((fail + 1)); echo "FAIL [controprova R3: la mutazione si applica]"; fi
+if csmut 's/^\( *\)if su is not None and .*# DRAFT-STOP-UMANO$/\1if False:/'; then
+  reset; { above; plan DRAFT; } > "$SP"; stopumano 01-plan "$(state)"
+  o=$(FIC_DRIVER_ROOT="$(cd "$HERE/.." && pwd)" FIC_DRIVER_PY="$O/driver.py" bash "$CS" "$SP" 2>&1 | sed -n 's/^Next: //p')
+  if printf '%s\n' "$o" | grep -q "^PLAN — piano in DRAFT$"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL [controprova R4: senza la riga DRAFT → PLAN rilancia il piano]"; printf '    %s\n' "$o"; fi
+else fail=$((fail + 1)); echo "FAIL [controprova R4: la mutazione si applica]"; fi
+if csmut 's/(su in (STATE, "-") or /(su == STATE or /'; then
+  reset; { above; plan DRAFT; } > "$SP"; stopumano 01-plan -
+  o=$(FIC_DRIVER_ROOT="$(cd "$HERE/.." && pwd)" FIC_DRIVER_PY="$O/driver.py" bash "$CS" "$SP" 2>&1 | sed -n 's/^Next: //p')
+  if printf '%s\n' "$o" | grep -q "^PLAN — piano in DRAFT$"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL [controprova R4 state=-: senza il caso ignoto la riga DRAFT → PLAN rilancia]"; printf '    %s\n' "$o"; fi
+else fail=$((fail + 1)); echo "FAIL [controprova R4 state=-: la mutazione si applica]"; fi
+if csmut 's/(su.startswith("sha:") and su == impronta_spec(spec_fs))/su.startswith("sha:")/'; then
+  reset; { above; plan DRAFT; } > "$SP"; stopumano 01-plan "sha:$(sha256sum "$SP" | cut -c1-12)"; sed -i 's/^Contesto\.$/Contesto cambiato./' "$SP"
+  o=$(FIC_DRIVER_ROOT="$(cd "$HERE/.." && pwd)" FIC_DRIVER_PY="$O/driver.py" bash "$CS" "$SP" 2>&1 | sed -n 's/^Next: //p')
+  if printf '%s\n' "$o" | grep -q "^STOP — 01-plan ha dato OK"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL [controprova R4 sha: senza il confronto dell impronta la spec cambiata resta STOP per sempre]"; printf '    %s\n' "$o"; fi
+else fail=$((fail + 1)); echo "FAIL [controprova R4 sha: la mutazione si applica]"; fi
+rm -f "$O/driver.py" "$O/maat_paths.py" "$O/maat_msg.py"; rm -rf "$O/lib"
 reset
 
 # --- 1.4.0, block B (b, d): explicit English cases. A run dir written in Italian (ESITO FASE … OK — fatto) read with

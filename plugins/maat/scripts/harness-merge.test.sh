@@ -63,7 +63,11 @@ printf '# C\n## Review implementazione\n```\nReview status: APPROVED\n```\nRevie
 mkdir -p "$AW/spec-d.run" "$AW/spec-e.run"
 printf '# D\n## Implementation review\nReview status: APPROVED\nFeature status: IMPLEMENTED\n' > "$AW/spec-d.md"
 printf '# E\n## Implementation review\nReview status: NEEDS_CHANGES\nFeature status: PLANNED\n' > "$AW/spec-e.md"
+# 1.9.3 (S8): DEV_PENDING is not IMPLEMENTED* — the spec is listed among the open ones (no change to harness-merge.sh)
+mkdir -p "$AW/spec-f.run"
+printf '# F\n## Review implementazione\nReview status: APPROVED\nFeature status: DEV_PENDING\nFinalize: DEV_PENDING — snapshot 0123456789ab — x · dev: dev:T1 · 2026-12-09T10:00:00Z\n' > "$AW/spec-f.md"
 hm "$WT"
+check "S8: una spec APPROVED + DEV_PENDING e' fra i cicli non chiusi" 'grep -q "spec-f: Review status APPROVED · Feature status DEV_PENDING" "$T/out"'
 check "  con il suo .exit -> via libera" '[ "$(rc)" = 0 ] && grep -q "git merge --ff-only" "$T/out"'
 check "cicli non chiusi dalle righe di stato, senza rifiuto" 'grep -q "spec-a: nessuna review" "$T/out" && grep -q "spec-c: Review status NEEDS_CHANGES · Feature status PLANNED" "$T/out" && ! grep -q "spec-b:" "$T/out"'
 check "  «## Implementation review» letta come l'italiana (chiuso escluso, aperto elencato)" '! grep -q "spec-d:" "$T/out" && grep -q "spec-e: Review status NEEDS_CHANGES · Feature status PLANNED" "$T/out"'

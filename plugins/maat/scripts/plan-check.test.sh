@@ -239,7 +239,8 @@ export MAAT_CONFIG_PY="$HERE/maat-config.py" PROJECT_ROOT="$R"
 # the be interpreter (python of the example: .venv312/bin/python, then .venv/bin/python): the second one exists
 mkdir -p "$R/modules/api/.venv/bin"; : > "$R/modules/api/.venv/bin/python"
 PLUGIN_DIR=$(cd "$HERE/.." && pwd)
-mutpc() { # <name> <sed expression> → mutant of plan-check.sh next to lib/maat-paths.sh and the catalog (the plugin from MAAT_ROOT)
+mutpc() { # <name> <sed expression> → mutant of plan-check.sh next to lib/maat-paths.sh and the catalog (the plugin from MAAT_ROOT;
+  # no driver.py next to it: since S4 a mutant that reaches closed needs FIC_DRIVER_PY, otherwise every ring is open)
   mkdir -p "$T/pcm-$1/lib"; cp "$HERE/lib/maat-paths.sh" "$HERE/lib/maat-msg.sh" "$HERE/lib/messages.tsv" "$T/pcm-$1/lib/"
   cp "$HERE/maat_msg.py" "$T/pcm-$1/"   # 1.4.0: the message catalog and its two readers, next to the mutant
   sed "$2" "$PC" > "$T/pcm-$1/plan-check.sh"; ! cmp -s "$PC" "$T/pcm-$1/plan-check.sh"
@@ -450,6 +451,57 @@ sed 's/^- \[pavimento: permessi\] T1$/&\n- ⚠️ Rischio aperto: la barra lampe
 expect 1 "VIOLAZIONE: riga [0-9]+: rischio aperto senza un test assegnato" "lint2: rischio aperto senza test = VIOLAZIONE" -- bash "$PC" lint2 "$T/f2-risk.md"
 sed 's/^- ⚠️ Rischio aperto: la barra lampeggia$/& — T2/' "$T/f2-risk.md" > "$T/f2-risk-ok.md"
 expect 0 "^lint2: OK$" "lint2: rischio aperto con il suo test = pulito" -- bash "$PC" lint2 "$T/f2-risk-ok.md"
+# 1.8.0 (B10, D3): the probe line of a declassified decision. lint2 [--run-dir <d>] (default <spec>.run): the key must be
+# a «declassata:» of a .ripresa REGISTERED in driver.log (driver.py riprese()), Tn a row of the test table, one probe per
+# key. lint accepts the new lines (Open decision, Executed proof, the probe).
+KS=a1b2c3d4
+regrip() { # <run dir> <key> [nolog]: log/01-plan.ripresa declassifying <key>, registered in driver.log unless nolog
+  mkdir -p "$1/log"; printf '%s\n' "classe=RIPRENDIBILE" "regola=decisione" "fase=plan" "esito=rilancio" "n=1" "declassata: $2" > "$1/log/01-plan.ripresa"
+  if [ "${3:-}" = nolog ]; then : > "$1/driver.log"
+  else printf '2026-11-16T10:00:00Z Ripresa: 01-plan · esito=rilancio · n=1 · declassata=%s · sha=%s\n' "$2" "$(sha256sum < "$1/log/01-plan.ripresa" | cut -c1-12)" > "$1/driver.log"; fi
+}
+SONDA_T1="- ⚠️ Rischio da verificare in test-red: la barra non regge cento obiettivi — sonda: T1 — decisione: $KS — se vera: «too many goals»"
+sed "s/^- \[pavimento: permessi\] T1\$/&\n$SONDA_T1/" "$T/f2.md" > "$T/f2-sonda.md"; regrip "$T/f2-sonda.run" $KS
+expect 0 "^lint2: OK$" "lint2 sonda: chiave declassata da una ripresa registrata (run dir predefinito <spec>.run) = pulito" -- bash "$PC" lint2 "$T/f2-sonda.md"
+cp "$T/f2-sonda.md" "$T/f2-sonda-nr.md"
+expect 1 "VIOLAZIONE: riga [0-9]+: sonda sulla decisione $KS senza una ripresa registrata che l'abbia declassata" "lint2 sonda senza .ripresa corrispondente = VIOLAZIONE" -- bash "$PC" lint2 "$T/f2-sonda-nr.md"
+expect 0 "^lint2: OK$" "lint2 --run-dir: il run dir indicato vale al posto di quello predefinito" -- bash "$PC" lint2 "$T/f2-sonda-nr.md" --run-dir "$T/f2-sonda.run"
+sed "s/^- \[pavimento: permessi\] T1\$/&\n$SONDA_T1\n${SONDA_T1/sonda: T1/sonda: T2}/" "$T/f2.md" > "$T/f2-sonda2.md"; regrip "$T/f2-sonda2.run" $KS
+expect 1 "VIOLAZIONE: riga [0-9]+: seconda sonda sulla decisione $KS" "lint2: seconda sonda sulla stessa chiave = VIOLAZIONE" -- bash "$PC" lint2 "$T/f2-sonda2.md"
+sed "s/^- \[pavimento: permessi\] T1\$/&\n${SONDA_T1/sonda: T1/sonda: T9}/" "$T/f2.md" > "$T/f2-sonda9.md"; regrip "$T/f2-sonda9.run" $KS
+expect 1 "VIOLAZIONE: riga [0-9]+: sonda T9 non e' una riga del piano di test" "lint2: sonda su un ID fuori tabella = VIOLAZIONE" -- bash "$PC" lint2 "$T/f2-sonda9.md"
+cp "$T/f2-sonda.md" "$T/f2-sonda-nl.md"; regrip "$T/f2-sonda-nl.run" $KS nolog
+expect 1 "VIOLAZIONE: riga [0-9]+: sonda sulla decisione $KS senza una ripresa registrata" "lint2: .ripresa con la chiave ma senza la riga in driver.log (scritto dalla fase) = VIOLAZIONE" -- bash "$PC" lint2 "$T/f2-sonda-nl.md"
+expect 1 "AVVISO: .*01-plan.ripresa non registrato in driver.log: ignorato" "lint2: il .ripresa non registrato e' detto in un AVVISO" -- bash "$PC" lint2 "$T/f2-sonda-nl.md"
+# 1.8.0 (B12, D4.4): the red declared on the base is an assertion, never a compilation error (a stub is due)
+sed 's/| rosso se: il venditore aggiorna |/| rosso se: `MaxDepth undefined` |/' "$T/f2.md" > "$T/f2-und.md"
+expect 1 "VIOLAZIONE: riga [0-9]+: T1: il rosso sulla base è un errore di compilazione \(MaxDepth undefined\)" "lint2: red if «X undefined» = VIOLAZIONE (serve uno stub)" -- bash "$PC" lint2 "$T/f2-und.md"
+sed 's/| rosso se: il venditore aggiorna |/| rosso se: `undefined: MaxDepth` |/' "$T/f2.md" > "$T/f2-und2.md"
+expect 1 "VIOLAZIONE: riga [0-9]+: T1: il rosso sulla base è un errore di compilazione" "lint2: red if col messaggio del compilatore Go = VIOLAZIONE" -- bash "$PC" lint2 "$T/f2-und2.md"
+sed 's/| rosso se: il venditore aggiorna |/| rosso se: `want 79, got 0` |/' "$T/f2.md" > "$T/f2-want.md"
+expect 0 "^lint2: OK$" "lint2: red if «want 79, got 0» (un'asserzione) = 0 violazioni" -- bash "$PC" lint2 "$T/f2-want.md"
+sed 's/| rosso se: il venditore aggiorna |/| rosso se: `expected 3, got undefined` |/' "$T/f2.md" > "$T/f2-gotund.md"
+expect 0 "^lint2: OK$" "lint2: «got undefined» (un valore JS) non e' un errore di compilazione" -- bash "$PC" lint2 "$T/f2-gotund.md"
+sed 's/| rosso se: il venditore aggiorna |/| rosso se: `Expected undefined to be 3` |/' "$T/f2.md" > "$T/f2-expund.md"
+expect 0 "^lint2: OK$" "lint2 (review B12-B13): «Expected undefined to be 3» e' un'asserzione, non un errore di compilazione" -- bash "$PC" lint2 "$T/f2-expund.md"
+tgl() { bash "$PC" taglia "$1" 2>&1 | tr -d '\r' | sed "s#$1##g"; }
+check_tg=$( [ "$(tgl "$T/f2.md")" = "$(tgl "$T/f2-und.md")" ] && echo uguale )
+[ "$check_tg" = uguale ] && pass=$((pass+1)) || { echo "FAIL [taglia (review B12-B13): il rosso «undefined» non cambia la taglia di un piano (lint2 di taglia non lo conta)]"; fail=$((fail+1)); }
+if mutpc compila 's/^        if rc_ and run is not None:  # ROSSO-COMPILAZIONE-LINT2.*$/        if False:/'; then
+  expect 0 "^lint2: OK$" "controprova: senza il controllo il rosso «undefined» passa lint2 (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-compila/plan-check.sh" lint2 "$T/f2-und.md"
+else echo "FAIL [controprova rosso di compilazione: la mutazione non si applica]"; fail=$((fail+1)); fi
+# (B10-B11 review) the .ripresa the driver writes for a falsified budget: registered, rule decisione, no declassata:
+cp "$T/f2-sonda.md" "$T/f2-sonda-bu.md"; mkdir -p "$T/f2-sonda-bu.run/log"
+printf '%s\n' "classe=RIPRENDIBILE" "regola=decisione" "fase=plan" "esito=rilancio" "n=1" > "$T/f2-sonda-bu.run/log/01-plan.ripresa"
+printf '2026-11-16T10:00:00Z Ripresa: 01-plan · esito=rilancio · n=1 · declassata=- · sha=%s\n' "$(sha256sum < "$T/f2-sonda-bu.run/log/01-plan.ripresa" | cut -c1-12)" > "$T/f2-sonda-bu.run/driver.log"
+expect 1 "VIOLAZIONE: riga [0-9]+: sonda sulla decisione $KS senza una ripresa registrata" "lint2: sonda sulla chiave di un budget falsificato (ripresa registrata senza declassata:) = VIOLAZIONE" -- bash "$PC" lint2 "$T/f2-sonda-bu.md"
+sed "s/^- \[pavimento: permessi\] T1\$/&\n- ⚠️ Rischio da verificare in test-red: la barra non regge — sonda: T1/" "$T/f2.md" > "$T/f2-sonda-f.md"; regrip "$T/f2-sonda-f.run" $KS
+expect 1 "VIOLAZIONE: riga [0-9]+: riga di sonda non nella forma" "lint2: riga di sonda incompleta = VIOLAZIONE" -- bash "$PC" lint2 "$T/f2-sonda-f.md"
+if mutpc sonda 's/^        elif k not in keys:  # SONDA-SENZA-RIPRESA$/        elif False:/'; then
+  expect 0 "^lint2: OK$" "controprova: senza il controllo della ripresa la sonda inventata passa lint2" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-sonda/plan-check.sh" lint2 "$T/f2-sonda-nr.md"
+else echo "FAIL [controprova sonda: la mutazione non si applica]"; fail=$((fail+1)); fi
+sed "s/^Plan status: .*/&\nOpen decision: proof — the bar cannot hold 100 goals\nExecuted proof: \`python3 -c 'import app'\` → «too many goals»/" "$T/f2-sonda.md" > "$T/f2-sonda-l.md"
+expect 0 "lint: OK" "lint: Open decision, Executed proof e la riga di sonda sono righe ammesse" -- bash "$PC" lint "$T/f2-sonda-l.md"
 # contract: the format and the open risk lines; format 1 unchanged
 expect 0 "^Plan format: 2$" "contract: formato 2 dichiarato in coda" -- bash "$PC" contract "$T/f2.md"
 expect 0 "^Rischio: riga [0-9]+ — ⚠️ Rischio aperto: la barra lampeggia — T2$" "contract: il rischio aperto e' un focus di rischio" -- bash "$PC" contract "$T/f2-risk-ok.md"
@@ -540,19 +592,21 @@ CPS="$HERE/counterproof.sh"
 awk "/^PY='\$/{f=1;next} f&&/^'\$/{exit} f" "$CPS" > "$T/cp.py"
 # 1.4.0: that Python imports the message catalog from MAAT_MSG_PY, as counterproof.sh exports it (native form)
 MAAT_MSG_PY=$(cygpath -m "$HERE/maat_msg.py" 2>/dev/null || printf '%s' "$HERE/maat_msg.py"); export MAAT_MSG_PY
+# 1.8.0 (D1-bis): and nomi_test.py from NOMI_TEST_PY (only for that Python: plan-check.sh finds its own)
+CP_NT=$(cygpath -m "$HERE/nomi_test.py" 2>/dev/null || printf '%s' "$HERE/nomi_test.py")
 mkdir -p "$T/cptmp" "$T/cpout"
 # prep summary (pk04b-2, block A): groups, runnable entries, absorbed, NOT RUN; the modules in <tmp>/mods
-expect 0 "^1 1 0 0$" "gen: mutations.json accettato da counterproof.sh (prep: 1 gruppo, 0 assorbite)" -- "$FIC_PY" "$T/cp.py" prep "$MJ" "$R" "$T/cptmp" "$T/cpout"
+expect 0 "^1 1 0 0$" "gen: mutations.json accettato da counterproof.sh (prep: 1 gruppo, 0 assorbite)" -- env NOMI_TEST_PY="$CP_NT" "$FIC_PY" "$T/cp.py" prep "$MJ" "$R" "$T/cptmp" "$T/cpout"
 expect 0 "^be$" "gen: la mutazione e' del modulo be (pytest)" -- cat "$T/cptmp/mods"
 expect 0 '"test_id": "modules/api/tests/test_goals.py::test_update_denied"' "gen: test_id pytest = node id" -- cat "$MJ"
 expect 0 '"superficie": "permessi"' "gen: la riga [pavimento:] che nomina il test da' la superficie" -- cat "$MJ"
 # counterproof of the validator: a list without rosso_se is rejected (exit 64)
 printf '%s\n' '[{"id": "T1", "file": "modules/api/app/routers/goals.py", "simbolo": "x", "mutazione": {"cerca": "a", "sostituisci": "b"}, "test": {"percorso": "modules/api/tests/test_goals.py"}}]' > "$T/cpout/bad.json"
-expect 64 "rosso_se" "gen: controprova, prep rifiuta una lista malformata" -- "$FIC_PY" "$T/cp.py" prep "$T/cpout/bad.json" "$R" "$T/cptmp2" "$T/cpout"
+expect 64 "rosso_se" "gen: controprova, prep rifiuta una lista malformata" -- env NOMI_TEST_PY="$CP_NT" "$FIC_PY" "$T/cp.py" prep "$T/cpout/bad.json" "$R" "$T/cptmp2" "$T/cpout"
 # a frontend mutation: test_id = vitest name, vitest runner
 sed 's/^| T2 | RF2 | \(.*\) | — |$/| T2 | RF2 | \1 | `modules\/app\/apps\/admin\/components\/Bar.vue` · `Bar` · `goals-company-bar` → `x` · rosso se: `expected false to be true` |/' "$T/f2.md" > "$T/f2-fe.md"
 expect 0 "^mutazioni: 2$" "gen: due mutazioni" -- bash "$PC" gen "$T/f2-fe.md"
-expect 0 "^2 2 0 0$" "gen: mutations.json con vitest e pytest accettato da prep" -- "$FIC_PY" "$T/cp.py" prep "$T/f2-fe.run/counterproof/mutations.json" "$R" "$T/cptmp3" "$T/cpout"
+expect 0 "^2 2 0 0$" "gen: mutations.json con vitest e pytest accettato da prep" -- env NOMI_TEST_PY="$CP_NT" "$FIC_PY" "$T/cp.py" prep "$T/f2-fe.run/counterproof/mutations.json" "$R" "$T/cptmp3" "$T/cpout"
 expect 0 "^fe be $" "gen: le due mutazioni sono dei moduli fe e be" -- bash -c 'tr "\n" " " < "$1"; echo' _ "$T/cptmp3/mods"
 expect 0 '"test_id": "bar"' "gen: test_id vitest = nome del test" -- cat "$T/f2-fe.run/counterproof/mutations.json"
 # no mutation: the mutations.json generated earlier disappears
@@ -812,6 +866,7 @@ expect 0 "^split: OK" "split: le figlie dalla riga Figlie: della madre" -- bash 
 G="$T/catrepo"; mkdir -p "$G/src" "$G/wf"
 (cd "$G" && git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false \
   && printf 'x1\n' > src/x.py && printf 'y1\n' > src/y.py && git add -A && git commit -qm init)
+printf '*\n' > "$G/wf/.gitignore"   # 1.9.3 (S4): the specs and run dirs outside the code (closed checks the code)
 export PLAN_CHECK_ROOT="$G"
 cp "$C/spec-m.md" "$G/wf/spec-m.md"
 { cat "$C/spec-m-1-a.md"; printf '%s\n' "## Piano di implementazione" "Plan status: APPROVED" "1. Cambia \`src/x.py\`."; } > "$G/wf/spec-m-1-a.md"
@@ -834,14 +889,31 @@ expect 0 "^Status: FRESH$" "basis: controprova, piano precedente ripristinato = 
 R1="$G/wf/spec-m-1-a.run"; mkdir -p "$R1/log"
 printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: IMPLEMENTED" >> "$G/wf/spec-m-1-a.md"
 expect 1 "^Anello: APERTO — nessuna riga Finalize: IMPLEMENTED$" "closed: APPROVED+IMPLEMENTED senza Finalize = aperto (nessun ripiego legacy)" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
-printf '%s\n' "Reviewed snapshot: base aaa · tree bbb" "Finalize: IMPLEMENTED — snapshot 000000000000 — altro · $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$G/wf/spec-m-1-a.md"
+printf '%s\n' "Reviewed snapshot: base aaa · tree bbb" "Finalize: IMPLEMENTED — snapshot 000000000000 — altro · $(date -u +%Y-%m-%dT%H:%M:%SZ)" "" "Scope:" "src/x.py" >> "$G/wf/spec-m-1-a.md"
 expect 1 "^Anello: APERTO — Finalize su un altro snapshot" "closed: Finalize su un altro snapshot = aperto" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
 SFP1=$(printf '%s' "base aaa · tree bbb" | sha256sum | cut -c1-12)
 sed -i "s/snapshot 000000000000 — altro · .*/snapshot $SFP1 — firmato · 2001-01-01T00:00:00Z/" "$G/wf/spec-m-1-a.md"
 mkdir -p "$R1/log"; : > "$R1/log/07-review.jsonl"
 expect 1 "^Anello: APERTO — Finalize piu' vecchia dell'ultima review lanciata \(07-review\)" "closed: Finalize piu' vecchia dell'ultima review = aperto" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
 sed -i "s/firmato · 2001-01-01T00:00:00Z/firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$G/wf/spec-m-1-a.md"; touch -d '2000-01-01' "$R1/log/07-review.jsonl"
+# 1.9.3 (S4): closed also checks the code (driver.py codice): a snapshot that names no real tree is UNKNOWN, so open
+expect 1 "^Anello: APERTO — codice dell'anello UNKNOWN dopo la firma" "closed (S4): Finalize fresca ma snapshot illeggibile = aperto" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
+sign1() { # ring 1's review signed on the current working tree (Reviewed snapshot and the fingerprint of its Finalize:)
+  local sn; sn="base $(git -C "$G" rev-parse HEAD) · tree $(cd "$G" && bash "$HERE/review-surface.sh" tree)"
+  sed -i "s/^Reviewed snapshot: .*/Reviewed snapshot: $sn/; s/^Finalize: IMPLEMENTED — snapshot [0-9a-f]* — /Finalize: IMPLEMENTED — snapshot $(printf '%s' "$sn" | sha256sum | cut -c1-12) — /" "$G/wf/spec-m-1-a.md"; }
+printf 'x2\n' > "$G/src/x.py"; sign1
 expect 0 "^Anello: CHIUSO$" "closed: Finalize IMPLEMENTED fresca sullo snapshot attuale = chiuso" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
+printf 'y-dopo\n' > "$G/src/y.py"
+expect 1 "^Anello: APERTO — codice dell'anello STALE dopo la firma \(src/y.py\)" "closed (S4): un file cambiato dopo la firma (NEW-SURFACE) = aperto" -- bash "$PC" closed "$G/wf/spec-m-1-a.md"
+printf 'y1\n' > "$G/src/y.py"
+printf 'import sys\nsys.exit(1)\n' > "$T/drv-rotto.py"
+expect 1 "^Anello: APERTO — codice dell'anello non verificabile \(driver.py codice: exit 1" "closed (S4): driver che fallisce = aperto" -- env FIC_DRIVER_PY="$(cygpath -m "$T/drv-rotto.py" 2>/dev/null || printf '%s' "$T/drv-rotto.py")" bash "$PC" closed "$G/wf/spec-m-1-a.md"
+# no recursion: a driver that records its calls (then runs the real one) is called once, with codice, nothing nested
+DRV_REAL=$(cygpath -m "$HERE/driver.py" 2>/dev/null || printf '%s' "$HERE/driver.py")
+printf 'import os, runpy, sys\nwith open(os.environ["S4_SPIA"], "a") as f:\n    f.write(" ".join(sys.argv[1:2]) + "\\n")\nsys.argv[0] = %s\nrunpy.run_path(%s, run_name="__main__")\n' "'$DRV_REAL'" "'$DRV_REAL'" > "$T/drv-spia.py"
+: > "$T/spia.log"
+expect 0 "^Anello: CHIUSO$" "closed (S4): col driver spia la risposta non cambia" -- env S4_SPIA="$(cygpath -m "$T/spia.log" 2>/dev/null || printf '%s' "$T/spia.log")" FIC_DRIVER_PY="$(cygpath -m "$T/drv-spia.py" 2>/dev/null || printf '%s' "$T/drv-spia.py")" bash "$PC" closed "$G/wf/spec-m-1-a.md"
+if [ "$(tr -d '\r' < "$T/spia.log")" = codice ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [closed (S4): nessuna ricorsione, una sola chiamata codice] chiamate: $(tr '\n' ' ' < "$T/spia.log")"; fi
 printf 'x2\n' > "$G/src/x.py"; (cd "$G" && git add -A && git write-tree) > "$R1/log/02-implement.post-tree"
 printf 'src/y.py\n' > "$R1/touched.txt"
 expect 0 "^Status: FRESH$" "L6: anello precedente chiuso, nessun file citato nel suo touched.txt = FRESH" -- bash "$PC" basis "$B2"
@@ -850,7 +922,7 @@ expect 0 "^Status: STALE \(touched: src/x.py\)$" "L6: file citato da k+1 (con :r
 expect 0 "^Basis: .* · interfaccia [0-9a-f]{12}$" "L6: a k chiuso la Basis include l'interfaccia reale" -- bash "$PC" basis "$B2"
 approve "$B2"
 expect 0 "^Status: FRESH$" "L6: riapprovata dopo il giro delta (interfaccia registrata) = FRESH" -- bash "$PC" basis "$B2"
-printf 'x3\n' > "$G/src/x.py"; (cd "$G" && git add -A && git write-tree) > "$R1/log/05-fix.post-tree"
+printf 'x3\n' > "$G/src/x.py"; (cd "$G" && git add -A && git write-tree) > "$R1/log/05-fix.post-tree"; sign1   # S4: the fix is signed again
 expect 0 "^Status: STALE \(interfaccia\)$" "L6: interfaccia reale diversa da quella registrata = STALE" -- bash "$PC" basis "$B2"
 # the same chain with "Interface for:" in place of "Interfaccia per:" gives the same interface fingerprint
 IF1=$(bash "$PC" basis "$B2" 2>/dev/null | grep -o 'interfaccia [0-9a-f]\{12\}')
@@ -858,6 +930,131 @@ IFF=$(grep -rl '^Interfaccia per:' "$G/wf"); sed -i 's/^Interfaccia per:/Interfa
 IF2=$(bash "$PC" basis "$B2" 2>/dev/null | grep -o 'interfaccia [0-9a-f]\{12\}')
 sed -i 's/^Interface for:/Interfaccia per:/' $IFF
 [ -n "$IFF" ] && [ -n "$IF1" ] && [ "$IF1" = "$IF2" ] && pass=$((pass+1)) || { echo "FAIL [L6: Interface for: = stessa impronta di Interfaccia per: ('$(printf '%s' "$IF1" | paste -sd'|' -)' / '$(printf '%s' "$IF2" | paste -sd'|' -)', file: $(printf '%s' "$IFF" | paste -sd' ' -))]"; fail=$((fail+1)); }
+# ── 1.9.3 (S9): L6 with "citati" — the plan of ring 2 approved after ring 1's code was reviewed (APPROVED, still open).
+# Same repo catrepo, a chain of its own (wf9). The cited set P = the paths of the plan of ring 2 (src/x.py) ∪ the
+# "Interfaccia per:" of ring 1 (src/y.py). Counterproofs on mutants of plan-check.sh (mutpc).
+S9="$G/wf9"; mkdir -p "$S9"
+printf '*\n' > "$S9/.gitignore"   # 1.9.3 (S4): the specs and run dirs outside the code (closed checks the code)
+S9A="$S9/spec-s-1-a.md" S9B="$S9/spec-s-2-b.md" S9R1="$S9/spec-s-1-a.run" S9R2="$S9/spec-s-2-b.run"
+s9ok() { local d=$1; shift; if "$@"; then pass=$((pass+1)); else echo "FAIL [$d]"; fail=$((fail+1)); fi; }
+s9init() { # [$1 = step line of the plan of ring 2]: ring 1 reviewed APPROVED, NEEDS_VERIFICATION (open); ring 2 approved
+  printf 'x1\n' > "$G/src/x.py"; printf 'y1\n' > "$G/src/y.py"; rm -rf "$S9R1" "$S9R2"; mkdir -p "$S9R1/log" "$S9R2/log"
+  printf '%s\n' "# Madre" "Figlie: spec-s-1-a, spec-s-2-b" "## Requisiti funzionali" "### RF1 — uno" "### RF2 — due" > "$S9/spec-s.md"
+  printf '%s\n' "# Figlia" "Dipende da: nessuno" 'Interfaccia per: `src/y.py` — api' "## Requisiti funzionali" "1. RF1 — testo" \
+    "## Piano di implementazione" "Plan status: APPROVED" '1. Cambia `src/x.py` e `src/y.py`.' \
+    "## Review implementazione" "Review status: APPROVED" "Feature status: NEEDS_VERIFICATION" "Reviewed snapshot: base s1 · tree t1" > "$S9A"
+  printf '%s\n' "# Figlia" "Dipende da: spec-s-1-a" "Interfaccia per: nessuna" "## Requisiti funzionali" "1. RF2 — testo" \
+    "## Piano di implementazione" "Plan status: APPROVED" "Superfici a rischio: nessuna" "${1:-1. Usa \`src/x.py:1\`.}" > "$S9B"
+  approve "$S9B"
+}
+s9pre() { bash "$PC" basis --citati-inizio "$S9B" --out "$S9R2/log/$1.citati-pre" >/dev/null 2>&1; : > "$S9R2/log/$1.jsonl"; }
+s9snap() { sed -i "s/^Reviewed snapshot: .*/Reviewed snapshot: $1/" "$S9A"; }
+s9close() { # ring 1 closes on the current working tree (Finalize on its Reviewed snapshot, .post-tree); touched.txt = the arguments
+  # 1.9.3 (S4): closed also checks the code, so the closing review is signed on the real working tree, with its Scope
+  local sn; sn="base $(git -C "$G" rev-parse HEAD) · tree $(cd "$G" && bash "$HERE/review-surface.sh" tree)"
+  sed -i "s/^Reviewed snapshot: .*/Reviewed snapshot: $sn/; s/^Feature status: .*/Feature status: IMPLEMENTED/" "$S9A"
+  printf '%s\n' "Finalize: IMPLEMENTED — snapshot $(printf '%s' "$sn" | sha256sum | cut -c1-12) — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "" "Scope:" "src/x.py" "src/y.py" >> "$S9A"
+  (cd "$G" && bash "$HERE/review-surface.sh" tree) > "$S9R1/log/09-fix.post-tree"; printf '%s\n' "$@" > "$S9R1/touched.txt"
+}
+s9pm() { env MAAT_ROOT="$PLUGIN_DIR" FIC_DRIVER_PY="$DRV_REAL" bash "$@"; }   # a mutant of plan-check.sh, the plugin from MAAT_ROOT (S4: the real driver.py, none next to the mutant)
+s9has() { grep -Eq '^Approved basis: .* · citati [0-9a-f]{12}$' "$S9B"; }
+s9not() { ! grep -q 'citati' "$S9B"; }
+# --citati-inizio: nothing with ring 1 not yet reviewed APPROVED; snapshot=, tree=, ora= once it is
+s9init; sed -i 's/^Review status: APPROVED$/Review status: NEEDS_CHANGES/' "$S9A"; s9pre 02-plan
+s9ok "S9 --citati-inizio: anello 1 senza review APPROVED = nessun file" [ ! -f "$S9R2/log/02-plan.citati-pre" ]
+sed -i 's/^Review status: NEEDS_CHANGES$/Review status: APPROVED/' "$S9A"; s9pre 02-plan
+expect 0 "^snapshot=$(printf '%s' 'base s1 · tree t1' | sha256sum | cut -c1-12)$" "S9 --citati-inizio: anello 1 APPROVED = snapshot= (impronta del Reviewed snapshot)" -- cat "$S9R2/log/02-plan.citati-pre"
+expect 0 "^tree=[0-9a-f]{40}$" "S9 --citati-inizio: tree= del working tree" -- cat "$S9R2/log/02-plan.citati-pre"
+expect 0 "^ora=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$" "S9 --citati-inizio: ora= UTC" -- cat "$S9R2/log/02-plan.citati-pre"
+# --write-citati: recorded at the end of the plan phase; Basis: without citati, the plan stays FRESH
+expect 0 "^Citati: [0-9a-f]{12} registrata in Approved basis$" "S9 --write-citati: anello 1 APPROVED e aperto, inizio = fine = citati registrato" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9 --write-citati: · citati <12 hex> in coda alla riga Approved basis" s9has
+expect 0 "^Status: FRESH$" "S9: con citati registrato e anello 1 aperto = FRESH" -- bash "$PC" basis "$S9B"
+refute "^Basis: .*citati" "S9: la Basis non stampa citati (lo State non cambia)" -- bash "$PC" basis "$S9B"
+# ring 1 closes with src/x.py (cited) in its touched.txt and the same content as at approval: FRESH (1.9.2: STALE (touched))
+s9close src/x.py
+expect 0 "^Status: FRESH$" "S9 L6: src/x.py nel touched.txt di 1 ma uguale nel .post-tree = FRESH" -- bash "$PC" basis "$S9B"
+if mutpc s9ramo 's/^    if \[ -n "\$crec" \]; then   # CITATI-L6$/    if false; then/'; then
+  expect 0 "^Status: STALE \(touched: src/x.py\)$" "controprova S9: senza il ramo citati il caso uguale torna STALE (touched) (rosso)" -- s9pm "$T/pcm-s9ramo/plan-check.sh" basis "$S9B"
+else echo "FAIL [controprova S9 ramo citati: la mutazione non si applica]"; fail=$((fail+1)); fi
+# src/x.py different in the .post-tree: STALE (citati: src/x.py)
+s9init; s9pre 02-plan; bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2" >/dev/null; printf 'x2\n' > "$G/src/x.py"; s9close src/x.py src/y.py
+expect 0 "^Status: STALE \(citati: src/x.py\)$" "S9 L6: src/x.py diverso nel .post-tree = STALE (citati: src/x.py)" -- bash "$PC" basis "$S9B"
+if mutpc s9ugu 's/^      elif \[ "\$cnow" != "\$crec" \]; then   # CONFRONTO-CITATI$/      elif false; then/'; then
+  expect 0 "^Status: FRESH$" "controprova S9: forzando «uguale» il caso src/x.py diverso da' FRESH (rosso)" -- s9pm "$T/pcm-s9ugu/plan-check.sh" basis "$S9B"
+else echo "FAIL [controprova S9 confronto: la mutazione non si applica]"; fail=$((fail+1)); fi
+mv "$S9R1/log/09-fix.post-tree" "$T/s9pt"
+expect 0 "^Status: STALE \(citati\)$" "S9 L6: .post-tree dell'anello 1 assente con citati = STALE (citati)" -- bash "$PC" basis "$S9B"
+mv "$T/s9pt" "$S9R1/log/09-fix.post-tree"
+# an interface file of ring 1 NOT cited by plan 2, changed between approval and .post-tree, not in touched: STALE (citati)
+s9init; s9pre 02-plan; bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2" >/dev/null; printf 'y2\n' > "$G/src/y.py"; s9close src/w.py
+expect 0 "^Status: STALE \(citati\)$" "S9 L6: file d'interfaccia di 1 cambiato, non citato e non nel touched = STALE (citati)" -- bash "$PC" basis "$S9B"
+# ring 1 changed during the plan phase (FIX + new review, still APPROVED): nothing recorded, L6 of today at closing
+s9init; s9pre 02-plan; printf 'x2\n' > "$G/src/x.py"; s9snap "base s2 · tree t2"
+expect 0 "^Citati: non registrati — snapshot dell'anello precedente cambiato durante la fase di piano" "S9 --write-citati: snapshot di k-1 cambiato = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9: snapshot di k-1 cambiato, spec senza citati" s9not
+s9close src/x.py
+expect 0 "^Status: STALE \(touched: src/x.py\)$" "S9: snapshot di k-1 cambiato, a anello 1 chiuso = STALE (touched) come oggi" -- bash "$PC" basis "$S9B"
+if mutpc s9ini 's/ || { msg plan-check-193\.citati_[a-z_]*; return 1; }   # CITATI-INIZIO-FINE$/ || :/'; then
+  s9init; s9pre 02-plan; printf 'x2\n' > "$G/src/x.py"; s9snap "base s2 · tree t2"
+  s9pm "$T/pcm-s9ini/plan-check.sh" basis --write-citati "$S9B" --run-dir "$S9R2" >/dev/null; s9close src/x.py
+  expect 0 "^Status: FRESH$" "controprova S9: senza il confronto inizio/fine il caso k-1 cambiato scrive citati e da' FRESH (rosso)" -- s9pm "$T/pcm-s9ini/plan-check.sh" basis "$S9B"
+else echo "FAIL [controprova S9 inizio/fine: la mutazione non si applica]"; fail=$((fail+1)); fi
+# same snapshot, src/x.py changed between start and end of the phase
+s9init; s9pre 02-plan; printf 'x2\n' > "$G/src/x.py"
+expect 0 "^Citati: non registrati — i file citati sono cambiati durante la fase di piano" "S9 --write-citati: P cambiato durante la fase = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9close src/x.py
+expect 0 "^Status: STALE \(touched: src/x.py\)$" "S9: P cambiato durante la fase, a anello 1 chiuso = STALE (touched)" -- bash "$PC" basis "$S9B"
+# no start file; ring 1 not APPROVED at the start and APPROVED at the end
+s9init; : > "$S9R2/log/02-plan.jsonl"
+expect 0 "^Citati: non registrati — la label 02-plan non ha il file d'inizio" "S9 --write-citati: senza file d'inizio = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9: senza file d'inizio, spec senza citati" s9not
+s9init; sed -i 's/^Review status: APPROVED$/Review status: NEEDS_CHANGES/' "$S9A"; s9pre 02-plan; sed -i 's/^Review status: NEEDS_CHANGES$/Review status: APPROVED/' "$S9A"
+expect 0 "^Citati: non registrati — la label 02-plan non ha il file d'inizio" "S9 --write-citati: anello 1 APPROVED solo alla fine = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9close src/x.py
+expect 0 "^Status: STALE \(touched: src/x.py\)$" "S9: anello 1 APPROVED solo alla fine, a anello 1 chiuso = STALE (touched)" -- bash "$PC" basis "$S9B"
+# two plan labels: 02-plan on snapshot s1, a FIX of ring 1 between the launches, 04-plan on snapshot s2 (start = end)
+s9init; s9pre 02-plan; printf 'x2\n' > "$G/src/x.py"; s9snap "base s2 · tree t2"; s9pre 04-plan
+expect 0 "^Citati: non registrati — snapshot dell'anello precedente diverso fra i lanci della fase di piano" "S9 --write-citati: due label con snapshot diversi = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9close src/x.py
+expect 0 "^Status: STALE \(touched: src/x.py\)$" "S9: due label con snapshot diversi, a anello 1 chiuso = STALE (touched)" -- bash "$PC" basis "$S9B"
+if mutpc s9lab 's/ | LC_ALL=C sort -u)   # CITATI-TUTTE-LE-LABEL$/ | LC_ALL=C sort -u | tail -1)/'; then
+  s9init; s9pre 02-plan; printf 'x2\n' > "$G/src/x.py"; s9snap "base s2 · tree t2"; s9pre 04-plan
+  s9pm "$T/pcm-s9lab/plan-check.sh" basis --write-citati "$S9B" --run-dir "$S9R2" >/dev/null; s9close src/x.py
+  expect 0 "^Status: FRESH$" "controprova S9: controllando solo l'ultima label il caso due label scrive citati e da' FRESH (rosso)" -- s9pm "$T/pcm-s9lab/plan-check.sh" basis "$S9B"
+else echo "FAIL [controprova S9 label: la mutazione non si applica]"; fail=$((fail+1)); fi
+# two labels, one of them without a start file
+s9init; s9pre 02-plan; : > "$S9R2/log/04-plan.esito"
+expect 0 "^Citati: non registrati — la label 04-plan non ha il file d'inizio" "S9 --write-citati: due label, una senza inizio = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9: una label senza inizio, spec senza citati" s9not
+# code_paths exits 1 on the plan: nothing recorded, STALE at closing
+s9init '1. Usa `src/x.py:1` e `a \` b`.'; s9pre 02-plan
+expect 0 "^Citati: non registrati — i percorsi citati non si leggono" "S9 --write-citati: code_paths esce 1 sul piano = nulla" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9close src/x.py
+expect 0 "^Status: STALE \(touched" "S9: code_paths illeggibile, a anello 1 chiuso = STALE (touched)" -- bash "$PC" basis "$S9B"
+# --write-citati: ring 1 not APPROVED = no write (identical spec), exit 0; Approved basis STALE = exit 1; outside a chain = no write
+s9init; s9pre 02-plan; sed -i 's/^Review status: APPROVED$/Review status: NEEDS_CHANGES/' "$S9A"; cp "$S9B" "$T/s9b.md"
+expect 0 "^Citati: non registrati — l'anello precedente non e' revisionato APPROVED" "S9 --write-citati: anello 1 senza review APPROVED alla fine = nulla, uscita 0" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9 --write-citati: anello 1 non APPROVED, spec identica" cmp -s "$S9B" "$T/s9b.md"
+s9init; s9pre 02-plan; sed -i 's/^1\. Usa .*/1. Usa `src\/x.py:2`./' "$S9B"
+expect 1 "^basis --write-citati: approvazione STALE \(plan\)" "S9 --write-citati: Approved basis STALE = uscita 1" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9 --write-citati: approvazione STALE, spec senza citati" s9not
+cp "$T/base.md" "$T/s9-fuori.md"
+expect 0 "^Citati: non registrati — spec fuori da una catena" "S9 --write-citati: spec fuori catena = nulla" -- bash "$PC" basis --write-citati "$T/s9-fuori.md"
+s9ok "S9 --write-citati: spec fuori catena identica" cmp -s "$T/s9-fuori.md" "$T/base.md"
+# fail-closed: a citati recorded by an earlier launch is dropped when a later launch cannot confirm it
+s9init; s9pre 02-plan; bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2" >/dev/null; s9ok "S9: citati del primo lancio" s9has
+s9snap "base s2 · tree t2"; s9pre 04-plan
+expect 0 "^Citati: non registrati — .* · tolto il citati registrato da un lancio precedente$" "S9 --write-citati: un lancio successivo che non conferma toglie il citati precedente" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9: citati precedente tolto" s9not
+expect 0 "^Status: FRESH$" "S9: citati tolto, anello 1 aperto = FRESH (riga Approved basis fuori dall'impronta)" -- bash "$PC" basis "$S9B"
+# CRLF spec: the rewritten line keeps its CRLF
+s9init; sed -i 's/$/\r/' "$S9B"; s9pre 02-plan
+expect 0 "^Citati: [0-9a-f]{12} registrata in Approved basis$" "S9 --write-citati: spec CRLF registrata" -- bash "$PC" basis --write-citati "$S9B" --run-dir "$S9R2"
+s9ok "S9 --write-citati: spec CRLF, nessuna riga senza CR" [ "$(tr -cd '\r' < "$S9B" | wc -c)" -eq "$(tr -cd '\n' < "$S9B" | wc -c)" ]
+s9crlf() { tr '\r' '#' < "$S9B" | grep -Eq '^Approved basis: .* · citati [0-9a-f]{12}#$'; }   # grep of Git Bash drops the CR
+s9ok "S9 --write-citati: spec CRLF, citati in coda alla riga (CR conservato)" s9crlf
 export PLAN_CHECK_ROOT="$R"
 # ── test-red phase (harness-pt11): scope, test fingerprint in the basis, verification of the reds, stubs and L2 ──────────
 # Counterproofs by mutation (run by hand with PC=<variant>): without CLASSIFICAZIONE-IMPORT the import case becomes
@@ -961,8 +1158,8 @@ mkev "$T/ev-green" "$JU_GREEN" PASS "$FE_RED" FAIL
 expect 1 "^rosso T1: verde " "rossi: verde = STOP (il test non prova nulla)" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-green" --run-dir "$T/rr.run"
 sed 's/^\(| T1 | RF1 | .* | rosso se: la somma e. sbagliata | \).*$/\1— |/' "$T/f2t.md" > "$T/f2t-imp.md"
 mkev "$T/ev-imp" "$JU_IMP" FAIL "$FE_RED" FAIL
-expect 1 "^rosso T1: rosso_import" "rossi: rosso da import = STOP «non dimostrato» (controprova: senza la classificazione diventa dimostrato)" -- bash "$PC" rossi "$T/f2t-imp.md" --evidence "$T/ev-imp" --run-dir "$T/rr.run"
-expect 1 "^rossi: esito=STOP — non dimostrato: T1 rosso_import" "rossi: il riassunto nomina il caso" -- bash "$PC" rossi "$T/f2t-imp.md" --evidence "$T/ev-imp" --run-dir "$T/rr.run"
+expect 1 "^rosso T1: rosso_simbolo" "rossi: rosso da import «cannot import name» = STOP «non dimostrato», dalla 1.8.0 rosso_simbolo (controprova: senza la classificazione diventa dimostrato)" -- bash "$PC" rossi "$T/f2t-imp.md" --evidence "$T/ev-imp" --run-dir "$T/rr.run"
+expect 1 "^rossi: esito=STOP — non dimostrato: T1 rosso_simbolo" "rossi: il riassunto nomina il caso" -- bash "$PC" rossi "$T/f2t-imp.md" --evidence "$T/ev-imp" --run-dir "$T/rr.run"
 # MAJOR 1 (review round 1): without an assertion text (no backticks, no mutation) any red
 # (NotImplementedError of the stub) is not proven. Counterproof: without CONTROLLO-ASSERZIONE it goes back to «dimostrato».
 JU_NIE='<testcase classname="tests.test_calc" name="test_somma"><failure message="NotImplementedError">E  NotImplementedError
@@ -975,6 +1172,8 @@ expect 1 "^rosso T1: rosso_senza_asserzione .*senza posizione" "rossi: rosso sul
 mkev "$T/ev-sum" "$JU_RED" FAIL "$FE_RED
       Tests  2 failed (2)" FAIL
 expect 1 "^conflitto: riepilogo di vitest: 2 test falliti, 1 blocchi FAIL" "rossi: riepilogo di vitest diverso dai blocchi letti = STOP" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-sum" --run-dir "$T/rr.run"
+bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-sum" --run-dir "$T/rr.run" | sed -n 's/^conflitto: //p' > "$T/inst-sum.txt"
+expect 1 "^conflitto: riepilogo di vitest: 2 test falliti" "rossi 1.8.1: --instabili non spegne la discordanza del riepilogo vitest (red_vitest_sum)" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-sum" --run-dir "$T/rr.run" --instabili "$T/inst-sum.txt"
 grep -v '^| T[12] | RF1 |' "$T/f2t.md" > "$T/f2t-empty.md"
 mkev "$T/ev-none" "$JU_GREEN" PASS " ✓ tests/fmt.test.ts  (1 test) 3ms
 vitest-fast: esito=PASS luogo=copia" PASS
@@ -982,17 +1181,326 @@ expect 0 "^AVVISO: la tabella del piano di test non ha righe" "rossi: tabella se
 JU_DIV='<testcase classname="tests.test_calc" name="test_somma"><failure message="assert 1 == 3">E  assert 1 == 3</failure></testcase>'
 mkev "$T/ev-div" "$JU_DIV" FAIL "$FE_RED" FAIL
 expect 1 "^rosso T1: rosso_diverso" "rossi: rosso su un'altra asserzione = STOP" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-div" --run-dir "$T/rr.run"
+# 1.8.0 (B11, D3): rossi runs the probe. Valid probe (its key declassified by a registered resume): red with the expected
+# text → limite_dimostrato (STOP, exit 1 as every STOP: the class UMANO is read by classifica from rossi.json); green →
+# sonda_smentita, exit 0; red on another text → rosso_diverso. Any other probe is ignored: its row is a normal row.
+KR=c0ffee01
+regrip2() { # <run dir> <key> [nolog]
+  rm -rf "$1"; mkdir -p "$1/log"; printf '%s\n' "classe=RIPRENDIBILE" "regola=decisione" "fase=plan" "esito=rilancio" "n=1" "declassata: $2" > "$1/log/01-plan.ripresa"
+  if [ "${3:-}" = nolog ]; then : > "$1/driver.log"
+  else printf '2026-11-16T10:00:00Z Ripresa: 01-plan · esito=rilancio · n=1 · declassata=%s · sha=%s\n' "$2" "$(sha256sum < "$1/log/01-plan.ripresa" | cut -c1-12)" > "$1/driver.log"; fi
+}
+{ spect; printf '%s\n' "- ⚠️ Rischio da verificare in test-red: la somma non regge — sonda: T1 — decisione: $KR — se vera: «TooDeeplyNested»"; } > "$T/f2s.md"
+regrip2 "$T/fs.run" $KR
+JU_LIM='<testcase classname="tests.test_calc" name="test_somma"><failure message="TooDeeplyNested">E  app.services.calc.TooDeeplyNested: depth 65536
+tests/test_calc.py:4: TooDeeplyNested</failure></testcase>'
+mkev "$T/ev-lim" "$JU_LIM" FAIL "$FE_RED" FAIL
+expect 1 "^rosso T1: limite_dimostrato modules/api/tests/test_calc.py:4" "rossi sonda: rosso col testo atteso = limite_dimostrato, STOP con exit 1" -- bash "$PC" rossi "$T/f2s.md" --evidence "$T/ev-lim" --run-dir "$T/fs.run"
+expect 0 '"esito": "limite_dimostrato"' "rossi sonda: limite_dimostrato in rossi.json" -- cat "$T/fs.run/test-red/rossi.json"
+expect 0 "\"decisione\": \"$KR\"" "rossi sonda: rossi.json porta la sonda (decisione, affermazione, testo atteso)" -- cat "$T/fs.run/test-red/rossi.json"
+expect 0 "^rosso T1: sonda_smentita" "rossi sonda: verde sulla base = sonda_smentita, exit 0" -- bash "$PC" rossi "$T/f2s.md" --evidence "$T/ev-green" --run-dir "$T/fs.run"
+expect 0 "^rossi: esito=OK — .*sonde smentite: T1" "rossi sonda: esito OK, il riassunto nomina la sonda smentita" -- bash "$PC" rossi "$T/f2s.md" --evidence "$T/ev-green" --run-dir "$T/fs.run"
+expect 1 "^rosso T1: rosso_diverso" "rossi sonda: rosso su un altro testo = rosso_diverso" -- bash "$PC" rossi "$T/f2s.md" --evidence "$T/ev-div" --run-dir "$T/fs.run"
+# over-acceptance: no .ripresa for the key, or a .ripresa that a phase wrote (no line in driver.log): the probe is ignored
+rm -rf "$T/fs0.run"
+expect 1 "^rosso T1: verde " "rossi: sonda senza .ripresa corrispondente, verde sulla base = verde, STOP" -- bash "$PC" rossi "$T/f2s.md" --evidence "$T/ev-green" --run-dir "$T/fs0.run"
+regrip2 "$T/fs1.run" $KR nolog
+expect 1 "^rosso T1: verde " "rossi: .ripresa con la chiave giusta ma senza la riga in driver.log = sonda ignorata, verde, STOP" -- bash "$PC" rossi "$T/f2s.md" --evidence "$T/ev-green" --run-dir "$T/fs1.run"
+expect 1 "^AVVISO: .*01-plan.ripresa non registrato in driver.log: ignorato" "rossi: il .ripresa non registrato e' detto in un AVVISO" -- bash "$PC" rossi "$T/f2s.md" --evidence "$T/ev-green" --run-dir "$T/fs1.run"
+regrip2 "$T/fs2.run" 0badbeef
+expect 1 "^rosso T1: verde " "rossi: .ripresa registrato con un'altra chiave = sonda ignorata (uguaglianza esatta della chiave)" -- bash "$PC" rossi "$T/f2s.md" --evidence "$T/ev-green" --run-dir "$T/fs2.run"
+if mutpc smentita 's/^        elif es == "verde":  # SONDA-SMENTITA$/        elif False:/'; then
+  expect 1 "^rosso T1: verde " "controprova: sonda ignorata → il verde da' verde e STOP (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-smentita/plan-check.sh" rossi "$T/f2s.md" --evidence "$T/ev-green" --run-dir "$T/fs.run"
+else echo "FAIL [controprova sonda smentita: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc chiave 's/^        elif k not in keys:  # SONDA-SENZA-RIPRESA$/        elif False:/'; then
+  expect 0 "^rosso T1: sonda_smentita" "controprova: senza il controllo della ripresa la sonda inventata passa (sovra-accettazione: rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-chiave/plan-check.sh" rossi "$T/f2s.md" --evidence "$T/ev-green" --run-dir "$T/fs0.run"
+else echo "FAIL [controprova chiave della sonda: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc limite 's/^        if es in ("dimostrato", "rosso_diverso", "rosso_senza_asserzione") and pos and nrm(s\["atteso"\]) in msg:  # LIMITE-DIMOSTRATO$/        if False:/'; then
+  expect 1 "^rosso T1: rosso_diverso " "controprova: senza la regola del limite il rosso col testo atteso resta rosso_diverso (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-limite/plan-check.sh" rossi "$T/f2s.md" --evidence "$T/ev-lim" --run-dir "$T/fs.run"
+else echo "FAIL [controprova limite: la mutazione non si applica]"; fail=$((fail+1)); fi
+# (B10-B11 review) a probe whose expected text is already the row's red if (here the red if of the mutation, the text rossi
+# proves T1 with), or is written in the test file: the normal red would look like the limit → VIOLAZIONE, ignored by rossi
+{ spect; printf '%s\n' "- ⚠️ Rischio da verificare in test-red: la somma non regge — sonda: T1 — decisione: $KR — se vera: «assert 0 == 3»"; } > "$T/f2s-ri.md"
+regrip2 "$T/f2s-ri.run" $KR
+expect 1 "VIOLAZIONE: riga [0-9]+: il testo atteso della sonda su T1 è già nel rosso della riga" "lint2: sonda col testo atteso uguale al rosso della riga = VIOLAZIONE" -- bash "$PC" lint2 "$T/f2s-ri.md"
+expect 0 "^rosso T1: dimostrato " "rossi: sonda col testo atteso nel rosso della riga = ignorata, il rosso sull'asserzione resta dimostrato (non limite)" -- bash "$PC" rossi "$T/f2s-ri.md" --evidence "$T/ev-ok" --run-dir "$T/f2s-ri.run"
+if mutpc nelrosso 's/^        elif any(nrm(att) in nrm(x) for x in .*$/        elif False and ((0/'; then
+  expect 1 "^rosso T1: limite_dimostrato " "controprova: senza il controllo sul rosso della riga il rosso normale diventa limite_dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-nelrosso/plan-check.sh" rossi "$T/f2s-ri.md" --evidence "$T/ev-ok" --run-dir "$T/f2s-ri.run"
+else echo "FAIL [controprova sonda nel rosso: la mutazione non si applica]"; fail=$((fail+1)); fi
+cp "$R/modules/api/tests/test_calc.py" "$T/test_calc.py.bak"
+printf 'from app.services.calc import somma\n\ndef test_somma():\n    assert False, "TooDeeplyNested"\n' > "$R/modules/api/tests/test_calc.py"
+expect 1 "VIOLAZIONE: riga [0-9]+: il testo atteso della sonda su T1 è scritto in modules/api/tests/test_calc.py" "lint2: testo atteso scritto nel file del test = VIOLAZIONE" -- bash "$PC" lint2 "$T/f2s.md" --run-dir "$T/fs.run"
+expect 1 "^rosso T1: rosso_diverso " "rossi: testo atteso scritto nel file del test (assert False, «atteso») = sonda ignorata, non limite_dimostrato" -- bash "$PC" rossi "$T/f2s.md" --evidence "$T/ev-lim" --run-dir "$T/fs.run"
+if mutpc nelsorgente 's/^        elif root and nrm(att) in nrm(_sorgente(.*# SONDA-NEL-SORGENTE$/        elif False:/'; then
+  expect 1 "^rosso T1: limite_dimostrato " "controprova: senza il controllo sul sorgente il testo scritto nel test da' limite_dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-nelsorgente/plan-check.sh" rossi "$T/f2s.md" --evidence "$T/ev-lim" --run-dir "$T/fs.run"
+else echo "FAIL [controprova sonda nel sorgente: la mutazione non si applica]"; fail=$((fail+1)); fi
+cp "$T/test_calc.py.bak" "$R/modules/api/tests/test_calc.py"
 mkev "$T/ev-suite" "$JU_RED" FAIL " FAIL  tests/fmt.test.ts [ tests/fmt.test.ts ]
 Error: Failed to resolve import \"../utils/fmt\" from \"tests/fmt.test.ts\". Does the file exist?
 vitest-fast: esito=FAIL luogo=copia" FAIL
 expect 1 "^rosso T2: rosso_import" "rossi: file di test che non si carica (vitest) = rosso_import" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-suite" --run-dir "$T/rr.run"
+# 1.8.0 (B12, D4): a collection/import red whose text is a missing symbol (nomi_test.py SIMBOLO_MANCANTE, plus the
+# module's simbolo_mancante of maat.json) → rosso_simbolo, never a proof; any other collection error stays rosso_raccolta
+JU_SYM='<testcase classname="" name="tests.test_calc"><error message="collection failure">./decode_test.go:12:5: undefined: MaxDepth</error></testcase>'
+mkev "$T/ev-sym" "$JU_SYM" FAIL "$FE_RED" FAIL
+expect 1 "^rosso T1: rosso_simbolo .*undefined: MaxDepth" "rossi: JUnit con «undefined: MaxDepth» (il pacchetto non compila) = rosso_simbolo" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-sym" --run-dir "$T/rr.run"
+expect 0 '"simbolo": "undefined: MaxDepth"' "rossi: rossi.json porta «simbolo», il testo combaciato (lo legge classifica)" -- cat "$T/rr.run/test-red/rossi.json"
+mkev "$T/ev-sym-fe" "$JU_RED" FAIL " FAIL  tests/fmt.test.ts [ tests/fmt.test.ts ]
+SyntaxError: The requested module '../utils/fmt' does not provide an export named 'fmt'
+vitest-fast: esito=FAIL luogo=copia" FAIL
+expect 1 "^rosso T2: rosso_simbolo" "rossi: vitest «does not provide an export named» = rosso_simbolo" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-sym-fe" --run-dir "$T/rr.run"
+# (B12-B13 review) «cannot import name X» is a missing symbol only for a name of the plan; another name may be a typo
+JU_TYPO='<testcase classname="tests.test_calc" name="test_somma"><failure message="ImportError">ImportError: cannot import name sommma
+tests/test_calc.py:1: ImportError</failure></testcase>'
+mkev "$T/ev-typo" "$JU_TYPO" FAIL "$FE_RED" FAIL
+expect 1 "^rosso T1: rosso_import " "rossi: «cannot import name sommma» (nome fuori dal piano: un refuso del test) resta rosso_import" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-typo" --run-dir "$T/rr.run"
+if mutpc nelpiano 's/^                sm = None$/                pass/'; then
+  expect 1 "^rosso T1: rosso_simbolo " "controprova: senza il controllo del nome nel piano il refuso diventa rosso_simbolo (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-nelpiano/plan-check.sh" rossi "$T/f2t.md" --evidence "$T/ev-typo" --run-dir "$T/rr.run"
+else echo "FAIL [controprova nome nel piano: la mutazione non si applica]"; fail=$((fail+1)); fi
+JU_SYN='<testcase classname="" name="tests.test_calc"><error message="collection failure">E   SyntaxError: invalid syntax</error></testcase>'
+mkev "$T/ev-syn" "$JU_SYN" FAIL "$FE_RED" FAIL
+expect 1 "^rosso T1: rosso_(raccolta|import) " "rossi: un errore di sintassi qualunque resta rosso_raccolta/rosso_import, mai rosso_simbolo (non sovra-accetta)" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-syn" --run-dir "$T/rr.run"
+JU_KT='<testcase classname="" name="tests.test_calc"><error message="collection failure">e: unresolved reference: maxDepth</error></testcase>'
+mkev "$T/ev-kt" "$JU_KT" FAIL "$FE_RED" FAIL
+expect 1 "^rosso T1: rosso_raccolta" "rossi: un messaggio fuori tabella resta rosso_raccolta" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-kt" --run-dir "$T/rr.run"
+"$FIC_PY" - "$R/.claude/maat.json" "$T/maat-sym.json" <<'EOF'
+import json, sys
+c = json.load(open(sys.argv[1], encoding="utf-8"))
+for m in c["moduli"]:
+    m["simbolo_mancante"] = [r"unresolved reference: \w+"]
+c["harness"] = ">=1.8"   # S13: the module keys of 1.8 need it
+json.dump(c, open(sys.argv[2], "w", encoding="utf-8"))
+EOF
+expect 1 "^rosso T1: rosso_simbolo .*unresolved reference: maxDepth" "rossi: moduli[].simbolo_mancante di maat.json estende la tabella → rosso_simbolo" -- env MAAT_CONFIG="$T/maat-sym.json" bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-kt" --run-dir "$T/rr.run"
+sed 's/r"undefined: (\\w+)", //' "$HERE/nomi_test.py" > "$T/nomi-senza-go.py"
+if ! cmp -s "$HERE/nomi_test.py" "$T/nomi-senza-go.py"; then
+  expect 1 "^rosso T1: rosso_raccolta" "controprova: senza la regex Go «undefined:» E1 resta rosso_raccolta (STOP senza ripresa: rosso)" -- env NOMI_TEST_PY="$T/nomi-senza-go.py" bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-sym" --run-dir "$T/rr.run"
+else echo "FAIL [controprova regex Go: la mutazione non si applica]"; fail=$((fail+1)); fi
+# 1.8.0 (B13, A1): deviazione <result|-> <spec> <Tn> (the plan lines of Tn, the verdict on the judge's result) and
+# diff-test <spec> <file> --run-dir <d> (the diff from the test-red .pre-tree to the CURRENT tree, untracked included)
+expect 0 "^test row: \| T1 \| RF1 \| .modules/api/tests/test_calc.py::test_somma" "deviazione -: la riga T1 del piano di test, testuale" -- bash "$PC" deviazione - "$T/f2t.md" T1
+expect 0 "^trace row: \| RF1 \| P1 \| T1, T2 \|" "deviazione -: la riga di tracciabilita' che nomina T1" -- bash "$PC" deviazione - "$T/f2t.md" T1
+expect 0 "^test file: modules/api/tests/test_calc.py$" "deviazione -: il file del test" -- bash "$PC" deviazione - "$T/f2t.md" T1
+printf 'Deviation verdict: ACCEPT — only the fixture names change\nRequirements still covered: RF1\n' > "$T/giud-ok.txt"
+expect 0 "^Deviazione: ACCETTATA$" "deviazione: verdetto ACCEPT e tutti gli ID di T1 coperti = ACCETTATA" -- bash "$PC" deviazione "$T/giud-ok.txt" "$T/f2t.md" T1
+printf 'Deviation verdict: ACCEPT — fine\nRequirements still covered: RF2\n' > "$T/giud-manca.txt"
+expect 1 "^Deviazione: STOP — requisito non più coperto: RF1$" "deviazione: un ID della riga mancante = STOP «requisito non più coperto»" -- bash "$PC" deviazione "$T/giud-manca.txt" "$T/f2t.md" T1
+printf 'Deviation verdict: STOP — the assertion changes\nRequirements still covered: RF1\n' > "$T/giud-stop.txt"
+expect 1 "^Deviazione: STOP — verdetto del giudice non ACCEPT \(STOP — the assertion changes\)$" "deviazione: verdetto STOP del giudice = STOP" -- bash "$PC" deviazione "$T/giud-stop.txt" "$T/f2t.md" T1
+printf 'Deviation verdict: ACCEPT | STOP — <reason>\nRequirements still covered: RF1\n' > "$T/giud-modello.txt"
+expect 1 "^Deviazione: STOP — verdetto del giudice non ACCEPT" "deviazione (review B12-B13): il modello ripetuto «ACCEPT | STOP — <reason>» non e' un ACCEPT" -- bash "$PC" deviazione "$T/giud-modello.txt" "$T/f2t.md" T1
+if mutpc modello 's/not re.match(r"ACCEPT\\b(?!\\s\*\\|)", v\[-1\])/not v[-1].startswith("ACCEPT")/'; then
+  expect 0 "^Deviazione: ACCETTATA$" "controprova: con «comincia con ACCEPT» il modello ripetuto passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-modello/plan-check.sh" deviazione "$T/giud-modello.txt" "$T/f2t.md" T1
+else echo "FAIL [controprova modello del verdetto: la mutazione non si applica]"; fail=$((fail+1)); fi
+expect 0 "^judge instructions: Judge a test deviation of test-red\. .*every requirement of the row\. " "deviazione - (review B12-B13): le istruzioni fisse del giudice, la prima riga" -- bash "$PC" deviazione - "$T/f2t.md" T1
+# 1.8.1 (G2-2, R8): the sentence of the diff file, on the same single line judge instructions:
+expect 0 "^judge instructions: Judge a test deviation .*row\. If the prompt has a \`diff file:\` line, read that file whole with Read before judging; it is the diff of the test file\. " "deviazione - (1.8.1): la frase del diff per file sulla stessa unica riga judge instructions:" -- bash "$PC" deviazione - "$T/f2t.md" T1
+refute "^If the prompt|^diff of the test file" "deviazione - (1.8.1): la frase nuova non va a capo (una sola riga di istruzioni)" -- bash "$PC" deviazione - "$T/f2t.md" T1
+# 1.9.1 (C1, N2 of the benchmark): «other row: » for every OTHER planned test of the SAME file (the diff is of the whole
+# file), in plan order; none for a test of another file; both families; the fixed sentence on the one instructions line
+sed 's/^\(| T1 | RF1 | `modules\/api\/tests\/test_calc.py::test_somma` .*\)$/\1\n| T3 | RF1 | `modules\/api\/tests\/test_calc.py::test_diff` (nuovo) | rosso se: `assert 0 == 1` | — |/' "$T/f2t.md" > "$T/f2t-altri.md"
+c1o=$(bash "$PC" deviazione - "$T/f2t-altri.md" T1 2>&1 | tr -d '\r')
+if [ "$(printf '%s\n' "$c1o" | grep -c '^other row: ')" = 1 ] && printf '%s\n' "$c1o" | grep -q '^other row: | T3 | RF1 | `modules/api/tests/test_calc.py::test_diff`' \
+   && ! printf '%s\n' "$c1o" | grep -q '^other row: .*fmt\.test\.ts'; then pass=$((pass+1))
+else echo "FAIL [deviazione - (1.9.1 C1): una sola other row, T3 dello stesso file, nessuna per T2 di un altro file]"; printf '%s\n' "$c1o" | sed 's/^/    /'; fail=$((fail+1)); fi
+refute "^other row: " "deviazione - (1.9.1 C1): nessun altro test nello stesso file = nessuna other row" -- bash "$PC" deviazione - "$T/f2t.md" T1
+c1d=$(bash "$PC" deviazione - "$T/f2t-altri.md" T1 --famiglia test-difettoso --classe stato-condiviso 2>&1 | tr -d '\r')
+if [ "$(printf '%s\n' "$c1d" | grep -c '^other row: ')" = 1 ] && printf '%s\n' "$c1d" | grep -q '^other row: | T3 |' \
+   && [ "$(printf '%s\n' "$c1d" | grep -c '^judge instructions: .*The `other row:` lines are other planned tests of the same file')" = 1 ]; then pass=$((pass+1))
+else echo "FAIL [deviazione - --famiglia test-difettoso (1.9.1 C1): la other row e la frase fissa]"; printf '%s\n' "$c1d" | sed 's/^/    /'; fail=$((fail+1)); fi
+expect 0 "^judge instructions: Judge a test deviation .* it is the diff of the test file\. The \`other row:\` lines are other planned tests of the same file: their changes in the diff are planned and are not part of this deviation; judge only the change of the test row, and STOP if a change outside the scope of the other rows touches an assertion\.$" "deviazione - (1.9.1 C1): la frase delle other row in coda all'unica riga judge instructions:" -- bash "$PC" deviazione - "$T/f2t.md" T1
+refute "^The \`other row:\`" "deviazione - (1.9.1 C1): la frase non va a capo" -- bash "$PC" deviazione - "$T/f2t.md" T1
+if mutpc c1altre 's/^    altre_righe(M, righe, T, tid)$/    pass/'; then
+  refute "^other row: " "controprova (1.9.1 C1): senza la stampa delle other row la riga di T3 sparisce (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-c1altre/plan-check.sh" deviazione - "$T/f2t-altri.md" T1
+else echo "FAIL [controprova C1 other row: la mutazione non si applica]"; fail=$((fail+1)); fi
+expect 1 "^Deviazione: STOP — T9 non è una riga del piano di test$" "deviazione: Tn fuori tabella = STOP" -- bash "$PC" deviazione "$T/giud-ok.txt" "$T/f2t.md" T9
+if mutpc reqcop 's/^    if miss:  # REQUISITI-COPERTI$/    if False:/'; then
+  expect 0 "^Deviazione: ACCETTATA$" "controprova: senza il controllo degli ID il requisito saltato passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-reqcop/plan-check.sh" deviazione "$T/giud-manca.txt" "$T/f2t.md" T1
+else echo "FAIL [controprova requisiti coperti: la mutazione non si applica]"; fail=$((fail+1)); fi
+DTR="$T/dtrepo"; mkdir -p "$DTR/modules/api/tests" "$T/dt.run/log"   # a git repository of its own (the tree of review-surface.sh)
+(cd "$DTR" && git init -q . && git config user.email t@t && git config user.name t && printf 'x\n' > a.txt && git add a.txt && git commit -qm init)
+(cd "$DTR" && bash "$HERE/review-surface.sh" tree) > "$T/dt.run/log/03-test-red.pre-tree"
+printf 'def test_nuovo():\n    assert 1 == 2\n' > "$DTR/modules/api/tests/test_dt.py"
+expect 0 "^\+def test_nuovo\(\):$" "diff-test: un file di test NUOVO e non tracciato compare intero (+ righe)" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run"
+expect 3 "-" "diff-test: senza .pre-tree di un test-red = uscita 3" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt-vuoto.run"
+if mutpc dtwt 's/ "\$pre" "\$cur" -- "\$file")/ "$pre" -- "$file")/'; then
+  refute "^\+def test_nuovo" "controprova: col diff preso dall albero di lavoro il file non tracciato sparisce (rosso)" -- env PLAN_CHECK_ROOT="$DTR" MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-dtwt/plan-check.sh" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run"
+else echo "FAIL [controprova diff-test dall albero: la mutazione non si applica]"; fail=$((fail+1)); fi
+# 1.8.1 (G2-2, R6): diff-test --file — exactly the bytes of stdout without --file in <d>/test-red/diff-test-<16>.diff,
+# ONE line «diff file: <path> · sha256 <sha>»; the path relative to the repository root (run dir inside it), absolute
+# outside; without --file nothing is written
+printf 'def test_due():\r\n    assert 2 == 3\r\n' > "$DTR/modules/api/tests/test_dt2.py"   # CRs: removed in both outputs
+env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run" > "$T/dt-stdout" 2>&1
+fl=$(env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run" --file 2>&1); rc=$?
+sh=$(sha256sum < "$T/dt-stdout" | cut -c1-64); dtf="$T/dt.run/test-red/diff-test-${sh:0:16}.diff"
+dta=$(cd "$T/dt.run/test-red" 2>/dev/null && pwd)/diff-test-${sh:0:16}.diff; dta=$(cygpath -m "$dta" 2>/dev/null || printf '%s' "$dta")
+if [ $rc -eq 0 ] && [ "$(printf '%s\n' "$fl" | grep -c .)" = 1 ] && [ "$fl" = "diff file: $dta · sha256 $sh" ]; then pass=$((pass+1))
+else echo "FAIL [diff-test --file: una riga «diff file: <assoluto fuori dal repo> · sha256 <sha dello stdout>»] uscita $rc"; printf '%s\n' "$fl" "atteso: diff file: $dta · sha256 $sh" | sed 's/^/    /'; fail=$((fail+1)); fi
+if [ -s "$dtf" ] && cmp -s "$dtf" "$T/dt-stdout" && grep -q '^+def test_nuovo' "$dtf"; then pass=$((pass+1))
+else echo "FAIL [diff-test --file: i byte del file = lo stdout senza --file]"; fail=$((fail+1)); fi
+mkdir -p "$DTR/wf/dt.run/log"; cp "$T/dt.run/log/03-test-red.pre-tree" "$DTR/wf/dt.run/log/"
+env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt2.py --run-dir "$DTR/wf/dt.run" > "$T/dt2-stdout" 2>&1
+expect 0 "^diff file: wf/dt\.run/test-red/diff-test-[0-9a-f]{16}\.diff · sha256 [0-9a-f]{64}$" "diff-test --file: run dir nel repository = percorso relativo alla radice" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt2.py --run-dir "$DTR/wf/dt.run" --file
+sh2=$(sha256sum < "$T/dt2-stdout" | cut -c1-64)
+if cmp -s "$DTR/wf/dt.run/test-red/diff-test-${sh2:0:16}.diff" "$T/dt2-stdout" && ! tr -d '\n' < "$T/dt2-stdout" | grep -q "$(printf '\r')" && grep -q '^+def test_due' "$T/dt2-stdout"; then pass=$((pass+1))
+else echo "FAIL [diff-test --file: file con CR nel test = stdout senza CR, stessi byte]"; fail=$((fail+1)); fi
+rm -rf "$T/dt-x.run"; mkdir -p "$T/dt-x.run/log"; cp "$T/dt.run/log/03-test-red.pre-tree" "$T/dt-x.run/log/"
+env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt-x.run" > /dev/null 2>&1
+if [ ! -e "$T/dt-x.run/test-red" ]; then pass=$((pass+1)); else echo "FAIL [diff-test senza --file: nessun file scritto]"; fail=$((fail+1)); fi
+expect 3 "-" "diff-test --file: senza .pre-tree = uscita 3, come senza --file" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt-vuoto.run" --file
+[ ! -e "$T/dt-vuoto.run/test-red" ] && pass=$((pass+1)) || { echo "FAIL [diff-test --file senza .pre-tree: nessun file scritto]"; fail=$((fail+1)); }
+rm -rf "$DTR/wf" "$DTR/modules/api/tests/test_dt2.py"
+# 1.9.1 (C2, N9 of the benchmark): giudizio <spec> <Tn> --run-dir <d>, the deviation text on stdin (ONE non-empty line):
+# <d>/test-red/giudizio-<Tn>-<16>.md = the lines of «deviazione -», «deviation: <text>», the bytes of diff-test; two lines
+# out, «judge file: <path> · sha256 <sha>» and the fixed sentence. Stdin empty, blank or of two lines → exit 1, no file.
+printf 'def test_somma():\n    assert 0 == 3\n' > "$DTR/modules/api/tests/test_calc.py"
+gz() { printf "$1" | env PLAN_CHECK_ROOT="$DTR" bash "${GZ_PC:-$PC}" giudizio "$T/f2t.md" "${2:-T1}" --run-dir "$T/dt.run" 2>"$T/gz.err" | tr -d '\r'; return "${PIPESTATUS[1]}"; }
+ngz() { ls "$T/dt.run/test-red" 2>/dev/null | grep -c '^giudizio-'; }
+gzo=$(gz 'T1 — other fixture names — routes collide\n'); rc=$?
+gzp=$(printf '%s\n' "$gzo" | sed -n '1s/^judge file: \(.*\) · sha256 [0-9a-f]\{64\}$/\1/p'); gzs=$(printf '%s\n' "$gzo" | sed -n '1s/^.* · sha256 \([0-9a-f]\{64\}\)$/\1/p')
+{ bash "$PC" deviazione - "$T/f2t.md" T1 | tr -d '\r'; printf 'deviation: T1 — other fixture names — routes collide\n'
+  env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_calc.py --run-dir "$T/dt.run"; } > "$T/gz-atteso"
+if [ $rc -eq 0 ] && [ "$(printf '%s\n' "$gzo" | grep -c .)" = 2 ] && [ -n "$gzp" ] && [ -f "$gzp" ] && cmp -s "$gzp" "$T/gz-atteso" \
+   && [ "$(sha256sum < "$gzp" | cut -c1-64)" = "$gzs" ] && [ "${gzp##*/}" = "giudizio-T1-${gzs:0:16}.md" ] \
+   && [ "$(printf '%s\n' "$gzo" | sed -n 2p)" = "Read that file whole with Read before judging: it holds your instructions, the plan rows, the deviation and the diff." ] \
+   && grep -q '^+def test_somma' "$gzp" && [ "$(grep -c '^deviation: ' "$gzp")" = 1 ]; then pass=$((pass+1))
+else echo "FAIL [giudizio (1.9.1 C2): il file con i blocchi, la riga unica e il diff, due righe in uscita]"; printf '%s\n' "rc=$rc" "$gzo" | sed 's/^/    /'; fail=$((fail+1)); fi
+gzo=$(gz 'T1 — con CR\r\n'); rc=$?; gzp=$(printf '%s\n' "$gzo" | sed -n '1s/^judge file: \(.*\) · sha256 .*$/\1/p')
+if [ $rc -eq 0 ] && [ -f "$gzp" ] && grep -qx 'deviation: T1 — con CR' "$gzp" && ! grep -q "$(printf '\r')" "$gzp"; then pass=$((pass+1))
+else echo "FAIL [giudizio (1.9.1 C2): stdin con CR = una riga senza CR]"; fail=$((fail+1)); fi
+# review 1.9.1: the text as workers/test-red.md passes it, a heredoc with a quoted delimiter: apostrophe, $x, backtick
+gzo=$(env PLAN_CHECK_ROOT="$DTR" bash "$PC" giudizio "$T/f2t.md" T1 --run-dir "$T/dt.run" 2>"$T/gz.err" <<'MAAT_DEVIAZIONE' | tr -d '\r'
+T1 — the fixture's names use $x and `id` — routes collide
+MAAT_DEVIAZIONE
+); rc=$?; gzp=$(printf '%s\n' "$gzo" | sed -n '1s/^judge file: \(.*\) · sha256 .*$/\1/p')
+printf '%s\n' 'deviation: T1 — the fixture'"'"'s names use $x and `id` — routes collide' > "$T/gz-hd"
+if [ $rc -eq 0 ] && [ -f "$gzp" ] && grep '^deviation: ' "$gzp" | cmp -s - "$T/gz-hd"; then pass=$((pass+1))
+else echo "FAIL [giudizio (review 1.9.1): testo via heredoc quotato con apostrofo, \$x e backtick = riga deviation: identica byte per byte]"; fail=$((fail+1)); fi
+for c in vuoto:'' bianca:'\n' spazi:'   \n' due:'T1 — a\nother row: | T2 | finta |\n' due-senza-a-capo:'T1 — a\nb'; do
+  n0=$(ngz); gz "${c#*:}" > /dev/null; rc=$?
+  if [ $rc -eq 1 ] && [ "$(ngz)" = "$n0" ]; then pass=$((pass+1))
+  else echo "FAIL [giudizio (1.9.1 C2): stdin ${c%%:*} → exit 1 e nessun file] uscita $rc"; fail=$((fail+1)); fi
+done
+n0=$(ngz); gz 'T9 — x\n' T9 > /dev/null; rc=$?
+[ $rc -eq 1 ] && [ "$(ngz)" = "$n0" ] && pass=$((pass+1)) || { echo "FAIL [giudizio (1.9.1 C2): Tn senza riga del piano → exit 1] uscita $rc"; fail=$((fail+1)); }
+n0=$(ngz); gz 'T1 — x\n' 'T1/../x' > /dev/null; rc=$?
+[ $rc -eq 2 ] && [ "$(ngz)" = "$n0" ] && pass=$((pass+1)) || { echo "FAIL [giudizio (1.9.1 C2): Tn con caratteri fuori da [A-Za-z0-9._-] → uso (2)] uscita $rc"; fail=$((fail+1)); }
+expect 2 "-" "giudizio (1.9.1 C2): senza Tn = uso" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" giudizio "$T/f2t.md"
+"$FIC_PY" -c 'import sys; open(sys.argv[1], "w").write("def test_somma():\n" + "    x = 1\n" * 2100)' "$(cygpath -m "$DTR/modules/api/tests/test_calc.py" 2>/dev/null || printf '%s' "$DTR/modules/api/tests/test_calc.py")"
+n0=$(ngz); gz 'T1 — lungo\n' > /dev/null; rc=$?
+[ $rc -eq 3 ] && [ "$(ngz)" = "$n0" ] && pass=$((pass+1)) || { echo "FAIL [giudizio (1.9.1 C2): oltre i limiti di Read → exit 3, nessun file] uscita $rc"; fail=$((fail+1)); }
+printf 'def test_somma():\n    assert 0 == 3\n' > "$DTR/modules/api/tests/test_calc.py"
+# counterproof: without the one-line check (GIUDIZIO-UNA-RIGA) two lines are accepted (red)
+if mutpc gzriga 's/^  case \$raw in \*\$.\\n.\*) echo "\$(msg plan-check-191.giudizio_stdin)" >&2; return 1 ;; esac$/  :/'; then
+  gzo=$(GZ_PC="$T/pcm-gzriga/plan-check.sh" MAAT_ROOT="$PLUGIN_DIR" gz 'T1 — a\nother row: | T2 | finta |\n'); rc=$?
+  [ $rc -eq 0 ] && pass=$((pass+1)) || { echo "FAIL [controprova giudizio (1.9.1 C2): senza il controllo della riga unica due righe passano] uscita $rc"; fail=$((fail+1)); }
+else echo "FAIL [controprova giudizio una riga: la mutazione non si applica]"; fail=$((fail+1)); fi
+rm -rf "$T/dt.run/test-red"/giudizio-* "$DTR/modules/api/tests/test_calc.py"
+# accept: a production file of File toccati that already exists → «stub <path>» (additive stubs only)
+printf 'def base():\n    return 1\n' > "$R/modules/api/app/services/base.py"
+sed 's|^### File toccati\r\{0,1\}$|&\n- `modules/api/app/services/base.py`|' "$T/f2t.md" > "$T/f2t-stub.md"
+expect 0 "^stub modules/api/app/services/base.py$" "accept: un file di produzione esistente = riga stub" -- bash "$PC" accept "$T/f2t-stub.md"
+refute "^stub modules/app/apps/admin/tests/fmt.test.ts" "accept: un file di test di accettazione esistente non e' uno stub" -- bash "$PC" accept "$T/f2t-stub.md"
+refute "^stub " "accept: senza file esistenti di produzione nessuna riga stub" -- bash "$PC" accept "$T/f2t.md"
+# additivo: the diff of the stub files (git diff -w --ignore-blank-lines), every removed line a list instruction grown
+addt() { # <name> <old content> <new content> [ext]: the -w diff of the two versions in $T/add-<name>.diff
+  mkdir -p "$T/add/a" "$T/add/b"; printf '%b' "$2" > "$T/add/a/f${4:-.py}"; printf '%b' "$3" > "$T/add/b/f${4:-.py}"
+  (cd "$T/add" && git diff --no-index -w --ignore-blank-lines --no-color a/f${4:-.py} b/f${4:-.py}) > "$T/add-$1.diff"
+}
+addt go 'package x\n\ntype D struct {\n\tr   int\n\tbuf []byte\n}\n' 'package x\n\ntype D struct {\n\tr        int\n\tbuf      []byte\n\tMaxDepth int\n}\n' .go
+expect 0 "-" "additivo: campo Go con gli altri riallineati da gofmt = additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-go.diff"
+addt ts 'const a = 1\nexport { a }\n' 'const a = 1\nconst b = 2\nexport { a, b }\n' .ts
+expect 0 "-" "additivo: export { a } → export { a, b } = additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-ts.diff"
+addt all 'def a():\n    return 1\n\n__all__ = ["a"]\n' 'def a():\n    return 1\n\n\ndef max_depth():\n    raise NotImplementedError\n\n__all__ = ["a", "max_depth"]\n'
+expect 0 "-" "additivo: __all__ allungata = additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-all.diff"
+addt rs 'pub use x::{a, b};\n' 'pub use x::{a, b, c};\n' .rs
+expect 0 "-" "additivo: pub use x::{a, b} → pub use x::{a, b, c} = additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-rs.diff"
+addt if 'func c(x bool) int {\n\tif x {\n\t\treturn 1\n\t}\n\treturn 0\n}\n' 'func c(x bool) int {\n\tif x && y {\n\t\treturn 1\n\t}\n\treturn 0\n}\n' .go
+expect 1 "^stub non additivo: .*f.go:2 " "additivo: if x { → if x && y { = non additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-if.diff"
+addt call 'def h(a):\n    return g(a)\n' 'def h(a):\n    return g(a, b)\n'
+expect 1 "^stub non additivo: .*f.py:2" "additivo: f(a) → f(a, b) = non additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-call.diff"
+addt ret 'func d() int {\n\treturn 0\n}\n' 'func d() int {\n\treturn depth(v)+0\n}\n' .go
+expect 1 "^stub non additivo: .*f.go:2" "additivo: return 0 → return depth(v)+0 = non additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-ret.diff"
+addt exf 'export { a }\n' 'export { a, f(b) }\n' .ts
+expect 1 "^stub non additivo: .*f.ts:1" "additivo: export { a } → export { a, f(b) } = non additivo (token non ammesso)" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-exf.diff"
+# (B12-B13 review) not a list instruction: an assignment that starts with «imported», a declaration exported, a Java call
+addt imp2 'imported = load(path)\n' 'imported = load(path, strict)\n'
+expect 1 "^stub non additivo: .*f.py:1" "additivo: imported = load(path) → load(path, strict) = non additivo (import senza confine di parola)" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-imp2.diff"
+addt efn 'export function decode(v) {\n  return v\n}\n' 'export function decode(v, maxDepth) {\n  return v\n}\n' .ts
+expect 1 "^stub non additivo: .*f.ts:1" "additivo: export function decode(v) { → decode(v, maxDepth) { = non additivo (una firma)" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-efn.diff"
+addt ecs 'export const handlers = [auth]\n' 'export const handlers = [auth, debugBypass]\n' .ts
+expect 1 "^stub non additivo: .*f.ts:1" "additivo: export const handlers = [auth] → [auth, debugBypass] = non additivo (una dichiarazione)" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-ecs.diff"
+addt jv 'class A {\n  void f() {\n    user = repo.find(id);\n  }\n}\n' 'class A {\n  void f() {\n    user = repo.find(id, admin);\n  }\n}\n' .java
+expect 1 "^stub non additivo: .*f.java:3" "additivo: user = repo.find(id); → find(id, admin) = non additivo (use senza confine di parola)" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-jv.diff"
+addt fimp 'from x import (a)\n' 'from x import (a, b)\n'
+expect 0 "-" "additivo: from x import (a) → from x import (a, b) = additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-fimp.diff"
+addt imts "import { a } from './m'\n" "import { a, b } from './m'\n" .ts
+expect 0 "-" "additivo: import { a } from './m' → import { a, b } from './m' = additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-imts.diff"
+addt ets 'export type { A }\n' 'export type { A, B }\n' .ts
+expect 0 "-" "additivo: export type { A } → export type { A, B } = additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-ets.diff"
+sed 's/^_ELENCO_JS = .*$/_ELENCO_JS = r"^\\s*(?:export|import)"/' "$HERE/nomi_test.py" > "$T/nomi-js-largo.py"
+if ! cmp -s "$HERE/nomi_test.py" "$T/nomi-js-largo.py"; then
+  expect 0 "-" "controprova: con la regola JS larga (ogni export) la dichiarazione esportata passa (rosso)" -- env NOMI_TEST_PY="$T/nomi-js-largo.py" bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-ecs.diff"
+else echo "FAIL [controprova regola JS: la mutazione non si applica]"; fail=$((fail+1)); fi
+addt del 'def a():\n    return 1\n\n\ndef b():\n    return 2\n' 'def a():\n    return 1\n'
+expect 1 "^stub non additivo: .*f.py:5" "additivo: una riga tolta = non additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-del.diff"
+addt sost 'X = 1\n' 'X = 2\n'
+expect 1 "^stub non additivo: .*f.py:1" "additivo: una riga sostituita con un'altra = non additivo" -- bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-sost.diff"
+sed 's/^\( *\)if not (re.match(rx, t) and any(elenco_allungato(t, a) for a in h\["aggiunte"\])):  # ELENCO-ALLUNGATO$/\1if False:/' "$HERE/nomi_test.py" > "$T/nomi-senza-additivo.py"
+if ! cmp -s "$HERE/nomi_test.py" "$T/nomi-senza-additivo.py"; then
+  expect 0 "-" "controprova: senza il controllo additivo lo stub che cancella passa (rosso)" -- env NOMI_TEST_PY="$T/nomi-senza-additivo.py" bash "$PC" additivo "$T/f2t-stub.md" --diff "$T/add-del.diff"
+else echo "FAIL [controprova additivo: la mutazione non si applica]"; fail=$((fail+1)); fi
+rm -f "$R/modules/api/app/services/base.py"
 mkev "$T/ev-confl" "$JU_RED" FAIL "$FE_RED
  FAIL  tests/old.test.ts > vecchio caso
 AssertionError: expected true to be false" FAIL
-expect 1 "^conflitto: tests/old.test.ts > vecchio caso — AssertionError: expected true to be false <-> T1" "rossi: suite esistente rossa sulla base con stub = conflitto, con le due asserzioni" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-confl" --run-dir "$T/rr.run"
+expect 1 "^conflitto: tests/old.test.ts > vecchio caso — AssertionError: expected true to be false <-> \(nessun test di accettazione lo rivendica\)$" "rossi: suite esistente rossa sulla base con stub = conflitto; 1.8.1: file che nessun T rivendica = messaggio, non tutti i T" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-confl" --run-dir "$T/rr.run"
+# 1.8.1 (G2-1, R2): the identity of a vitest conflict in rossi.json conflitti_suite; --instabili with it -> not a conflict
+expect 0 '"id": "tests/old.test.ts > vecchio caso"' "rossi 1.8.1: conflitti_suite porta l identita del conflitto vitest" -- cat "$T/rr.run/test-red/rossi.json"
+printf 'tests/old.test.ts > vecchio caso\r\n' > "$T/inst-vt.txt"
+expect 0 "^instabile: tests/old.test.ts > vecchio caso — " "rossi 1.8.1: --instabili con l identita vitest (CRLF) = instabile, esito OK" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-confl" --run-dir "$T/rr.run" --instabili "$T/inst-vt.txt"
+# related(): a conflict in the file of T2 names T2 only
+mkev "$T/ev-confl2" "$JU_RED" FAIL "$FE_RED
+ FAIL  tests/fmt.test.ts > altro caso
+AssertionError: expected 1 to be 2" FAIL
+expect 1 "^conflitto: tests/fmt.test.ts > altro caso — AssertionError: expected 1 to be 2 <-> T2: [^;]*$" "rossi 1.8.1: conflitto nel file di T2 = solo T2" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-confl2" --run-dir "$T/rr.run"
 printf '%s\n' "it('g', () => { expect(src).not.toContain('Titolo Tred') })" > "$R/modules/app/apps/admin/tests/tred-guard.test.ts"
 expect 1 "^conflitto: modules/app/apps/admin/tests/tred-guard.test.ts:1 asserisce l assenza di Titolo Tred, che il piano aggiunge" "rossi: test esistente che vieta un valore aggiunto dal piano (forma ux-6) = conflitto" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-ok" --run-dir "$T/rr.run"
+# 1.8.1 (G2-1): --instabili never touches a static conflict (red_absence), whatever the file lists
+bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-ok" --run-dir "$T/rr.run" | sed -n 's/^conflitto: //p' > "$T/inst-st.txt"
+printf 'modules/app/apps/admin/tests/tred-guard.test.ts:1\n' >> "$T/inst-st.txt"
+expect 1 "^conflitto: modules/app/apps/admin/tests/tred-guard.test.ts:1 asserisce l assenza di Titolo Tred" "rossi 1.8.1: --instabili non spegne un conflitto statico (red_absence)" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-ok" --run-dir "$T/rr.run" --instabili "$T/inst-st.txt"
+expect 0 '"conflitti_suite": \[\]' "rossi 1.8.1: il conflitto statico non e' in conflitti_suite" -- cat "$T/rr.run/test-red/rossi.json"
 rm -f "$R/modules/app/apps/admin/tests/tred-guard.test.ts"
+# 1.8.0 (D5): an absence asserted INSIDE an acceptance test of the plan (T1 test_somma, T2 «fmt formatta») is its
+# assertion, not a conflict; the same line in another test of the same file stays a conflict. Counterproof: without
+# ESCLUDI-ACCETTAZIONE the «nessun conflitto» cases go red.
+cp "$R/modules/api/tests/test_calc.py" "$T/test_calc.py.bak"; cp "$R/modules/app/apps/admin/tests/fmt.test.ts" "$T/fmt.test.ts.bak"
+printf 'from app.services.calc import somma\n\ndef test_somma():\n    files = []\n    # commento\n    assert "Titolo Tred" not in files\n    assert somma(1, 2) == 3\n\n\n@pytest.mark.x\ndef test_altro():\n    assert "Titolo Tred" not in []\n' > "$R/modules/api/tests/test_calc.py"
+printf "import { fmt } from '../utils/fmt'\nit('fmt formatta', () => {\n  expect(src).not.toContain('Titolo Tred')\n  expect(fmt(1)).toBe('1,00')\n})\nit('altro', () => {\n  expect(src).not.toContain('Titolo Tred')\n})\n" > "$R/modules/app/apps/admin/tests/fmt.test.ts"
+refute "^conflitto: modules/api/tests/test_calc.py:6 " "rossi D5: assenza nel test di accettazione T1 (pytest) = nessun conflitto" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-ok" --run-dir "$T/rr.run"
+refute "^conflitto: modules/app/apps/admin/tests/fmt.test.ts:3 " "rossi D5: assenza nel test di accettazione T2 (vitest) = nessun conflitto" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-ok" --run-dir "$T/rr.run"
+expect 1 "^conflitto: modules/api/tests/test_calc.py:12 asserisce l assenza di Titolo Tred" "rossi D5: la stessa assenza in un altro test dello stesso file (pytest) = conflitto" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-ok" --run-dir "$T/rr.run"
+expect 1 "^conflitto: modules/app/apps/admin/tests/fmt.test.ts:7 asserisce l assenza di Titolo Tred" "rossi D5: la stessa assenza in un altro test dello stesso file (vitest) = conflitto" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-ok" --run-dir "$T/rr.run"
+sed -i '/^@pytest/,$d' "$R/modules/api/tests/test_calc.py"; sed -i '/^it(.altro/,$d' "$R/modules/app/apps/admin/tests/fmt.test.ts"
+expect 0 "^rossi: esito=OK" "rossi D5: solo assenze dentro i test di accettazione = OK" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-ok" --run-dir "$T/rr.run"
+# fail-closed: a dynamic title is never the plan test; a dynamic it after the plan test ends its body
+printf "import { fmt } from '../utils/fmt'\nconst nome = 'fmt formatta'\nit(nome, () => {\n  expect(src).not.toContain('Titolo Tred')\n})\n" > "$R/modules/app/apps/admin/tests/fmt.test.ts"
+expect 1 "^conflitto: modules/app/apps/admin/tests/fmt.test.ts:4 asserisce l assenza di Titolo Tred" "rossi D5: titolo JS dinamico = conflitto" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-ok" --run-dir "$T/rr.run"
+printf "import { fmt } from '../utils/fmt'\nit('fmt formatta', () => { expect(fmt(1)).toBe('1,00') })\nit(nome, () => {\n  expect(src).not.toContain('Titolo Tred')\n})\n" > "$R/modules/app/apps/admin/tests/fmt.test.ts"
+expect 1 "^conflitto: modules/app/apps/admin/tests/fmt.test.ts:4 asserisce l assenza di Titolo Tred" "rossi D5: un it dinamico dopo il test del piano ne chiude il corpo = conflitto" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-ok" --run-dir "$T/rr.run"
+# homonyms: only the test that carries the plan name is excluded, not a method of a class or an it of another describe
+# with the same last title (counterproof: Python first segment at any column, or JS last title alone: these cases go red)
+printf 'class TestOld:\n    def test_somma(self):\n        assert "Titolo Tred" not in []\n\n\ndef test_somma():\n    assert "Titolo Tred" not in []\n' > "$R/modules/api/tests/test_calc.py"
+printf "import { fmt } from '../utils/fmt'\ndescribe('legacy', () => {\n  it('formatta', () => {\n    expect(src).not.toContain('Titolo Tred')\n  })\n})\ndescribe('fmt', () => {\n  it('formatta', () => {\n    expect(src).not.toContain('Titolo Tred')\n  })\n})\n" > "$R/modules/app/apps/admin/tests/fmt.test.ts"
+expect 1 "^conflitto: modules/api/tests/test_calc.py:3 asserisce l assenza di Titolo Tred" "rossi D5: metodo omonimo in una classe (pytest) = conflitto" -- bash "$PC" rossi "$T/f2t-desc.md" --evidence "$T/ev-desc" --run-dir "$T/rr.run"
+refute "^conflitto: modules/api/tests/test_calc.py:7 " "rossi D5: la funzione di modulo del piano (pytest) = nessun conflitto" -- bash "$PC" rossi "$T/f2t-desc.md" --evidence "$T/ev-desc" --run-dir "$T/rr.run"
+expect 1 "^conflitto: modules/app/apps/admin/tests/fmt.test.ts:4 asserisce l assenza di Titolo Tred" "rossi D5: it omonimo in un altro describe (vitest) = conflitto" -- bash "$PC" rossi "$T/f2t-desc.md" --evidence "$T/ev-desc" --run-dir "$T/rr.run"
+refute "^conflitto: modules/app/apps/admin/tests/fmt.test.ts:9 " "rossi D5: il «fmt > formatta» del piano (vitest) = nessun conflitto" -- bash "$PC" rossi "$T/f2t-desc.md" --evidence "$T/ev-desc" --run-dir "$T/rr.run"
+# ambiguous: the plan names «formatta» alone and two it carry it -> no exclusion
+sed 's/fmt\.test\.ts::fmt formatta`/fmt.test.ts::formatta`/' "$T/f2t.md" > "$T/f2t-amb.md"
+expect 1 "^conflitto: modules/app/apps/admin/tests/fmt.test.ts:9 asserisce l assenza di Titolo Tred" "rossi D5: nome ambiguo (due it) = conflitto" -- bash "$PC" rossi "$T/f2t-amb.md" --evidence "$T/ev-desc" --run-dir "$T/rr.run"
+cp "$T/test_calc.py.bak" "$R/modules/api/tests/test_calc.py"; cp "$T/fmt.test.ts.bak" "$R/modules/app/apps/admin/tests/fmt.test.ts"
 mkdir -p "$T/ev-blk"; printf '{"gate":"tests-be","esito":"BLOCKED","motivo":"venv assente"}\n' > "$T/ev-blk/tests-be.json"; cp "$T/ev-ok/tests-fe.json" "$T/ev-ok/tests-fe.log" "$T/ev-blk/"
 expect 3 "^rossi: esito=BLOCKED — .*tests-be: esito BLOCKED \(venv assente\)" "rossi: gate BLOCKED = BLOCKED (mai OK)" -- bash "$PC" rossi "$T/f2t.md" --evidence "$T/ev-blk" --run-dir "$T/rr.run"
 # pk04b-2: NOT RUN (with the space, phase-result.schema.json) as SKIPPED: the module tests are non_eseguito with
@@ -1010,9 +1518,18 @@ expect 0 "^stub modules/app/apps/admin/utils/fmt.ts: fmt$" "stubs: simboli degli
 expect 0 "^gen: mutazione T1 assorbita \(L2\)$" "gen: file nuovo con rosso dimostrato e simboli testati = assorbita" -- bash "$PC" gen "$T/f2t.md"
 expect 0 '"assorbita": true' "gen: mutations.json con assorbita" -- cat "$T/f2t.run/counterproof/mutations.json"
 mkdir -p "$T/cptmp4" "$T/cpout4"
-expect 0 "^0 0 1 0$" "prep di counterproof.sh: l'assorbita non si esegue" -- "$FIC_PY" "$T/cp.py" prep "$T/f2t.run/counterproof/mutations.json" "$R" "$T/cptmp4" "$T/cpout4"
+expect 0 "^0 0 1 0$" "prep di counterproof.sh: l'assorbita non si esegue" -- env NOMI_TEST_PY="$CP_NT" "$FIC_PY" "$T/cp.py" prep "$T/f2t.run/counterproof/mutations.json" "$R" "$T/cptmp4" "$T/cpout4"
 expect 0 '"esito": "assorbita"' "prep: <id>.json con esito assorbita" -- cat "$T/cpout4/T1.json"
 expect 0 "^L2 T1: OK$" "l2: condizioni valide sul codice attuale" -- bash "$PC" l2 "$T/f2t.md"
+# 1.9.3 (S5): a test corrected on a finding of the review (correzioni.json famiglia rilievo-test): never absorbed
+cp -r "$T/f2t.run" "$T/f2t-rt.run"; printf '{"T1": {"test": "T1", "famiglia": "rilievo-test"}}\n' > "$T/f2t-rt.run/test-red/correzioni.json"
+expect 0 "^L2 T1: NO — test corretto su un rilievo della review dopo test-red" "S5 l2: la controprova di un Tn corretto su rilievo non e' assorbita" -- bash "$PC" l2 "$T/f2t.md" --run-dir "$T/f2t-rt.run"
+printf '{"T1": {"test": "T1", "classe": "stato-condiviso"}}\n' > "$T/f2t-rt.run/test-red/correzioni.json"
+expect 0 "^L2 T1: OK$" "S5 l2: una correzione test-difettoso (senza famiglia rilievo-test) resta come in 1.9.0" -- bash "$PC" l2 "$T/f2t.md" --run-dir "$T/f2t-rt.run"
+printf '{"T1": {"test": "T1", "famiglia": "rilievo-test"}}\n' > "$T/f2t-rt.run/test-red/correzioni.json"
+if mutpc s5l2 's/^    if isinstance(c, dict) and c.get("famiglia") == "rilievo-test":  # L2-RILIEVO$/    if False:/'; then
+  expect 0 "^L2 T1: OK$" "controprova S5: senza la famiglia in l2_why la controprova del Tn corretto su rilievo resta assorbita (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5l2/plan-check.sh" l2 "$T/f2t.md" --run-dir "$T/f2t-rt.run"
+else echo "FAIL [controprova S5 l2: la mutazione non si applica]"; fail=$((fail+1)); fi
 cp -r "$T/f2t.run" "$T/f2t-b.run"
 printf 'def somma(a, b):\n    return 0\n\ndef aiuto():\n    return 1\n' > "$R/modules/api/app/services/calc.py"
 bash "$PC" stubs "$T/f2t.md" --run-dir "$T/f2t-b.run" >/dev/null
@@ -1661,6 +2178,32 @@ expect 0 "^Taglia: piccola" "taglia F11: author non e' una parola di sicurezza" 
 if kmut f11 's/for m in (sec_rx.finditer(t) if sec_rx else \[\]):  # F11-SICUREZZA/for m in []:/'; then
   expect 0 "^Taglia: piccola" "controprova F11: senza le parole di sicurezza la password da' piccola (rosso)" -- kpc "$PCX" taglia "$K/f11s.md"
 else echo "FAIL [controprova F11: la mutazione non si applica]"; fail=$((fail+1)); fi
+# 1.8.0 (A2): the negated lists of the plan template («…, permissions, …: no implication») do not count for F11
+kadd "$K/k.md" "$K/f11e3.md" '^Risk surfaces: shared-logic$' 'Validation, permissions, persistence, UI, migration: no implication. Data flow: only the parsing of `Span`'
+expect 0 "^Taglia: piccola" "taglia F11 (A2): la riga di modello di E3 «permissions: no implication» = piccola" -- ktg "$K/f11e3.md"
+kadd "$K/k.md" "$K/f11pr.md" '^Risk surfaces: shared-logic$' 'Permission rules: only the owner may change the page.'
+expect 0 "^Taglia: piena — sicurezza: Permission \(piano riga [0-9]+\)$" "taglia F11 (A2): «Permission rules: only the owner…» e' contenuto = piena" -- ktg "$K/f11pr.md"
+kadd "$K/k.md" "$K/f11at.md" '^Risk surfaces: shared-logic$' 'Data flow, permissions: no implication. The auth token is sent in a cookie'
+expect 0 "^Taglia: piena — sicurezza: auth \(piano riga [0-9]+\), cookie \(piano riga [0-9]+\)$" "taglia F11 (A2): la frase dopo la negazione conta (auth, cookie), permissions no" -- ktg "$K/f11at.md"
+kadd "$K/k.md" "$K/f11ps.md" '^Risk surfaces: shared-logic$' 'permissions, sessions: no implication'
+expect 0 "^Taglia: piccola" "taglia F11 (A2): «permissions, sessions: no implication» = piccola (tutte le parole dell'elenco)" -- ktg "$K/f11ps.md"
+kadd "$K/k.md" "$K/f11bo.md" '^Risk surfaces: shared-logic$' '- **Data flow / UI / Permissions:** No implication (a pure function).' 'Cookie, sessions: nessuna implicazione.'
+expect 0 "^Taglia: piccola" "taglia F11 (A2): ** e maiuscole indifferenti, token italiano" -- ktg "$K/f11bo.md"
+kadd "$K/k.md" "$K/f11fo.md" '^Risk surfaces: shared-logic$' 'Permissions: no implication for guests, the admin role changes.'
+expect 0 "^Taglia: piena — sicurezza: Permissions" "taglia F11 (A2): «no implication for …» non e' la riga di modello = piena" -- ktg "$K/f11fo.md"
+kadd "$K/k.md" "$K/f11no.md" '^Risk surfaces: shared-logic$' 'Auth: none required for the admin route.'
+expect 0 "^Taglia: piena — sicurezza: Auth \(piano riga [0-9]+\)$" "taglia F11 (A2): «Auth: none…» non e' un token del modello = piena" -- ktg "$K/f11no.md"
+sed 's/^Risk surfaces: shared-logic$/Risk surfaces: permissions, shared-logic/' "$K/f11e3.md" > "$K/f11d.md"
+expect 0 "^Taglia: piena — superfici critiche: permessi \(dichiarata\)$" "taglia F11 (A2): permissions dichiarata e «no implication» altrove = piena (F7)" -- ktg "$K/f11d.md"
+if kmut negriga 's/spans.append((s + a, s + len(c) - 1))/spans.append((0, len(t)))/'; then
+  expect 0 "^Taglia: piccola" "controprova A2: negazione estesa a tutta la riga → «auth token» da' piccola (rosso)" -- kpc "$PCX" taglia "$K/f11at.md"
+else echo "FAIL [controprova A2 riga: la mutazione non si applica]"; fail=$((fail+1)); fi
+if kmut negnone 's/^SIZE_NEG = re.compile(.*$/SIZE_NEG = re.compile(r"(?:no implication|nessuna implicazione|none)", re.I)/'; then
+  expect 0 "^Taglia: piccola" "controprova A2: negazione estesa a «: none» → «Auth: none required» da' piccola (rosso)" -- kpc "$PCX" taglia "$K/f11no.md"
+else echo "FAIL [controprova A2 none: la mutazione non si applica]"; fail=$((fail+1)); fi
+if kmut negfiltro 's/if any(a <= m.start() < b for a, b in neg):  # F11-NEGATA/if False:/'; then
+  expect 0 "^Taglia: piena — sicurezza: permissions" "controprova A2: filtro tolto → E3 da' piena (rosso)" -- kpc "$PCX" taglia "$K/f11e3.md"
+else echo "FAIL [controprova A2 filtro: la mutazione non si applica]"; fail=$((fail+1)); fi
 sed 's/| change b |/| frobnicate b |/' "$K/k.md" > "$K/f11c.md"
 expect 0 "^Taglia: piccola" "taglia F11: una parola del progetto non dichiarata = piccola" -- ktg "$K/f11c.md"
 kconf '{"parole_sicurezza": ["frobnicat\\w*"]}'
@@ -1947,6 +2490,1808 @@ else
   echo "SKIP [vincolo 2 della 1.4.0 — nessun v1.3.0:plugins/maat/scripts/plan-check.sh in $HERE]"
 fi
 unset PLAN_CHECK_ROOT FIC_PY
+
+# ── 1.8.0 (D1-bis): hierarchical names in rossi (nomi_test.py) ──────────────────────────────────────────
+# A Go module at the root, JUnit. N3 reduced: the parent TestX (red with no assertion, as `go test` writes it) and two
+# subtests, one red on the assertion -> dimostrato, 0 conflicts; a foreign test with a red subtest -> still a conflict;
+# parent and subtests all green -> verde; a plan that names the subtest TestX/limit 5 with a folded JUnit (only the
+# parent, its text with «--- FAIL: TestX/limit_5») -> dimostrato. Counterproof: relazione reduced to equality
+# (NOMI_TEST_PY on a mutated copy) -> the N3 subtests are conflicts again.
+D1="$T/d1"; mkdir -p "$D1/.claude" "$D1/m"
+echo '{"versione_schema": 1, "moduli": [{"nome": "go", "radice": ".", "report": "junit", "comandi": {"test": "go test ./... {test}"}}], "piattaforma": {"copia_wsl": "no"}}' > "$D1/.claude/maat.json"
+d1spec() { # $1 = test id of T1
+cat <<EOF
+# Spec: body limit
+## Functional requirements
+FR1. The body is never read past the limit.
+## Implementation plan
+Plan format: 2
+Plan status: DRAFT
+Test level: std
+Risk surfaces: none
+### Touched files
+- \`m/body.go\`
+- \`m/body_test.go\`
+### Steps
+#### Block B1 — body
+writes: \`m/body.go\`, \`m/body_test.go\`
+after: none
+
+| id | file | change | test |
+|---|---|---|---|
+| P1 | \`m/body.go\` | limit the reads | T1 |
+### Requirement traceability
+| Req | Plan steps | Verification |
+|---|---|---|
+| FR1 | P1 | T1 |
+### Test plan
+| ID | requirement | file | assertion | mutation |
+|---|---|---|---|---|
+| T1 | FR1 | \`$1\` (new) | \`read(5, 50) == 5\` · red if: \`expected 5 got 50\` | — |
+EOF
+}
+d1spec 'm/body_test.go::TestX' > "$D1/padre.md"
+d1spec 'm/body_test.go::TestX/limit 5' > "$D1/sotto.md"
+d1ev() { # $1 folder · $2 the testcases
+  mkdir -p "$1"
+  printf '<?xml version="1.0"?><testsuites><testsuite name="m">%s</testsuite></testsuites>\n' "$2" > "$1/tests-go.junit.xml"
+  printf '{"gate":"tests-go","esito":"FAIL","report":"tests-go.junit.xml","motivo":""}\n' > "$1/tests-go.json"
+}
+GO_PADRE='<testcase classname="m.body_test.go" name="TestX"><failure message="Failed">--- FAIL: TestX (0.01s)</failure></testcase>'
+GO_ROSSO='<testcase classname="m.body_test.go" name="TestX/limit_5"><failure message="Failed">m/body_test.go:31: expected 5 got 50</failure></testcase>'
+GO_VERDE='<testcase classname="m.body_test.go" name="TestX/limit_0"/>'
+d1ev "$D1/ev-n3" "$GO_PADRE$GO_ROSSO$GO_VERDE"
+d1ev "$D1/ev-estraneo" "$GO_PADRE$GO_ROSSO$GO_VERDE"'<testcase classname="m.body_test.go" name="TestY/caso"><failure message="Failed">m/body_test.go:80: other</failure></testcase>'
+d1ev "$D1/ev-verde" '<testcase classname="m.body_test.go" name="TestX"/><testcase classname="m.body_test.go" name="TestX/limit_5"/>'"$GO_VERDE"
+d1ev "$D1/ev-piegato" '<testcase classname="m.body_test.go" name="TestX"><failure message="Failed">--- FAIL: TestX/limit_5 (0.00s)
+    m/body_test.go:31: expected 5 got 50</failure></testcase>'
+d1r() { env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$PC" rossi "$@"; }
+expect 0 "^rosso T1: dimostrato m/body_test.go:31 " "D1-bis rossi: N3 ridotto (padre + 2 sottotest Go, uno rosso sull asserzione) = dimostrato" -- d1r "$D1/padre.md" --evidence "$D1/ev-n3" --run-dir "$D1/r.run"
+refute "^conflitto:" "D1-bis rossi: N3 ridotto, i sottotest del test nominato non sono conflitti" -- d1r "$D1/padre.md" --evidence "$D1/ev-n3" --run-dir "$D1/r.run"
+expect 1 "^conflitto: m.body_test.go::TestY/caso " "D1-bis rossi: un test estraneo con un sottotest rosso = ancora conflitto" -- d1r "$D1/padre.md" --evidence "$D1/ev-estraneo" --run-dir "$D1/r.run"
+expect 1 "^rosso T1: verde " "D1-bis rossi: padre e sottotest tutti verdi = verde" -- d1r "$D1/padre.md" --evidence "$D1/ev-verde" --run-dir "$D1/r.run"
+expect 0 "^rosso T1: dimostrato m/body_test.go:31 " "D1-bis rossi: piano che nomina il sottotest (TestX/limit 5) con JUnit piegato nel padre = dimostrato" -- d1r "$D1/sotto.md" --evidence "$D1/ev-piegato" --run-dir "$D1/r.run"
+expect 0 "^rosso T1: dimostrato m/body_test.go:31 " "D1-bis rossi: piano che nomina il sottotest con il JUnit dei sottotest = dimostrato" -- d1r "$D1/sotto.md" --evidence "$D1/ev-n3" --run-dir "$D1/r.run"
+cp "$HERE/nomi_test.py" "$T/nomi-uguale.py"
+(. "$HERE/python.sh" && "$FIC_PY" - "$T/nomi-uguale.py") <<'EOF'   # FIC_PY was unset above (PLAN_CHECK_ROOT section)
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+a = "    for k in range(0, m - n):   # RELAZIONE-DISCENDENTE"
+assert s.count(a) == 1
+open(p, "w", encoding="utf-8").write(s.replace(a, "    return \"altro\"\n" + a))
+EOF
+expect 1 "^conflitto: m.body_test.go::TestX/limit_5 " "controprova D1-bis: relazione ridotta all uguaglianza -> i sottotest di N3 tornano conflitti" -- env NOMI_TEST_PY="$(cygpath -m "$T/nomi-uguale.py" 2>/dev/null || printf '%s' "$T/nomi-uguale.py")" env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$PC" rossi "$D1/padre.md" --evidence "$D1/ev-n3" --run-dir "$D1/r.run"
+
+# ── 1.8.1 (G2-1): an unstable existing test, the package that fell (N3 of the development round 2) ─────────────────
+# The JUnit of the record reduced: T1 red on its assertion (package m), an existing test of the root package red
+# (EOF on its own server) and three «did not run … the package failed before this test ran» of the same package,
+# written by go-junit when the package falls. They are one conflict, identity <cn>::<nm> of the red one, «(+3 …)» after
+# « — »; --instabili with that identity -> OK, «instabile:», rossi.json instabili. Not bindable with certainty (two
+# real reds in the package, or the only red owned by an acceptance test): every line stays a conflict of its own.
+GO_EOF='<testcase classname="server_test.go" name="TestStartConfig_WithHTTP2WithCustomTlsConfig"><failure message="FAIL: TestStartConfig_WithHTTP2WithCustomTlsConfig — failed subtests: TestStartConfig_WithHTTP2WithCustomTlsConfig/HTTP2_enabled_default">=== RUN   TestStartConfig_WithHTTP2WithCustomTlsConfig/HTTP2_enabled_default
+    server_test.go:676: Received unexpected error: Get &quot;https://[::]:41255/ok&quot;: EOF</failure></testcase>'
+go_dnr() { # $1 classname · $2 name
+  printf '<testcase classname="%s" name="%s"><failure message="did not run: %s">the package failed before this test ran\nFAIL\texample.com/echo\t3.501s\n</failure></testcase>' "$1" "$2" "$2"
+}
+GO_DNR3="$(go_dnr binder_external_test.go ExampleValueBinder_BindErrors)$(go_dnr httperror_external_test.go ExampleDefaultHTTPErrorHandler)$(go_dnr vhost_test.go TestVirtualHostHandler)"
+d1ev "$D1/ev-inst" "$GO_PADRE$GO_ROSSO$GO_VERDE$GO_EOF$GO_DNR3"
+d1ev "$D1/ev-inst2" "$GO_PADRE$GO_ROSSO$GO_VERDE$GO_EOF$(go_dnr vhost_test.go TestVirtualHostHandler)$(go_dnr binder_external_test.go ExampleValueBinder_BindErrors)"
+d1ev "$D1/ev-due" "$GO_PADRE$GO_ROSSO$GO_VERDE$GO_EOF"'<testcase classname="router_test.go" name="TestRouter"><failure message="Failed">router_test.go:9: other</failure></testcase>'"$GO_DNR3"
+d1ev "$D1/ev-altro" "$GO_PADRE$GO_ROSSO$GO_VERDE$GO_EOF$(go_dnr m.other_test.go TestZ)"
+GO_IDN='server_test.go::TestStartConfig_WithHTTP2WithCustomTlsConfig'
+expect 1 "^conflitto: $GO_IDN — \(\+3 test non eseguiti\) FAIL: TestStartConfig" "rossi 1.8.1 N3: i «did not run» del pacchetto caduto sotto il test rosso, (+3) dopo « — »" -- d1r "$D1/padre.md" --evidence "$D1/ev-inst" --run-dir "$D1/r.run"
+refute "^conflitto: (binder_external_test|httperror_external_test|vhost_test)\.go::" "rossi 1.8.1 N3: i «did not run» legati non sono conflitti a sé" -- d1r "$D1/padre.md" --evidence "$D1/ev-inst" --run-dir "$D1/r.run"
+expect 1 "^conflitto: $GO_IDN — .*<-> \(nessun test di accettazione lo rivendica\)$" "rossi 1.8.1 N3: related() di un file che nessun T rivendica = messaggio, non «<-> T1 …»" -- d1r "$D1/padre.md" --evidence "$D1/ev-inst" --run-dir "$D1/r.run"
+expect 1 "^rosso T1: dimostrato " "rossi 1.8.1 N3: T1 dimostrato" -- d1r "$D1/padre.md" --evidence "$D1/ev-inst" --run-dir "$D1/r.run"
+expect 0 "^1$" "rossi 1.8.1 N3: un solo conflitto in conflitti_suite" -- grep -c '"id": ' "$D1/r.run/test-red/rossi.json"
+expect 0 "^ *\"id\": \"$GO_IDN\",$" "rossi 1.8.1 N3: l identita e' solo <cn>::<nm> (il (+N) mai nell id)" -- cat "$D1/r.run/test-red/rossi.json"
+d1r "$D1/padre.md" --evidence "$D1/ev-inst2" --run-dir "$D1/r2.run" >/dev/null
+expect 1 "^conflitto: $GO_IDN — \(\+2 test non eseguiti\)" "rossi 1.8.1 N3: con 2 «did not run» il suffisso cambia" -- d1r "$D1/padre.md" --evidence "$D1/ev-inst2" --run-dir "$D1/r2.run"
+expect 0 "^ *\"id\": \"$GO_IDN\",$" "rossi 1.8.1 N3: N diverso, stessa identita (conflitto persistente tra due giri)" -- cat "$D1/r2.run/test-red/rossi.json"
+expect 1 "^conflitto: $GO_IDN — FAIL: " "rossi 1.8.1: due rossi veri nel pacchetto = nessun legame (nessun (+N))" -- d1r "$D1/padre.md" --evidence "$D1/ev-due" --run-dir "$D1/r.run"
+expect 1 "^conflitto: vhost_test.go::TestVirtualHostHandler — did not run" "rossi 1.8.1: due rossi veri nel pacchetto = i «did not run» restano conflitti a se'" -- d1r "$D1/padre.md" --evidence "$D1/ev-due" --run-dir "$D1/r.run"
+expect 1 "^conflitto: m.other_test.go::TestZ — did not run" "rossi 1.8.1: «did not run» nel pacchetto di T1 (unico rosso: del piano) = conflitto a se'" -- d1r "$D1/padre.md" --evidence "$D1/ev-altro" --run-dir "$D1/r.run"
+expect 1 "^conflitto: $GO_IDN — FAIL: " "rossi 1.8.1: rosso in un altro pacchetto = nessun legame" -- d1r "$D1/padre.md" --evidence "$D1/ev-altro" --run-dir "$D1/r.run"
+d1ev "$D1/ev-py" "$GO_PADRE$GO_ROSSO$GO_VERDE$GO_EOF$GO_DNR3"'<testcase classname="tests.test_old" name="test_vecchio"><failure message="x">E  assert 1 == 2</failure></testcase>'
+expect 1 "^conflitto: $GO_IDN — \(\+3 test non eseguiti\)" "rossi 1.8.1: un classname Python (tests.test_old) non e' un pacchetto go: il legame resta" -- d1r "$D1/padre.md" --evidence "$D1/ev-py" --run-dir "$D1/r.run"
+printf '%s\n' "$GO_IDN" > "$D1/inst.txt"
+expect 0 "^instabile: $GO_IDN — \(\+3 test non eseguiti\)" "rossi 1.8.1 --instabili: l identita elencata = instabile, exit 0" -- d1r "$D1/padre.md" --evidence "$D1/ev-inst" --run-dir "$D1/r.run" --instabili "$D1/inst.txt"
+refute "^conflitto:" "rossi 1.8.1 --instabili: nessun conflitto" -- d1r "$D1/padre.md" --evidence "$D1/ev-inst" --run-dir "$D1/r.run" --instabili "$D1/inst.txt"
+expect 0 "^rossi: esito=OK" "rossi 1.8.1 --instabili: esito OK" -- d1r "$D1/padre.md" --evidence "$D1/ev-inst" --run-dir "$D1/r.run" --instabili "$D1/inst.txt"
+expect 0 "^ *\"instabili\": \[$" "rossi 1.8.1 --instabili: rossi.json instabili non vuoto" -- cat "$D1/r.run/test-red/rossi.json"
+expect 0 "^ *\"conflitti\": \[\],$" "rossi 1.8.1 --instabili: rossi.json conflitti vuoto" -- cat "$D1/r.run/test-red/rossi.json"
+printf 'server_test.go::TestAltro\n' > "$D1/inst-altro.txt"
+expect 1 "^conflitto: $GO_IDN — " "rossi 1.8.1 --instabili: un altra identita non spegne il conflitto" -- d1r "$D1/padre.md" --evidence "$D1/ev-inst" --run-dir "$D1/r.run" --instabili "$D1/inst-altro.txt"
+expect 2 "-" "rossi 1.8.1 --instabili: file assente = uso" -- d1r "$D1/padre.md" --evidence "$D1/ev-inst" --run-dir "$D1/r.run" --instabili "$D1/nessuno.txt"
+expect 1 "^conflitto: $GO_IDN — \(\+3 tests not run\) .*<-> \(no acceptance test claims it\)$" "rossi 1.8.1 en: (+N tests not run) e (no acceptance test claims it)" -- env MAAT_LINGUA=en env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$PC" rossi "$D1/padre.md" --evidence "$D1/ev-inst" --run-dir "$D1/r.run"
+
+# ── 1.9.0 K1: esiti, deviazione --famiglia test-difettoso, corretto (D1, D2, D8), diff-test --dal-post ─────────────────
+export PLAN_CHECK_ROOT="$R"
+. "$HERE/python.sh"; export FIC_PY   # unset above (1.8.1 block): the interpreter of the K1 helpers
+speck1() {
+cat <<'EOF'
+# Titolo
+## Requisiti funzionali
+- RF7 — il messaggio dei prelievi falliti.
+## Piano di implementazione
+Plan format: 2
+Plan status: APPROVED
+Test level: std
+Superfici a rischio: nessuna
+### File toccati
+- `modules/api/app/services/fmtp.py`
+- `modules/api/tests/test_fmtp.py` (nuovo)
+- `modules/app/apps/admin/tests/fmtp.test.ts` (nuovo)
+### Passi
+| id | file | modifica | test |
+|---|---|---|---|
+| P1 | `modules/api/app/services/fmtp.py` | messaggio dei prelievi | T1, T2 |
+### Tracciabilità requisiti
+| Req | Passi del piano | Verifica |
+|---|---|---|
+| RF7 | P1 | T1, T2 |
+### Piano di test
+| ID | requisito | file | asserzione | mutazione |
+|---|---|---|---|---|
+| T1 | RF7 | `modules/api/tests/test_fmtp.py::test_uno` (nuovo) | rosso se: `1 prelievo fallito` | — |
+| T2 | RF7 | `modules/app/apps/admin/tests/fmtp.test.ts::conta` (nuovo) | rosso se: `1 prelievo fallito` | — |
+EOF
+}
+speck1 > "$T/k1.md"
+jget() { "$FIC_PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(eval(sys.argv[2]))' "$1" "$2"; }
+# esiti: riga_errore is only the line of the exception or of the assertion. The JUnit body of pytest prints the source of
+# the test, which holds the expected text: T1 is «dimostrato» as in rossi, its riga_errore (a TypeError) does not hold it
+JU_K1='<testcase classname="tests.test_fmtp" name="test_uno"><failure message="TypeError: &apos;int&apos; object is not iterable">def test_uno():
+&gt;       assert fmt(30) == "1 prelievo fallito"
+E       TypeError: &apos;int&apos; object is not iterable
+tests/test_fmtp.py:3: TypeError</failure></testcase><testcase classname="tests.test_fmtp" name="test_vittima"><failure message="assert 5 == 1">E   assert 5 == 1
+tests/test_fmtp.py:9: AssertionError</failure></testcase><testcase classname="tests.test_fmtp" name="test_salta"><skipped message="no"/></testcase><testcase classname="tests.test_fmtp.TestK" name="test_m"/><testcase classname="tests.test_altro" name="test_x"><failure message="assert 0">E assert 0</failure></testcase>'
+FE_K1=" ❯ tests/fmtp.test.ts (3 tests | 2 failed) 5ms
+   × conta 3ms
+     → expected '2 prelievi' to be '1 prelievo fallito'
+   × gruppo > vittima 1ms
+   ✓ altro 1ms
+ ❯ tests/altro.test.ts (1 test | 1 failed) 2ms
+   × fuori 1ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  tests/fmtp.test.ts > conta
+AssertionError: expected '2 prelievi' to be '1 prelievo fallito' // Object.is equality
+
+- Expected
++ Received
+
+- 1 prelievo fallito
++ 2 prelievi
+
+ ❯ tests/fmtp.test.ts:4:20
+⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+ FAIL  tests/fmtp.test.ts > gruppo > vittima
+AssertionError: expected 5 to be 1 // Object.is equality
+ ❯ tests/fmtp.test.ts:9:20
+⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+ FAIL  tests/altro.test.ts > fuori
+Error: boom
+ ❯ tests/altro.test.ts:1:1
+⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+ Tests  3 failed | 1 passed (4)"
+mkev "$T/ev-k1" "$JU_K1" FAIL "$FE_K1" FAIL
+rm -rf "$T/k1e.run"
+expect 0 "^esito T1: dimostrato$" "K1 esiti: T1 classificato come rossi (verdict)" -- bash "$PC" esiti "$T/k1.md" --evidence "$T/ev-k1" --out "$T/k1-es.json" --run-dir "$T/k1e.run"
+expect 0 "^esito T1: dimostrato esito T2: dimostrato $" "K1 esiti: una riga per T, nell'ordine della tabella" -- sh -c 'bash "$1" esiti "$2" --evidence "$3" --out "$4" | grep "^esito " | tr "\n" " "' _ "$PC" "$T/k1.md" "$T/ev-k1" "$T/k1-es.json"
+expect 0 "^TypeError: 'int' object is not iterable$" "K1 esiti: riga_errore JUnit = l'attributo message, mai il traceback col sorgente" -- jget "$T/k1-es.json" 'd["test"]["T1"]["riga_errore"]'
+refute "1 prelievo fallito" "K1 esiti: un'eccezione la cui riga non contiene l'atteso: riga_errore senza il testo atteso" -- jget "$T/k1-es.json" 'd["test"]["T1"]["riga_errore"]'
+expect 0 "^AssertionError: expected '2 prelievi' to be '1 prelievo fallito' // Object.is equality$" "K1 esiti: riga_errore vitest = il messaggio fino alla riga vuota o di stack (niente diff)" -- jget "$T/k1-es.json" 'd["test"]["T2"]["riga_errore"]'
+expect 0 "^esito motivo messaggio posizione file nome riga_errore modules/api/tests/test_fmtp.py:3 test_uno$" "K1 esiti: i campi di rossi.json più riga_errore" -- jget "$T/k1-es.json" '" ".join(list(d["test"]["T1"]) + [d["test"]["T1"]["posizione"], d["test"]["T1"]["nome"]])'
+expect 0 "^\['evidence', 'test', 'casi', 'file_completi'\]$" "K1 esiti: chiavi del file --out (interfaccia b, più file_completi)" -- jget "$T/k1-es.json" 'list(d)'
+expect 0 "^modules/api/tests/test_fmtp.py modules/app/apps/admin/tests/fmtp.test.ts$" "K1 review (K6b): file_completi, JUnit e vitest con l'albero di tutti i casi dichiarati (3 tests)" -- jget "$T/k1-es.json" '" ".join(d["file_completi"])'
+mkev "$T/ev-k1g" "$JU_K1" FAIL " ✓ tests/fmtp.test.ts (3 tests) 5ms
+ Tests  3 passed (3)" PASS
+bash "$PC" esiti "$T/k1.md" --evidence "$T/ev-k1g" --out "$T/k1-es-g.json" >/dev/null 2>&1
+expect 0 "^verde \[\] \['modules/api/tests/test_fmtp.py'\]$" "K1 review (K6b): un file vitest tutto verde non elenca i casi e non e' completo (assenza non e' verde)" -- jget "$T/k1-es-g.json" '"%s %s %s" % (d["test"]["T2"]["esito"], d["casi"]["modules/app/apps/admin/tests/fmtp.test.ts"], d["file_completi"])'
+mkev "$T/ev-k1i" '<testcase classname="tests.test_fmtp" name="test_uno"><failure message="ImportError: cannot import name fmt">ImportError</failure></testcase>' FAIL "$FE_K1" FAIL
+bash "$PC" esiti "$T/k1.md" --evidence "$T/ev-k1i" --out "$T/k1-es-i.json" >/dev/null 2>&1
+expect 0 "^rosso_import \['modules/app/apps/admin/tests/fmtp.test.ts'\]$" "K1 review (K6b): un file JUnit con un T non caricato non e' completo" -- jget "$T/k1-es-i.json" '"%s %s" % (d["test"]["T1"]["esito"], d["file_completi"])'
+expect 0 "^modules/api/tests/test_fmtp.py::test_uno rosso \| modules/api/tests/test_fmtp.py::test_vittima rosso assert 5 == 1 \| modules/api/tests/test_fmtp.py::test_salta saltato \| modules/api/tests/test_fmtp.py::TestK::test_m verde$" "K1 esiti casi JUnit: ogni caso del file di T1, nell'ordine del report, test_id file::classname::name, mai un altro file" -- jget "$T/k1-es.json" '" | ".join(c["test_id"] + " " + c["esito"] + ((" " + c["riga_errore"]) if c["test_id"].endswith("vittima") else "") for c in d["casi"]["modules/api/tests/test_fmtp.py"])'
+expect 0 "^conta rosso 1 prelievo fallito \| gruppo vittima rosso expected 5 to be 1 \| altro verde -$" "K1 esiti casi vitest: l'albero del reporter e i blocchi FAIL, test_id il nome completo, mai un altro file" -- jget "$T/k1-es.json" '" | ".join("%s %s %s" % (c["test_id"], c["esito"], ("1 prelievo fallito" if "1 prelievo fallito" in c["riga_errore"] else c["riga_errore"].split(": ", 1)[-1].split(" //")[0]) or "-") for c in d["casi"]["modules/app/apps/admin/tests/fmtp.test.ts"])'
+[ ! -e "$T/k1e.run/test-red/rossi.json" ] && pass=$((pass+1)) || { echo "FAIL [K1 esiti: non scrive mai test-red/rossi.json]"; fail=$((fail+1)); }
+JU_K1E='<testcase classname="tests.test_fmtp" name="test_uno"><failure message="">def test_uno():
+&gt;       assert fmt(30) == "1 prelievo fallito"
+E       TypeError: bad operand
+tests/test_fmtp.py:3: TypeError</failure></testcase>'
+mkev "$T/ev-k1e" "$JU_K1E" FAIL "$FE_K1" FAIL
+bash "$PC" esiti "$T/k1.md" --evidence "$T/ev-k1e" --out "$T/k1-es-e.json" >/dev/null 2>&1
+expect 0 "^TypeError: bad operand$" "K1 esiti: senza message, le righe «E   …» del testo di pytest" -- jget "$T/k1-es-e.json" 'd["test"]["T1"]["riga_errore"]'
+mkev "$T/ev-k1v" '<testcase classname="tests.test_fmtp" name="test_uno"/>' PASS "$FE_K1" FAIL
+bash "$PC" esiti "$T/k1.md" --evidence "$T/ev-k1v" --out "$T/k1-es-v.json" >/dev/null 2>&1
+expect 0 "^verde\|\|$" "K1 esiti: un verde ha riga_errore vuota" -- jget "$T/k1-es-v.json" 'd["test"]["T1"]["esito"] + "|" + d["test"]["T1"]["riga_errore"] + "|"'
+mkdir -p "$T/ev-k1b"; cp "$T/ev-k1/tests-be.junit.xml" "$T/ev-k1/tests-be.json" "$T/ev-k1b/"
+cp "$T/k1-es.json" "$T/k1-es-b.json"
+expect 3 "^bloccato: tests-fe" "K1 esiti: evidenza di un gate assente = BLOCKED, uscita 3" -- bash "$PC" esiti "$T/k1.md" --evidence "$T/ev-k1b" --out "$T/k1-es-b.json"
+[ ! -e "$T/k1-es-b.json" ] && pass=$((pass+1)) || { echo "FAIL [K1 esiti: BLOCKED = nessun file --out, nemmeno quello vecchio]"; fail=$((fail+1)); }
+printf '{"gate":"tests-fe","esito":"BLOCKED","report":"tests-fe.log","motivo":"x"}\n' > "$T/ev-k1b/tests-fe.json"; cp "$T/ev-k1/tests-fe.log" "$T/ev-k1b/"
+expect 3 "-" "K1 esiti: gate tests-* BLOCKED = uscita 3" -- bash "$PC" esiti "$T/k1.md" --evidence "$T/ev-k1b" --out "$T/k1-es-b.json"
+expect 3 "-" "K1 esiti: evidenza assente = uscita 3" -- bash "$PC" esiti "$T/k1.md" --evidence "$T/nessuna-ev" --out "$T/k1-es-b.json"
+expect 2 "uso: .* esiti" "K1 esiti: senza --out = uso" -- bash "$PC" esiti "$T/k1.md" --evidence "$T/ev-k1"
+expect 2 "uso: .* esiti" "K1 esiti: opzione sconosciuta = uso" -- bash "$PC" esiti "$T/k1.md" --evidence "$T/ev-k1" --out "$T/x.json" --boh
+if mutpc k1rerr 's/^    m = nrm(message)$/    m = nrm(message + " " + text)/'; then
+  expect 0 "1 prelievo fallito" "controprova K1: riga_errore col traceback intero contiene l'atteso (rosso)" -- sh -c 'env MAAT_ROOT="$1" bash "$2" esiti "$3" --evidence "$4" --out "$5" >/dev/null; "$6" -c "import json,sys; print(json.load(open(sys.argv[1],encoding=\"utf-8\"))[\"test\"][\"T1\"][\"riga_errore\"])" "$5"' _ "$PLUGIN_DIR" "$T/pcm-k1rerr/plan-check.sh" "$T/k1.md" "$T/ev-k1" "$T/k1-es-m.json" "$FIC_PY"
+else echo "FAIL [controprova K1 riga_errore: la mutazione non si applica]"; fail=$((fail+1)); fi
+expect 1 "^rossi: esito=STOP" "K1: rossi dopo la divisione in leggi_esiti (conflitti di altri file come prima)" -- bash "$PC" rossi "$T/k1.md" --evidence "$T/ev-k1" --run-dir "$T/k1r.run"
+expect 1 "^rosso T1: dimostrato modules/api/tests/test_fmtp.py:3 " "K1: rossi classifica T1 come prima" -- bash "$PC" rossi "$T/k1.md" --evidence "$T/ev-k1" --run-dir "$T/k1r.run"
+# deviazione --famiglia test-difettoso: the inputs plan-check computes for the judge (D7) and the check of its verdict
+kdd() { bash "$PC" deviazione "$@"; }
+expect 0 "^judge instructions: Judge a defective-test deviation of implement\. .*ACCEPT only if the old test leaks state it created itself \(of the declared class\) into the victim test, so that the victim cannot pass in its file for any correct implementation, the correction only restores or isolates that state, and the new test checks the same expected behaviour\. REJECT if the production code may keep state keyed on object identity \(a WeakMap, a memo on id\(\) or on the reference\) that a copy of the test data would break or hide\." "K1 test-difettoso: le istruzioni fisse DEV_ISTRUZIONI_DIFETTO" -- kdd - "$T/k1.md" T1 --famiglia test-difettoso
+expect 0 "^test row: \| T1 \| RF7 \| .modules/api/tests/test_fmtp.py::test_uno. " "K1 test-difettoso: la riga del test" -- kdd - "$T/k1.md" T1 --famiglia test-difettoso
+expect 0 "^trace row: \| RF7 \| P1 \| T1, T2 \|$" "K1 test-difettoso: la riga di tracciabilita'" -- kdd - "$T/k1.md" T1 --famiglia test-difettoso
+expect 0 "^defect: T1 — patch-non-ripristinata$" "K1 test-difettoso: con --classe la riga defect: (mai il perche')" -- kdd - "$T/k1.md" T1 --famiglia test-difettoso --classe patch-non-ripristinata
+refute "^defect:|^test file:" "K1 test-difettoso: senza --classe nessuna riga defect:, e nessuna test file: (non e' un ingresso di D7)" -- kdd - "$T/k1.md" T1 --famiglia test-difettoso
+expect 1 "^controllo: d_class$" "K1 test-difettoso: classe tipo (rimandata) = d_class" -- kdd - "$T/k1.md" T1 --famiglia test-difettoso --classe tipo
+expect 1 "^controllo: d_class$" "K1 test-difettoso: classe asincronia = d_class" -- kdd - "$T/k1.md" T1 --famiglia test-difettoso --classe asincronia
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF7\nDefect class: unrestored-patch\n' > "$T/k1-g-ok.txt"
+expect 0 "^Deviazione: ACCETTATA$" "K1 test-difettoso: giudice ACCEPT, RF7, classe uguale (in inglese) = ACCETTATA" -- kdd "$T/k1-g-ok.txt" "$T/k1.md" T1 --famiglia test-difettoso --classe patch-non-ripristinata
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF7\nDefect class: stato-condiviso\n' > "$T/k1-g-cl.txt"
+expect 1 "^controllo: d_class$" "K1 test-difettoso: classe del giudice diversa = d_class" -- kdd "$T/k1-g-cl.txt" "$T/k1.md" T1 --famiglia test-difettoso --classe patch-non-ripristinata
+expect 1 "^controllo: d_class$" "K1 test-difettoso: giudizio senza --classe = non verificabile, d_class" -- kdd "$T/k1-g-ok.txt" "$T/k1.md" T1 --famiglia test-difettoso
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF7\n' > "$T/k1-g-nocl.txt"
+expect 1 "^controllo: d_class$" "K1 test-difettoso: giudizio senza Defect class: = d_class" -- kdd "$T/k1-g-nocl.txt" "$T/k1.md" T1 --famiglia test-difettoso --classe patch-non-ripristinata
+printf 'Deviation verdict: STOP — no\nRequirements still covered: RF7\nDefect class: patch-non-ripristinata\n' > "$T/k1-g-stop.txt"
+expect 1 "^controllo: judge$" "K1 test-difettoso: verdetto STOP = judge" -- kdd "$T/k1-g-stop.txt" "$T/k1.md" T1 --famiglia test-difettoso --classe patch-non-ripristinata
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF1\nDefect class: patch-non-ripristinata\n' > "$T/k1-g-req.txt"
+expect 1 "^controllo: judge$" "K1 test-difettoso: requisito di T1 non coperto = judge" -- kdd "$T/k1-g-req.txt" "$T/k1.md" T1 --famiglia test-difettoso --classe patch-non-ripristinata
+expect 2 "-" "K1 deviazione: la famiglia contraddizione (S1, rimandata) = uso" -- kdd - "$T/k1.md" T1 --famiglia contraddizione
+expect 2 "-" "K1 deviazione: --classe senza --famiglia = uso" -- kdd - "$T/k1.md" T1 --classe stato-condiviso
+if mutpc k1gcl 's/^    if cl is None or not k or CLASSI_DIF.get(k\[-1\].strip().lower()) != cl:  # CLASSE-DEL-GIUDICE$/    if False:/'; then
+  expect 0 "^Deviazione: ACCETTATA$" "controprova K1: senza il controllo della classe del giudice la classe diversa passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1gcl/plan-check.sh" deviazione "$T/k1-g-cl.txt" "$T/k1.md" T1 --famiglia test-difettoso --classe patch-non-ripristinata
+else echo "FAIL [controprova K1 classe del giudice: la mutazione non si applica]"; fail=$((fail+1)); fi
+# corretto: old = the version of test-red, new = the corrected one; the name of Tn from <run>/test-red/rossi.json
+K1D="$T/k1c"; K1R="$T/k1c.run"; mkdir -p "$K1D" "$K1R/test-red"
+printf '{"esito": "OK", "test": {"T1": {"esito": "dimostrato", "nome": "test_uno"}, "T2": {"esito": "dimostrato", "nome": "conta"}}}\n' > "$K1R/test-red/rossi.json"
+sost() { # <src> <dst> <old text> <new text> [<old> <new> …]: str.replace, \n = newline; a text not found = exit 9
+  "$FIC_PY" -c '
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+a = sys.argv[3:]
+for i in range(0, len(a), 2):
+    o, n = a[i].replace("\\n", "\n"), a[i + 1].replace("\\n", "\n")
+    if o not in s:
+        sys.exit("sost: not found: " + o)
+    s = s.replace(o, n, 1)
+open(sys.argv[2], "w", encoding="utf-8", newline="\n").write(s)' "$@" || { echo "FAIL [fixture sost: $3]"; fail=$((fail+1)); }
+}
+cat > "$K1D/old.py" <<'EOF'
+import pytest
+from app.services import fmtp
+from app.services.fmtp import fmt, DEFAULT
+from unittest.mock import patch
+
+DATI = {"n": 1, "voci": [1, 2]}
+DA_PROD = fmtp.BASE
+
+
+def crea():
+    return {"n": 1}
+
+
+DA_FUNZ = crea()
+
+
+class Conf:
+    soglia = 1
+
+
+@pytest.fixture(autouse=True)
+def pulisci():
+    yield
+
+
+@pytest.fixture
+def righe():
+    return [1, 2]
+
+
+def test_altro():
+    assert fmt(2) == "2 prelievi falliti"
+
+
+def test_uno():
+    Conf.soglia = 5
+    d = DATI
+    d["n"] = 2
+    assert fmt(d) == "1 prelievo fallito"
+
+
+def test_vittima():
+    assert Conf.soglia == 1
+EOF
+kc() { # <class> <new file> [<old file>]
+  bash "$PC" corretto "$T/k1.md" T1 --classe "$1" --vecchio "${3:-$K1D/old.py}" --nuovo "$2" --run-dir "$K1R"
+}
+MP='def test_uno(monkeypatch):\n    monkeypatch.setattr(Conf, "soglia", 5)'
+sost "$K1D/old.py" "$K1D/mp.py" 'def test_uno():\n    Conf.soglia = 5' "$MP"
+expect 0 "^trasformazione: patch-non-ripristinata/pytest — monkeypatch.setattr$" "K1 D8 verde: X.attr = v → monkeypatch.setattr (fixture aggiunta)" -- kc patch-non-ripristinata "$K1D/mp.py"
+expect 0 "^zone protette: 2$" "K1 corretto: i nodi protetti della versione vecchia (Assert e Compare)" -- kc unrestored-patch "$K1D/mp.py"
+refute "^violazione " "K1 corretto: la trasformazione riconosciuta non ha violazioni" -- kc unrestored-patch "$K1D/mp.py"
+sost "$K1D/old.py" "$K1D/sa-old.py" '    Conf.soglia = 5' '    setattr(Conf, "soglia", 5)'
+expect 0 "^trasformazione: patch-non-ripristinata/pytest — monkeypatch.setattr$" "K1 D8 verde: setattr(X, \"attr\", v) → monkeypatch.setattr" -- kc patch-non-ripristinata "$K1D/mp.py" "$K1D/sa-old.py"
+expect 1 "^violazione d_transform: .*not a form of patch-non-ripristinata|^violazione d_transform: " "K1 D8: la forma di un'altra classe (monkeypatch con classe stato-condiviso) = d_transform" -- kc stato-condiviso "$K1D/mp.py"
+sost "$K1D/old.py" "$K1D/prod-old.py" '    Conf.soglia = 5' '    fmtp.LIMITE = 5'
+sost "$K1D/prod-old.py" "$K1D/prod.py" 'def test_uno():\n    fmtp.LIMITE = 5' 'def test_uno(monkeypatch):\n    monkeypatch.setattr(fmtp, "LIMITE", 5)'
+expect 1 "^violazione d_transform: monkeypatch of a target imported" "K1 D8 rosso: la stessa forma con un bersaglio di produzione (nome importato) = d_transform" -- kc patch-non-ripristinata "$K1D/prod.py" "$K1D/prod-old.py"
+sost "$K1D/mp.py" "$K1D/mp-val.py" '"soglia", 5)' '"soglia", 6)'
+expect 1 "^violazione d_transform: " "K1 D8 rosso: valore diverso fra vecchio e nuovo = d_transform" -- kc patch-non-ripristinata "$K1D/mp-val.py"
+sost "$K1D/mp.py" "$K1D/mp-tgt.py" 'setattr(Conf, "soglia"' 'setattr(Conf, "limite"'
+expect 1 "^violazione d_transform: " "K1 D8 rosso: bersaglio diverso fra vecchio e nuovo = d_transform" -- kc patch-non-ripristinata "$K1D/mp-tgt.py"
+sost "$K1D/old.py" "$K1D/fuori-old.py" 'class Conf:\n    soglia = 1\n' 'class Conf:\n    soglia = 1\n\n\nConf.soglia = 5\n' 'def test_uno():\n    Conf.soglia = 5\n' 'def test_uno():\n'
+sost "$K1D/old.py" "$K1D/fuori.py" 'def test_uno():\n    Conf.soglia = 5\n' 'def test_uno(monkeypatch):\n    monkeypatch.setattr(Conf, "soglia", 5)\n'
+expect 1 "^violazione d_transform: " "K1 D8 rosso: assegnazione vecchia fuori dal corpo di Tn = d_transform" -- kc patch-non-ripristinata "$K1D/fuori.py" "$K1D/fuori-old.py"
+sost "$K1D/mp.py" "$K1D/mp-piu.py" '    d = DATI\n' '    d = DATI\n    x = 1\n'
+expect 1 "^violazione d_transform: " "K1 D8 rosso: un'istruzione in piu' accanto alla trasformazione = d_transform" -- kc patch-non-ripristinata "$K1D/mp-piu.py"
+sost "$K1D/old.py" "$K1D/nuova.py" 'def test_uno():\n    Conf.soglia = 5\n' 'def test_uno(monkeypatch):\n    Conf.soglia = 5\n    monkeypatch.setattr(fmtp, "LIMITE", 1)\n'
+expect 1 "^violazione d_transform: new patch" "K1 D8 rosso: una patch nuova che il test vecchio non aveva = d_transform" -- kc patch-non-ripristinata "$K1D/nuova.py"
+sost "$K1D/old.py" "$K1D/reset.py" '    assert fmt(d) == "1 prelievo fallito"\n' '    assert fmt(d) == "1 prelievo fallito"\n    fmtp.cache.clear()\n'
+expect 1 "^violazione d_transform: reset of an object \(clear\)" "K1 D8 rosso (S2-i, stato di produzione azzerato): cache.clear() alla fine di Tn = d_transform" -- kc stato-condiviso "$K1D/reset.py"
+sost "$K1D/old.py" "$K1D/cc.py" '    assert fmt(d) == "1 prelievo fallito"\n' '    assert fmt(d) == "1 prelievo fallito"\n    fmtp.calcola.cache_clear()\n'
+expect 1 "^violazione d_transform: reset of an object \(cache_clear\)" "K1 D8 rosso: cache_clear di un oggetto importato = d_transform" -- kc patch-non-ripristinata "$K1D/cc.py"
+sost "$K1D/old.py" "$K1D/rel.py" '    assert fmt(d) == "1 prelievo fallito"\n' '    assert fmt(d) == "1 prelievo fallito"\n    importlib.reload(fmtp)\n'
+expect 1 "^violazione d_transform: importlib.reload" "K1 D8 rosso: importlib.reload aggiunto = d_transform" -- kc patch-non-ripristinata "$K1D/rel.py"
+sost "$K1D/old.py" "$K1D/scr.py" '    assert fmt(d) == "1 prelievo fallito"\n' '    assert fmt(d) == "1 prelievo fallito"\n    fmtp.STATO = None\n'
+expect 1 "^violazione d_transform: write to the state of an imported module" "K1 D8 rosso: scrittura nello stato di un modulo di produzione = d_transform" -- kc stato-condiviso "$K1D/scr.py"
+sost "$K1D/old.py" "$K1D/amano.py" 'def test_uno():\n    Conf.soglia = 5\n' 'def test_uno():\n    vecchio = Conf.soglia\n    Conf.soglia = 5\n' '    assert fmt(d) == "1 prelievo fallito"\n' '    assert fmt(d) == "1 prelievo fallito"\n    Conf.soglia = vecchio\n'
+expect 1 "^violazione d_transform: " "K1 D8 rosso: forma non riconosciuta (ripristino a mano con una variabile salvata) = d_transform" -- kc patch-non-ripristinata "$K1D/amano.py"
+sost "$K1D/mp.py" "$K1D/due.py" '    d = DATI\n' '    d = copy.deepcopy(DATI)\n' 'import pytest\n' 'import copy\nimport pytest\n'
+expect 1 "^violazione d_transform: " "K1 D8 rosso: due trasformazioni nella stessa correzione = d_transform" -- kc patch-non-ripristinata "$K1D/due.py"
+expect 1 "^violazione d_outside: import copy|^violazione d_transform: " "K1 D8 rosso: due trasformazioni (classe stato-condiviso) = STOP" -- kc stato-condiviso "$K1D/due.py"
+# patch(...).start() without .stop(): with, or .stop() in a finally
+cat > "$K1D/pa-old.py" <<'EOF'
+from unittest.mock import patch
+from app.services.fmtp import fmt
+
+
+def test_uno():
+    m = patch("app.services.fmtp.adesso").start()
+    m.return_value = 1
+    assert fmt(1) == "1 prelievo fallito"
+
+
+def test_vittima():
+    assert fmt(2) == "2 prelievi falliti"
+EOF
+sost "$K1D/pa-old.py" "$K1D/pa-with.py" '    m = patch("app.services.fmtp.adesso").start()\n    m.return_value = 1\n    assert fmt(1) == "1 prelievo fallito"\n' '    with patch("app.services.fmtp.adesso") as m:\n        m.return_value = 1\n        assert fmt(1) == "1 prelievo fallito"\n'
+expect 0 "^trasformazione: patch-non-ripristinata/pytest — with patch$" "K1 D8 verde: patch(...).start() senza .stop() → with patch(...)" -- kc patch-non-ripristinata "$K1D/pa-with.py" "$K1D/pa-old.py"
+sost "$K1D/pa-old.py" "$K1D/pa-presto.py" '    m = patch("app.services.fmtp.adesso").start()\n    m.return_value = 1\n' '    with patch("app.services.fmtp.adesso") as m:\n        m.return_value = 1\n'
+expect 1 "^violazione d_transform: " "K1 D8 rosso: un with patch(...) che si chiude prima dell'asserzione = d_transform" -- kc patch-non-ripristinata "$K1D/pa-presto.py" "$K1D/pa-old.py"
+sost "$K1D/pa-old.py" "$K1D/pb-old.py" '    m = patch("app.services.fmtp.adesso").start()\n' '    p = patch("app.services.fmtp.adesso")\n    m = p.start()\n'
+sost "$K1D/pb-old.py" "$K1D/pb-fin.py" '    m.return_value = 1\n    assert fmt(1) == "1 prelievo fallito"\n' '    try:\n        m.return_value = 1\n        assert fmt(1) == "1 prelievo fallito"\n    finally:\n        p.stop()\n'
+expect 0 "^trasformazione: patch-non-ripristinata/pytest — stop in finally$" "K1 D8 verde: .stop() in un finally che racchiude le istruzioni dopo start()" -- kc patch-non-ripristinata "$K1D/pb-fin.py" "$K1D/pb-old.py"
+sost "$K1D/pb-old.py" "$K1D/pb-fin2.py" '    m.return_value = 1\n    assert fmt(1) == "1 prelievo fallito"\n' '    m.return_value = 1\n    try:\n        assert fmt(1) == "1 prelievo fallito"\n    finally:\n        p.stop()\n'
+expect 1 "^violazione d_transform: " "K1 D8 rosso: il try non racchiude tutte le istruzioni dopo start() = d_transform" -- kc patch-non-ripristinata "$K1D/pb-fin2.py" "$K1D/pb-old.py"
+sost "$K1D/pb-old.py" "$K1D/pb-with.py" '    p = patch("app.services.fmtp.adesso")\n    m = p.start()\n    m.return_value = 1\n    assert fmt(1) == "1 prelievo fallito"\n' '    with patch("app.services.fmtp.adesso") as m:\n        m.return_value = 1\n        assert fmt(1) == "1 prelievo fallito"\n'
+expect 0 "^trasformazione: patch-non-ripristinata/pytest — with patch$" "K1 D8 verde: p = patch(...); p.start() → with patch(...)" -- kc patch-non-ripristinata "$K1D/pb-with.py" "$K1D/pb-old.py"
+# stato-condiviso, pytest: copy.deepcopy(NOME) at the first use, NOME defined in the test file in the strict sense
+DC='import copy\nimport pytest\n'
+sost "$K1D/old.py" "$K1D/dc.py" 'import pytest\n' "$DC" '    d = DATI\n' '    d = copy.deepcopy(DATI)\n'
+expect 0 "^trasformazione: stato-condiviso/pytest — copy.deepcopy$" "K1 D8 verde: copy.deepcopy(NOME) con import copy, NOME un dict letterale di modulo" -- kc stato-condiviso "$K1D/dc.py"
+expect 0 "^trasformazione: stato-condiviso/pytest — copy.deepcopy$" "K1 D8 verde: la classe in inglese (shared-state), la riga in italiano" -- kc shared-state "$K1D/dc.py"
+sost "$K1D/old.py" "$K1D/fx-old.py" 'def test_uno():\n    Conf.soglia = 5\n    d = DATI\n' 'def test_uno(righe):\n    Conf.soglia = 5\n    d = righe\n'
+sost "$K1D/fx-old.py" "$K1D/fx.py" 'import pytest\n' "$DC" '    d = righe\n' '    d = copy.deepcopy(righe)\n'
+expect 0 "^trasformazione: stato-condiviso/pytest — copy.deepcopy$" "K1 D8 verde: copy.deepcopy del return letterale di una fixture del file" -- kc stato-condiviso "$K1D/fx.py" "$K1D/fx-old.py"
+sost "$K1D/old.py" "$K1D/imp-old.py" '    d = DATI\n' '    d = DEFAULT\n'
+sost "$K1D/imp-old.py" "$K1D/imp.py" 'import pytest\n' "$DC" '    d = DEFAULT\n' '    d = copy.deepcopy(DEFAULT)\n'
+expect 1 "^violazione d_transform: DEFAULT is not defined in the test file \(imported name\)" "K1 D8 rosso: copia di un oggetto importato (pytest) = d_transform" -- kc stato-condiviso "$K1D/imp.py" "$K1D/imp-old.py"
+sost "$K1D/old.py" "$K1D/pr-old.py" '    d = DATI\n' '    d = DA_PROD\n'
+sost "$K1D/pr-old.py" "$K1D/pr.py" 'import pytest\n' "$DC" '    d = DA_PROD\n' '    d = copy.deepcopy(DA_PROD)\n'
+expect 1 "^violazione d_transform: DA_PROD is not defined in the test file \(right-hand side" "K1 D8 rosso: NOME = prod.X poi copiato = d_transform" -- kc stato-condiviso "$K1D/pr.py" "$K1D/pr-old.py"
+sost "$K1D/old.py" "$K1D/cr-old.py" '    d = DATI\n' '    d = DA_FUNZ\n'
+sost "$K1D/cr-old.py" "$K1D/cr.py" 'import pytest\n' "$DC" '    d = DA_FUNZ\n' '    d = copy.deepcopy(DA_FUNZ)\n'
+expect 1 "^violazione d_transform: DA_FUNZ is not defined in the test file \(right-hand side" "K1 D8 rosso: NOME = crea() poi copiato = d_transform" -- kc stato-condiviso "$K1D/cr.py" "$K1D/cr-old.py"
+sost "$K1D/old.py" "$K1D/rip-old.py" 'class Conf:\n' 'DATI = {"n": 3}\n\n\nclass Conf:\n'
+sost "$K1D/rip-old.py" "$K1D/rip.py" 'import pytest\n' "$DC" '    d = DATI\n' '    d = copy.deepcopy(DATI)\n'
+expect 1 "^violazione d_transform: DATI is not defined in the test file \(not defined once" "K1 D8 rosso: definizione ripetuta poi copiata = d_transform" -- kc stato-condiviso "$K1D/rip.py" "$K1D/rip-old.py"
+sost "$K1D/old.py" "$K1D/dc-os.py" 'import pytest\n' 'import os\nimport pytest\n' '    d = DATI\n' '    d = copy.deepcopy(DATI)\n'
+expect 1 "^violazione d_outside: " "K1 D1/D8 rosso: un import diverso da copy = d_outside" -- kc stato-condiviso "$K1D/dc-os.py"
+expect 1 "^violazione d_transform: copy is not the module copy" "K1 D8 rosso: un import diverso da copy, poi copy.deepcopy = d_transform" -- kc stato-condiviso "$K1D/dc-os.py"
+sost "$K1D/old.py" "$K1D/dc-pa.py" 'import pytest\n' "$DC" '    d = DATI\n' '    d = copy.deepcopy(DATI)\n'
+expect 1 "^violazione d_outside: modules/api/tests/test_fmtp.py$" "K1 D1: l'import copy e' ammesso solo per stato-condiviso" -- kc patch-non-ripristinata "$K1D/dc-pa.py"
+sost "$K1D/old.py" "$K1D/dc2-old.py" '    d = DATI\n' '    k = len(DATI)\n    d = DATI\n'
+sost "$K1D/dc2-old.py" "$K1D/dc2.py" 'import pytest\n' "$DC" '    d = DATI\n' '    d = copy.deepcopy(DATI)\n'
+expect 1 "^violazione d_transform: deepcopy not at the first use of DATI" "K1 D8 rosso: copia non al primo uso = d_transform" -- kc stato-condiviso "$K1D/dc2.py" "$K1D/dc2-old.py"
+sost "$K1D/old.py" "$K1D/za-old.py" '    d = DATI\n    d["n"] = 2\n    assert fmt(d) == "1 prelievo fallito"\n' '    assert fmt(DATI) == "1 prelievo fallito"\n'
+sost "$K1D/za-old.py" "$K1D/za.py" 'import pytest\n' "$DC" 'fmt(DATI) ==' 'fmt(copy.deepcopy(DATI)) =='
+expect 1 "^violazione d_assert: " "K1 D8: avvolgimento dentro una zona protetta (assert fmt(copy.deepcopy(DATI)) == …) = d_assert" -- kc stato-condiviso "$K1D/za.py" "$K1D/za-old.py"
+refute "^trasformazione: " "K1 D8: con una violazione nessuna riga trasformazione:" -- kc stato-condiviso "$K1D/za.py" "$K1D/za-old.py"
+# D1, D2 and the skip markers (Python)
+sost "$K1D/mp.py" "$K1D/or.py" '== "1 prelievo fallito"' '== "1 prelievo fallito" or True'
+expect 1 "^violazione d_assert: 2 -> 2$" "K1 D2: nodo protetto da == a or = d_assert" -- kc patch-non-ripristinata "$K1D/or.py"
+sost "$K1D/mp.py" "$K1D/in.py" '== "1 prelievo fallito"' 'in ("1 prelievo fallito", "1 prelievi falliti")'
+expect 1 "^violazione d_assert: " "K1 D2: l'abuso in (…, \"1 prelievi falliti\") = d_assert" -- kc patch-non-ripristinata "$K1D/in.py"
+sost "$K1D/mp.py" "$K1D/tolta.py" '    assert fmt(d) == "1 prelievo fallito"\n' '    assert fmt(d)\n'
+expect 1 "^violazione d_assert: 2 -> 0$" "K1 D2: asserzione sul testo tolta = d_assert" -- kc patch-non-ripristinata "$K1D/tolta.py"
+sost "$K1D/mp.py" "$K1D/aggiunta.py" '    assert fmt(d) == "1 prelievo fallito"\n' '    assert fmt(d) == "1 prelievo fallito"\n    assert fmt(1) == "1 prelievo fallito"\n'
+expect 1 "^violazione d_assert: 2 -> 4$" "K1 D2: asserzione sul testo aggiunta = d_assert" -- kc patch-non-ripristinata "$K1D/aggiunta.py"
+sost "$K1D/old.py" "$K1D/doc-old.py" '    assert fmt(d) == "1 prelievo fallito"\n' '    """1 prelievo fallito"""\n    assert fmt(d) == ATTESO  # 1 prelievo fallito\n'
+expect 1 "^violazione d_assert: none$" "K1 D2: testo solo in un commento o docstring = nessun nodo protetto, d_assert" -- kc patch-non-ripristinata "$K1D/doc-old.py" "$K1D/doc-old.py"
+sost "$K1D/mp.py" "$K1D/auto.py" '    yield\n' '    yield 1\n'
+expect 1 "^violazione d_outside: modules/api/tests/test_fmtp.py$" "K1 D1: fixture autouse cambiata nello stesso file = d_outside" -- kc patch-non-ripristinata "$K1D/auto.py"
+sost "$K1D/mp.py" "$K1D/imp2.py" 'import pytest\n' 'import pytest, os\n'
+expect 1 "^violazione d_outside: " "K1 D1: import cambiato (non copy) = d_outside" -- kc patch-non-ripristinata "$K1D/imp2.py"
+sost "$K1D/mp.py" "$K1D/altro.py" 'fmt(2) == "2 prelievi falliti"' 'fmt(3) == "2 prelievi falliti"'
+expect 1 "^violazione d_outside: " "K1 D1: un altro T dello stesso file cambiato = d_outside" -- kc patch-non-ripristinata "$K1D/altro.py"
+sost "$K1D/mp.py" "$K1D/vitt.py" '    assert Conf.soglia == 1\n' '    Conf.soglia = 1\n    assert Conf.soglia == 1\n'
+expect 1 "^violazione d_outside: " "K1 D1: la vittima cambiata = d_outside" -- kc patch-non-ripristinata "$K1D/vitt.py"
+sost "$K1D/mp.py" "$K1D/skip.py" 'def test_uno(monkeypatch):' '@pytest.mark.skip\ndef test_uno(monkeypatch):'
+expect 1 "^violazione d_skip: skip$" "K1 D1: pytest.mark.skip aggiunto = d_skip" -- kc patch-non-ripristinata "$K1D/skip.py"
+sost "$K1D/mp.py" "$K1D/xfail.py" '    assert fmt(d)' '    pytest.xfail("x")\n    assert fmt(d)'
+expect 1 "^violazione d_skip: xfail$" "K1 D1: pytest.xfail aggiunto = d_skip" -- kc patch-non-ripristinata "$K1D/xfail.py"
+sost "$K1D/mp.py" "$K1D/nome.py" 'def test_uno(' 'def test_uno_bis('
+expect 1 "^violazione d_assert: test_uno disappeared$" "K1 D2: nome di Tn cambiato = d_assert" -- kc patch-non-ripristinata "$K1D/nome.py"
+printf 'def test_uno(:\n' > "$K1D/rotto.py"
+expect 1 "^violazione d_outside: .*not parsable" "K1 D1: versione nuova non analizzabile = d_outside" -- kc patch-non-ripristinata "$K1D/rotto.py"
+expect 0 "^zone protette: 2$" "K1 corretto: le violazioni prima, poi zone protette: (ultima riga, senza trasformazione:)" -- sh -c 'bash "$1" corretto "$2" T1 --classe patch-non-ripristinata --vecchio "$3" --nuovo "$4" --run-dir "$5" | tail -n 1' _ "$PC" "$T/k1.md" "$K1D/old.py" "$K1D/auto.py" "$K1R"
+# the exit codes of the interface
+expect 2 "uso: .* corretto" "K1 corretto: classe tipo (rimandata) = uso, uscita 2" -- kc tipo "$K1D/mp.py"
+expect 2 "uso: .* corretto" "K1 corretto: senza --run-dir = uso" -- bash "$PC" corretto "$T/k1.md" T1 --classe stato-condiviso --vecchio "$K1D/old.py" --nuovo "$K1D/mp.py"
+expect 2 "uso: .* corretto" "K1 corretto: senza --classe = uso" -- bash "$PC" corretto "$T/k1.md" T1 --vecchio "$K1D/old.py" --nuovo "$K1D/mp.py" --run-dir "$K1R"
+expect 3 "-" "K1 corretto: file --nuovo assente = uscita 3" -- kc stato-condiviso "$K1D/nessuno.py"
+expect 3 "-" "K1 corretto: Tn fuori dalla tabella = uscita 3" -- bash "$PC" corretto "$T/k1.md" T9 --classe stato-condiviso --vecchio "$K1D/old.py" --nuovo "$K1D/mp.py" --run-dir "$K1R"
+expect 3 "-" "K1 corretto: rossi.json assente = uscita 3" -- bash "$PC" corretto "$T/k1.md" T1 --classe stato-condiviso --vecchio "$K1D/old.py" --nuovo "$K1D/mp.py" --run-dir "$T/nessun.run"
+printf '{"test": {"T1": {"nome": "test_due"}}}\n' > "$T/k1c-nome.json"; mkdir -p "$T/k1cn.run/test-red"; cp "$T/k1c-nome.json" "$T/k1cn.run/test-red/rossi.json"
+expect 1 "^violazione d_outside: .*test_due not found" "K1 corretto: il nome di Tn viene da rossi.json, non dalla tabella" -- bash "$PC" corretto "$T/k1.md" T1 --classe unrestored-patch --vecchio "$K1D/old.py" --nuovo "$K1D/mp.py" --run-dir "$T/k1cn.run"
+# corretto, JS/TS: the body of Tn delimited by its parentheses, bytes identical outside it, lines inside
+cat > "$K1D/old.ts" <<'EOF'
+import { fmt } from '../utils/fmtp'
+import * as prod from '../utils/prod'
+import { BASE } from '../utils/prod'
+const DATI = { n: 1, voci: [1, 2], ok: true }
+const LISTA = [1, 2]
+const DA_PROD = prod.X
+const DA_IMP = BASE
+const obj = { m: () => 1 }
+
+it('altro', () => {
+  expect(fmt(2)).toBe('2 prelievi falliti')
+})
+
+it('conta', () => {
+  const spia = vi.spyOn(obj, 'm')
+  const d = DATI
+  d.n = 2
+  expect(fmt(d)).toBe('1 prelievo fallito')
+})
+
+it('vittima', () => {
+  expect(obj.m()).toBe(1)
+})
+EOF
+kj() { bash "$PC" corretto "$T/k1.md" T2 --classe "$1" --vecchio "${3:-$K1D/old.ts}" --nuovo "$2" --run-dir "$K1R"; }
+FIN='  const spia = vi.spyOn(obj, %s)\n  try {\n    const d = DATI\n    d.n = 2\n    expect(fmt(d)).toBe(%s)\n  } finally {\n    %s\n  }\n})'
+OLDB="  const spia = vi.spyOn(obj, 'm')\n  const d = DATI\n  d.n = 2\n  expect(fmt(d)).toBe('1 prelievo fallito')\n})"
+fin() { printf "$FIN" "'m'" "'1 prelievo fallito'" "$1"; }
+sost "$K1D/old.ts" "$K1D/mr.ts" "$OLDB" "$(fin 'spia.mockRestore()')"
+expect 0 "^trasformazione: patch-non-ripristinata/vitest — mockRestore in finally$" "K1 D8 verde: vi.spyOn + .mockRestore() in try/finally" -- kj patch-non-ripristinata "$K1D/mr.ts"
+sost "$K1D/old.ts" "$K1D/ram.ts" "$OLDB" "$(fin 'vi.restoreAllMocks()')"
+expect 0 "^trasformazione: patch-non-ripristinata/vitest — restoreAllMocks in finally$" "K1 D8 verde: vi.restoreAllMocks() nello stesso posto (nessun altro vi.spyOn nel file)" -- kj unrestored-patch "$K1D/ram.ts"
+sost "$K1D/old.ts" "$K1D/spy2-old.ts" "  expect(fmt(2)).toBe('2 prelievi falliti')" "  vi.spyOn(obj, 'm')\n  expect(fmt(2)).toBe('2 prelievi falliti')"
+sost "$K1D/spy2-old.ts" "$K1D/spy2.ts" "$OLDB" "$(fin 'vi.restoreAllMocks()')"
+expect 1 "^violazione d_transform: restoreAllMocks with a vi.spyOn outside" "K1 D8 rosso: vi.restoreAllMocks() con un altro vi.spyOn fuori dal corpo di Tn = d_transform" -- kj patch-non-ripristinata "$K1D/spy2.ts" "$K1D/spy2-old.ts"
+sost "$K1D/old.ts" "$K1D/fn-old.ts" "  const spia = vi.spyOn(obj, 'm')" "  const spia = vi.fn()\n  obj.m = spia"
+sost "$K1D/fn-old.ts" "$K1D/fn.ts" "  const spia = vi.fn()\n  obj.m = spia\n  const d = DATI\n  d.n = 2\n  expect(fmt(d)).toBe('1 prelievo fallito')\n})" "  const spia = vi.fn()\n  obj.m = spia\n  try {\n    const d = DATI\n    d.n = 2\n    expect(fmt(d)).toBe('1 prelievo fallito')\n  } finally {\n    spia.mockRestore()\n  }\n})"
+expect 1 "^violazione d_transform: mockRestore of spia, not a vi.spyOn" "K1 D8 rosso: un vi.fn assegnato a una proprieta' con mockRestore = d_transform" -- kj patch-non-ripristinata "$K1D/fn.ts" "$K1D/fn-old.ts"
+sost "$K1D/old.ts" "$K1D/so-old.ts" "const obj = { m: () => 1 }\n" "const obj = { m: () => 1 }\nconst spia = vi.spyOn(obj, 'm')\n" "  const spia = vi.spyOn(obj, 'm')\n" ""
+sost "$K1D/so-old.ts" "$K1D/so.ts" "  const d = DATI\n  d.n = 2\n  expect(fmt(d)).toBe('1 prelievo fallito')\n})" "  try {\n    const d = DATI\n    d.n = 2\n    expect(fmt(d)).toBe('1 prelievo fallito')\n  } finally {\n    spia.mockRestore()\n  }\n})"
+expect 1 "^violazione d_transform: " "K1 D8 rosso: spy creato fuori dal corpo di Tn = d_transform" -- kj patch-non-ripristinata "$K1D/so.ts" "$K1D/so-old.ts"
+sost "$K1D/old.ts" "$K1D/sc.ts" "  const d = DATI\n" "  const d = structuredClone(DATI)\n"
+expect 0 "^trasformazione: stato-condiviso/vitest — structuredClone$" "K1 D8 verde: structuredClone(NOME) con const NOME = { … }" -- kj stato-condiviso "$K1D/sc.ts"
+sost "$K1D/old.ts" "$K1D/sp.ts" "  const d = DATI\n" "  const d = { ...DATI }\n"
+expect 0 "^trasformazione: stato-condiviso/vitest — spread$" "K1 D8 verde: { ...NOME }" -- kj shared-state "$K1D/sp.ts"
+sost "$K1D/old.ts" "$K1D/li-old.ts" "  const d = DATI\n" "  const d = LISTA\n"
+sost "$K1D/li-old.ts" "$K1D/li.ts" "  const d = LISTA\n" "  const d = [...LISTA]\n"
+expect 0 "^trasformazione: stato-condiviso/vitest — spread$" "K1 D8 verde: [...NOME] con const NOME = [ … ]" -- kj stato-condiviso "$K1D/li.ts" "$K1D/li-old.ts"
+sost "$K1D/old.ts" "$K1D/jp-old.ts" "  const d = DATI\n" "  const d = DA_PROD\n"
+sost "$K1D/jp-old.ts" "$K1D/jp.ts" "  const d = DA_PROD\n" "  const d = structuredClone(DA_PROD)\n"
+expect 1 "^violazione d_transform: DA_PROD is not declared in the test file \(right-hand side" "K1 D8 rosso: const NOME = prod.X poi copiato (vitest) = d_transform" -- kj stato-condiviso "$K1D/jp.ts" "$K1D/jp-old.ts"
+sost "$K1D/old.ts" "$K1D/ji-old.ts" "  const d = DATI\n" "  const d = DA_IMP\n"
+sost "$K1D/ji-old.ts" "$K1D/ji.ts" "  const d = DA_IMP\n" "  const d = { ...DA_IMP }\n"
+expect 1 "^violazione d_transform: DA_IMP is not declared in the test file \(right-hand side" "K1 D8 rosso: const NOME = X con X importato da un modulo di produzione, poi copiato = d_transform" -- kj stato-condiviso "$K1D/ji.ts" "$K1D/ji-old.ts"
+sost "$K1D/old.ts" "$K1D/jb-old.ts" "  const d = DATI\n" "  const d = BASE\n"
+sost "$K1D/jb-old.ts" "$K1D/jb.ts" "  const d = BASE\n" "  const d = structuredClone(BASE)\n"
+expect 1 "^violazione d_transform: BASE is not declared in the test file \(imported name\)" "K1 D8 rosso: copia di un oggetto importato (vitest) = d_transform" -- kj stato-condiviso "$K1D/jb.ts" "$K1D/jb-old.ts"
+sost "$K1D/old.ts" "$K1D/jz-old.ts" "  const d = DATI\n  d.n = 2\n  expect(fmt(d)).toBe('1 prelievo fallito')\n" "  expect(fmt(DATI)).toBe('1 prelievo fallito')\n"
+sost "$K1D/jz-old.ts" "$K1D/jz.ts" "fmt(DATI)" "fmt(structuredClone(DATI))"
+expect 1 "^violazione d_assert: " "K1 D8: expect(fmt(structuredClone(DATI))) dentro una riga protetta = d_assert" -- kj stato-condiviso "$K1D/jz.ts" "$K1D/jz-old.ts"
+sost "$K1D/old.ts" "$K1D/jr.ts" "  d.n = 2\n" "  d.n = 2\n  prod.cache.clear()\n"
+expect 1 "^violazione d_transform: reset" "K1 D8 rosso (vitest): un reset aggiunto = d_transform" -- kj stato-condiviso "$K1D/jr.ts"
+sost "$K1D/old.ts" "$K1D/jf.ts" "const LISTA = [1, 2]" "const LISTA = [1, 3]"
+expect 1 "^violazione d_outside: modules/app/apps/admin/tests/fmtp.test.ts$" "K1 D1 (vitest): riga fuori dal corpo di Tn cambiata = d_outside" -- kj stato-condiviso "$K1D/jf.ts"
+sost "$K1D/old.ts" "$K1D/jt.ts" "  const d = DATI\n" "  const d = \`\${DATI}\`\n"
+expect 1 "^violazione d_outside: .*\(template\)" "K1 D1 (vitest): template con \${ nel corpo = d_outside (non delimitabile)" -- kj stato-condiviso "$K1D/jt.ts"
+sost "$K1D/old.ts" "$K1D/jsk.ts" "it('conta'" "it.skip('conta'"
+expect 1 "^violazione d_skip: \.skip$|^violazione d_skip: skip$" "K1 D1 (vitest): it.skip = d_skip" -- kj stato-condiviso "$K1D/jsk.ts"
+sost "$K1D/old.ts" "$K1D/jas.ts" "toBe('1 prelievo fallito')" "toContain('1 prelievo fallito')"
+expect 1 "^violazione d_assert: 1 -> 1$" "K1 D2 (vitest): riga protetta cambiata = d_assert" -- kj stato-condiviso "$K1D/jas.ts"
+sost "$K1D/old.ts" "$K1D/jn.ts" "it('conta'" "it('conta bis'"
+expect 1 "^violazione d_assert: conta \(name\)$" "K1 D2 (vitest): nome di Tn sparito = d_assert" -- kj stato-condiviso "$K1D/jn.ts"
+sost "$K1D/old.ts" "$K1D/jv.ts" "  expect(obj.m()).toBe(1)" "  obj.m = () => 1\n  expect(obj.m()).toBe(1)"
+expect 1 "^violazione d_outside: " "K1 D1 (vitest): la vittima cambiata = d_outside" -- kj stato-condiviso "$K1D/jv.ts"
+# K1 review: (1) D8 and D1 inside the body compare the lines raw (a space changed inside a string is a change)
+sost "$K1D/old.ts" "$K1D/ws-old.ts" "  d.n = 2\n" "  d.n = 2\n  const s = 'a  b'\n"
+sost "$K1D/ws-old.ts" "$K1D/ws-sc.ts" "  const d = DATI\n" "  const d = structuredClone(DATI)\n" "'a  b'" "'a b'"
+expect 1 "^violazione d_transform: more than one change" "K1 review 1: 'a  b' → 'a b' su un'altra riga accanto a structuredClone = d_transform" -- kj stato-condiviso "$K1D/ws-sc.ts" "$K1D/ws-old.ts"
+sost "$K1D/old.ts" "$K1D/ws1-old.ts" "  const d = DATI\n" "  const d = DATI, s = 'a  b'\n"
+sost "$K1D/ws1-old.ts" "$K1D/ws1.ts" "  const d = DATI, s = 'a  b'\n" "  const d = structuredClone(DATI), s = 'a b'\n"
+expect 1 "^violazione d_transform: " "K1 review 1: 'a  b' → 'a b' sulla stessa riga di structuredClone = d_transform" -- kj stato-condiviso "$K1D/ws1.ts" "$K1D/ws1-old.ts"
+sost "$K1D/ws-old.ts" "$K1D/ws-mr.ts" "  const d = DATI\n  d.n = 2\n  const s = 'a  b'\n  expect(fmt(d)).toBe('1 prelievo fallito')\n})" "  try {\n    const d = DATI\n    d.n = 2\n    const s = 'a b'\n    expect(fmt(d)).toBe('1 prelievo fallito')\n  } finally {\n    spia.mockRestore()\n  }\n})"
+expect 1 "^violazione d_transform: " "K1 review 1: 'a  b' → 'a b' dentro il try accanto a mockRestore = d_transform" -- kj patch-non-ripristinata "$K1D/ws-mr.ts" "$K1D/ws-old.ts"
+# (2) only const, (6) never changed outside Tn: JS
+sost "$K1D/old.ts" "$K1D/let-old.ts" "const DATI = " "let DATI = "
+sost "$K1D/let-old.ts" "$K1D/let.ts" "  const d = DATI\n" "  const d = structuredClone(DATI)\n"
+expect 1 "^violazione d_transform: DATI is not declared in the test file \(not declared once at module level with const\)" "K1 review 2: let NOME (solo const ammesso) = d_transform" -- kj stato-condiviso "$K1D/let.ts" "$K1D/let-old.ts"
+sost "$K1D/let-old.ts" "$K1D/letb-old.ts" "it('altro'" "beforeEach(() => { DATI = prodCache })\n\nit('altro'"
+sost "$K1D/letb-old.ts" "$K1D/letb.ts" "  const d = DATI\n" "  const d = structuredClone(DATI)\n"
+expect 1 "^violazione d_transform: DATI is not declared" "K1 review 2: let NOME riassegnato in un hook (beforeEach) = d_transform" -- kj stato-condiviso "$K1D/letb.ts" "$K1D/letb-old.ts"
+for mu in "DATI.n = 9|assigned outside the test" "DATI.voci.push(3)|DATI.push\\(\\) outside|DATI.voci.push" "Object.assign(DATI, prod.X)|Object.assign of DATI" "DATI.n++|changed outside the test"; do
+  st=${mu%%|*}; pat=${mu#*|}; pat=${pat%%|*}
+  sost "$K1D/old.ts" "$K1D/mu-old.ts" "it('altro'" "beforeEach(() => { $st })\n\nit('altro'"
+  sost "$K1D/mu-old.ts" "$K1D/mu.ts" "  const d = DATI\n" "  const d = structuredClone(DATI)\n"
+  expect 1 "^violazione d_transform: DATI is not declared in the test file \(" "K1 review 6 (vitest): NOME cambiato in un hook fuori da Tn ($st) = d_transform" -- kj stato-condiviso "$K1D/mu.ts" "$K1D/mu-old.ts"
+done
+# (6) Python: NOME changed in a fixture or in module code outside Tn
+sost "$K1D/old.py" "$K1D/hk-old.py" 'def test_altro():' '@pytest.fixture(autouse=True)\ndef prepara():\n    DATI["n"] = 9\n\n\ndef test_altro():'
+sost "$K1D/hk-old.py" "$K1D/hk.py" 'import pytest\n' "$DC" '    d = DATI\n' '    d = copy.deepcopy(DATI)\n'
+expect 1 "^violazione d_transform: DATI is not defined in the test file \(written outside the test\)" "K1 review 6 (pytest): NOME scritto in una fixture fuori da Tn = d_transform" -- kc stato-condiviso "$K1D/hk.py" "$K1D/hk-old.py"
+sost "$K1D/old.py" "$K1D/up-old.py" 'DA_PROD = fmtp.BASE\n' 'DA_PROD = fmtp.BASE\nDATI.update(n=9)\n'
+sost "$K1D/up-old.py" "$K1D/up.py" 'import pytest\n' "$DC" '    d = DATI\n' '    d = copy.deepcopy(DATI)\n'
+expect 1 "^violazione d_transform: DATI is not defined in the test file \(DATI.update\(\) outside the test\)" "K1 review 6 (pytest): NOME.update() nel codice di modulo = d_transform" -- kc stato-condiviso "$K1D/up.py" "$K1D/up-old.py"
+# (5) monkeypatch of an alias of an imported module (module level or inside Tn)
+sost "$K1D/old.py" "$K1D/al-old.py" 'DA_PROD = fmtp.BASE\n' 'DA_PROD = fmtp.BASE\nmm = fmtp\n' '    Conf.soglia = 5\n' '    mm.LIMITE = 5\n'
+sost "$K1D/al-old.py" "$K1D/al.py" 'def test_uno():\n    mm.LIMITE = 5' 'def test_uno(monkeypatch):\n    monkeypatch.setattr(mm, "LIMITE", 5)'
+expect 1 "^violazione d_transform: monkeypatch of a target imported from a module \(mm\)" "K1 review 5: monkeypatch di un alias di modulo (mm = fmtp) = d_transform" -- kc patch-non-ripristinata "$K1D/al.py" "$K1D/al-old.py"
+sost "$K1D/old.py" "$K1D/al2-old.py" '    Conf.soglia = 5\n' '    m2 = fmtp.sub\n    m2.X = 5\n'
+sost "$K1D/al2-old.py" "$K1D/al2.py" 'def test_uno():\n    m2 = fmtp.sub\n    m2.X = 5' 'def test_uno(monkeypatch):\n    m2 = fmtp.sub\n    monkeypatch.setattr(m2, "X", 5)'
+expect 1 "^violazione d_transform: monkeypatch of a target imported from a module \(m2\)" "K1 review 5: monkeypatch di un alias legato dentro Tn (m2 = fmtp.sub) = d_transform" -- kc patch-non-ripristinata "$K1D/al2.py" "$K1D/al2-old.py"
+# (3) vi.spyOn outside Tn with spaces or destructured; restoreAllMocks only with vitest >= 3
+for sp in "vi . spyOn (obj, 'm')" "spyOn(obj, 'm')"; do
+  sost "$K1D/old.ts" "$K1D/sps-old.ts" "  expect(fmt(2)).toBe('2 prelievi falliti')" "  $sp\n  expect(fmt(2)).toBe('2 prelievi falliti')"
+  sost "$K1D/sps-old.ts" "$K1D/sps.ts" "$OLDB" "$(fin 'vi.restoreAllMocks()')"
+  expect 1 "^violazione d_transform: restoreAllMocks with a vi.spyOn outside" "K1 review 3: restoreAllMocks con «$sp» fuori dal corpo di Tn = d_transform" -- kj patch-non-ripristinata "$K1D/sps.ts" "$K1D/sps-old.ts"
+done
+VTP="$R/modules/app/apps/admin/node_modules/vitest"; mkdir -p "$VTP"
+printf '{"name": "vitest", "version": "2.1.9"}\n' > "$VTP/package.json"
+expect 1 "^violazione d_transform: restoreAllMocks with vitest 2" "K1 review 3: restoreAllMocks con vitest 2 installato = d_transform" -- kj patch-non-ripristinata "$K1D/ram.ts"
+printf '{"name": "vitest", "version": "3.0.5"}\n' > "$VTP/package.json"
+expect 0 "^trasformazione: patch-non-ripristinata/vitest — restoreAllMocks in finally$" "K1 review 3: restoreAllMocks con vitest 3 installato = ok" -- kj patch-non-ripristinata "$K1D/ram.ts"
+rm -rf "$R/modules/app/apps/admin/node_modules"
+# (4) a / after return (or another keyword, or a closing brace) starts a regex literal: not verifiable
+sost "$K1D/old.ts" "$K1D/rx-old.ts" "  d.n = 2\n" "  d.n = 2\n  const ok = (() => { return /\\)/.test('x') })()\n"
+sost "$K1D/rx-old.ts" "$K1D/rx.ts" "  const d = DATI\n" "  const d = structuredClone(DATI)\n"
+expect 1 "^violazione d_outside: .*\(regex\)$" "K1 review 4: una regex dopo return nel corpo di Tn = d_outside (non verificabile)" -- kj stato-condiviso "$K1D/rx.ts" "$K1D/rx-old.ts"
+# counterproofs of corretto
+if mutpc k1def 's/^            if w:  # DEFINITO-NEL-FILE$/            if False:/; s/^            if w2:  # DEFINITO-NEL-FILE$/            if False:/'; then
+  expect 0 "^trasformazione: " "controprova K1: senza la verifica «definito nel file di test» la copia di un oggetto importato passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1def/plan-check.sh" corretto "$T/k1.md" T1 --classe stato-condiviso --vecchio "$K1D/imp-old.py" --nuovo "$K1D/imp.py" --run-dir "$K1R"
+  expect 0 "^trasformazione: " "controprova K1: senza la verifica «definito nel file di test» la copia di un oggetto importato passa (vitest, rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1def/plan-check.sh" corretto "$T/k1.md" T2 --classe stato-condiviso --vecchio "$K1D/jb-old.ts" --nuovo "$K1D/jb.ts" --run-dir "$K1R"
+else echo "FAIL [controprova K1 definito nel file: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1rhs 's/^    return "" if rhs_py(defs\[0\].value, legati) else "right-hand side of the definition"$/    return ""/; s/^    return "" if rhs_js("".join(out), testo) else "right-hand side of the declaration"$/    return ""/'; then
+  expect 0 "^trasformazione: " "controprova K1: senza il controllo del lato destro NOME = prod.X passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1rhs/plan-check.sh" corretto "$T/k1.md" T1 --classe stato-condiviso --vecchio "$K1D/pr-old.py" --nuovo "$K1D/pr.py" --run-dir "$K1R"
+  expect 0 "^trasformazione: " "controprova K1: senza il controllo del lato destro const NOME = prod.X passa (vitest, rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1rhs/plan-check.sh" corretto "$T/k1.md" T2 --classe stato-condiviso --vecchio "$K1D/jp-old.ts" --nuovo "$K1D/jp.ts" --run-dir "$K1R"
+else echo "FAIL [controprova K1 lato destro: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1d2 's/^        elif sorted(po) != sorted(pn):$/        elif False:/'; then
+  refute "^violazione d_assert" "controprova K1: senza D2 il caso == → or non da' piu' d_assert (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1d2/plan-check.sh" corretto "$T/k1.md" T1 --classe patch-non-ripristinata --vecchio "$K1D/old.py" --nuovo "$K1D/or.py" --run-dir "$K1R"
+else echo "FAIL [controprova K1 D2: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1mod 's/^        if dd(mo.body) != dd(mn.body):  # MODULO-FUORI-DA-TN$/        if False:/'; then
+  expect 0 "^trasformazione: " "controprova K1: senza l'identita' del modulo fuori da Tn la fixture autouse passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1mod/plan-check.sh" corretto "$T/k1.md" T1 --classe patch-non-ripristinata --vecchio "$K1D/old.py" --nuovo "$K1D/auto.py" --run-dir "$K1R"
+else echo "FAIL [controprova K1 modulo: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1d8 's/^            v("d_transform", why)$/            pass/; s/^        if forma is None and not viol:$/        if False:/'; then
+  expect 0 "^trasformazione: " "controprova K1: senza D8 lo stato di produzione azzerato (cache.clear) passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1d8/plan-check.sh" corretto "$T/k1.md" T1 --classe stato-condiviso --vecchio "$K1D/old.py" --nuovo "$K1D/reset.py" --run-dir "$K1R"
+else echo "FAIL [controprova K1 D8: la mutazione non si applica]"; fail=$((fail+1)); fi
+sost "$K1D/sc.ts" "$K1D/scv.ts" "  expect(obj.m()).toBe(1)" "  obj.m = () => 1\n  expect(obj.m()).toBe(1)"
+expect 1 "^violazione d_outside: " "K1 D1 (vitest): la vittima cambiata accanto a una copia riconosciuta = d_outside" -- kj stato-condiviso "$K1D/scv.ts"
+if mutpc k1byte 's/^        if so\[:bo\[0\]\] != sn\[:bn\[0\]\] or so\[bo\[1\]:\] != sn\[bn\[1\]:\]:  # BYTE-FUORI-DAL-CORPO$/        if False:/'; then
+  expect 0 "^trasformazione: " "controprova K1: senza i byte identici fuori dal corpo la vittima vitest cambiata passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1byte/plan-check.sh" corretto "$T/k1.md" T2 --classe stato-condiviso --vecchio "$K1D/old.ts" --nuovo "$K1D/scv.ts" --run-dir "$K1R"
+else echo "FAIL [controprova K1 byte fuori dal corpo: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1bers 's/^                if radice_nome(a\[0\]) is None or radice_nome(a\[0\]) in alias_importati(an, imp):  # BERSAGLIO-DEL-TEST$/                if False:/'; then
+  expect 0 "^trasformazione: " "controprova K1: senza il controllo del bersaglio di produzione il monkeypatch di fmtp passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1bers/plan-check.sh" corretto "$T/k1.md" T1 --classe patch-non-ripristinata --vecchio "$K1D/prod-old.py" --nuovo "$K1D/prod.py" --run-dir "$K1R"
+else echo "FAIL [controprova K1 bersaglio: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1spy 's/^                    if JS_SPIA.search(fuori_n):  # NESSUNA-SPIA-FUORI$/                    if False:/'; then
+  expect 0 "^trasformazione: " "controprova K1: senza il controllo degli spy fuori da Tn restoreAllMocks passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1spy/plan-check.sh" corretto "$T/k1.md" T2 --classe patch-non-ripristinata --vecchio "$K1D/spy2-old.ts" --nuovo "$K1D/spy2.ts" --run-dir "$K1R"
+else echo "FAIL [controprova K1 spy fuori: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1raw 's/^    return \[l.strip() for l in s.split("\\n") if l.strip()\]$/    return [nrm(l) for l in s.split("\\n") if nrm(l)]/; s/^            if ol\[j\]\[:a\] + (w % nm) + ol\[j\]\[b:\] != nl\[j\]:$/            if nrm(ol[j][:a] + (w % nm) + ol[j][b:]) != nrm(nl[j]):/'; then
+  expect 0 "^trasformazione: " "controprova K1 review 1: con le righe compresse 'a  b' → 'a b' accanto a structuredClone passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1raw/plan-check.sh" corretto "$T/k1.md" T2 --classe stato-condiviso --vecchio "$K1D/ws1-old.ts" --nuovo "$K1D/ws1.ts" --run-dir "$K1R"
+  expect 0 "^trasformazione: " "controprova K1 review 1: con le righe compresse 'a  b' → 'a b' accanto a mockRestore passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1raw/plan-check.sh" corretto "$T/k1.md" T2 --classe patch-non-ripristinata --vecchio "$K1D/ws-old.ts" --nuovo "$K1D/ws-mr.ts" --run-dir "$K1R"
+else echo "FAIL [controprova K1 review righe grezze: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1const 's/(?:export\\s+)?const\\s+" + re.escape(nome) + r"\\s\*=", l)\]  # SOLO-CONST$/(?:export\\s+)?(?:const|let)\\s+" + re.escape(nome) + r"\\s*=", l)]/'; then
+  expect 0 "^trasformazione: " "controprova K1 review 2: ammettendo let il caso let NOME passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1const/plan-check.sh" corretto "$T/k1.md" T2 --classe stato-condiviso --vecchio "$K1D/let-old.ts" --nuovo "$K1D/let.ts" --run-dir "$K1R"
+else echo "FAIL [controprova K1 review solo const: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1muta 's/^    if w:  # MUTATO-FUORI$/    if False:/'; then
+  expect 0 "^trasformazione: " "controprova K1 review 6: senza il controllo delle scritture fuori da Tn il hook DATI.n = 9 passa (vitest, rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1muta/plan-check.sh" corretto "$T/k1.md" T2 --classe stato-condiviso --vecchio "$K1D/mu-old.ts" --nuovo "$K1D/mu.ts" --run-dir "$K1R"
+  expect 0 "^trasformazione: " "controprova K1 review 6: senza il controllo delle scritture fuori da Tn la fixture che scrive DATI passa (pytest, rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1muta/plan-check.sh" corretto "$T/k1.md" T1 --classe stato-condiviso --vecchio "$K1D/hk-old.py" --nuovo "$K1D/hk.py" --run-dir "$K1R"
+else echo "FAIL [controprova K1 review scritture fuori: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1alias 's/ in alias_importati(an, imp):  # BERSAGLIO-DEL-TEST$/ in imp:/'; then
+  expect 0 "^trasformazione: " "controprova K1 review 5: senza gli alias il monkeypatch di mm = fmtp passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1alias/plan-check.sh" corretto "$T/k1.md" T1 --classe patch-non-ripristinata --vecchio "$K1D/al-old.py" --nuovo "$K1D/al.py" --run-dir "$K1R"
+else echo "FAIL [controprova K1 review alias: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1spys 's/^                    if JS_SPIA.search(fuori_n):  # NESSUNA-SPIA-FUORI$/                    if "vi.spyOn(" in fuori_n:/'; then
+  expect 0 "^trasformazione: " "controprova K1 review 3: con il confronto letterale «spyOn(» destrutturato fuori da Tn passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1spys/plan-check.sh" corretto "$T/k1.md" T2 --classe patch-non-ripristinata --vecchio "$K1D/sps-old.ts" --nuovo "$K1D/sps.ts" --run-dir "$K1R"
+else echo "FAIL [controprova K1 review spyOn: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1kw 's/ or (pw and pw.group(1) in JS_KW_REGEX and prev == pw.group(1)\[-1\]):$/:/'; then
+  refute "\(regex\)$" "controprova K1 review 4: senza le parole chiave la regex dopo return non e' piu' riconosciuta (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-k1kw/plan-check.sh" corretto "$T/k1.md" T2 --classe stato-condiviso --vecchio "$K1D/rx-old.ts" --nuovo "$K1D/rx.ts" --run-dir "$K1R"
+else echo "FAIL [controprova K1 review regex: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc k1fc 's/^            completo = caricati and nf is not None and nf == len(d\["casi"\]\[p\])  # FILE-COMPLETO$/            completo = caricati/'; then
+  refute "^verde \[\] \['modules/api/tests/test_fmtp.py'\]$" "controprova K1 review (K6b): senza il conteggio il file vitest tutto verde risulta completo (rosso)" -- sh -c 'env MAAT_ROOT="$1" bash "$2" esiti "$3" --evidence "$4" --out "$5" >/dev/null; "$6" -c "import json,sys; d=json.load(open(sys.argv[1],encoding=\"utf-8\")); print(\"%s %s %s\" % (d[\"test\"][\"T2\"][\"esito\"], d[\"casi\"][\"modules/app/apps/admin/tests/fmtp.test.ts\"], d[\"file_completi\"]))" "$5"' _ "$PLUGIN_DIR" "$T/pcm-k1fc/plan-check.sh" "$T/k1.md" "$T/ev-k1g" "$T/k1-es-gm.json" "$FIC_PY"
+else echo "FAIL [controprova K1 review file completi: la mutazione non si applica]"; fail=$((fail+1)); fi
+# diff-test --dal-post: from the .post-tree of the last test-red (only the change after test-red)
+printf 'def test_nuovo():\n    assert 1 == 2\n' > "$DTR/modules/api/tests/test_dt.py"
+(cd "$DTR" && bash "$HERE/review-surface.sh" tree) > "$T/dt.run/log/03-test-red.post-tree"
+printf 'def test_nuovo():\n    assert 1 == 1\n' > "$DTR/modules/api/tests/test_dt.py"
+expect 0 "^-    assert 1 == 2$" "K1 diff-test --dal-post: solo il cambio dopo test-red" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run" --dal-post
+refute "^\+def test_nuovo" "K1 diff-test --dal-post: il file intero (dal pre-tree) non compare" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run" --dal-post
+expect 0 "^\+def test_nuovo" "K1 diff-test: senza --dal-post resta dal pre-tree (1.8.0)" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run"
+expect 0 "^diff file: .*diff-test-[0-9a-f]{16}\.diff · sha256 " "K1 diff-test --dal-post --file: la riga diff file:" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run" --dal-post --file
+mkdir -p "$T/dt-np.run/log"; cp "$T/dt.run/log/03-test-red.pre-tree" "$T/dt-np.run/log/"
+expect 3 "-" "K1 diff-test --dal-post: senza .post-tree di un test-red = uscita 3" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt-np.run" --dal-post
+expect 2 "-" "K1 diff-test: --fase (S1, rimandata) = uso" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt.run" --fase 04-implement
+rm -f "$DTR/modules/api/tests/test_dt.py" "$T/dt.run/log/03-test-red.post-tree"
+
+# ── 1.9.3 (S5): rilievi-test, deviazione --famiglia rilievo-test, giudizio, corretto --classe rilievo ─────────────────────
+# A plan with T2 (pytest) and T3 (vitest); a repository S5R whose tree TREE_OLD holds the test-red versions; a run dir
+# with test-red/rossi.json and the result.json of the review 03-review (findings f0…f9, key = sha256 of the JSON, 8 hex).
+S5R="$T/s5r"; S5RUN="$T/s5.run"; mkdir -p "$S5R/modules/api/tests" "$S5R/modules/web/tests" "$S5RUN/log" "$S5RUN/test-red"
+cat > "$T/s5.md" <<'EOF'
+# S5
+## Requisiti funzionali
+- RF1 — lo sconto oltre la soglia.
+## Piano di implementazione
+Plan format: 2
+Plan status: APPROVED
+Test level: std
+Superfici a rischio: nessuna
+### File toccati
+- `modules/api/app/offerte.py` (nuovo)
+- `modules/api/tests/test_offerte.py` (nuovo)
+- `modules/web/tests/off.test.ts` (nuovo)
+### Passi
+| id | file | modifica | test |
+|---|---|---|---|
+| P1 | `modules/api/app/offerte.py` | valida | T2, T3 |
+### Tracciabilità requisiti
+| Req | Passi del piano | Verifica |
+|---|---|---|
+| RF1 | P1 | T2, T3 |
+### Piano di test
+| ID | requisito | file | asserzione | mutazione |
+|---|---|---|---|---|
+| T2 | RF1 | `modules/api/tests/test_offerte.py::test_t2_sconto_oltre_soglia` (nuovo) | rosso se: `sconto oltre la soglia` | — |
+| T3 | RF1 | `modules/web/tests/off.test.ts::sconto` (nuovo) | rosso se: `sconto oltre la soglia` | — |
+EOF
+cat > "$T/s5-old.py" <<'EOF'
+from app.offerte import crea_offerta, valida
+
+
+def helper():
+    return 1
+
+
+def test_altro():
+    assert valida(None) is None
+
+
+def test_t2_sconto_oltre_soglia(tmp_path):
+    rec = crea_offerta(tmp_path, sconto=60)
+    esito = valida(rec)
+    assert esito.errore == "sconto oltre la soglia"
+    rec.elimina()
+EOF
+cat > "$T/s5-old.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+cp "$T/s5-old.py" "$S5R/modules/api/tests/test_offerte.py"; cp "$T/s5-old.ts" "$S5R/modules/web/tests/off.test.ts"
+(cd "$S5R" && git init -q . && git config user.email t@t && git config user.name t && git add -A && git commit -qm s5)
+TREE_OLD=$(cd "$S5R" && bash "$HERE/review-surface.sh" tree | tr -d '\r')
+printf '%s\n' "$TREE_OLD" > "$S5RUN/log/02-test-red.pre-tree"; printf '%s\n' "$TREE_OLD" > "$S5RUN/log/02-test-red.post-tree"
+printf '{"esito": "OK", "test": {"T2": {"esito": "dimostrato", "file": "modules/api/tests/test_offerte.py", "nome": "test_t2_sconto_oltre_soglia"}, "T3": {"esito": "dimostrato", "file": "modules/web/tests/off.test.ts", "nome": "sconto"}}}\n' > "$S5RUN/test-red/rossi.json"
+PYT=modules/api/tests/test_offerte.py
+"$FIC_PY" - "$S5RUN/log/03-review.result.json" <<'PY'
+import json, sys
+t = "modules/api/tests/test_offerte.py"
+f = [{"severita": "major", "file": t, "riga": 16, "testo": "teardown: elimina() solleva su record già rimosso, intercettare Exception solo lì"},
+     {"severita": "major", "file": t, "riga": 9, "testo": "test_altro: niente"},
+     {"severita": "blocker", "file": t, "riga": None, "testo": "T2 non copre il teardown"},
+     {"severita": "major", "file": t, "riga": None, "testo": "T21 manca"},
+     {"severita": "major", "file": "modules/api/app/offerte.py", "riga": 3, "testo": "valida T2"},
+     {"severita": "minor", "file": t, "riga": 16, "testo": "minore"},
+     {"severita": "major", "file": t, "riga": 18, "testo": "riga che esiste solo nella versione nuova"},
+     {"severita": "major", "file": t, "riga": None, "testo": "in test_t2_sconto_oltre_soglia il teardown solleva"},
+     {"severita": "major", "file": "modules/web/tests/off.test.ts", "riga": 9, "testo": "vitest"},
+     {"severita": "nit", "file": t, "riga": None, "testo": "T2 nit"}]
+json.dump({"fase": "review", "esito": "OK", "motivo": "x", "deviazioni": [], "bloccato_su": "nessuno", "file": [], "gate_interni": [], "finding": f}, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)
+PY
+s5k() { "$FIC_PY" -c 'import hashlib, json, sys; f = json.load(open(sys.argv[1], encoding="utf-8"))["finding"][int(sys.argv[2])]; print(hashlib.sha256(json.dumps(f, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:8])' "$S5RUN/log/03-review.result.json" "$1"; }
+K0=$(s5k 0) K1=$(s5k 1) K2=$(s5k 2) K3=$(s5k 3) K4=$(s5k 4) K5=$(s5k 5) K6=$(s5k 6) K7=$(s5k 7) K8=$(s5k 8) K9=$(s5k 9)
+rt() { env PLAN_CHECK_ROOT="$S5R" bash "$PC" rilievi-test "$T/s5.md" --run-dir "$S5RUN" --review 03-review --albero "${1:-$TREE_OLD}"; }
+expect 0 "^$K0	T2	$PYT	16$" "S5 rilievi-test: rilievo major con riga nel corpo di T2 al pre-tree = <k> T2" -- rt
+refute "^$K1	" "S5 rilievi-test: riga nel corpo di un altro test, fuori da ogni Tn = nulla" -- rt
+expect 0 "^$K2	T2	$PYT	-$" "S5 rilievi-test: riga null con «T2» nel testo = T2" -- rt
+refute "^$K3	" "S5 rilievi-test: riga null con «T21» nel testo = nulla (parola intera)" -- rt
+refute "^$K4	" "S5 rilievi-test: rilievo su un file non di accettazione = nulla" -- rt
+refute "^$K5	|^$K9	" "S5 rilievi-test: rilievi minor e nit = nulla (solo blocker/major)" -- rt
+refute "^$K6	" "S5 rilievi-test: riga nel corpo solo nella versione nuova, non nel .pre-tree dato = nulla" -- rt
+expect 0 "^$K7	T2	$PYT	-$" "S5 rilievi-test: riga null col nome del test di rossi.json = T2" -- rt
+expect 0 "^$K8	T3	modules/web/tests/off.test.ts	9$" "S5 rilievi-test: vitest, riga nel corpo di it('sconto') = T3" -- rt
+printf '{"fase": "review", "esito": "OK", "motivo": "x", "deviazioni": [], "bloccato_su": "nessuno", "file": [], "gate_interni": [], "finding": []}\n' > "$S5RUN/log/05-review.result.json"
+expect 0 "-" "S5 rilievi-test: nessun rilievo = uscita 0" -- env PLAN_CHECK_ROOT="$S5R" bash "$PC" rilievi-test "$T/s5.md" --run-dir "$S5RUN" --review 05-review --albero "$TREE_OLD"
+refute "." "S5 rilievi-test: nessun rilievo = nessuna riga" -- env PLAN_CHECK_ROOT="$S5R" bash "$PC" rilievi-test "$T/s5.md" --run-dir "$S5RUN" --review 05-review --albero "$TREE_OLD"
+rm -f "$S5RUN/log/05-review.result.json"
+expect 3 "-" "S5 rilievi-test: result.json della review assente = uscita 3" -- env PLAN_CHECK_ROOT="$S5R" bash "$PC" rilievi-test "$T/s5.md" --run-dir "$S5RUN" --review 09-review --albero "$TREE_OLD"
+expect 2 "-" "S5 rilievi-test: senza --albero = uso" -- env PLAN_CHECK_ROOT="$S5R" bash "$PC" rilievi-test "$T/s5.md" --run-dir "$S5RUN" --review 03-review
+# the new version of T2 (lettura A of the report: Exception caught only around the teardown), in the working tree
+cat > "$T/s5-a.py" <<'EOF'
+from app.offerte import crea_offerta, valida
+
+
+def helper():
+    return 1
+
+
+def test_altro():
+    assert valida(None) is None
+
+
+def test_t2_sconto_oltre_soglia(tmp_path):
+    rec = crea_offerta(tmp_path, sconto=60)
+    esito = valida(rec)
+    assert esito.errore == "sconto oltre la soglia"
+    try:
+        rec.elimina()
+    except Exception:
+        pass
+EOF
+cp "$T/s5-a.py" "$S5R/$PYT"
+TREE_NEW=$(cd "$S5R" && bash "$HERE/review-surface.sh" tree | tr -d '\r')
+expect 0 "^$K6	T2	$PYT	18$" "S5 rilievi-test: la stessa riga 18 sull'albero della versione nuova = T2 (decide l'albero dato)" -- rt "$TREE_NEW"
+# deviazione --famiglia rilievo-test: the inputs of the judge (the finding from the result.json of the review)
+kdr() { env PLAN_CHECK_ROOT="$S5R" bash "$PC" deviazione "$@"; }
+S5IST='judge instructions: Judge a finding-test change of the fix phase. Answer with three lines: «Deviation verdict: ACCEPT | STOP — <reason>», «Requirements still covered: <requirement IDs>» and «Finding: <key>». ACCEPT only if the change does what the finding asks and nothing else, every assertion of the test row still holds at least as strictly as before (no broader exception type, no looser comparison or tolerance, no removed case or branch, no assertion moved under a condition), and the test would still fail for an implementation that violates the row. STOP if the finding asks for a different expected behaviour than the plan row: that is a plan change. The `finding:` line is the finding of the review that asks for the change; the diff is of the test file from the post-tree of test-red. The `other row:` lines are other planned tests of the same file: their changes in the diff are planned and are not part of this deviation; judge only the change of the test row, and STOP if a change outside the scope of the other rows touches an assertion.'
+check_s5ist() { kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN" 2>&1 | tr -d '\r' | grep -qxF -- "$S5IST"; }
+if check_s5ist; then pass=$((pass+1)); else echo "FAIL [S5 deviazione rilievo-test: le istruzioni fisse stampate uguali byte per byte]"; kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN" 2>&1 | sed 's/^/    /'; fail=$((fail+1)); fi
+expect 0 "^test row: \| T2 \| RF1 \| " "S5 deviazione rilievo-test: la riga del test" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+expect 0 "^trace row: \| RF1 \| P1 \| T2, T3 \|$" "S5 deviazione rilievo-test: la riga di tracciabilita'" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+expect 0 "^finding: $K0 — major $PYT:16 — teardown: elimina\(\) solleva su record già rimosso, intercettare Exception solo lì$" "S5 deviazione rilievo-test: la riga finding: dal result.json della review" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+expect 0 "^trasformazione: rilievo/pytest — libera$" "S5 deviazione rilievo-test: la riga trasformazione: di R3" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+expect 0 "^test file: $PYT$" "S5 deviazione rilievo-test: la riga test file: (per giudizio)" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN" --review 03-review
+expect 1 "^controllo: finding$" "S5 deviazione rilievo-test: chiave di un rilievo minor = STOP" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K5" --run-dir "$S5RUN"
+expect 1 "^controllo: finding$" "S5 deviazione rilievo-test: chiave inventata = STOP" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo deadbeef --run-dir "$S5RUN"
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF1\nFinding: %s\n' "$K0" > "$T/s5-g-ok.txt"
+expect 0 "^Deviazione: ACCETTATA$" "S5 deviazione rilievo-test: ACCEPT, RF1, Finding: la chiave dichiarata = ACCETTATA" -- kdr "$T/s5-g-ok.txt" "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF1\nFinding: %s\n' "$K2" > "$T/s5-g-k.txt"
+expect 1 "^controllo: d_finding$" "S5 deviazione rilievo-test: Finding: diverso = STOP" -- kdr "$T/s5-g-k.txt" "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF1\n' > "$T/s5-g-nok.txt"
+expect 1 "^controllo: d_finding$" "S5 deviazione rilievo-test: ACCEPT senza Finding: = STOP" -- kdr "$T/s5-g-nok.txt" "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+printf 'Deviation verdict: ACCEPT — ok\nRequirements still covered: RF9\nFinding: %s\n' "$K0" > "$T/s5-g-req.txt"
+expect 1 "^controllo: judge$" "S5 deviazione rilievo-test: manca un requisito di T2 = STOP" -- kdr "$T/s5-g-req.txt" "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+printf 'Deviation verdict: STOP — no\nRequirements still covered: RF1\nFinding: %s\n' "$K0" > "$T/s5-g-stop.txt"
+expect 1 "^controllo: judge$" "S5 deviazione rilievo-test: verdetto STOP = STOP" -- kdr "$T/s5-g-stop.txt" "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --run-dir "$S5RUN"
+expect 2 "-" "S5 deviazione: --famiglia rilievo-test senza --rilievo = uso" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --run-dir "$S5RUN"
+expect 2 "-" "S5 deviazione: --famiglia rilievo-test con --classe = uso" -- kdr - "$T/s5.md" T2 --famiglia rilievo-test --rilievo "$K0" --classe stato-condiviso --run-dir "$S5RUN"
+expect 2 "-" "S5 deviazione: --rilievo senza --famiglia rilievo-test = uso" -- kdr - "$T/s5.md" T2 --rilievo "$K0" --run-dir "$S5RUN"
+# giudizio --famiglia rilievo-test: the judge file with those blocks, the deviation and the diff from the post-tree
+expect 0 "^judge file: .*giudizio-T2-[0-9a-f]{16}\.md · sha256 [0-9a-f]{64}$" "S5 giudizio rilievo-test: la riga judge file:" -- sh -c 'printf "%s\n" "rilievo-test: T2 — $1 — teardown" | env PLAN_CHECK_ROOT="$2" bash "$3" giudizio "$4" T2 --run-dir "$5" --famiglia rilievo-test --rilievo "$1"' _ "$K0" "$S5R" "$PC" "$T/s5.md" "$S5RUN"
+S5GF=$(ls "$S5RUN/test-red/" | grep '^giudizio-T2-' | head -1)
+expect 0 "^finding: $K0 — major " "S5 giudizio rilievo-test: il file ha la riga finding:" -- cat "$S5RUN/test-red/$S5GF"
+expect 0 "^\+    try:$" "S5 giudizio rilievo-test: il file ha il diff dal post-tree di test-red" -- cat "$S5RUN/test-red/$S5GF"
+expect 0 "^deviation: rilievo-test: T2 — $K0 — teardown$" "S5 giudizio rilievo-test: il file ha la deviazione" -- cat "$S5RUN/test-red/$S5GF"
+# corretto --classe rilievo (R3): old = the version of test-red, new = the corrected one
+krc() { bash "$PC" corretto "$T/s5.md" "${3:-T2}" --classe rilievo --vecchio "${2:-$T/s5-old.py}" --nuovo "$1" --run-dir "$S5RUN"; }
+expect 0 "^trasformazione: rilievo/pytest — libera$" "S5 corretto rilievo: lettura A (Exception intercettata solo intorno al teardown) = nessuna violazione" -- krc "$T/s5-a.py"
+expect 0 "^zone protette: 2$" "S5 corretto rilievo: nodi protetti di test-red (Assert e Compare)" -- krc "$T/s5-a.py"
+sost "$T/s5-a.py" "$T/s5-imp.py" 'from app.offerte import crea_offerta, valida\n' 'from app.offerte import crea_offerta, valida\nimport pytest\nfrom app import ripulisci as rip\n'
+expect 0 "^trasformazione: rilievo/pytest — libera$" "S5 corretto rilievo: import aggiunti con nomi nuovi = nessuna violazione" -- krc "$T/s5-imp.py"
+sost "$T/s5-a.py" "$T/s5-imt.py" 'from app.offerte import crea_offerta, valida\n' ''
+expect 1 "^violazione d_outside: " "S5 corretto rilievo: import tolto = d_outside" -- krc "$T/s5-imt.py"
+sost "$T/s5-a.py" "$T/s5-imh.py" 'from app.offerte import crea_offerta, valida\n' 'from app.offerte import crea_offerta, valida\nfrom app.aiuti import helper\n'
+expect 1 "^violazione d_outside: " "S5 corretto rilievo: import aggiunto che rilega un nome definito (def helper) = d_outside" -- krc "$T/s5-imh.py"
+sost "$T/s5-a.py" "$T/s5-mod.py" 'def helper():\n    return 1' 'def helper():\n    return 2'
+expect 1 "^violazione d_outside: " "S5 corretto rilievo: codice di modulo cambiato fuori da T2 = d_outside" -- krc "$T/s5-mod.py"
+sost "$T/s5-old.py" "$T/s5-star-old.py" 'from app.offerte import crea_offerta, valida' 'from app.offerte import *'
+sost "$T/s5-star-old.py" "$T/s5-star.py" 'from app.offerte import *\n' 'from app.offerte import *\nimport pytest\n'
+expect 1 "^violazione d_outside: " "S5 corretto rilievo: modulo di test-red con from x import * e un import aggiunto = d_outside" -- krc "$T/s5-star.py" "$T/s5-star-old.py"
+sost "$T/s5-a.py" "$T/s5-tolta.py" '    assert esito.errore == "sconto oltre la soglia"\n' ''
+expect 1 "^violazione d_assert: " "S5 corretto rilievo: asserzione protetta tolta = d_assert" -- krc "$T/s5-tolta.py"
+sost "$T/s5-a.py" "$T/s5-camb.py" 'assert esito.errore == "sconto oltre la soglia"' 'assert esito.errore != "sconto oltre la soglia"'
+expect 1 "^violazione d_assert: 2 -> 2$" "S5 corretto rilievo: asserzione protetta cambiata a parita' di numero = d_assert" -- krc "$T/s5-camb.py"
+sost "$T/s5-a.py" "$T/s5-piu.py" '    assert esito.errore == "sconto oltre la soglia"\n' '    assert esito.errore == "sconto oltre la soglia"\n    assert "sconto oltre la soglia" in str(esito)\n'
+expect 0 "^trasformazione: rilievo/pytest — libera$" "S5 corretto rilievo: un'asserzione in piu' = nessuna violazione" -- krc "$T/s5-piu.py"
+for s5c in "if:    if rec:" "with:    with open(tmp_path):" "for:    for _ in [1]:" "try:    try:"; do
+  s5n=${s5c%%:*}; s5h=${s5c#*:}
+  if [ "$s5n" = try ]; then s5x='\n    except Exception:\n        pass'; else s5x=''; fi
+  sost "$T/s5-a.py" "$T/s5-sotto-$s5n.py" '    assert esito.errore == "sconto oltre la soglia"\n' "$s5h\\n        assert esito.errore == \"sconto oltre la soglia\"$s5x\\n"
+  expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo: asserzione identica spostata sotto $s5n = d_assert (catena)" -- krc "$T/s5-sotto-$s5n.py"
+done
+sost "$T/s5-a.py" "$T/s5-ret.py" '    assert esito.errore ==' '    if esito.errore not in (None, "x"):\n        return\n    assert esito.errore =='
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo: return nuovo allo stesso livello prima dell'asserzione = d_assert (catena)" -- krc "$T/s5-ret.py"
+sost "$T/s5-a.py" "$T/s5-retdopo.py" '    except Exception:\n        pass\n' '    except Exception:\n        return\n'
+expect 0 "^trasformazione: rilievo/pytest — libera$" "S5 corretto rilievo: return nuovo dopo ogni asserzione protetta = nessuna violazione" -- krc "$T/s5-retdopo.py"
+sost "$T/s5-a.py" "$T/s5-skip.py" 'def test_t2_sconto_oltre_soglia(tmp_path):' 'import pytest\n\n\n@pytest.mark.skip\ndef test_t2_sconto_oltre_soglia(tmp_path):'
+expect 1 "^violazione d_skip: " "S5 corretto rilievo: skip aggiunto = d_skip" -- krc "$T/s5-skip.py"
+cat > "$T/s5-b-old.py" <<'EOF'
+import pytest
+from app.offerte import crea_offerta, valida
+
+
+def test_t2_sconto_oltre_soglia(tmp_path):
+    rec = crea_offerta(tmp_path, sconto=60)
+    with pytest.raises(ValueError, match="sconto oltre la soglia"):
+        valida(rec)
+    assert rec.stato == "sconto oltre la soglia"
+EOF
+sost "$T/s5-b-old.py" "$T/s5-b.py" 'pytest.raises(ValueError, match=' 'pytest.raises(Exception, match='
+expect 1 "^violazione d_assert: " "S5 corretto rilievo: lettura B, pytest.raises(ValueError) → pytest.raises(Exception) = d_assert" -- krc "$T/s5-b.py" "$T/s5-b-old.py"
+expect 1 "^zone protette: 4$" "S5 corretto rilievo: la chiamata raises e il suo with col testo atteso sono nodi protetti" -- krc "$T/s5-b.py" "$T/s5-b-old.py"
+# vitest
+sost "$T/s5-old.ts" "$T/s5-a.ts" "import { valida } from '../src/offerte'\n" "import { valida } from '../src/offerte'\nimport { pulisci } from '../src/pulizia'\n" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  expect(esito.errore).toBe('sconto oltre la soglia')\n  pulisci()\n"
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest: import aggiunto e una riga dopo l'asserzione nel corpo di Tn = d_assert (1.9.3, round 4: il corpo di Tn non cambia)" -- krc "$T/s5-a.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-imo.ts" "import { valida } from '../src/offerte'\n" "import { valida } from '../src/offerte'\nimport { pulisci } from '../src/pulizia'\n"
+expect 0 "^trasformazione: rilievo/vitest — libera$" "S5 corretto rilievo vitest (controllo): solo un import di un nome nuovo, corpo di Tn invariato = nessuna violazione, come prima" -- krc "$T/s5-imo.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-imv.ts" "import { valida } from '../src/offerte'\n" "import { valida } from '../src/offerte'\nimport { esito } from '../src/x'\n"
+expect 1 "^violazione d_outside: " "S5 corretto rilievo vitest: import di un nome gia' usato nel file = d_outside" -- krc "$T/s5-imv.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-retv.ts" "  expect(esito.errore)" "  if (!esito.errore) return\n  expect(esito.errore)"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: return nuovo nella callback prima di una riga protetta = d_assert (catena)" -- krc "$T/s5-retv.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-ifv.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito) {\n    expect(esito.errore).toBe('sconto oltre la soglia')\n  }\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: riga protetta spostata sotto if = d_assert (catena)" -- krc "$T/s5-ifv.ts" "$T/s5-old.ts" T3
+expect 2 "uso: .* corretto" "S5 corretto: una classe che non e' rilievo ne' di test-difettoso (rilievo-x) = uso" -- bash "$PC" corretto "$T/s5.md" T2 --classe rilievo-x --vecchio "$T/s5-old.py" --nuovo "$T/s5-a.py" --run-dir "$S5RUN"
+expect 1 "^controllo: d_class$" "S5: rilievo non e' una classe di deviazione test-difettoso (CLASSI_DIF invariata)" -- bash "$PC" deviazione - "$T/s5.md" T2 --famiglia test-difettoso --classe rilievo
+# counterproofs of R3
+if mutpc s5cat 's/^        if k in b and co - cn:  # CATENA-ANTENATI$/        if False:/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza la catena degli antenati l'asserzione sotto if passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5cat/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-sotto-if.py" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 catena: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s5usc 's/^    if Counter(sn_) - Counter(so_):  # USCITE-ANTICIPATE$/    if False:/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza la regola delle uscite anticipate il return prima dell'asserzione passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5usc/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-ret.py" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 uscite anticipate: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s5rai 's/^RAISES_RILIEVO = True$/RAISES_RILIEVO = False/'; then
+  refute "^violazione d_assert" "controprova S5: senza i nodi raises della classe rilievo la lettura B non da' piu' d_assert (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5rai/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-b-old.py" --nuovo "$T/s5-b.py" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 raises: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s5inc 's/^    if a - b:  # INCLUSIONE-PROTETTI$/    if len(po) > len(pn):/'; then
+  expect 0 "^trasformazione: " "controprova S5: col solo conteggio dei nodi protetti l'asserzione cambiata a parita' di numero passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5inc/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-camb.py" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 inclusione: la mutazione non si applica]"; fail=$((fail+1)); fi
+# 1.9.3 (review of S5): R3 for vitest, fail-closed. The previous code line of a protected line is a guard (d_assert,
+# catena) unless it ends with ; { } or is a protected or unchanged assertion line, or is the line before that assertion in
+# test-red (GUARDIA-RIGA-PRIMA); inside a /* … */ block the line is not present (d_assert).
+# Counterproofs: without the rule, or without the block comment state, each case passes (red).
+sost "$T/s5-old.ts" "$T/s5-ifng.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito)\n    expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: riga protetta sotto un if senza graffe = d_assert (catena)" -- krc "$T/s5-ifng.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-and.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  esito.errore &&\n    expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: riga protetta dopo «cond &&» sulla riga prima = d_assert (catena)" -- krc "$T/s5-and.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-blc.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  /*\n  expect(esito.errore).toBe('sconto oltre la soglia')\n  */\n"
+expect 1 "^violazione d_assert: 1 -> 0$" "S5 corretto rilievo vitest: riga protetta dentro un commento /* … */ = d_assert (non presente)" -- krc "$T/s5-blc.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-ifml.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito &&\n      esito.errore)\n    expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: if senza graffe con la condizione su due righe = d_assert (catena)" -- krc "$T/s5-ifml.ts" "$T/s5-old.ts" T3
+expect 0 "^trasformazione: rilievo/vitest — libera$" "S5 corretto rilievo vitest: la versione di test-red contro se stessa resta libera (nessun falso «guard»)" -- krc "$T/s5-old.ts" "$T/s5-old.ts" T3
+# round 2 of the review: the shapes the special cases missed (an else at the end of the line after a block or a statement,
+# an arrow function called under an if); one accepted false positive; a statement ended by ; stays free
+sost "$T/s5-old.ts" "$T/s5-ifel.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito.errore === undefined) {} else\n    expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: «if (c) {} else» a fine riga e l'asserzione sotto = d_assert (catena)" -- krc "$T/s5-ifel.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-ifvo.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito.errore === undefined) void 0; else\n    expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: «if (c) void 0; else» a fine riga e l'asserzione sotto = d_assert (catena)" -- krc "$T/s5-ifvo.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-arr.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  const f = () =>\n    expect(esito.errore).toBe('sconto oltre la soglia')\n  if (esito.errore !== undefined) f()\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: «const f = () =>» e l'asserzione sotto, f() chiamata sotto un if = d_assert (catena)" -- krc "$T/s5-arr.ts" "$T/s5-old.ts" T3
+# accepted false positive (fail-closed, a STOP to look at by hand): a statement without ; before the assertion reads as a guard
+sost "$T/s5-old.ts" "$T/s5-fp.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito.tmp) esito.elimina()\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: catena$" "S5 corretto rilievo vitest: falso positivo accettato, «if (c) chiamata()» senza ; prima di un'asserzione invariata = STOP" -- krc "$T/s5-fp.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-pv.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  esito.visto = true;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest: un'istruzione chiusa da ; prima dell'asserzione cambia il corpo di Tn = d_assert (1.9.3, round 4)" -- krc "$T/s5-pv.ts" "$T/s5-old.ts" T3
+if mutpc s5grd 's/^    if any(len(x) > 3 and x\[3\] for x in pn):  # GUARDIA-RIGA-PRIMA .*$/    if False:/;s/^\( *\)if .*  # CORPO-JS-INVARIATO$/\1if False:/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza la regola della riga prima l'if senza graffe passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-ifng.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: " "controprova S5: senza la regola della riga prima «cond &&» passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-and.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: " "controprova S5: senza la regola della riga prima «if (c) {} else» passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-ifel.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: " "controprova S5: senza la regola della riga prima «if (c) void 0; else» passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-ifvo.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: " "controprova S5: senza la regola della riga prima la funzione freccia passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5grd/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-arr.ts" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 guard: la mutazione non si applica]"; fail=$((fail+1)); fi
+# round 3 of the review: regex literals are not masked (LITERAL masks only quote and backtick strings), so a regex can fool
+# the comment strip and the brace count of R3. A changed line of Tn with a / outside the strings is d_assert
+# (BARRA-FUORI-STRINGHE). The shapes of the review (a regex after ( or { or ;) already stop earlier, in js_corpo (d_outside
+# regex or unclosed): kept as regressions. A regex after ) is read as a division by js_corpo and passed R3 before (c').
+sost "$T/s5-old.ts" "$T/s5-rxa.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (/[;//]/.test(esito.errore ?? ''))\n    expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_(assert|outside): " "S5 corretto rilievo vitest: (a) «if (/[;//]/.test(…))» senza graffe = STOP" -- krc "$T/s5-rxa.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-rxb.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito.errore === undefined) { /}/;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n  }\n"
+expect 1 "^violazione d_(assert|outside): " "S5 corretto rilievo vitest: (b) «{ /}/;» con la graffa nella regex = STOP" -- krc "$T/s5-rxb.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-rxl.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  out: { if (esito.errore === undefined) break out; /}/;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n  }\n"
+expect 1 "^violazione d_(assert|outside): " "S5 corretto rilievo vitest: (b) variante col blocco etichettato e break = STOP" -- krc "$T/s5-rxl.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-rxc.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  /[//]/; if (esito.errore === undefined) return;\n  esito.visto = true;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_(assert|outside): " "S5 corretto rilievo vitest: (c) il return dopo «/[//]/;» = STOP" -- krc "$T/s5-rxc.ts" "$T/s5-old.ts" T3
+sost "$T/s5-old.ts" "$T/s5-rxd.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  if (esito) /x\\//.test(''); if (esito.errore === undefined) return;\n  esito.visto = true;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest: (c') una regex dopo ) letta come divisione nasconde il return = d_assert" -- krc "$T/s5-rxd.ts" "$T/s5-old.ts" T3
+# accepted false positive (fail-closed, a STOP to look at by hand): a changed line with a division is not readable either
+sost "$T/s5-old.ts" "$T/s5-div.ts" "  expect(esito.errore).toBe('sconto oltre la soglia')\n" "  const r = esito.a / esito.b;\n  expect(esito.errore).toBe('sconto oltre la soglia')\n"
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest: una divisione in una riga cambiata = STOP (il corpo di Tn non cambia)" -- krc "$T/s5-div.ts" "$T/s5-old.ts" T3
+if mutpc s5bar 's/^        if wb:  # BARRA-FUORI-STRINGHE$/        if False:/;s/^\( *\)if .*  # CORPO-JS-INVARIATO$/\1if False:/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza la regola della / fuori dalle stringhe la regex dopo ) passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5bar/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-rxd.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: " "controprova S5: senza la regola della / fuori dalle stringhe la divisione passa" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5bar/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-div.ts" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 barra: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s5blc 's/^\( *\)inb, c0 = True, c0\[:j\]  # BLOCCO-APERTO$/\1pass/;s/^\( *\)if .*  # CORPO-JS-INVARIATO$/\1if False:/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza lo stato del commento a blocco la riga commentata conta come presente (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5blc/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-blc.ts" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 commento a blocco: la mutazione non si applica]"; fail=$((fail+1)); fi
+# 1.9.3 (review of S5, round 4): R3 for vitest is maximally strict, the body of Tn may not change (CORPO-JS-INVARIATO).
+# The shapes below came out free with the checks of before while node skips (or trivially passes) the assertion.
+cat > "$T/s5-r4-02.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  * 1; if (esito.errore === undefined) return
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (02): una riga «* 1; if (…) return» letta come commento = d_assert" -- krc "$T/s5-r4-02.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-03.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  * 1; return
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (03): una riga «* 1; return» letta come commento = d_assert" -- krc "$T/s5-r4-03.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-04.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  const s = `
+  }`; const f = () => 0; if (esito.errore !== undefined && f() === 0) {
+  expect(esito.errore).toBe('sconto oltre la soglia')
+  }
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (04): una } dentro un template su piu righe = d_assert" -- krc "$T/s5-r4-04.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-05.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  const s = 'a\
+  }'; const f = () => 0; if (esito.errore !== undefined && f() === 0) {
+  expect(esito.errore).toBe('sconto oltre la soglia')
+  }
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (05): una } dentro una stringa con la barra a fine riga = d_assert" -- krc "$T/s5-r4-05.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-09.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = { errore: 'sconto oltre la soglia' };
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (09): il valore sotto prova riassegnato (tautologia) = d_assert" -- krc "$T/s5-r4-09.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-10.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 }) && { errore: 'sconto oltre la soglia' };
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (10): il valore sotto prova sostituito con && (tautologia) = d_assert" -- krc "$T/s5-r4-10.ts" "$T/s5-old.ts" T3
+cat > "$T/s5-r4-11.ts" <<'EOF'
+import { valida } from '../src/offerte'
+
+it('altro', () => {
+  expect(valida(null)).toBe(null)
+})
+
+it('sconto', () => {
+  const esito = valida({ sconto: 60 })
+  ;[esito.errore] = ['sconto oltre la soglia'];
+  expect(esito.errore).toBe('sconto oltre la soglia')
+})
+EOF
+expect 1 "^violazione d_assert: corpo di sconto cambiato: in JS non è leggibile, nessuna modifica ammessa \(1\.9\.3\)$" "S5 corretto rilievo vitest, round 4 (11): il campo sotto prova sovrascritto (tautologia) = d_assert" -- krc "$T/s5-r4-11.ts" "$T/s5-old.ts" T3
+if mutpc s5cor 's/^\( *\)if .*  # CORPO-JS-INVARIATO$/\1if False:/'; then
+  expect 0 "^trasformazione: rilievo/vitest — libera$" "controprova S5: senza la regola del corpo invariato il caso 02 del round 4 passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5cor/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-r4-02.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: rilievo/vitest — libera$" "controprova S5: senza la regola del corpo invariato il caso 09 del round 4 passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5cor/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-r4-09.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: rilievo/vitest — libera$" "controprova S5: senza la regola del corpo invariato il caso 10 del round 4 passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5cor/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-r4-10.ts" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: rilievo/vitest — libera$" "controprova S5: senza la regola del corpo invariato il caso 11 del round 4 passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5cor/plan-check.sh" corretto "$T/s5.md" T3 --classe rilievo --vecchio "$T/s5-old.ts" --nuovo "$T/s5-r4-11.ts" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 corpo invariato: la mutazione non si applica]"; fail=$((fail+1)); fi
+# 1.9.3 (review of S5): R3 for pytest, a decorator of Tn added (or removed, or changed) is d_assert: a wrapper can swallow
+# AssertionError. Imported (with a new import, allowed alone) and inline lambda. Counterproof: without the check both pass (red).
+sost "$T/s5-a.py" "$T/s5-dec.py" 'def test_t2_sconto_oltre_soglia(tmp_path):' 'from app.aiuti import tollerante\n\n\n@tollerante\ndef test_t2_sconto_oltre_soglia(tmp_path):'
+expect 1 "^violazione d_assert: decorators of test_t2_sconto_oltre_soglia changed$" "S5 corretto rilievo: decoratore importato aggiunto a T2 = d_assert" -- krc "$T/s5-dec.py"
+sost "$T/s5-a.py" "$T/s5-lam.py" 'def test_t2_sconto_oltre_soglia(tmp_path):' '@(lambda f: f)\ndef test_t2_sconto_oltre_soglia(tmp_path):'
+expect 1 "^violazione d_assert: decorators of test_t2_sconto_oltre_soglia changed$" "S5 corretto rilievo: decoratore lambda in linea aggiunto a T2 = d_assert" -- krc "$T/s5-lam.py"
+expect 1 "^violazione d_assert: decorators of test_t2_sconto_oltre_soglia changed$" "S5 corretto rilievo: decoratore di test-red tolto = d_assert" -- krc "$T/s5-a.py" "$T/s5-lam.py"
+if mutpc s5dec 's/^\( *\)if dd(getattr(xo\[2\], "decorator_list", \[\])) != dd(getattr(xn\[2\], "decorator_list", \[\])):  # DECORATORI-TN$/\1if False:/'; then
+  expect 0 "^trasformazione: " "controprova S5: senza il confronto dei decoratori il decoratore importato passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5dec/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-dec.py" --run-dir "$S5RUN"
+  expect 0 "^trasformazione: " "controprova S5: senza il confronto dei decoratori la lambda passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s5dec/plan-check.sh" corretto "$T/s5.md" T2 --classe rilievo --vecchio "$T/s5-old.py" --nuovo "$T/s5-lam.py" --run-dir "$S5RUN"
+else echo "FAIL [controprova S5 decoratori: la mutazione non si applica]"; fail=$((fail+1)); fi
+cp "$T/s5-old.py" "$S5R/$PYT"
+
+# ── 1.9.3 (N2): the reds of vitest — grouped FAIL headers, twins of a describe matrix, `\`` in a code span, code frame ──
+# Synthetic module tests/a.test.ts of the fe module (report: vitest) of the fake repo. spec93 <file cell> <assertion cell>
+# <mutation cell> [extra rows of the test table]: a format 2 plan with T1 (and the extra rows).
+export PLAN_CHECK_ROOT="$R"
+. "$HERE/python.sh"; export FIC_PY
+mkdir -p "$R/modules/app/apps/admin/tests" "$R/modules/app/apps/admin/utils"
+printf "import { somma } from '../utils/somma'\nit('x', () => { expect(somma(1, 1)).toBe(2) })\n" > "$R/modules/app/apps/admin/tests/a.test.ts"
+printf "export function somma(a: number, b: number): number {\n  return 0\n}\n" > "$R/modules/app/apps/admin/utils/somma.ts"
+spec93() {
+  local s
+  s=$(cat <<'EOF'
+# Titolo
+## Requisiti funzionali
+1. RF1 — la somma.
+## Piano di implementazione
+Plan format: 2
+Plan status: APPROVED
+Test level: std
+Superfici a rischio: nessuna
+### File toccati
+- `modules/app/apps/admin/utils/somma.ts`
+- `modules/app/apps/admin/tests/a.test.ts` (nuovo)
+### Passi
+#### Blocco B1 — tutto
+scrive: `modules/app/apps/admin/utils/somma.ts`
+dopo: nessuno
+
+| id | file | modifica | test |
+|---|---|---|---|
+| P1 | `modules/app/apps/admin/utils/somma.ts` | somma | @IDS@ |
+### Tracciabilità requisiti
+| Req | Passi del piano | Verifica |
+|---|---|---|
+| RF1 | P1 | @IDS@ |
+### Piano di test
+| ID | requisito | file | asserzione | mutazione |
+|---|---|---|---|---|
+| T1 | RF1 | @F@ | @A@ | @M@ |
+EOF
+)
+  s=${s//@F@/"$1"}; s=${s//@A@/"$2"}; s=${s//@M@/"$3"}
+  if [ -n "${4:-}" ]; then s=${s//@IDS@/"T1, T2"}; printf '%s\n%s\n' "$s" "$4"; else printf '%s\n' "${s//@IDS@/T1}"; fi
+}
+# ev93 <folder> <vitest log>: evidence with the be gate green and the fe gate FAIL with that log
+ev93() { mkev "$1" "$JU_GREEN" PASS "$2" FAIL; }
+r93() { bash "$PC" rossi "$@"; }
+# has <pattern> <description> -- command...   (the output must contain the pattern, whatever the exit code)
+has() {
+  local pat="$1" desc="$2"; shift 3
+  local out; out=$("$@" 2>&1)
+  if ! printf '%s\n' "$out" | grep -qE -- "$pat"; then echo "FAIL [$desc] manca /$pat/"; printf '%s\n' "$out" | sed 's/^/    /'; fail=$((fail+1)); return; fi
+  pass=$((pass+1))
+}
+VSEP='⎯⎯⎯⎯⎯⎯⎯'
+# N2-a: vitest prints the headers of the tests with the same error one after the other, then ONE body
+VT_GRP=" ❯ tests/a.test.ts  (3 tests | 2 failed) 5ms
+$VSEP Failed Tests 2 $VSEP
+ FAIL  tests/a.test.ts > somma > uno > vale due (uno)
+ FAIL  tests/a.test.ts > somma > due > vale due (due)
+AssertionError: expected 1 to be 2 // Object.is equality
+ ❯ tests/a.test.ts:7:15
+$VSEP[1/2]$VSEP
+      Tests  2 failed | 1 passed (3)"
+ev93 "$T/ev93-grp" "$VT_GRP"
+F93='`modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due (uno)` (nuovo)'
+F93B='`modules/app/apps/admin/tests/a.test.ts::somma > due > vale due (due)` (nuovo)'
+spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—' "| T2 | RF1 | $F93B | rosso se: \`expected 1 to be 2\` | — |" > "$T/n2a.md"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-a: la prima di due intestazioni FAIL consecutive prende il corpo condiviso (dimostrato)" -- r93 "$T/n2a.md" --evidence "$T/ev93-grp" --run-dir "$T/n2a.run"
+expect 0 "^rosso T2: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-a: la seconda intestazione (quella col corpo) resta dimostrata" -- r93 "$T/n2a.md" --evidence "$T/ev93-grp" --run-dir "$T/n2a.run"
+VT_GRP_INV=${VT_GRP/ FAIL  tests\/a.test.ts > somma > uno > vale due (uno)/ FAIL  tests/a.test.ts > somma > tre > vale due (tre)}
+ev93 "$T/ev93-inv" "$VT_GRP_INV"
+spec93 "$F93B" 'rosso se: `expected 1 to be 2`' '—' > "$T/n2a-inv.md"
+has "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-a: T1 nominato dalla seconda intestazione = dimostrato come prima" -- r93 "$T/n2a-inv.md" --evidence "$T/ev93-inv" --run-dir "$T/n2a.run"
+VT_SEP=" ❯ tests/a.test.ts  (3 tests | 2 failed) 5ms
+ FAIL  tests/a.test.ts > somma > uno > vale due (uno)
+$VSEP[1/2]$VSEP
+ FAIL  tests/a.test.ts > somma > due > vale due (due)
+AssertionError: expected 1 to be 2 // Object.is equality
+ ❯ tests/a.test.ts:7:15
+$VSEP[2/2]$VSEP
+      Tests  2 failed | 1 passed (3)"
+ev93 "$T/ev93-sep" "$VT_SEP"
+expect 1 "^rosso T1: rosso_diverso" "N2-a: un separatore chiude il gruppo (la prima intestazione resta senza corpo)" -- r93 "$T/n2a.md" --evidence "$T/ev93-sep" --run-dir "$T/n2a.run"
+expect 1 "^rosso T2: dimostrato " "N2-a: dopo il separatore l'intestazione col corpo e' dimostrata" -- r93 "$T/n2a.md" --evidence "$T/ev93-sep" --run-dir "$T/n2a.run"
+bash "$PC" esiti "$T/n2a.md" --evidence "$T/ev93-grp" --out "$T/n2a-es.json" >/dev/null 2>&1
+expect 0 "^AssertionError: expected 1 to be 2 // Object.is equality$" "N2-a esiti (K1): la riga_errore della prima intestazione del gruppo e' il testo del corpo" -- "$FIC_PY" -c 'import json,sys; print(json.load(open(sys.argv[1],encoding="utf-8"))["test"]["T1"]["riga_errore"])' "$T/n2a-es.json"
+if mutpc n2a 's/^                body = cur\["body"\]  # GRUPPO-VITEST$/                body = []/'; then
+  expect 1 "^rosso T1: rosso_diverso" "controprova N2-a: senza la condivisione del corpo la prima intestazione torna rosso_diverso (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2a/plan-check.sh" rossi "$T/n2a.md" --evidence "$T/ev93-grp" --run-dir "$T/n2a.run"
+else echo "FAIL [controprova N2-a: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# N2-c: inside a span opened by ONE backtick, a backslash-escaped backtick is a literal backtick (names and paths only).
+# toks seen through «plan-check.sh toccati» (the paths of ### File toccati as toks reads them)
+tc93() { # <file> <lines added under ### File toccati>
+  local f=$1; shift
+  ADD=$(printf '%s\n' "$@") awk '{ print } /^### File toccati$/ { print ENVIRON["ADD"] }' <(spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—') > "$f"
+}
+tc93 "$T/tc93.md" '- `modules/x/a \`b\` c.ts`' '- `` modules/x/d \`e.ts ``' '- `modules/x/C:\`' '- `modules/x/f\\` e `modules/x/g.ts`' '- `a.ts\` e `b.ts`'
+expect 0 '^modules/x/a `b` c\.ts$' "N2-c toks: \`a \\\`b\\\` c\` = a \`b\` c" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^modules/x/d \\`e\.ts$' "N2-c toks: span a due backtick invariato (la barra resta)" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^modules/x/C:\\$' "N2-c toks: \`C:\\\` a fine cella resta C:\\ (lo span non si chiude con la regola nuova: lettura di oggi)" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^modules/x/f\\\\$' "N2-c toks: barra doppia (numero pari) = il backtick chiude come oggi" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^modules/x/g\.ts$' "N2-c toks: dopo la barra doppia lo span seguente si legge" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^a\.ts` e$' "N2-c toccati: \`a.ts\\\` e \`b.ts\` = quello che legge toks" -- bash "$PC" toccati "$T/tc93.md"
+refute '^b\.ts$' "N2-c toccati: nessun b.ts (la regex del vecchio parser lo dava)" -- bash "$PC" toccati "$T/tc93.md"
+expect 0 '^modules/app/apps/admin/tests/a\.test\.ts$' "N2-c toccati: i percorsi senza ::nome" -- bash "$PC" toccati "$T/tc93.md"
+# the name of the test (file column) with `\``: the vitest name has the backticks
+VT_ESC=" ❯ tests/a.test.ts  (1 test | 1 failed) 5ms
+ FAIL  tests/a.test.ts > gruppo > rifiuta \`..\` nel percorso
+AssertionError: expected 200 to be 404 // Object.is equality
+ ❯ tests/a.test.ts:5:3
+$VSEP[1/1]$VSEP
+      Tests  1 failed (1)"
+ev93 "$T/ev93-esc" "$VT_ESC"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::gruppo > rifiuta \`..\` nel percorso` (nuovo)' 'rosso se: `expected 200 to be 404`' '—' > "$T/n2c-nome.md"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:5 " "N2-c: nome con \\\`..\\\` nella colonna file = dimostrato (1.9.2: verde)" -- r93 "$T/n2c-nome.md" --evidence "$T/ev93-esc" --run-dir "$T/n2c.run"
+expect 0 "^AVVISO: riga [0-9]+: un backtick preceduto dalla barra rovescia .*«[^»]*gruppo > rifiuta \`..\` nel percorso" "N2-c lint2: colonna file con \\\` = AVVISO code_escape con lo span letto" -- bash "$PC" lint2 "$T/n2c-nome.md"
+refute "^VIOLAZIONE" "N2-c lint2: colonna file con \\\` = nessuna VIOLAZIONE" -- bash "$PC" lint2 "$T/n2c-nome.md"
+if mutpc n2cesc 's/^        if s\[i\] == "`" and esc and j == i + 1:  # ESC-LETTERALE$/        if False:/'; then
+  expect 1 "^rosso T1: verde " "controprova N2-c: con esc ignorato il nome torna verde (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2cesc/plan-check.sh" rossi "$T/n2c-nome.md" --evidence "$T/ev93-esc" --run-dir "$T/n2c.run"
+else echo "FAIL [controprova N2-c esc: la mutazione non si applica]"; fail=$((fail+1)); fi
+# Strings and data-test: the two readings differ = VIOLAZIONE str_escape
+{ spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—'; printf '%s\n' '### Stringhe e data-test' '| azione | tipo | valore |' '|---|---|---|' '| aggiunge | stringa | `Titolo \`x\` qui` |'; } > "$T/n2c-str.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: backtick preceduto dalla barra rovescia dentro uno span di codice di Stringhe e data-test" "N2-c lint2: \\\` in Stringhe e data-test = VIOLAZIONE str_escape" -- bash "$PC" lint2 "$T/n2c-str.md"
+if mutpc n2cstr 's/^            if c\[2:3\] and codes(c\[2\], False) != codes(c\[2\]):  # STR-ESCAPE$/            if False:/'; then
+  expect 0 "^lint2: OK" "controprova N2-c: senza il controllo str_escape la riga di Stringhe passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2cstr/plan-check.sh" lint2 "$T/n2c-str.md"
+else echo "FAIL [controprova N2-c str_escape: la mutazione non si applica]"; fail=$((fail+1)); fi
+# the same rule on the «verificato» cell (the waiver column): \` inside its code span = VIOLAZIONE str_escape (1.9.3, review)
+{ spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—'; printf '%s\n' '### Stringhe e data-test' '| azione | tipo | valore | verificato |' '|---|---|---|---|' '| toglie | stringa | `Scaduto` | `modules/app/apps/admin/tests/a\`b.test.ts` — riscritto dal flusso X |'; } > "$T/n2c-strv.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: backtick preceduto dalla barra rovescia dentro uno span di codice di Stringhe e data-test" "N2-c lint2: \\\` nella cella verificato = VIOLAZIONE str_escape" -- bash "$PC" lint2 "$T/n2c-strv.md"
+if mutpc n2cstrv 's/^                    if codes(vs\[0\], False) != codes(vs\[0\]):  # STR-ESCAPE (verificato)$/                    if False:/'; then
+  # a positive marker of a normal run too (1.9.3, review): a mutant that crashes prints no VIOLAZIONE either, so the
+  # later check of the same row (the string still asserted elsewhere) must still answer
+  expect 1 "^VIOLAZIONE: riga [0-9]+: stringa Scaduto tolto dal piano" "controprova N2-c verificato: il mutante finisce come un run normale (gli altri controlli della stessa riga, exit 1)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2cstrv/plan-check.sh" lint2 "$T/n2c-strv.md"
+  refute "backtick preceduto dalla barra rovescia" "controprova N2-c: senza il controllo str_escape sulla cella verificato la riga passa senza la VIOLAZIONE (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2cstrv/plan-check.sh" lint2 "$T/n2c-strv.md"
+else echo "FAIL [controprova N2-c str_escape verificato: la mutazione non si applica]"; fail=$((fail+1)); fi
+# assertion and mutation cells: the two readings differ = VIOLAZIONE text_escape (the value used stays the old reading)
+MUT93='`modules/app/apps/admin/utils/somma.ts` · `somma` · `return 0` → `return 1` · rosso se: `expected 1 to be 2`'
+spec93 "$F93" 'rosso se: `x\` and `y`' '—' > "$T/n2c-as.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: T1: backtick preceduto dalla barra rovescia dentro uno span di codice della cella asserzione o mutazione" "N2-c lint2: colonna asserzione con \`x\\\` and \`y\` = VIOLAZIONE text_escape" -- bash "$PC" lint2 "$T/n2c-as.md"
+spec93 "$F93" 'rosso se: la somma' '`modules/app/apps/admin/utils/somma.ts` · `somma` · `return 0` → `return 1` · rosso se: `a \`b\` c`' > "$T/n2c-mr.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: T1: backtick preceduto dalla barra rovescia" "N2-c lint2: \\\` nel rosso se della mutazione = VIOLAZIONE text_escape" -- bash "$PC" lint2 "$T/n2c-mr.md"
+spec93 "$F93" 'rosso se: la somma' '`modules/app/apps/admin/utils/somma.ts` · `somma` · `\` → `/` · rosso se: `expected 1 to be 2`' > "$T/n2c-bs.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: T1: backtick preceduto dalla barra rovescia" "N2-c lint2: mutazione \`\\\` → \`/\` = VIOLAZIONE text_escape (falso positivo voluto)" -- bash "$PC" lint2 "$T/n2c-bs.md"
+spec93 "$F93" 'rosso se: la somma' '`modules/app/apps/admin/utils/somma.ts` · `somma` · `` \ `` → `/` · rosso se: `expected 1 to be 2`' > "$T/n2c-bs2.md"
+refute "^VIOLAZIONE" "N2-c lint2: mutazione \`\` \\ \`\` → \`/\` (span doppio) = nessuna VIOLAZIONE" -- bash "$PC" lint2 "$T/n2c-bs2.md"
+bash "$PC" gen "$T/n2c-bs2.md" --run-dir "$T/n2c-bs2.run" >/dev/null 2>&1
+expect 0 '^\\ /$' "N2-c gen: lo span doppio dà cerca = \\ e sostituisci = /" -- "$FIC_PY" -c 'import json,sys; m=json.load(open(sys.argv[1],encoding="utf-8"))[0]["mutazione"]; print(m["cerca"], m["sostituisci"])' "$T/n2c-bs2.run/counterproof/mutations.json"
+if mutpc n2ctxt 's/^            if codes(c\[3\], False) != codes(c\[3\]) or codes(c\[4\], False) != codes(c\[4\]):  # TEXT-ESCAPE$/            if False:/'; then
+  refute "VIOLAZIONE: .*T1: backtick preceduto" "controprova N2-c: senza il controllo text_escape la colonna asserzione passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2ctxt/plan-check.sh" lint2 "$T/n2c-as.md"
+else echo "FAIL [controprova N2-c text_escape: la mutazione non si applica]"; fail=$((fail+1)); fi
+# plan-check.sh attesi <spec> <Tn>: testi_attesi, one per line, spaces compressed (run-phase.sh D3-TESTO reads it)
+spec93 "$F93" 'rosso se: `expected 1 to be 2` o `uno   due`' '—' "| T2 | RF1 | $F93B | rosso se: la somma | $MUT93 |
+| T3 | RF1 | $F93B | rosso se: \`a \\| b\` | — |" > "$T/n2c-att.md"
+expect 0 '^expected 1 to be 2 uno due $' "N2-c attesi: i testi fra backtick dell'asserzione, spazi compressi" -- sh -c 'bash "$1" attesi "$2" T1 | tr "\n" " "' _ "$PC" "$T/n2c-att.md"
+expect 0 '^expected 1 to be 2$' "N2-c attesi: senza testi nell'asserzione, il rosso se della mutazione" -- bash "$PC" attesi "$T/n2c-att.md" T2
+expect 0 '^a \| b$' "N2-c attesi: \\| nella cella (cells) = una barra nel testo" -- bash "$PC" attesi "$T/n2c-att.md" T3
+expect 1 "-" "N2-c attesi: Tn assente = uscita 1" -- bash "$PC" attesi "$T/n2c-att.md" T9
+# code_paths (N2-c.5) through basis of a ring 2: the L6 cited paths (fences skipped, double-backtick spans read) and the
+# "Interfaccia per:" line of ring 1 (a line the two readings read differently = STALE with iface_unreadable)
+G3="$T/cat93"; mkdir -p "$G3/src" "$G3/x" "$G3/wf"
+(cd "$G3" && git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false \
+  && printf 'x1\n' > src/x.py && printf 'a1\n' > x/a.ts && git add -A && git commit -qm init)
+printf '*\n' > "$G3/wf/.gitignore"   # 1.9.3 (S4): the specs and run dirs outside the code (closed checks the code)
+printf '%s\n' "# Madre" "Figlie: spec-n-1-a, spec-n-2-b" "## Requisiti funzionali" "### RF1 — uno" "### RF2 — due" > "$G3/wf/spec-n.md"
+printf '%s\n' "# Figlia" "Dipende da: nessuno" 'Interfaccia per: `src/x.py` — api' "## Requisiti funzionali" "1. RF1 — testo" \
+  "## Piano di implementazione" "Plan status: APPROVED" '1. Cambia `src/x.py`.' > "$G3/wf/spec-n-1-a.md"
+printf '%s\n' "# Figlia" "Dipende da: spec-n-1-a" "Interfaccia per: nessuna" "## Requisiti funzionali" "1. RF2 — testo" \
+  "## Piano di implementazione" "Plan status: APPROVED" "Superfici a rischio: nessuna" '1. Usa `` x/a.ts `` e `src/z.py`.' \
+  '```js' 'const s = `${a}\`b` + `x/q.ts`' '```' > "$G3/wf/spec-n-2-b.md"
+B3="$G3/wf/spec-n-2-b.md" R3="$G3/wf/spec-n-1-a.run"
+apr93() { local c; c=$(env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" ${2:+"FIC_DRIVER_PY=$DRV_REAL"} bash "${2:-$PC}" basis "$1" | sed -n 's/^Basis: //p'); sed -i "/^Approved basis:/d; s/^Superfici a rischio: .*/&\nApproved basis: $c/" "$1"; }
+bs93() { env PLAN_CHECK_ROOT="$G3" bash "${2:-$PC}" basis "$1"; }
+apr93 "$B3"   # ring 1 open: no interfaccia recorded
+mkdir -p "$R3/log"
+SN3="base $(git -C "$G3" rev-parse HEAD) · tree $(cd "$G3" && bash "$HERE/review-surface.sh" tree)"   # S4: a real snapshot
+printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: IMPLEMENTED" "Reviewed snapshot: $SN3" \
+  "Finalize: IMPLEMENTED — snapshot $(printf '%s' "$SN3" | sha256sum | cut -c1-12) — firmato · $(date -u +%Y-%m-%dT%H:%M:%SZ)" "" "Scope:" "src/x.py" >> "$G3/wf/spec-n-1-a.md"
+(cd "$G3" && git add -A && git write-tree) > "$R3/log/02-implement.post-tree"
+printf 'src/x.py\n' > "$R3/touched.txt"
+expect 0 "^Catena: anello 2/2 di spec-n · precedente spec-n-1-a \(chiuso\)$" "N2-c code_paths: la catena di prova ha l'anello 1 chiuso" -- bs93 "$B3"
+expect 0 "^Status: FRESH$" "N2-c code_paths: piano di k con recinto (backtick e \\\` dentro) e span doppio = FRESH come la 1.9.2" -- bs93 "$B3"
+printf 'x/a.ts\n' > "$R3/touched.txt"
+expect 0 "^Status: STALE \(touched: x/a.ts\)$" "N2-c code_paths: lo span doppio \`\` x/a.ts \`\` e' letto (P contiene x/a.ts)" -- bs93 "$B3"
+printf 'src/x.py\n' > "$R3/touched.txt"
+if mutpc n2cdbl 's/^        if codes(l) != codes(l, False):  # CODE-PATHS-RIFIUTO$/        if "``" in l or codes(l) != codes(l, False):/'; then
+  expect 0 "^Status: STALE \(touched\)$" "controprova N2-c: col rifiuto degli span a due backtick il piano con span doppio torna STALE (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" FIC_DRIVER_PY="$DRV_REAL" bash "$T/pcm-n2cdbl/plan-check.sh" basis "$B3"
+else echo "FAIL [controprova N2-c span doppio: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc n2crec "s/awk -F'\\\\t' '\$2 == \"plan\" \&\& \$3 == 0' | full_line | code_paths/awk -F'\\\\t' '\$2 == \"plan\"' | full_line | code_paths/"; then
+  expect 0 "^Status: STALE \(touched\)$" "controprova N2-c: senza saltare i recinti la riga di template literal rende il piano STALE (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" FIC_DRIVER_PY="$DRV_REAL" bash "$T/pcm-n2crec/plan-check.sh" basis "$B3"
+else echo "FAIL [controprova N2-c recinti: la mutazione non si applica]"; fail=$((fail+1)); fi
+apr93 "$B3"   # ring 1 closed: the interfaccia is recorded
+expect 0 "^Basis: .* · interfaccia [0-9a-f]{12}$" "N2-c code_paths: riga Interfaccia per: normale = impronta come oggi" -- bs93 "$B3"
+expect 0 "^Status: FRESH$" "N2-c code_paths: riapprovata con l'interfaccia = FRESH" -- bs93 "$B3"
+sed -i 's/^Interfaccia per: .*/Interfaccia per: `a \\` b` e `x\/y.ts`/' "$G3/wf/spec-n-1-a.md"
+if mutpc n2cifc 's/^        if codes(l) != codes(l, False):  # CODE-PATHS-RIFIUTO$/        if False:/'; then
+  apr93 "$B3" "$T/pcm-n2cifc/plan-check.sh"   # approved as the mutant reads it: only the unreadable line differs
+  expect 0 "^Status: STALE \(interfaccia: la riga \"Interfaccia per:\" non si legge" "N2-c code_paths: Interfaccia per: con \`a \\\` b\` = STALE iface_unreadable" -- bs93 "$B3"
+  expect 0 "^Status: FRESH$" "controprova N2-c: senza l'exit 1 di code_paths la riga illeggibile da' FRESH (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" PLAN_CHECK_ROOT="$G3" FIC_DRIVER_PY="$DRV_REAL" bash "$T/pcm-n2cifc/plan-check.sh" basis "$B3"
+else echo "FAIL [controprova N2-c interfaccia: la mutazione non si applica]"; fail=$((fail+1)); fi
+grep -q '^Interfaccia per: `a \\` b` e `x/y.ts`$' "$G3/wf/spec-n-1-a.md" && pass=$((pass+1)) || { echo "FAIL [N2-c code_paths: la fixture non ha la riga illeggibile]"; fail=$((fail+1)); }
+
+# N2-b: the twin of a proven Tn (a describe matrix: same code, same positions, red on the text of Tn) is not a conflict.
+# vtb <header> <body lines…>: one FAIL block; vtl <n failed> <blocks…>: the log with the summary
+vtb() { local h=$1; shift; printf ' FAIL  tests/a.test.ts > %s\n' "$h"; [ $# -eq 0 ] || printf '%s\n' "$@"; printf '%s[x/x]%s\n' "$VSEP" "$VSEP"; }
+vth() { printf ' FAIL  tests/a.test.ts > %s
+' "$1"; }   # a header of a group (no body, no separator)
+vtl() { local n=$1; shift; printf ' ❯ tests/a.test.ts  (%s tests | %s failed) 5ms\n' "$((n + 1))" "$n"; printf '%s' "$@"; printf '      Tests  %s failed | 1 passed (%s)\n' "$n" "$((n + 1))"; }
+AS2='AssertionError: expected 1 to be 2 // Object.is equality'
+L7=' ❯ tests/a.test.ts:7:15'
+spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—' > "$T/n2b.md"
+ev93 "$T/ev93-tw" "$VT_GRP"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-b: T1 dimostrato sulla matrice uno/due" -- r93 "$T/n2b.md" --evidence "$T/ev93-tw" --run-dir "$T/n2b.run"
+expect 0 "^gemello: tests/a.test.ts > somma > due > vale due \(due\) — gemello di T1 \(stesso codice: posizioni del rosso 7; rosso sul suo testo\): non è un conflitto$" "N2-b: il blocco della variante due e' un gemello di T1" -- r93 "$T/n2b.md" --evidence "$T/ev93-tw" --run-dir "$T/n2b.run"
+refute "^conflitto:" "N2-b: il gemello non e' un conflitto" -- r93 "$T/n2b.md" --evidence "$T/ev93-tw" --run-dir "$T/n2b.run"
+expect 0 '^\{"T1": \["tests/a.test.ts > somma > due > vale due \(due\)"\]\}$' "N2-b: rossi.json gemelli = {T1: [id]}" -- "$FIC_PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["gemelli"]))' "$T/n2b.run/test-red/rossi.json"
+# the cases that stay a conflict (exit 1, a «conflitto:» line)
+n2bc() { # <case> <description> <plan> <log>
+  ev93 "$T/ev93-c$1" "$4"
+  expect 1 "^conflitto: tests/a.test.ts > " "N2-b resta conflitto ($1): $2" -- r93 "$3" --evidence "$T/ev93-c$1" --run-dir "$T/n2b.run"
+  refute "^gemello:" "N2-b nessun gemello ($1): $2" -- r93 "$3" --evidence "$T/ev93-c$1" --run-dir "$T/n2b.run"
+}
+n2bc 1 "corpo proprio, stesso testo, posizione :9 invece di :7" "$T/n2b.md" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7")
+" "$(vtb 'somma > due > vale due (due)' "$AS2" ' ❯ tests/a.test.ts:9:15')
+")"
+n2bc 2 "stessa posizione, messaggio senza il testo di T1" "$T/n2b.md" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7")
+" "$(vtb 'somma > due > vale due (due)' 'TypeError: x is not a function' "$L7")
+")"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::somma > uno > a > vale due (uno)` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/n2b-c3.md"
+n2bc 3 "due describe con sostituzioni diverse (uno→due, a→b)" "$T/n2b-c3.md" "$(vtl 2 "$(vth 'somma > uno > a > vale due (uno)')
+" "$(vtb 'somma > due > b > vale due (due)' "$AS2" "$L7")
+")"
+n2bc 4 "differenza solo nella foglia" "$T/n2b.md" "$(vtl 2 "$(vth 'somma > uno > vale due (uno)')
+" "$(vtb 'somma > uno > vale tre (uno)' "$AS2" "$L7")
+")"
+n2bc 5 "helper: cornici [3, 10] e [3, 14]" "$T/n2b.md" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" ' ❯ tests/a.test.ts:3:5' ' ❯ tests/a.test.ts:10:3')
+" "$(vtb 'somma > due > vale due (due)' "$AS2" ' ❯ tests/a.test.ts:3:5' ' ❯ tests/a.test.ts:14:3')
+")"
+spec93 "$F93" 'rosso se: `expected 5 to be 6`' '—' > "$T/n2b-c6.md"
+n2bc 6 "T1 rosso_diverso: il gemello non e' adottato" "$T/n2b-c6.md" "$VT_GRP"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::somma uno vale due (uno)` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/n2b-c7.md"
+n2bc 7 "nome di T1 nella forma -t (senza « > »)" "$T/n2b-c7.md" "$VT_GRP"
+spec93 "$F93" 'rosso se: `expected 1 to be 2`' '—' "| T2 | RF1 | \`modules/app/apps/admin/tests/a.test.ts::somma > tre > vale due (tre)\` (nuovo) | rosso se: \`expected 1 to be 2\` | — |" > "$T/n2b-c8.md"
+n2bc 8 "due righe del piano che potrebbero adottare lo stesso blocco" "$T/n2b-c8.md" "$(vtl 3 "$(vth 'somma > uno > vale due (uno)')
+" "$(vth 'somma > tre > vale due (tre)')
+" "$(vtb 'somma > due > vale due (due)' "$AS2" "$L7")
+")"
+spec93 "$F93" 'rosso se: `expected 1 to be 2` o `toBe(2)`' '—' > "$T/n2b-c9.md"
+n2bc 9 "corpo proprio TypeError, testo di T1 solo nella cornice di codice" "$T/n2b-c9.md" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7" '      5|   it("vale due", () => {' '      7|   expect(f()).toBe(2)' '       |               ^')
+" "$(vtb 'somma > due > vale due (due)' 'TypeError: f is not a function' "$L7" '      7|   expect(f()).toBe(2)' '       |               ^')
+")"
+# real vitest projects (|web| and |node|, the same segments): both target of T1 as before, no twin
+VT_PRJ=$(printf '%s\n' ' ❯ |web| tests/a.test.ts  (1 test | 1 failed) 5ms' ' ❯ |node| tests/a.test.ts  (1 test | 1 failed) 5ms' \
+  ' FAIL  |web| tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/2]$VSEP" \
+  ' FAIL  |node| tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[2/2]$VSEP" '      Tests  2 failed (2)')
+ev93 "$T/ev93-prj" "$VT_PRJ"
+expect 0 "^rosso T1: dimostrato " "N2-b: progetti veri di vitest, entrambi i blocchi target di T1 come prima" -- r93 "$T/n2b.md" --evidence "$T/ev93-prj" --run-dir "$T/n2b.run"
+refute "^gemello:" "N2-b: progetti veri di vitest, nessuna riga gemello" -- r93 "$T/n2b.md" --evidence "$T/ev93-prj" --run-dir "$T/n2b.run"
+if mutpc n2b 's/^                if len(cand) == 1:  # GEMELLO-ADOTTATO$/                if False:/'; then
+  expect 1 "^conflitto: tests/a.test.ts > somma > due > vale due \(due\) — " "controprova N2-b: senza l'adozione del gemello torna il conflitto (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2b/plan-check.sh" rossi "$T/n2b.md" --evidence "$T/ev93-tw" --run-dir "$T/n2b.run"
+else echo "FAIL [controprova N2-b: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# N2-d: the code frame vitest prints around the failure is not the text of the error (verdict, vitest only)
+VT_FR=$(printf '%s\n' ' ❯ tests/a.test.ts  (1 test | 1 failed) 5ms' ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' \
+  'TypeError: f is not a function' ' ❯ tests/a.test.ts:7:12' '      5|   it("vale due", () => {' '      7|   expect(f()).toBe(1)' \
+  '       |            ^' "$VSEP[1/1]$VSEP" '      Tests  1 failed (1)')
+ev93 "$T/ev93-fr" "$VT_FR"
+spec93 "$F93" 'rosso se: `toBe(1)`' '—' > "$T/n2d-src.md"
+expect 1 "^rosso T1: rosso_diverso modules/app/apps/admin/tests/a.test.ts:7 — rosso, ma il testo dichiarato compare solo nelle righe di sorgente che vitest stampa attorno al rosso \(toBe\(1\)\)" "N2-d: testo dichiarato solo nella cornice di codice = rosso_diverso red_frame_only (1.9.2: dimostrato)" -- r93 "$T/n2d-src.md" --evidence "$T/ev93-fr" --run-dir "$T/n2d.run"
+spec93 "$F93" 'rosso se: `f is not a function`' '—' > "$T/n2d-err.md"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-d: testo dell'errore = dimostrato, posizione dal corpo intero" -- r93 "$T/n2d-err.md" --evidence "$T/ev93-fr" --run-dir "$T/n2d.run"
+VT_FR2=$(printf '%s\n' ' ❯ tests/a.test.ts  (1 test | 1 failed) 5ms' ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' \
+  "$AS2" "$L7" '      7|   expect(somma(1, 1)).toBe(2)' '       |                       ^' "$VSEP[1/1]$VSEP" '      Tests  1 failed (1)')
+ev93 "$T/ev93-fr2" "$VT_FR2"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "N2-d: AssertionError con la cornice, testo dell'errore = dimostrato (non regredisce)" -- r93 "$T/n2b.md" --evidence "$T/ev93-fr2" --run-dir "$T/n2d.run"
+refute "toBe\(2\)" "N2-d: il messaggio della riga rosso non porta la cornice" -- r93 "$T/n2b.md" --evidence "$T/ev93-fr2" --run-dir "$T/n2d.run"
+# a probe whose expected text is only in the frame: no limite_dimostrato
+{ spec93 "$F93" 'rosso se: `f is not a function`' '—'; printf '%s\n' "- ⚠️ Rischio da verificare in test-red: f non regge — sonda: T1 — decisione: $KR — se vera: «TroppoProfondo»"; } > "$T/n2d-sonda.md"
+VT_FR3=${VT_FR/expect(f()).toBe(1)/expect(f()).toBe(TroppoProfondo)}
+ev93 "$T/ev93-fr3" "$VT_FR3"
+regrip2 "$T/n2d-s.run" $KR
+expect 0 "^rosso T1: dimostrato " "N2-d: sonda col testo atteso solo nella cornice = nessun limite_dimostrato" -- r93 "$T/n2d-sonda.md" --evidence "$T/ev93-fr3" --run-dir "$T/n2d-s.run"
+# JUnit (pytest): the > and E lines are the text pytest prints for the assertion: untouched
+JU_PYT='<testcase classname="tests.test_calc" name="test_somma"><failure message="assert 0 == 1">&gt;       assert f() == 1
+E       assert 0 == 1
+tests/test_calc.py:4: AssertionError</failure></testcase>'
+mkev "$T/ev93-ju" "$JU_PYT" FAIL " ✓ tests/fmt.test.ts  (1 test) 3ms" PASS
+spec93 '`modules/api/tests/test_calc.py::test_somma`' 'rosso se: `assert 0 == 1`' '—' > "$T/n2d-ju.md"
+expect 0 "^rosso T1: dimostrato modules/api/tests/test_calc.py:4 " "N2-d: JUnit (pytest) con le righe > ed E = dimostrato come prima" -- r93 "$T/n2d-ju.md" --evidence "$T/ev93-ju" --run-dir "$T/n2d.run"
+if mutpc n2d 's/^        msg = senza_cornice(raw) if cornice else nrm(raw)  # CORNICE-VT$/        msg = nrm(raw)/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova N2-d: con nrm del corpo intero il testo della cornice torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-n2d/plan-check.sh" rossi "$T/n2d-src.md" --evidence "$T/ev93-fr" --run-dir "$T/n2d.run"
+else echo "FAIL [controprova N2-d: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# ── 1.9.4 (A): a vitest name that no case of the log carries, next to similar reds of its file no T claims (the last
+#    segment equal to the vitest leaf of the name, or «<leaf> (<something>)") = nome_non_attribuito, with the name to write ──
+F94='`modules/app/apps/admin/tests/a.test.ts::vale due` (nuovo)'
+spec93 "$F94" 'rosso se: `expected 1 to be 2`' '—' > "$T/a94.md"
+ev93 "$T/ev94-ia" "$(vtl 1 "$(vtb 'somma > uno > vale due (x)' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: nome_non_attribuito — nessun caso del log è attribuito a «vale due» .*rossi nel suo file con nomi simili: tests/a.test.ts > somma > uno > vale due \(x\) — se il test è uno di questi, nominalo come lo stampa vitest: «modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(x\)»" "1.9.4 A (ii-a): it.each (x non e' un describe), nome di sola foglia = nome_non_attribuito col nome da scrivere (1.9.3: verde)" -- r93 "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
+expect 1 "^rossi: esito=STOP — T1: nessun caso del log è attribuito a «vale due»" "1.9.4 A (ii-a): il riassunto comincia col rimedio" -- r93 "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
+refute "^conflitto:" "1.9.4 A (ii-a): il blocco preso in carico non e' un conflitto" -- r93 "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
+expect 0 '^\{"T1": \["tests/a.test.ts > somma > uno > vale due \(x\)"\]\}$' "1.9.4 A (ii-a): rossi.json non_attribuiti = {T1: [cid]}" -- "$FIC_PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["non_attribuiti"]))' "$T/a94.run/test-red/rossi.json"
+# (ii-b) with B switched off: a copy of nomi_test.py without RELAZIONE-VARIANTE (NOMI_TEST_PY)
+sed '/^    if varianti and segmenti is not None and _variante(P, C) is not None:   # RELAZIONE-VARIANTE$/,+1d' "$HERE/nomi_test.py" > "$T/nomi-senza-b.py"
+NT_SENZA_B=$(cygpath -m "$T/nomi-senza-b.py" 2>/dev/null || printf '%s' "$T/nomi-senza-b.py")
+cmp -s "$HERE/nomi_test.py" "$T/nomi-senza-b.py" && { echo "FAIL [1.9.4: la copia di nomi_test.py senza RELAZIONE-VARIANTE non e' cambiata]"; fail=$((fail+1)); }
+expect 1 "^rosso T1: nome_non_attribuito — .*rossi nel suo file con nomi simili: tests/a.test.ts > somma > uno > vale due \(uno\); tests/a.test.ts > somma > due > vale due \(due\) — .*«modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(uno\)»" "1.9.4 A (ii-b): matrice uno/due con intestazioni raggruppate, nome di sola foglia, B spento = nome_non_attribuito con due cid" -- env NOMI_TEST_PY="$NT_SENZA_B" bash "$PC" rossi "$T/a94.md" --evidence "$T/ev93-grp" --run-dir "$T/a94.run"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::somma > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/a94-c.md"
+ev93 "$T/ev94-ic" "$(vtl 1 "$(vtb 'altro > vale due' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: nome_non_attribuito — .*«modules/app/apps/admin/tests/a.test.ts::altro > vale due»" "1.9.4 A (ii-c): la stessa foglia in un altro describe, senza la riga verde = nome_non_attribuito (la foglia vitest, non quella del file)" -- r93 "$T/a94-c.md" --evidence "$T/ev94-ic" --run-dir "$T/a94.run"
+if mutpc fva 's/simile_vt(b\["segs"\]\[-1\], leaf_vt)\]  # SIMILE-FOGLIA-VT$/simile_vt(b["segs"][-1], leaf)]  # SIMILE-FOGLIA-VT/'; then
+  expect 1 "^rosso T1: verde " "controprova 1.9.4 A (ii-c): con la foglia del file («somma > vale due») A non scatta (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-fva/plan-check.sh" rossi "$T/a94-c.md" --evidence "$T/ev94-ic" --run-dir "$T/a94.run"
+else echo "FAIL [controprova 1.9.4 A foglia vitest: la mutazione non si applica]"; fail=$((fail+1)); fi
+spec93 '`modules/app/apps/admin/tests/a.test.ts::pathname > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/a94-d.md"
+ev93 "$T/ev94-id" "$(vtl 2 "$(vth 'pathname > uno > vale due (uno)')
+" "$(vtb 'pathname > due > vale due (due)' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: nome_non_attribuito — .*«modules/app/apps/admin/tests/a.test.ts::pathname > uno > vale due \(uno\)»" "1.9.4 A (ii-d): describe esterno senza quello della variante, senza il record dell'intero file (1.9.5: B lo chiede) = nome_non_attribuito col nome da scrivere" -- r93 "$T/a94-d.md" --evidence "$T/ev94-id" --run-dir "$T/a94.run"
+bash "$PC" esiti "$T/a94.md" --evidence "$T/ev94-ia" --out "$T/a94-es.json" > "$T/a94-es.out" 2>&1
+expect 0 "^esito T1: nome_non_attribuito$" "1.9.4 A (iii): esiti = nome_non_attribuito, mai verde" -- cat "$T/a94-es.out"
+expect 0 "^nome_non_attribuito \|\|$" "1.9.4 A (iii): esiti JSON esito nome_non_attribuito e riga_errore vuota" -- "$FIC_PY" -c 'import json,sys; t=json.load(open(sys.argv[1],encoding="utf-8"))["test"]["T1"]; print(t["esito"], "|%s|" % t["riga_errore"])' "$T/a94-es.json"
+ev93 "$T/ev94-iva" "$(printf '%s\n' ' ✓ tests/a.test.ts  (1 test) 5ms' '      Tests  1 passed (1)')"
+expect 1 "^rosso T1: verde " "1.9.4 A (iv-a): nessun blocco FAIL nel file = verde (STOP red_green), invariato" -- r93 "$T/a94.md" --evidence "$T/ev94-iva" --run-dir "$T/a94.run"
+# the guards of the strictness of A: green with and without A, red with their mutant
+ev93 "$T/ev94-ivb" "$(vtl 1 "$(vtb 'somma > vale tre' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: verde " "1.9.4 A (iv-b): un rosso estraneo nello stesso file = T1 verde" -- r93 "$T/a94.md" --evidence "$T/ev94-ivb" --run-dir "$T/a94.run"
+expect 1 "^conflitto: tests/a.test.ts > somma > vale tre — " "1.9.4 A (iv-b): il rosso estraneo resta un conflitto" -- r93 "$T/a94.md" --evidence "$T/ev94-ivb" --run-dir "$T/a94.run"
+if mutpc simt 's/^    return s == f or re.fullmatch(.*  # SIMILE$/    return True/'; then
+  expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 A (iv-b): con simile sempre vero il rosso estraneo diventa nome_non_attribuito (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-simt/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ivb" --run-dir "$T/a94.run"
+else echo "FAIL [controprova 1.9.4 A simile: la mutazione non si applica]"; fail=$((fail+1)); fi
+ev93 "$T/ev94-ivc" "$(vtl 1 "$(vtb 'somma > vale due volte' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: verde " "1.9.4 A (iv-c): un prefisso con lo spazio (vale due volte) non e' simile = T1 verde (D1-bis)" -- r93 "$T/a94.md" --evidence "$T/ev94-ivc" --run-dir "$T/a94.run"
+expect 1 "^conflitto: tests/a.test.ts > somma > vale due volte — " "1.9.4 A (iv-c): il prefisso resta un conflitto" -- r93 "$T/a94.md" --evidence "$T/ev94-ivc" --run-dir "$T/a94.run"
+if mutpc simp 's/^    return s == f or re.fullmatch(.*  # SIMILE$/    return s == f or s.startswith(f + " ")/'; then
+  expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 A (iv-c): con la forma della proposta (prefisso + spazio) il prefisso diventa nome_non_attribuito (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-simp/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ivc" --run-dir "$T/a94.run"
+else echo "FAIL [controprova 1.9.4 A prefisso: la mutazione non si applica]"; fail=$((fail+1)); fi
+spec93 "$F94" 'rosso se: `expected 1 to be 2`' '—' "| T2 | RF1 | \`modules/app/apps/admin/tests/a.test.ts::somma > vale due (x)\` (nuovo) | rosso se: \`expected 1 to be 2\` | — |" > "$T/a94-ivd.md"
+ev93 "$T/ev94-ivd" "$(vtl 1 "$(vtb 'somma > vale due (x)' "$AS2" "$L7")
+")"
+expect 1 "^rosso T1: verde " "1.9.4 A (iv-d): il blocco simile reclamato da un T successivo = T1 resta verde" -- r93 "$T/a94-ivd.md" --evidence "$T/ev94-ivd" --run-dir "$T/a94.run"
+expect 1 "^rosso T2: dimostrato " "1.9.4 A (iv-d): T2 dimostrato sul suo blocco" -- r93 "$T/a94-ivd.md" --evidence "$T/ev94-ivd" --run-dir "$T/a94.run"
+if mutpc dt '/^        q = \[b for b in q if b\["own"\] is None\]  # DOPO-TUTTI$/d'; then
+  expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 A (iv-d): A valutato al momento di T1 (senza DOPO-TUTTI) prende il blocco di T2 (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-dt/plan-check.sh" rossi "$T/a94-ivd.md" --evidence "$T/ev94-ivd" --run-dir "$T/a94.run"
+else echo "FAIL [controprova 1.9.4 A DOPO-TUTTI: la mutazione non si applica]"; fail=$((fail+1)); fi
+spec93 '`modules/app/apps/admin/tests/a.test.ts::a > works` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/a94-ivf.md"
+ev93 "$T/ev94-ivf" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   ✓ works 1ms' '   × works 2ms' \
+  ' FAIL  tests/a.test.ts > b > works' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: verde " "1.9.4 A (iv-f): T1 verde nell'albero del file (✓ works) accanto a un rosso estraneo b > works = resta verde" -- r93 "$T/a94-ivf.md" --evidence "$T/ev94-ivf" --run-dir "$T/a94.run"
+expect 0 "^1$" "1.9.4 A (iv-f): il rosso estraneo b > works resta un conflitto (uno)" -- bash -c 'bash "$1" rossi "$2" --evidence "$3" --run-dir "$4" | grep -c "^conflitto: tests/a.test.ts > b > works — "' _ "$PC" "$T/a94-ivf.md" "$T/ev94-ivf" "$T/a94.run"
+refute "nominalo" "1.9.4 A (iv-f): nessun rimedio verso il rosso estraneo" -- r93 "$T/a94-ivf.md" --evidence "$T/ev94-ivf" --run-dir "$T/a94.run"
+expect 0 "^esito T1: verde$" "1.9.4 A (iv-f'): lo stesso log come ingresso di D3-A: esiti = verde" -- bash "$PC" esiti "$T/a94-ivf.md" --evidence "$T/ev94-ivf" --out "$T/a94-ivf.json"
+if mutpc fvt 's/^                if q and not vis:  # VERDE-NELL-ALBERO$/                if q:/'; then
+  expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 A (iv-f): senza VERDE-NELL-ALBERO il T verde diventa nome_non_attribuito col rimedio sbagliato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-fvt/plan-check.sh" rossi "$T/a94-ivf.md" --evidence "$T/ev94-ivf" --run-dir "$T/a94.run"
+  expect 0 "^esito T1: nome_non_attribuito$" "controprova 1.9.4 A (iv-f'): senza VERDE-NELL-ALBERO esiti da' nome_non_attribuito (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-fvt/plan-check.sh" esiti "$T/a94-ivf.md" --evidence "$T/ev94-ivf" --out "$T/a94-ivf.json"
+else echo "FAIL [controprova 1.9.4 A VERDE-NELL-ALBERO: la mutazione non si applica]"; fail=$((fail+1)); fi
+{ spec93 "$F94" 'rosso se: `expected 1 to be 2`' '—'; printf '%s\n' "- ⚠️ Rischio da verificare in test-red: la somma non regge — sonda: T1 — decisione: $KR — se vera: «TroppoProfondo»"; } > "$T/a94-sonda.md"
+regrip2 "$T/a94-s.run" $KR
+expect 1 "^rosso T1: nome_non_attribuito " "1.9.4 A (iv-e): riga con sonda valida e nome non attribuito = nome_non_attribuito (STOP), non sonda_smentita" -- r93 "$T/a94-sonda.md" --evidence "$T/ev94-ia" --run-dir "$T/a94-s.run"
+if mutpc nna 's/^\( *\)if out\[tid\]\[0\] == "verde":  # NOME-NON-ATTRIBUITO.*$/\1if False:/'; then
+  expect 1 "^rosso T1: verde " "controprova 1.9.4 A: senza NOME-NON-ATTRIBUITO (ii-a) torna verde (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-nna/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
+  expect 1 "^conflitto: tests/a.test.ts > somma > uno > vale due \(x\) — " "controprova 1.9.4 A: senza NOME-NON-ATTRIBUITO il blocco torna un conflitto (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-nna/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ia" --run-dir "$T/a94.run"
+else echo "FAIL [controprova 1.9.4 A: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# 1.9.4 (review 2): vti <dir> <test file under the module> <case>…: the record of a whole-file run of the counterproof
+# (counterproof.sh --senza-mutazione, an «intero» entry) as rossi --intero reads it; <case> = «<segments joined by |>=
+# <verde|rosso|saltato>», the segments as the JSON report of vitest gives them (ancestorTitles, a leading empty one, title)
+vti() { local d=$1 f=$2; shift 2; mkdir -p "$d"; "$FIC_PY" - "$d/intero-${f//\//_}.json" "modules/app/apps/admin/$f" "$@" <<'PY'
+import json, sys
+casi = []
+for a in sys.argv[3:]:
+    s, e = a.rsplit("=", 1)
+    seg = s.split("|")
+    casi.append({"test_id": " ".join(seg).strip(), "nome": seg[-1], "esito": e, "segmenti": seg, "messaggio": ""})
+json.dump({"id": "intero-1", "file": sys.argv[2], "intero": True, "test": {"percorso": sys.argv[2]}, "esito": "rosso",
+           "controprova": "-", "senza_mutazione": True, "casi": casi, "casi_completo": True, "file_fallito": False},
+          open(sys.argv[1], "w", encoding="utf-8"))
+PY
+}
+# the matrix uno/due of the log VT_GRP, every variant red (and another green case of the file)
+vti "$T/int-grp" tests/a.test.ts '|somma|uno|vale due (uno)=rosso' '|somma|due|vale due (due)=rosso' '|somma|altro=verde'
+# 1.9.4 (review 3): each record agrees with the log it goes with (the number of tests of the file, its red cases)
+vti "$T/int-calc" tests/a.test.ts '|somma|uno|calc|vale due (uno)=rosso' '|somma|due|calc|vale due (due)=verde'
+vti "$T/int-dp" tests/a.test.ts '|uno|vale due (uno)=rosso' '|due|vale due (due)=verde'
+vti "$T/int-x" tests/a.test.ts '|somma|vale due (somma)=rosso' '|x|vale due (x)=verde'
+vti "$T/int-idv" tests/a.test.ts '|somma|uno|vale due (uno)=rosso' '|somma|due|vale due (due)=verde'
+
+# ── 1.9.4 (B): the source title of an `it` run by a describe matrix (one describe per target, the title with the suffix
+#    « (<target>)») is `uguale` to each printed variant «… > uno > vale due (uno)» ──────────────────────────────────────
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B (i): nome di sola foglia, matrice uno/due con intestazioni raggruppate = dimostrato (1.9.3: verde + conflitti)" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
+expect 0 "^rossi: esito=OK" "1.9.4 B (i): esito OK" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
+refute "^(conflitto|gemello):" "1.9.4 B (i): nessun conflitto, nessun gemello (le varianti sono di T1)" -- r93 "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: nome_non_attribuito" "controprova 1.9.4 B: relazione senza RELAZIONE-VARIANTE (NOMI_TEST_PY) = (i) torna STOP (rosso)" -- env NOMI_TEST_PY="$NT_SENZA_B" bash "$PC" rossi "$T/a94.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b94.run"
+# 1.9.5: the plan names the test with the describe of its source, «somma > vale due», and the variant describe sits
+# between it and the title (describeMatrix("somma", …): «somma > uno > vale due (uno)»), the shape of N2-maat-7
+spec93 '`modules/app/apps/admin/tests/a.test.ts::somma > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/b95.md"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.5 B: nome col describe del sorgente (somma > vale due), la variante dentro (somma > uno > vale due (uno)) = dimostrato (1.9.4: nome_non_attribuito)" -- r93 "$T/b95.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b95.run"
+expect 0 "^rossi: esito=OK" "1.9.5 B: esito OK, nessun conflitto" -- r93 "$T/b95.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b95.run"
+refute "^(conflitto|gemello):" "1.9.5 B: nessun conflitto, nessun gemello (le varianti sono di T1)" -- r93 "$T/b95.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b95.run"
+expect 1 "^rosso T1: nome_non_attribuito " "1.9.5 B: lo stesso nome senza il record dell'intero file = resta nome_non_attribuito (fail-closed)" -- r93 "$T/b95.md" --evidence "$T/ev93-grp" --run-dir "$T/b95.run"
+sed '/^    if k >= 1 and len(C) >= k + 2 and C\[len(C) - 2 - k:len(C) - 2\] == P\[:-1\] and C\[-2\] \\$/,+2d' "$HERE/nomi_test.py" > "$T/nomi-senza-interna.py"
+NT_SENZA_I=$(cygpath -m "$T/nomi-senza-interna.py" 2>/dev/null || printf '%s' "$T/nomi-senza-interna.py")
+cmp -s "$HERE/nomi_test.py" "$T/nomi-senza-interna.py" && { echo "FAIL [1.9.5: la copia di nomi_test.py senza VARIANTE-INTERNA non e' cambiata]"; fail=$((fail+1)); }
+expect 1 "^rosso T1: nome_non_attribuito " "controprova 1.9.5 B: nomi_test senza VARIANTE-INTERNA (NOMI_TEST_PY) = somma > vale due torna nome_non_attribuito (rosso)" -- env NOMI_TEST_PY="$NT_SENZA_I" bash "$PC" rossi "$T/b95.md" --evidence "$T/ev93-grp" --intero "$T/int-grp" --run-dir "$T/b95.run"
+VT_PRJ2=$(printf '%s\n' ' ❯ |web| tests/a.test.ts  (1 test | 1 failed) 5ms' ' ❯ |node| tests/a.test.ts  (1 test | 1 failed) 5ms' \
+  ' FAIL  |web| tests/a.test.ts > somma > vale due' "$AS2" "$L7" "$VSEP[1/2]$VSEP" \
+  ' FAIL  |node| tests/a.test.ts > somma > vale due' "$AS2" "$L7" "$VSEP[2/2]$VSEP" '      Tests  2 failed (2)')
+ev93 "$T/ev94-prj" "$VT_PRJ2"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B (i-e): progetti veri |web| e |node| con nome di sola foglia = due target come prima, dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-prj" --run-dir "$T/b94.run"
+refute "^(conflitto|gemello):" "1.9.4 B (i-e): progetti veri, nessun conflitto ne' gemello" -- r93 "$T/a94.md" --evidence "$T/ev94-prj" --run-dir "$T/b94.run"
+
+# ── 1.9.4 (B-severa): a name that claims the variants covers them all: each variant proven on its own (OGNI-VARIANTE),
+#    a variant green on the base listed by the tree of the file = variante_verde (VARIANTE-VERDE) ─────────────────────
+ev93 "$T/ev94-ib" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7")
+" "$(vtb 'somma > due > vale due (due)' 'TypeError: f is not a function' "$L7")
+")"
+expect 1 "^rosso T1: rosso_diverso modules/app/apps/admin/tests/a.test.ts:7 — variante tests/a.test.ts > somma > due > vale due \(due\): " "1.9.4 B-severa (i-b): la variante due rossa per un TypeError = rosso_diverso col motivo della variante" -- r93 "$T/a94.md" --evidence "$T/ev94-ib" --intero "$T/int-grp" --run-dir "$T/b94.run"
+ev93 "$T/ev94-ic2" "$(vtl 2 "$(vtb 'somma > uno > vale due (uno)' "$AS2" "$L7")
+" "$(vtb 'somma > due > vale due (due)' "$AS2")
+")"
+expect 1 "^rosso T1: rosso_senza_asserzione — variante tests/a.test.ts > somma > due > vale due \(due\): " "1.9.4 B-severa (i-c): la variante due senza la posizione nel file del test = rosso_senza_asserzione sulla variante" -- r93 "$T/a94.md" --evidence "$T/ev94-ic2" --intero "$T/int-grp" --run-dir "$T/b94.run"
+ev93 "$T/ev94-idv" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   × vale due (uno) 2ms' '   ✓ vale due (due) 1ms' \
+  ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:7 — la variante (somma > due > )?vale due \(due\) è verde sulla base mentre tests/a.test.ts > somma > uno > vale due \(uno\) è rossa: .*«modules/app/apps/admin/tests/a.test.ts::somma > uno > vale due \(uno\)»" "1.9.4 B-severa (i-d): solo la variante uno rossa, ✓ vale due (due) nell'albero = variante_verde" -- r93 "$T/a94.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b94.run"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B-severa (i-d): lo stesso log col nome intero della variante uno = dimostrato (N2-b invariato)" -- r93 "$T/n2b.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: variante_verde " "1.9.5 B-severa: somma > vale due (la variante dentro il describe del piano) con la variante due verde = variante_verde" -- r93 "$T/b95.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b95.run"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::calc > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/b94-f.md"
+ev93 "$T/ev94-if" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   × vale due (uno) 2ms' '   ✓ vale due (due) 1ms' \
+  ' FAIL  tests/a.test.ts > somma > uno > calc > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: variante_verde " "1.9.4 B-severa (i-f): nome con describe (calc > vale due), ✓ vale due (due) = variante_verde (la foglia vitest)" -- r93 "$T/b94-f.md" --evidence "$T/ev94-if" --intero "$T/int-calc" --run-dir "$T/b94.run"
+# 1.9.4 (review 3): the record agrees with the log, so the green variant is in it too and OGNI-VARIANTE-ROSSA (JSON)
+# catches it as well: the mutants of the log check VARIANTE-VERDE also drop OGNI-VARIANTE-ROSSA, each guard on its own
+if mutpc fgl '/# VARIANTE-VERDE$/s/re\.escape(leaf_vt)/re.escape(leaf)/; s/^\( *\)if e != "rosso":  # OGNI-VARIANTE-ROSSA$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa (i-f): VARIANTE-VERDE con la foglia del file («calc > vale due») = dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-fgl/plan-check.sh" rossi "$T/b94-f.md" --evidence "$T/ev94-if" --intero "$T/int-calc" --run-dir "$T/b94.run"
+else echo "FAIL [controprova 1.9.4 B-severa foglia vitest: la mutazione non si applica]"; fail=$((fail+1)); fi
+bash "$PC" esiti "$T/a94.md" --evidence "$T/ev94-ib" --out "$T/b94-ig.json" > /dev/null 2>&1
+expect 0 "^nome_non_attribuito \|\|$" "1.9.4 B-severa (i-g), review 2: esiti non legge il JSON del file intero, le varianti non si reclamano (nome_non_attribuito, mai dimostrato)" -- "$FIC_PY" -c 'import json,sys; t=json.load(open(sys.argv[1],encoding="utf-8"))["test"]["T1"]; print(t["esito"], "|%s|" % t["riga_errore"])' "$T/b94-ig.json"
+spec93 '`modules/app/apps/admin/tests/a.test.ts::uno > vale due` (nuovo)' 'rosso se: `expected 1 to be 2`' '—' > "$T/b94-h.md"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 B-severa (i-h): il nome sceglie la variante uno col suo describe, ✓ vale due (due) = dimostrato (NOME-SCEGLIE-VARIANTE)" -- r93 "$T/b94-h.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b94.run"
+expect 1 "^rosso T1: variante_verde " "1.9.4 B-severa (i-f): col salto, calc non e' il describe della variante = resta variante_verde" -- r93 "$T/b94-f.md" --evidence "$T/ev94-if" --intero "$T/int-calc" --run-dir "$T/b94.run"
+if mutpc salto 's/^\( *\)if out\[tid\]\[0\] == "dimostrato" and not sceglie:  # NOME-SCEGLIE-VARIANTE$/\1if out[tid][0] == "dimostrato":/'; then
+  expect 1 "^rosso T1: variante_verde " "controprova 1.9.4 B-severa (i-h): senza il salto il nome che sceglie la variante diventa variante_verde (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-salto/plan-check.sh" rossi "$T/b94-h.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b94.run"
+else echo "FAIL [controprova 1.9.4 B-severa salto: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc ogv 's/^\( *\)if any(nomi().variante(.*  # OGNI-VARIANTE$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa: senza OGNI-VARIANTE (i-b) torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ogv/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-ib" --intero "$T/int-grp" --run-dir "$T/b94.run"
+else echo "FAIL [controprova 1.9.4 OGNI-VARIANTE: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc vv 's/^\( *\)if nomi().variante(T\["name"\], s) or .*  # VARIANTE-VERDE$/\1if False:/; s/^\( *\)if e != "rosso":  # OGNI-VARIANTE-ROSSA$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa: senza VARIANTE-VERDE (i-d) torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vv/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b94.run"
+else echo "FAIL [controprova 1.9.4 VARIANTE-VERDE: la mutazione non si applica]"; fail=$((fail+1)); fi
+# the green variant printed with its describes («✓ somma > due > vale due (due)»): the multi-segment branch of VARIANTE-VERDE
+ev93 "$T/ev94-vvm" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   ✓ somma > due > vale due (due) 1ms' \
+  ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:7 — la variante somma > due > vale due \(due\) è verde " "1.9.4 B-severa (review): ✓ somma > due > vale due (due) con i describe nell albero = variante_verde (ramo a piu segmenti)" -- r93 "$T/a94.md" --evidence "$T/ev94-vvm" --intero "$T/int-idv" --run-dir "$T/b94.run"
+if mutpc vvm 's/^\( *\)if nomi().variante(T\["name"\], s) or (len(s) == 1/\1if (len(s) == 1/; s/^\( *\)if e != "rosso":  # OGNI-VARIANTE-ROSSA$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa (review): senza il ramo a piu segmenti di VARIANTE-VERDE la variante verde coi describe torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vvm/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-vvm" --intero "$T/int-idv" --run-dir "$T/b94.run"
+  expect 1 "^rosso T1: variante_verde " "controprova 1.9.4 B-severa (review): il mutante tiene il ramo di sola foglia ((i-d) resta variante_verde)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vvm/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b94.run"
+else echo "FAIL [controprova 1.9.4 VARIANTE-VERDE a piu segmenti: la mutazione non si applica]"; fail=$((fail+1)); fi
+# ── 1.9.4 (vi): the shape of a benchmark record, generic names: two test files of the plan, a describe matrix uno/due
+#    with names of the leaf only and grouped headers (T1), a T in a file without a matrix (T2). Each T proven, no conflict ─
+spec93 "$F94" 'rosso se: `expected 1 to be 2`' '—' "| T2 | RF1 | \`modules/app/apps/admin/tests/b.test.ts::somma > vale tre\` (nuovo) | rosso se: \`expected 1 to be 2\` | — |" |
+  sed 's#^- `modules/app/apps/admin/tests/a.test.ts` (nuovo)$#&\n- `modules/app/apps/admin/tests/b.test.ts` (nuovo)#' > "$T/m94.md"
+ev93 "$T/ev94-m" " ❯ tests/a.test.ts  (3 tests | 2 failed) 5ms
+ ❯ tests/b.test.ts  (1 test | 1 failed) 3ms
+$VSEP Failed Tests 3 $VSEP
+ FAIL  tests/a.test.ts > somma > uno > vale due (uno)
+ FAIL  tests/a.test.ts > somma > due > vale due (due)
+$AS2
+$L7
+$VSEP[1/3]$VSEP
+ FAIL  tests/b.test.ts > somma > vale tre
+$AS2
+ ❯ tests/b.test.ts:5:15
+$VSEP[2/3]$VSEP
+      Tests  3 failed | 1 passed (4)"
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 (vi) forma del record: T1 di sola foglia sulla matrice uno/due raggruppata = dimostrato" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --intero "$T/int-grp" --run-dir "$T/m94.run"
+expect 0 "^rosso T2: dimostrato modules/app/apps/admin/tests/b.test.ts:5 " "1.9.4 (vi) forma del record: T2 nel file senza matrice = dimostrato" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --intero "$T/int-grp" --run-dir "$T/m94.run"
+expect 0 "^rossi: esito=OK" "1.9.4 (vi) forma del record: esito OK" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --intero "$T/int-grp" --run-dir "$T/m94.run"
+refute "^(conflitto|gemello):" "1.9.4 (vi) forma del record: nessun conflitto, nessun gemello" -- r93 "$T/m94.md" --evidence "$T/ev94-m" --intero "$T/int-grp" --run-dir "$T/m94.run"
+
+# ── 1.9.4 (review): B only on a describe matrix. A literal test of the plan name in the file (a FAIL block or a line of
+#    the tree) or a single variant = no variant claimed: «vale due (somma)» under describe somma is another test ────────
+ev93 "$T/ev94-lit" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 12ms' '   ❯ tests/a.test.ts > somma > vale due (somma)' \
+  '     → expected 1 to be 2 // Object.is equality' ' FAIL  tests/a.test.ts > somma > vale due (somma)' "$AS2" ' ❯ tests/a.test.ts:1:113' \
+  "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+for rv in a94 a94-c; do
+  expect 1 "^rossi: esito=STOP" "1.9.4 review (MAJOR): «vale due» verde e «vale due (somma)» rosso sotto describe somma, piano $rv = STOP" -- r93 "$T/$rv.md" --evidence "$T/ev94-lit" --run-dir "$T/r94.run"
+  refute "^rosso T1: dimostrato" "1.9.4 review (MAJOR): piano $rv, il test letterale «vale due (somma)» non e' una variante del nome (mai dimostrato)" -- r93 "$T/$rv.md" --evidence "$T/ev94-lit" --run-dir "$T/r94.run"
+done
+ev93 "$T/ev94-lit2" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   ✓ vale due 1ms' '   × vale due > vale due (vale due) 2ms' \
+  ' FAIL  tests/a.test.ts > vale due > vale due (vale due)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: verde " "1.9.4 review (MAJOR): describe «vale due» con «vale due (vale due)» rosso e ✓ vale due nell'albero = verde (STOP)" -- r93 "$T/a94.md" --evidence "$T/ev94-lit2" --run-dir "$T/r94.run"
+ev93 "$T/ev94-lit3" "$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 2 failed) 5ms' '   ✓ vale due 1ms' '   × vale due (uno) 2ms' '   × vale due (due) 2ms' \
+  ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' ' FAIL  tests/a.test.ts > somma > due > vale due (due)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" \
+  '      Tests  2 failed | 1 passed (3)')"
+expect 1 "^rosso T1: verde " "1.9.4 review (MAJOR): matrice uno/due e il test letterale ✓ vale due nell'albero = T1 giudicato sul letterale, verde (STOP)" -- r93 "$T/a94.md" --evidence "$T/ev94-lit3" --run-dir "$T/r94.run"
+ev93 "$T/ev94-lit4" "$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 3 failed) 5ms' ' FAIL  tests/a.test.ts > somma > vale due' "$AS2" "$L7" "$VSEP[1/2]$VSEP" \
+  ' FAIL  tests/a.test.ts > somma > uno > vale due (uno)' ' FAIL  tests/a.test.ts > somma > due > vale due (due)' 'TypeError: f is not a function' \
+  "$L7" "$VSEP[2/2]$VSEP" '      Tests  3 failed (3)')"
+expect 1 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 review (MAJOR): il test letterale rosso accanto alla matrice = T1 dimostrato sul letterale, le varianti non sono sue" -- r93 "$T/a94.md" --evidence "$T/ev94-lit4" --run-dir "$T/r94.run"
+expect 1 "^conflitto: tests/a.test.ts > somma > uno > vale due \(uno\) — " "1.9.4 review (MAJOR): accanto al letterale la variante rossa e' un conflitto, non di T1" -- r93 "$T/a94.md" --evidence "$T/ev94-lit4" --run-dir "$T/r94.run"
+if mutpc mvt 's/^\( *\)var = matrice_vt(.*$/\1var = True/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza la guardia della matrice il test letterale «vale due (somma)» torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mvt/plan-check.sh" rossi "$T/a94-c.md" --evidence "$T/ev94-lit" --intero "$T/int-x" --run-dir "$T/r94.run"
+else echo "FAIL [controprova 1.9.4 review guardia: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc mvn 's/^    return len(vs) >= 2  # MATRICE-VT$/    return True/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza le due varianti (MATRICE-VT) una sola variante torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mvn/plan-check.sh" rossi "$T/a94-c.md" --evidence "$T/ev94-lit" --intero "$T/int-x" --run-dir "$T/r94.run"
+else echo "FAIL [controprova 1.9.4 review MATRICE-VT: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc mla 's/^\( *\)if vs is None or any(len(x) == 1 and x\[0\] == leaf_vt for x in casi):  # LETTERALE-ALBERO$/\1if vs is None:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza LETTERALE-ALBERO la matrice col letterale verde torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mla/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-lit3" --intero "$T/int-grp" --run-dir "$T/r94.run"
+else echo "FAIL [controprova 1.9.4 review LETTERALE-ALBERO: la mutazione non si applica]"; fail=$((fail+1)); fi
+# the describe the plan names is the describe of the variant (C[:-1] == P[:-1]): no choice, the green variant counts
+ev93 "$T/ev94-dp" "$(printf '%s\n' ' ❯ tests/a.test.ts  (2 tests | 1 failed) 5ms' '   × vale due (uno) 2ms' '   ✓ vale due (due) 1ms' \
+  ' FAIL  tests/a.test.ts > uno > vale due (uno)' "$AS2" "$L7" "$VSEP[1/1]$VSEP" '      Tests  1 failed | 1 passed (2)')"
+expect 1 "^rosso T1: variante_verde " "1.9.4 review (MAJOR): il piano «uno > vale due» nomina il describe della variante uno, ✓ vale due (due) = variante_verde" -- r93 "$T/b94-h.md" --evidence "$T/ev94-dp" --intero "$T/int-dp" --run-dir "$T/r94.run"
+if mutpc mdp 's/^\( *\)and not any(b\["segs"\]\[:-1\] == pre for b in rb)   # DESCRIBE-DEL-PIANO.*$/\1and True/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review: senza DESCRIBE-DEL-PIANO il describe del piano diventa una scelta, dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-mdp/plan-check.sh" rossi "$T/b94-h.md" --evidence "$T/ev94-dp" --intero "$T/int-dp" --run-dir "$T/r94.run"
+else echo "FAIL [controprova 1.9.4 review DESCRIBE-DEL-PIANO: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# ── 1.9.4 (review 2): the text log of vitest (CI) never prints a green, skipped or todo case: a variant claim needs the
+#    whole-file record of the counterproof (rossi --intero). The logs in the shape of real vitest 1.6.1 runs ───────────
+VT_A1=$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 2 failed) 14ms' '   ❯ tests/a.test.ts > somma > a > vale due (a)' \
+  '     → expected 1 to be 2 // Object.is equality' '   ❯ tests/a.test.ts > somma > b > vale due (b)' '     → expected 1 to be 2 // Object.is equality' \
+  "$VSEP Failed Tests 2 $VSEP" ' FAIL  tests/a.test.ts > somma > a > vale due (a)' "$AS2" ' ❯ tests/a.test.ts:4:72' "$VSEP[1/2]$VSEP" \
+  ' FAIL  tests/a.test.ts > somma > b > vale due (b)' "$AS2" ' ❯ tests/a.test.ts:5:72' "$VSEP[2/2]$VSEP" ' Test Files  1 failed (1)' \
+  '      Tests  2 failed | 1 passed (3)')
+ev93 "$T/ev94-a1" "$VT_A1"
+expect 1 "^rossi: esito=STOP" "1.9.4 review 2: matrice a/b nel log senza il record del file intero = STOP (le varianti non si reclamano)" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run"
+expect 0 '^\["modules/app/apps/admin/tests/a.test.ts"\]$' "1.9.4 review 2: rossi.json intero_richiesto elenca il file della matrice" -- "$FIC_PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["intero_richiesto"]))' "$T/i94.run/test-red/rossi.json"
+r93 "$T/a94.md" --evidence "$T/ev94-ivb" --run-dir "$T/i94b.run" > /dev/null 2>&1
+expect 0 '^\[\]$' "1.9.4 review 2: nessuna matrice nel log = intero_richiesto vuoto" -- "$FIC_PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["intero_richiesto"]))' "$T/i94b.run/test-red/rossi.json"
+vti "$T/int-ab" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso' '|somma|altro=verde'
+expect 0 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:4 " "1.9.4 review 2: la matrice a/b col record del file intero, ogni variante rossa = dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-ab"
+# A1: the literal test «vale due» passed, skipped or todo in the JSON (never in the text log) = no claim, STOP
+for lt in verde saltato; do
+  vti "$T/int-a1-$lt" tests/a.test.ts "|somma|vale due=$lt" '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso'
+  for rv in a94 a94-c; do
+    expect 1 "^rossi: esito=STOP" "1.9.4 review 2 (A1): il test letterale «vale due» $lt nel JSON del file intero, piano $rv = STOP" -- r93 "$T/$rv.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a1-$lt"
+    refute "^rosso T1: dimostrato" "1.9.4 review 2 (A1): letterale $lt, piano $rv: mai dimostrato" -- r93 "$T/$rv.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a1-$lt"
+  done
+done
+if mutpc ilt 's/^\( *\)if any(nt.relazione(T\["name"\], .*  # LETTERALE-JSON$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 2: senza LETTERALE-JSON il letterale verde nascosto torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ilt/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a1-verde"
+else echo "FAIL [controprova 1.9.4 review 2 LETTERALE-JSON: la mutazione non si applica]"; fail=$((fail+1)); fi
+# A8: a third variant (c) green or skipped in the JSON, never printed by the text log = variante_verde
+for vc in verde saltato; do
+  vti "$T/int-a8-$vc" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso' "|somma|c|vale due (c)=$vc"
+done
+expect 1 "^rosso T1: variante_verde modules/app/apps/admin/tests/a.test.ts:4 — la variante somma > c > vale due \(c\) è verde sulla base mentre tests/a.test.ts > somma > a > vale due \(a\) è rossa" "1.9.4 review 2 (A8): la variante c verde nel JSON (il log non la stampa) = variante_verde" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a8-verde"
+expect 1 "^rosso T1: variante_verde .*la variante somma > c > vale due \(c\) è saltata o todo nel lancio del file intero" "1.9.4 review 2 (A8): la variante c saltata o todo nel JSON = variante_verde" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a8-saltato"
+if mutpc ovr 's/^\( *\)if e != "rosso":  # OGNI-VARIANTE-ROSSA$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 2: senza OGNI-VARIANTE-ROSSA la variante c verde torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ovr/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-a8-verde"
+else echo "FAIL [controprova 1.9.4 review 2 OGNI-VARIANTE-ROSSA: la mutazione non si applica]"; fail=$((fail+1)); fi
+# a single variant in the JSON (the log shows two) = no claim; a record not complete or with an error of the file = no claim
+# 1.9.4 (review 3): the same red cases as the log, one of them a title with « > » in one segment (not a variant)
+vti "$T/int-uno" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|b > vale due (b)=rosso' '|somma|altro=verde'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 2: una sola variante nel JSON del file intero = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-uno"
+if mutpc imj 's/^    if len({nt.variante(leaf_vt, x) for x in segs} - {None}) < 2:  # MATRICE-JSON$/    if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 2: senza MATRICE-JSON una sola variante nel JSON torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-imj/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-uno"
+else echo "FAIL [controprova 1.9.4 review 2 MATRICE-JSON: la mutazione non si applica]"; fail=$((fail+1)); fi
+for k in casi_completo file_fallito; do
+  mkdir -p "$T/int-$k"
+  "$FIC_PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); d[sys.argv[3]] = sys.argv[3] == "file_fallito"; json.dump(d, open(sys.argv[2],"w",encoding="utf-8"))' "$T/int-ab/intero-tests_a.test.ts.json" "$T/int-$k/intero-1.json" "$k"
+  expect 1 "^rossi: esito=STOP" "1.9.4 review 2: record del file intero con $k sfavorevole = STOP (le varianti non si reclamano)" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-$k"
+done
+if mutpc ius 's/^    if rec.get("casi_completo") is not True or rec.get("file_fallito") is not False or /    if /'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 2: senza INTERO-USABILE il record incompleto torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ius/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-casi_completo"
+else echo "FAIL [controprova 1.9.4 review 2 INTERO-USABILE: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc ich 's/^\( *\)_INTERO_VAR\[tid\] = intero_vt(T, leaf_vt, .*)$/\1_INTERO_VAR[tid] = []/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 2: senza il record (INTERO) la matrice del solo log torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ich/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run"
+else echo "FAIL [controprova 1.9.4 review 2 INTERO: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# ── 1.9.4 (review 3): the record and the log of the gates are two runs. R1: a case that exists only in the run of the
+#    gates (a test that reads the environment): the log declares 3 tests, the record holds 2 = no claim, STOP. The red
+#    cases of the log and of the record must be the same. R2: a title that holds « > » («a > vale due», one segment of
+#    the JSON) is the literal test of «vale due» at the level of the string, as the text log would print it ───────────
+vti "$T/int-r1" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 3 (R1): il log dichiara 3 test, il record del file intero 2 = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1"
+refute "^rosso T1: dimostrato" "1.9.4 review 3 (R1): conteggio diverso, mai dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1"
+if mutpc ico 's/^\( *\)if conteggio_vt(raw, trel) != (len(casi), len(nr)):  # INTERO-CONTEGGIO$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 3: senza INTERO-CONTEGGIO il caso del solo lancio dei gate torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ico/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1"
+else echo "FAIL [controprova 1.9.4 review 3 INTERO-CONTEGGIO: la mutazione non si applica]"; fail=$((fail+1)); fi
+vti "$T/int-r1r" tests/a.test.ts '|somma|a|vale due (a)=rosso' '|somma|c|vale due (c)=rosso' '|somma|altro=verde'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 3 (R1): un rosso del record che il log non ha (c invece di b) = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1r"
+if mutpc iro 's/^\( *\)if collections\.Counter(.*  # INTERO-ROSSI$/\1if False:/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 3: senza INTERO-ROSSI il rosso in piu del record torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-iro/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r1r"
+else echo "FAIL [controprova 1.9.4 review 3 INTERO-ROSSI: la mutazione non si applica]"; fail=$((fail+1)); fi
+vti "$T/int-r2" tests/a.test.ts '|somma|a > vale due=verde' '|somma|a|vale due (a)=rosso' '|somma|b|vale due (b)=rosso'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 3 (R2): il titolo «a > vale due» verde nel JSON e il letterale di «vale due» = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r2"
+refute "^rosso T1: dimostrato" "1.9.4 review 3 (R2): «a > vale due» verde, mai dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r2"
+if mutpc ils 's/ or nt\.letterale(T\["name"\], x) for x in segs):  # LETTERALE-JSON$/ for x in segs):  # LETTERALE-JSON/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 3: LETTERALE-JSON senza il confronto sulla stringa, «a > vale due» torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-ils/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-a1" --run-dir "$T/i94.run" --intero "$T/int-r2"
+else echo "FAIL [controprova 1.9.4 review 3 LETTERALE-JSON stringa: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# ── 1.9.4 (review 4): the per-file line gives the tests AND the failed; the red names count as a multiset; a second
+#    per-file line of the same file that disagrees (printed by a test) = no count. The logs of real vitest 1.6.1 runs ──
+# R4a: describe.each(['a','a','b']), one copy of «a» green in the gates (2 failed), all three red in the record
+VT_DUP=$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 2 failed) 337ms' '   ❯ tests/a.test.ts > a > vale due (a)' \
+  '     → expected 1 to be 2 // Object.is equality' '   ❯ tests/a.test.ts > b > vale due (b)' '     → expected 1 to be 2 // Object.is equality' \
+  "$VSEP Failed Tests 2 $VSEP" ' FAIL  tests/a.test.ts > a > vale due (a)' ' FAIL  tests/a.test.ts > b > vale due (b)' "$AS2" ' ❯ tests/a.test.ts:4:72' \
+  "$VSEP[1/1]$VSEP" ' Test Files  1 failed (1)' '      Tests  2 failed | 1 passed (3)')
+ev93 "$T/ev94-dup" "$VT_DUP"
+vti "$T/int-dup" tests/a.test.ts '|a|vale due (a)=rosso' '|a|vale due (a)=rosso' '|b|vale due (b)=rosso'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 4 (R4a): una copia di «a» verde nei gate, tre rossi nel record = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-dup" --run-dir "$T/i94.run" --intero "$T/int-dup"
+refute "^rosso T1: dimostrato" "1.9.4 review 4 (R4a): mai dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-dup" --run-dir "$T/i94.run" --intero "$T/int-dup"
+# each guard on its own: the failed of the line (the same red names, a line that says 1 failed) and the multiset (3
+# failed both, the same set {a, b}, a twice in the log and b twice in the record)
+ev93 "$T/ev94-dupf" "$(printf '%s\n' "$VT_DUP" | sed 's/(3 tests | 2 failed)/(3 tests | 1 failed)/')"
+vti "$T/int-dupf" tests/a.test.ts '|a|vale due (a)=rosso' '|b|vale due (b)=rosso' '|altro=verde'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 4: la riga del file dichiara 1 fallito, il record 2 rossi = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-dupf" --run-dir "$T/i94.run" --intero "$T/int-dupf"
+if mutpc icf 's/^    if conteggio_vt(raw, trel) != (len(casi), len(nr)):  # INTERO-CONTEGGIO$/    if (conteggio_vt(raw, trel) or (None,))[0] != len(casi):  # INTERO-CONTEGGIO/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 4: INTERO-CONTEGGIO senza i falliti della riga torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-icf/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-dupf" --run-dir "$T/i94.run" --intero "$T/int-dupf"
+else echo "FAIL [controprova 1.9.4 review 4 INTERO-CONTEGGIO falliti: la mutazione non si applica]"; fail=$((fail+1)); fi
+ev93 "$T/ev94-dupm" "$(printf '%s\n' ' ❯ tests/a.test.ts  (3 tests | 3 failed) 337ms' "$VSEP Failed Tests 3 $VSEP" ' FAIL  tests/a.test.ts > a > vale due (a)' \
+  ' FAIL  tests/a.test.ts > a > vale due (a)' ' FAIL  tests/a.test.ts > b > vale due (b)' "$AS2" ' ❯ tests/a.test.ts:4:72' "$VSEP[1/1]$VSEP" '      Tests  3 failed (3)')"
+vti "$T/int-dupm" tests/a.test.ts '|a|vale due (a)=rosso' '|b|vale due (b)=rosso' '|b|vale due (b)=rosso'
+expect 1 "^rossi: esito=STOP" "1.9.4 review 4: stessi nomi rossi come insieme, non come multinsieme = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-dupm" --run-dir "$T/i94.run" --intero "$T/int-dupm"
+if mutpc imu '/# INTERO-ROSSI$/s/collections\.Counter(/set(/g'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 4: INTERO-ROSSI come insieme torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-imu/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-dupm" --run-dir "$T/i94.run" --intero "$T/int-dupm"
+else echo "FAIL [controprova 1.9.4 review 4 INTERO-ROSSI multinsieme: la mutazione non si applica]"; fail=$((fail+1)); fi
+# R4b: a test prints « ✓ tests/a.test.ts  (3 tests) 1ms» after the real line (4 tests | 2 failed): two lines that
+# disagree = no count. The record of the counterproof without the case of the gates only (3 cases)
+VT_FAKE=$(printf '%s\n' ' ❯ tests/a.test.ts  (4 tests | 2 failed) 15ms' '   ❯ tests/a.test.ts > somma > a > vale due (a)' \
+  '     → expected 1 to be 2 // Object.is equality' '   ❯ tests/a.test.ts > somma > b > vale due (b)' '     → expected 1 to be 2 // Object.is equality' \
+  'stdout | tests/a.test.ts' ' ✓ tests/a.test.ts  (3 tests) 1ms' '' "$VSEP Failed Tests 2 $VSEP" ' FAIL  tests/a.test.ts > somma > a > vale due (a)' "$AS2" \
+  ' ❯ tests/a.test.ts:3:72' "$VSEP[1/2]$VSEP" ' FAIL  tests/a.test.ts > somma > b > vale due (b)' "$AS2" ' ❯ tests/a.test.ts:4:72' "$VSEP[2/2]$VSEP" \
+  ' Test Files  1 failed (1)' '      Tests  2 failed | 2 passed (4)')
+ev93 "$T/ev94-fake" "$VT_FAKE"
+expect 1 "^rossi: esito=STOP" "1.9.4 review 4 (R4b): una seconda riga del file stampata da un test, in disaccordo = STOP" -- r93 "$T/a94.md" --evidence "$T/ev94-fake" --run-dir "$T/i94.run" --intero "$T/int-ab"
+refute "^rosso T1: dimostrato" "1.9.4 review 4 (R4b): mai dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-fake" --run-dir "$T/i94.run" --intero "$T/int-ab"
+# the forged line first (it matches the record), the real one after: only the disagreement stops it
+ev93 "$T/ev94-fake1" "$(printf '%s\n' ' ✓ tests/a.test.ts  (3 tests | 2 failed) 1ms' "$VT_FAKE")"
+expect 1 "^rossi: esito=STOP" "1.9.4 review 4: la riga falsa prima di quella vera = STOP (disaccordo)" -- r93 "$T/a94.md" --evidence "$T/ev94-fake1" --run-dir "$T/i94.run" --intero "$T/int-ab"
+if mutpc icu 's/^    if not seen or None in seen or len(set(seen)) > 1:  # CONTEGGIO-UNICO$/    if not seen or None in seen:  # CONTEGGIO-UNICO/'; then
+  expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 review 4: senza CONTEGGIO-UNICO la prima riga, falsa, torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-icu/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-fake1" --run-dir "$T/i94.run" --intero "$T/int-ab"
+else echo "FAIL [controprova 1.9.4 review 4 CONTEGGIO-UNICO: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# ── 1.9.4 (D): the summary of a red no acceptance test claims, in a test file of the plan: «unattributed red», not
+#    «conflict with the existing suite» (conflitti and conflitti_suite of rossi.json unchanged) ─────────────────────────
+ev93 "$T/ev94-d" "$(vtl 2 "$(vtb 'somma > vale due' "$AS2" "$L7")
+" "$(vtb 'somma > vale tre' "$AS2" "$L7")
+")"
+expect 1 "^rossi: esito=STOP — rosso non attribuito \(nessun test di accettazione lo reclama\): tests/a.test.ts > somma > vale tre — " "1.9.4 D: un rosso non reclamato nel file nuovo del piano accanto a T1 dimostrato = «rosso non attribuito» nel riassunto" -- r93 "$T/a94.md" --evidence "$T/ev94-d" --run-dir "$T/d94.run"
+expect 1 "^rosso T1: dimostrato modules/app/apps/admin/tests/a.test.ts:7 " "1.9.4 D: T1 resta dimostrato" -- r93 "$T/a94.md" --evidence "$T/ev94-d" --run-dir "$T/d94.run"
+expect 1 "^conflitto: tests/a.test.ts > somma > vale tre — " "1.9.4 D: la riga conflitto: resta" -- r93 "$T/a94.md" --evidence "$T/ev94-d" --run-dir "$T/d94.run"
+expect 0 '^1 tests/a.test.ts > somma > vale tre$' "1.9.4 D: rossi.json conflitti_suite invariato (l identita del blocco)" -- "$FIC_PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(len(d["conflitti"]), " ".join(x["id"] for x in d["conflitti_suite"]))' "$T/d94.run/test-red/rossi.json"
+ev93 "$T/ev94-d2" "$(vtl 2 "$(vtb 'somma > vale due' "$AS2" "$L7")
+" "$(printf '%s\n' ' FAIL  tests/b.test.ts > altro > resta uno' "$AS2" ' ❯ tests/b.test.ts:4:15' "$VSEP[x/x]$VSEP")
+")"
+expect 1 "^rossi: esito=STOP — conflitto con la suite esistente: tests/b.test.ts > altro > resta uno — " "1.9.4 D: un rosso in un file esistente non del piano = «conflitto con la suite esistente» invariato" -- r93 "$T/a94.md" --evidence "$T/ev94-d2" --run-dir "$T/d94.run"
+if mutpc sacc 's/^\( *\)acc = confl\[0\] in confl_acc  # SUITE-ACC$/\1acc = False  # SUITE-ACC/'; then
+  expect 1 "^rossi: esito=STOP — conflitto con la suite esistente: tests/a.test.ts > somma > vale tre — " "controprova 1.9.4 D: senza SUITE-ACC il rosso nel file del piano torna «conflitto con la suite esistente» (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-sacc/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-d" --run-dir "$T/d94.run"
+else echo "FAIL [controprova 1.9.4 D: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# ── 1.9.3 (S2): lint2 refuses a vitest red if written as the source of the matcher ─────────────────────────────────
+s2m93() { # <file> <red if of the mutation>: T1 with a vitest counterproof
+  spec93 "$F93" 'rosso se: la somma' "\`modules/app/apps/admin/utils/somma.ts\` · \`somma\` · \`return 0\` → \`return 1\` · rosso se: \`$2\`" > "$1"
+}
+s2m93 "$T/s2-a.md" 'toBeDefined()'
+expect 1 "^VIOLAZIONE: riga [0-9]+: T1: il rosso se toBeDefined\(\) è il sorgente di un matcher di vitest: .*per esempio «expected undefined not to be undefined»" "S2: rosso se toBeDefined() = VIOLAZIONE matcher_src con il suggerimento" -- bash "$PC" lint2 "$T/s2-a.md"
+s2m93 "$T/s2-b.md" 'toHaveBeenCalledTimes(1)'
+expect 1 "^VIOLAZIONE: .*il rosso se toHaveBeenCalledTimes\(1\) è il sorgente .*«to be called 1 times»" "S2: rosso se toHaveBeenCalledTimes(1) = VIOLAZIONE" -- bash "$PC" lint2 "$T/s2-b.md"
+s2m93 "$T/s2-c.md" ".not.toContain('X')"
+expect 1 "^VIOLAZIONE: .*il rosso se \.not\.toContain\('X'\) è il sorgente .*«to include 'X' / to contain 'X'»" "S2: rosso se .not.toContain('X') = VIOLAZIONE" -- bash "$PC" lint2 "$T/s2-c.md"
+s2m93 "$T/s2-d.md" 'expect(x).toBe(false)'
+expect 1 "^VIOLAZIONE: .*il rosso se expect\(x\)\.toBe\(false\) è il sorgente .*«to be false»" "S2: rosso se expect(x).toBe(false) = VIOLAZIONE" -- bash "$PC" lint2 "$T/s2-d.md"
+for x in 'expected undefined not to be undefined' 'to be called 1 times' 'x.toString is not a function' 'd.toISOString(…) returned'; do
+  s2m93 "$T/s2-ok.md" "$x"
+  expect 0 "^lint2: OK" "S2: rosso se «$x» = nessuna VIOLAZIONE (elenco chiuso dei prefissi)" -- bash "$PC" lint2 "$T/s2-ok.md"
+done
+spec93 '`modules/api/tests/test_calc.py::test_somma`' 'rosso se: la somma' '`modules/api/app/services/calc.py` · `somma` · `return 0` → `return 1` · rosso se: `assert x.toBe(1)`' > "$T/s2-py.md"
+refute "matcher" "S2: runner pytest, rosso se «assert x.toBe(1)» = nessun controllo dei matcher" -- bash "$PC" lint2 "$T/s2-py.md"
+s2m93 "$T/s2-h.md" 'expect(element).toBeInTheDocument()'
+expect 0 "^AVVISO: riga [0-9]+: T1: expect\(element\)\.toBeInTheDocument\(\) è stampato solo dai matcher costruiti su matcherHint" "S2: forma matcherHint = AVVISO matcher_hint" -- bash "$PC" lint2 "$T/s2-h.md"
+refute "^VIOLAZIONE" "S2: forma matcherHint = nessuna VIOLAZIONE" -- bash "$PC" lint2 "$T/s2-h.md"
+s2m93 "$T/s2-hx.md" 'expect(x).toBeInTheDocument()'
+expect 1 "^VIOLAZIONE: .*il rosso se expect\(x\)\.toBeInTheDocument\(\) è il sorgente .*copia un frammento della riga dell'errore" "S2: expect(x).toBeInTheDocument() = VIOLAZIONE matcher_src (suggerimento generico)" -- bash "$PC" lint2 "$T/s2-hx.md"
+spec93 "$F93" 'rosso se: `toBe(2)` e `expect(x).toEqual([])`' '—' > "$T/s2-all.md"
+expect 1 "^VIOLAZIONE: riga [0-9]+: T1: ogni testo dell'asserzione è sorgente di un matcher \(toBe\(2\) \| expect\(x\)\.toEqual\(\[\]\)\)" "S2: colonna asserzione tutta sorgente = VIOLAZIONE matcher_src_all" -- bash "$PC" lint2 "$T/s2-all.md"
+spec93 "$F93" 'rosso se: `expected 1 to be 2` e `toBe(2)`' '—' > "$T/s2-mix.md"
+expect 0 "^AVVISO: riga [0-9]+: T1: testi dell'asserzione che sono sorgente di un matcher \(toBe\(2\)\)" "S2: colonna asserzione mista = AVVISO matcher_src_assert" -- bash "$PC" lint2 "$T/s2-mix.md"
+refute "^VIOLAZIONE" "S2: colonna asserzione mista = nessuna VIOLAZIONE" -- bash "$PC" lint2 "$T/s2-mix.md"
+refute "matcher" "S2: nessun testo sorgente = nessuna riga" -- bash "$PC" lint2 "$T/n2b.md"
+if mutpc s2src 's/^MATCHER_SRC = re.compile(.*$/MATCHER_SRC = re.compile(r"(?!)")/'; then
+  expect 0 "^lint2: OK" "controprova S2: con MATCHER_SRC che non combacia mai toBeDefined() passa (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s2src/plan-check.sh" lint2 "$T/s2-a.md"
+else echo "FAIL [controprova S2 MATCHER_SRC: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s2all 's/^            if src and len(src) == len(T\["texts"\]):  # MATCHER-SRC-ALL$/            if False:/'; then
+  expect 0 "^AVVISO: .*testi dell'asserzione che sono sorgente" "controprova S2: senza il ramo matcher_src_all la riga tutta sorgente passa col solo AVVISO (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s2all/plan-check.sh" lint2 "$T/s2-all.md"
+else echo "FAIL [controprova S2 matcher_src_all: la mutazione non si applica]"; fail=$((fail+1)); fi
+if mutpc s2hint 's/^MATCHER_HINT = re.compile(.*$/MATCHER_HINT = re.compile(r"")/'; then
+  expect 0 "^AVVISO: .*expect\(x\)\.toBeInTheDocument\(\) è stampato solo" "controprova S2: con MATCHER_HINT che combacia sempre expect(x).toBeInTheDocument() passa con l'AVVISO (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-s2hint/plan-check.sh" lint2 "$T/s2-hx.md"
+else echo "FAIL [controprova S2 MATCHER_HINT: la mutazione non si applica]"; fail=$((fail+1)); fi
+# ── 1.9.3: dev (S8 point 1, read-only; S7 promotes only with it empty) ─────────────────────────────
+printf '%s\n' "# D" "## Piano di implementazione" "Plan status: APPROVED" "- [e2e-locator: e2e-1-goals.spec.ts] titolo rosso se: x" \
+  "### Piano di test" "| ID | file |" "|---|---|" "- [dev: T3] riga nel DB rosso se: manca" "- [su-dev: RF2] vista sul DEV" '```' \
+  "- [dev: T9] dentro un recinto" '```' "- una riga che cita [dev: T4] non in testa" "### Changelog revisione piano" "- [dev: T5] nel changelog" > "$T/dev.md"
+expect 0 "^dev: e2e:e2e-1-goals.spec.ts — - \[e2e-locator: e2e-1-goals.spec.ts\] titolo" "dev: la riga [e2e-locator: col token e2e:" -- bash "$PC" dev "$T/dev.md"
+expect 0 "^dev: dev:T3 — - \[dev: T3\] riga nel DB" "dev: la voce [dev: T3] del piano di test col token dev:T3" -- bash "$PC" dev "$T/dev.md"
+expect 0 "^dev: dev:RF2 — " "dev: [su-dev: RF2] (italiano) col token dev:RF2" -- bash "$PC" dev "$T/dev.md"
+refute "T9|T4|T5" "dev: niente righe nei recinti, a meta riga o nel changelog" -- bash "$PC" dev "$T/dev.md"
+expect 0 "^$" "dev: un piano senza voci DEV non stampa nulla" -- bash "$PC" dev "$T/f2.md"
+expect 1 "nessuna sezione" "dev: spec senza piano = uscita 1" -- bash "$PC" dev "$T/noplan.md"
+
+# ── 1.9.3 (S8): lint of the [dev: <ID>] items (at most 3, each with red if:, an <ID> of the spec or of the plan; outside
+#    the cap like [e2e-locator:), the approval that freezes them, and closed --dev-pendente ──────────────────────────
+sed 's/^1\. Il filtro `status` va applicato\.$/1. RF1 — il filtro `status` va applicato./' "$T/min.md" > "$T/dl0.md"
+sed 's/^- caso 1:.*/&\n- [dev: RF1] la riga filtrata nel DB rosso se: la riga manca/' "$T/dl0.md" > "$T/dl.md"
+expect 0 "lint: OK" "lint (S8): a min, 1 caso + 1 pavimento + 1 [dev: RF1] con rosso se: = pulito, fuori dal tetto" -- bash "$PC" lint "$T/dl.md"
+expect 0 "^dev: dev:RF1 — " "dev (S8): la voce [dev: RF1] del piano di test" -- bash "$PC" dev "$T/dl.md"
+sed 's/^- caso 1:.*/&\n- [su-dev: RF1] la riga filtrata nel DB red if: the row is missing/' "$T/dl0.md" > "$T/dl-it.md"
+expect 0 "lint: OK" "lint (S8): [su-dev: RF1] (italiano) con red if: (inglese) = pulito" -- bash "$PC" lint "$T/dl-it.md"
+sed 's/^- caso 1:.*/&\n- [dev: RF9] la riga filtrata nel DB rosso se: la riga manca/' "$T/dl0.md" > "$T/dl-id.md"
+expect 1 "VIOLAZIONE: riga [0-9]+: \[dev: RF9\]: RF9 non e' ne' un requisito della spec ne' un test \(Tn\) del piano" "lint (S8): [dev: <ID>] con un ID inesistente = VIOLAZIONE" -- bash "$PC" lint "$T/dl-id.md"
+sed 's/^- caso 1:.*/&\n- [dev: RF1] la riga filtrata nel DB/' "$T/dl0.md" > "$T/dl-red.md"
+expect 1 "VIOLAZIONE: riga [0-9]+: \[dev: RF1\] senza «rosso se:»" "lint (S8): [dev: RF1] senza rosso se: = VIOLAZIONE" -- bash "$PC" lint "$T/dl-red.md"
+sed 's/^- caso 1:.*/&\n- [dev: T7] il valore nel DB rosso se: manca\n| T7 | RF1 | `t.py::t` | rosso se: x | — |/' "$T/dl0.md" > "$T/dl-tn.md"
+refute "VIOLAZIONE: .*T7" "lint (S8): [dev: T7] con T7 riga della tabella dei test = ID esistente" -- bash "$PC" lint "$T/dl-tn.md"
+sed 's/^- caso 1:.*/&\n- [dev: RF1] a rosso se: x\n- [dev: RF1] b rosso se: y\n- [dev: RF1] c rosso se: z\n- [dev: RF1] d rosso se: w/' "$T/dl0.md" > "$T/dl4.md"
+expect 1 "VIOLAZIONE: 4 voci \[dev: nel piano di test: al piu' 3" "lint (S8): 4 voci [dev: = VIOLAZIONE" -- bash "$PC" lint "$T/dl4.md"
+expect 1 "VIOLAZIONE: 4 \[dev: items in the test plan: at most 3" "lint (S8): MAAT_LINGUA=en, la parola VIOLAZIONE resta" -- env MAAT_LINGUA=en bash "$PC" lint "$T/dl4.md"
+cp "$T/dl.md" "$T/dl-ap.md"; approve "$T/dl-ap.md"
+expect 0 "^Status: FRESH$" "basis (S8): piano con [dev: RF1] approvato = FRESH" -- bash "$PC" basis "$T/dl-ap.md"
+sed -i 's/^- \[dev: RF1\].*/&\n- [dev: RF1] un altro controllo sul DEV rosso se: x/' "$T/dl-ap.md"
+expect 0 "^Status: STALE \(plan\)$" "basis (S8): una riga [dev: aggiunta dopo l'approvazione = STALE" -- bash "$PC" basis "$T/dl-ap.md"
+# closed --dev-pendente: a spec outside a chain, in its own repository (closed checks the code with driver.py codice)
+G8="$T/devrepo"; mkdir -p "$G8/src" "$G8/wf"
+(cd "$G8" && git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false \
+  && printf 'x1\n' > src/x.py && git add -A && git commit -qm init)
+printf '*\n' > "$G8/wf/.gitignore"
+D8="$G8/wf/spec-dv.md"
+printf '%s\n' "# DV" "## Requisiti funzionali" "1. RF1 — x." "## Piano di implementazione" "Plan status: APPROVED" \
+  "Superfici a rischio: nessuna" "### Piano di test" "- caso 1: \`t.py::t\` rosso se: x" "- [dev: RF1] la riga nel DB rosso se: manca" > "$D8"
+approve "$D8"; printf 'x2\n' > "$G8/src/x.py"
+rev8() { # $1 Feature status, $2 word of the Finalize: line — the review signed on the current working tree
+  local sn c; sn="base $(git -C "$G8" rev-parse HEAD) · tree $(cd "$G8" && bash "$HERE/review-surface.sh" tree)"
+  c=$(bash "$PC" basis "$D8" | sed -n 's/^Basis: //p' | grep -o 'spec [0-9a-f]\{12\} · plan [0-9a-f]\{12\}')
+  sed -i '/^## Review implementazione$/,$d' "$D8"
+  printf '%s\n' "## Review implementazione" "Review status: APPROVED" "Feature status: $1" "Reviewed snapshot: $sn" "Reviewed contract: $c" \
+    "Finalize: $2 — snapshot $(printf '%s' "$sn" | sha256sum | cut -c1-12) — gate tests-be · dev: dev:RF1 · $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "" "Scope:" "src/x.py" >> "$D8"
+}
+rev8 DEV_PENDING DEV_PENDING
+expect 1 "^Anello: APERTO — Feature status DEV_PENDING$" "closed (S8): anello DEV_PENDING fresco, senza opzione = aperto (exit 1)" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8"
+expect 5 "^anello chiuso con DEV pendente \(DEV_PENDING: non IMPLEMENTED\)$" "closed --dev-pendente (S8): anello DEV_PENDING fresco = exit 5" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --dev-pendente
+sed -i 's/^Finalize: DEV_PENDING — snapshot [0-9a-f]* — /Finalize: DEV_PENDING — snapshot 000000000000 — /' "$D8"
+expect 1 "^Anello: APERTO — Finalize su un altro snapshot" "closed --dev-pendente (S8): firma DEV_PENDING su un altro snapshot = exit 1" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --dev-pendente
+rev8 DEV_PENDING DEV_PENDING; sed -i 's/^- caso 1: .*/- caso 1: `t.py::t` rosso se: y/' "$D8"
+expect 1 "^Anello: APERTO — contratto della review diverso dalla Basis attuale$" "closed --dev-pendente (S8): piano cambiato dopo la review = exit 1" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --dev-pendente
+sed -i 's/^- caso 1: .*/- caso 1: `t.py::t` rosso se: x/' "$D8"; rev8 DEV_PENDING DEV_PENDING; printf 'x3\n' > "$G8/src/x.py"
+expect 1 "^Anello: APERTO — codice dell'anello STALE dopo la firma" "closed --dev-pendente (S8): codice dell'anello cambiato = exit 1" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --dev-pendente
+printf 'x2\n' > "$G8/src/x.py"; rev8 IMPLEMENTED IMPLEMENTED
+expect 0 "^Anello: CHIUSO$" "closed --dev-pendente (S8): un anello IMPLEMENTED resta chiuso (exit 0)" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --dev-pendente
+expect 2 "uso:" "closed (S8): opzione sconosciuta = uso" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8" --boh
+# protocol counterproof: with a name that starts with IMPLEMENTED the prefix reader would call the ring closed
+rev8 IMPLEMENTED_DEV_PENDING IMPLEMENTED_DEV_PENDING
+expect 0 "^Anello: CHIUSO$" "controprova di protocollo (S8): col nome IMPLEMENTED_DEV_PENDING closed lo darebbe chiuso (per questo DEV_PENDING)" -- env PLAN_CHECK_ROOT="$G8" bash "$PC" closed "$D8"
 
 # ── usage ────────────────────────────────────────────────────────────────────────────────────────
 expect 2 "uso:" "argomenti sbagliati = uscita 2" -- bash "$PC" boh

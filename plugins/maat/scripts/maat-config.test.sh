@@ -51,6 +51,34 @@ cat > "$T/min/.claude/maat.json" <<'EOF'
 EOF
 MIN=$T/min/.claude/maat.json
 mc valida "$MIN" > "$T/out" 2>&1; check "maat.json minimo valido" '[ $? = 0 ]'
+check "  modulo alla radice senza copia: nessun avviso sulla copia alla radice" '! grep -q "copia con radice_pacchetti" "$T/out"'
+# 1.8.0 (D1-bis): moduli[].separatori_test, optional list of strings (the levels of the test names, nomi_test.py)
+echo '{"versione_schema": 1, "harness": ">=1.8", "moduli": [{"nome": "app", "radice": ".", "separatori_test": ["/", "::"]}]}' > "$T/sep.json"
+mc valida "$T/sep.json" > "$T/out" 2>&1; check "separatori_test: lista di stringhe valida" '[ $? = 0 ]'
+check "  leggi moduli.0.separatori_test" '[ "$(MAAT_CONFIG=$T/sep.json mc leggi moduli.0.separatori_test 2>/dev/null | tr -d "\r")" != "" ]'
+echo '{"versione_schema": 1, "moduli": [{"nome": "app", "radice": ".", "separatori_test": "/"}]}' > "$T/sep-ko.json"
+mc valida "$T/sep-ko.json" > "$T/out" 2>&1; rc=$?
+check "separatori_test non lista -> exit 1 con la chiave" '[ $rc = 1 ] && grep -qF "moduli.0.separatori_test" "$T/out"'
+# (final review 1.8.0) the documented list «among /, ::, [» is checked: any other separator is refused (enum)
+caso_sep_enum() { printf '%s\n' '{"versione_schema": 1, "harness": ">=1.8", "moduli": [{"nome": "app", "radice": ".", "separatori_test": ["/", "."]}]}' > "$T/sep-enum.json"
+  "$FIC_PY" "$1" valida "$T/sep-enum.json" > "$T/out" 2>&1; [ $? = 1 ] && grep -qF ": moduli.0.separatori_test.1: " "$T/out" && grep -qF "fuori elenco" "$T/out"; }
+check "separatori_test con un separatore fuori elenco (.) -> exit 1 con la chiave dell elemento" 'caso_sep_enum "$MC"'
+# 1.8.0 (D4, B12): moduli[].simbolo_mancante, optional list of regexes (a missing symbol of this runner, nomi_test.py)
+echo '{"versione_schema": 1, "harness": ">=1.8", "moduli": [{"nome": "app", "radice": ".", "simbolo_mancante": ["unresolved reference: \\w+"]}]}' > "$T/sm.json"
+mc valida "$T/sm.json" > "$T/out" 2>&1; check "simbolo_mancante: lista di regex valida" '[ $? = 0 ]'
+echo '{"versione_schema": 1, "moduli": [{"nome": "app", "radice": ".", "simbolo_mancante": "x"}]}' > "$T/sm-ko.json"
+mc valida "$T/sm-ko.json" > "$T/out" 2>&1; rc=$?
+check "simbolo_mancante non lista -> exit 1 con la chiave" '[ $rc = 1 ] && grep -qF "moduli.0.simbolo_mancante" "$T/out"'
+# 1.8.0 (A4, DA3): copia at the root of the repository -> valid (exit 0) with a warning on stderr, before the cycle
+cat > "$T/copia-radice.json" <<'EOF'
+{"versione_schema": 1,
+ "moduli": [{"nome": "app", "radice": ".", "comandi": {"test": "npm test -- {test}"}, "copia": {"test": "true {test}"}}]}
+EOF
+caso_copia_radice() { "$FIC_PY" "${1:-$MC}" valida "$T/copia-radice.json" > "$T/out" 2>"$T/err"; local rc=$?; cat "$T/err" >> "$T/out"
+  [ $rc = 0 ] && grep -qF "maat-config: $T/copia-radice.json: moduli.0 (app): copia con radice_pacchetti alla radice del repository non e' supportata (1.8.0); per la controprova usa un modulo senza copia, o metti radice_pacchetti in una sottocartella" "$T/err"; }
+check "copia alla radice -> valido con l avviso (stderr) e il rimedio" 'caso_copia_radice'
+MAAT_LINGUA=en "$FIC_PY" "$MC" valida "$T/copia-radice.json" > "$T/out" 2>&1
+check "  en: the warning in English" 'grep -qF "moduli.0 (app): copia with radice_pacchetti at the root of the repository is not supported (1.8.0)" "$T/out"'
 leggi() { MAAT_CONFIG=$MIN mc leggi "$1" 2>"$T/out"; }
 check "default moduli.0.regola_test = accanto" '[ "$(leggi moduli.0.regola_test)" = accanto ]'
 check "default moduli.0.ambiente = nativo" '[ "$(leggi moduli.0.ambiente)" = nativo ]'
@@ -423,8 +451,8 @@ check "  con MAAT_MODULO=fe2 -> fe2" '[ "$(MAAT_CONFIG=$T/due.json MAAT_MODULO=f
 
 # --- 8c. required gates, selected tests, chiave entries, python (pk04b-1: gates.sh and finalize.sh) -------------------
 gr() { MAAT_CONFIG=${GRC:-$SS} "$FIC_PY" "${MCX:-$MC}" gate-richiesti "$@" 2>&1 | tr '\t' ' ' | paste -sd '|' -; }
-caso_ordine() { [ "$(MCX=$1 gr std)" = "tests-be be test|tests-fe fe test" ]; }
-check "gate-richiesti std (nuxt-fastapi): tests-be, tests-fe, per etichetta" 'caso_ordine "$MC"'
+caso_ordine() { [ "$(FIC_BUILD_CHIUSURA=0 MCX=$1 gr std)" = "tests-be be test|tests-fe fe test" ]; }
+check "gate-richiesti std (nuxt-fastapi, build alla chiusura spento = 1.8): tests-be, tests-fe, per etichetta" 'caso_ordine "$MC"'
 check "gate-richiesti full: + lint e build senza suffisso (un solo modulo li dichiara)" '[ "$(gr full)" = "tests-be be test|tests-fe fe test|lint fe lint|build fe build" ]'
 check "gate-richiesti legacy = std" '[ "$(gr legacy)" = "$(gr std)" ]'
 check "gate-richiesti con due moduli che dichiarano lint e build: lint-<modulo>, build-<modulo>" \
@@ -519,6 +547,129 @@ printf '%s\n' '{"versione_schema":1,"harness":">=1.7","moduli":[{"nome":"a","rad
 mc valida "$T/s11k.json" > "$T/out" 2>&1; check "non valido: una soglia sconosciuta in piano.taglia.soglie" '[ $? = 1 ] && grep -qF "piano.taglia.soglie.file" "$T/out"'
 printf '%s\n' '{"versione_schema":1,"harness":">=1.5","moduli":[{"nome":"a","radice":"."}],"piano":{"migrazioni":["/m/"]}}' > "$T/s11c.json"
 mc valida "$T/s11c.json" > "$T/out" 2>&1; check "compatibilita: un maat.json senza piano.taglia resta valido (harness >=1.5)" '[ $? = 0 ]'
+# 1.8.0 (B9): ciclo.riprese, an integer >= 0, needs "harness": ">=1.8" or newer (S12)
+caso_s12() { printf '%s\n' '{"versione_schema":1,"harness":">=1.7","moduli":[{"nome":"a","radice":"."}],"ciclo":{"riprese":1}}' > "$T/ks12.json"
+  "$FIC_PY" "$1" valida "$T/ks12.json" > "$T/out" 2>&1; [ $? = 1 ] && grep -qF ': harness: ciclo.riprese richiede "harness": ">=1.8" o successiva' "$T/out"; }
+check "non valido: ciclo.riprese con harness >=1.7 (S12)" 'caso_s12 "$MC"'
+caso_s12n() { printf '%s\n' '{"versione_schema":1,"harness":">=1.8","moduli":[{"nome":"a","radice":"."}],"ciclo":{"riprese":-1}}' > "$T/ks12n.json"
+  "$FIC_PY" "$1" valida "$T/ks12n.json" > "$T/out" 2>&1; [ $? = 1 ] && grep -qF ': ciclo.riprese: ciclo.riprese vale -1: deve essere un intero >= 0' "$T/out"; }
+check "non valido: ciclo.riprese negativo (S12)" 'caso_s12n "$MC"'
+for r in 0 2 5; do
+  printf '{"versione_schema":1,"harness":">=1.8","moduli":[{"nome":"a","radice":"."}],"ciclo":{"riprese":%s}}\n' "$r" > "$T/s12ok.json"
+  mc valida "$T/s12ok.json" > "$T/out" 2>&1; check "ciclo.riprese $r con harness >=1.8: valido" '[ $? = 0 ]'
+done
+printf '%s\n' '{"versione_schema":1,"harness":">=1.8","moduli":[{"nome":"a","radice":"."}],"ciclo":{"riprese":"2"}}' > "$T/s12s.json"
+mc valida "$T/s12s.json" > "$T/out" 2>&1; check "non valido: ciclo.riprese stringa" '[ $? = 1 ] && grep -qF "ciclo.riprese" "$T/out"'
+printf '%s\n' '{"versione_schema":1,"harness":">=1.8","moduli":[{"nome":"a","radice":"."}],"ciclo":{"tentativi":2}}' > "$T/s12k.json"
+mc valida "$T/s12k.json" > "$T/out" 2>&1; check "non valido: una chiave sconosciuta in ciclo" '[ $? = 1 ] && grep -qF "ciclo.tentativi" "$T/out"'
+# 1.8.0 (B12-B13 review): the module keys of 1.8 (simbolo_mancante, separatori_test) need "harness": ">=1.8" too (S13)
+caso_s13() { # <reader> <key> <value JSON>
+  printf '{"versione_schema":1,"harness":">=1.7","moduli":[{"nome":"a","radice":".","%s":%s}]}\n' "$2" "$3" > "$T/ks13.json"
+  "$FIC_PY" "$1" valida "$T/ks13.json" > "$T/out" 2>&1; [ $? = 1 ] && grep -qF ": moduli.0.$2: moduli[].$2 richiede \"harness\": \">=1.8\" o successiva" "$T/out"; }
+check "non valido: moduli[].simbolo_mancante con harness >=1.7 (S13)" 'caso_s13 "$MC" simbolo_mancante "[\"x\"]"'
+check "non valido: moduli[].separatori_test con harness >=1.7 (S13)" 'caso_s13 "$MC" separatori_test "[\"/\"]"'
+printf '%s\n' '{"versione_schema":1,"moduli":[{"nome":"a","radice":".","simbolo_mancante":["x"]}]}' > "$T/ks13n.json"
+mc valida "$T/ks13n.json" > "$T/out" 2>&1; check "non valido: moduli[].simbolo_mancante senza harness (S13, fail-closed)" '[ $? = 1 ] && grep -qF "moduli.0.simbolo_mancante" "$T/out"'
+MAAT_CONFIG=$T/s11c.json mc leggi ciclo.riprese > "$T/out" 2>&1; rcl=$?
+check "compatibilita: senza ciclo nessun default scritto nella configurazione risolta (il default 2 e del driver)" '[ $rcl = 3 ]'
+
+# --- 8e. 1.9.0 (K2): the switch ciclo.correzione_test / FIC_CORREZIONE_TEST (maat-config.py opzione) and S14 ------------
+k2cfg() { # <file> <ciclo JSON | -> : a maat.json with "harness": ">=1.9" and that ciclo (- = no ciclo)
+  if [ "$2" = - ]; then printf '%s\n' '{"versione_schema":1,"harness":">=1.9","moduli":[{"nome":"a","radice":"."}]}' > "$1"
+  else printf '{"versione_schema":1,"harness":">=1.9","moduli":[{"nome":"a","radice":"."}],"ciclo":%s}\n' "$2" > "$1"; fi; }
+k2cfg "$T/k2-senza.json" -; k2cfg "$T/k2-vero.json" '{"correzione_test":true}'; k2cfg "$T/k2-falso.json" '{"correzione_test":false}'
+printf '{"versione_schema":1,' > "$T/k2-rotto.json"
+op() { # <reader> <maat.json> <name…> -> «<rc>|<stdout>|<stderr>» (FIC_CORREZIONE_TEST from the caller's environment)
+  local o e rc; o=$(MAAT_CONFIG=$2 "$FIC_PY" "$1" opzione "${@:3}" 2>"$T/op-err"); rc=$?
+  e=$(tr -d '\r' < "$T/op-err" | paste -sd '~' -); printf '%s|%s|%s' "$rc" "$(printf '%s' "$o" | tr -d '\r')" "$e"; }
+AVV_K2='AVVISO: maat-config-190.opzione_illeggibile'
+caso_k2_vuota() { [ "$(FIC_CORREZIONE_TEST= op "$1" "$T/k2-vero.json" correzione_test)" = "0|0|AVVISO: FIC_CORREZIONE_TEST illeggibile (\"\"): spento, STOP come in 1.8" ]; }
+unset FIC_CORREZIONE_TEST FIC_BUILD_CHIUSURA
+check "opzione correzione_test: chiave assente -> 1" '[ "$(op "$MC" "$T/k2-senza.json" correzione_test)" = "0|1|" ]'
+check "opzione correzione_test: chiave true -> 1" '[ "$(op "$MC" "$T/k2-vero.json" correzione_test)" = "0|1|" ]'
+check "opzione correzione_test: chiave false -> 0" '[ "$(op "$MC" "$T/k2-falso.json" correzione_test)" = "0|0|" ]'
+check "opzione correzione_test: progetto senza maat.json -> 1 (chiave assente)" '[ "$(op "$MC" "$T/non-esiste.json" correzione_test)" = "0|1|" ]'
+check "opzione correzione_test: FIC_CORREZIONE_TEST=0 con la chiave true -> 0 (la variabile vince)" '[ "$(FIC_CORREZIONE_TEST=0 op "$MC" "$T/k2-vero.json" correzione_test)" = "0|0|" ]'
+check "opzione correzione_test: FIC_CORREZIONE_TEST=1 con la chiave false -> 1" '[ "$(FIC_CORREZIONE_TEST=1 op "$MC" "$T/k2-falso.json" correzione_test)" = "0|1|" ]'
+check "opzione correzione_test: FIC_CORREZIONE_TEST=x -> 0 e l AVVISO su stderr, exit 0" \
+  '[ "$(FIC_CORREZIONE_TEST=x op "$MC" "$T/k2-vero.json" correzione_test)" = "0|0|AVVISO: FIC_CORREZIONE_TEST illeggibile (\"x\"): spento, STOP come in 1.8" ]'
+check "opzione correzione_test: FIC_CORREZIONE_TEST= vuota -> 0 e l AVVISO (illeggibile, non assente)" 'caso_k2_vuota "$MC"'
+check "opzione correzione_test: maat.json non valido -> 0 e l AVVISO" \
+  '[ "$(op "$MC" "$T/k2-rotto.json" correzione_test)" = "0|0|AVVISO: ciclo.correzione_test illeggibile ($T/k2-rotto.json): spento, STOP come in 1.8" ]'
+check "opzione correzione_test (en): l AVVISO in inglese" \
+  '[ "$(MAAT_LINGUA=en FIC_CORREZIONE_TEST=x op "$MC" "$T/k2-vero.json" correzione_test)" = "0|0|AVVISO: FIC_CORREZIONE_TEST unreadable (\"x\"): switched off, STOP as in 1.8" ]'
+caso_k2_uso() { local r; r=$(op "$1" "$T/k2-vero.json" pippo); [ "${r%%|*}" = 64 ] && printf '%s' "$r" | grep -qF "uso: opzione correzione_test|build_chiusura"; }
+check "opzione pippo -> exit 64 con la riga d uso" 'caso_k2_uso "$MC"'
+check "opzione senza nome -> exit 64 con la riga d uso" 'r=$(op "$MC" "$T/k2-vero.json"); [ "${r%%|*}" = 64 ] && printf "%s" "$r" | grep -qF "uso: opzione correzione_test|build_chiusura"'
+check "opzione con un argomento in piu -> exit 64" 'r=$(op "$MC" "$T/k2-vero.json" correzione_test x); [ "${r%%|*}" = 64 ]'
+caso_s14() { # <reader> <harness> <ciclo key> -> invalid with the S14 message
+  printf '{"versione_schema":1,"harness":"%s","moduli":[{"nome":"a","radice":"."}],"ciclo":{"%s":true}}\n' "$2" "$3" > "$T/ks14.json"
+  "$FIC_PY" "$1" valida "$T/ks14.json" > "$T/out" 2>&1; [ $? = 1 ] && grep -qF ': harness: ciclo.correzione_test o ciclo.build_chiusura richiede "harness": ">=1.9" o più nuovo' "$T/out"; }
+check "non valido: ciclo.correzione_test con harness >=1.8 (S14)" 'caso_s14 "$MC" ">=1.8" correzione_test'
+check "non valido: ciclo.build_chiusura con harness >=1.8 (S14)" 'caso_s14 "$MC" ">=1.8" build_chiusura'
+printf '%s\n' '{"versione_schema":1,"moduli":[{"nome":"a","radice":"."}],"ciclo":{"correzione_test":false}}' > "$T/ks14n.json"
+mc valida "$T/ks14n.json" > "$T/out" 2>&1; check "non valido: ciclo.correzione_test senza harness (S14 e S12, fail-closed)" '[ $? = 1 ] && grep -qF ">=1.9" "$T/out"'
+for f in k2-vero k2-falso; do mc valida "$T/$f.json" > "$T/out" 2>&1; check "$f: ciclo.correzione_test con harness >=1.9 valido" '[ $? = 0 ]'; done
+printf '%s\n' '{"versione_schema":1,"harness":">=1.10","moduli":[{"nome":"a","radice":"."}],"ciclo":{"build_chiusura":false,"correzione_test":true}}' > "$T/ks14x.json"
+mc valida "$T/ks14x.json" > "$T/out" 2>&1; check "valido: le due chiavi con harness >=1.10 (più nuovo)" '[ $? = 0 ]'
+caso_s14t() { printf '%s\n' '{"versione_schema":1,"harness":">=1.9","moduli":[{"nome":"a","radice":"."}],"ciclo":{"correzione_test":"si"}}' > "$T/ks14t.json"
+  "$FIC_PY" "$1" valida "$T/ks14t.json" > "$T/out" 2>&1; [ $? = 1 ] && grep -qF ': ciclo.correzione_test: ciclo.correzione_test è un booleano (true/false): "si"' "$T/out"; }
+check "non valido: ciclo.correzione_test non booleano (S14)" 'caso_s14t "$MC"'
+check "  opzione correzione_test sul file con la chiave non booleana -> 0 e l AVVISO" \
+  '[ "$(op "$MC" "$T/ks14t.json" correzione_test)" = "0|0|AVVISO: ciclo.correzione_test illeggibile ($T/ks14t.json): spento, STOP come in 1.8" ]'
+
+# --- 8f. 1.9.0 (K8, S4): the build at closing — opzione build_chiusura and the build rows of gate-richiesti ----------------
+k2cfg "$T/k8-vero.json" '{"build_chiusura":true}'; k2cfg "$T/k8-falso.json" '{"build_chiusura":false}'
+check "opzione build_chiusura: chiave assente -> 1" '[ "$(op "$MC" "$T/k2-senza.json" build_chiusura)" = "0|1|" ]'
+check "opzione build_chiusura: chiave false -> 0" '[ "$(op "$MC" "$T/k8-falso.json" build_chiusura)" = "0|0|" ]'
+check "opzione build_chiusura: FIC_BUILD_CHIUSURA=0 con la chiave true -> 0" '[ "$(FIC_BUILD_CHIUSURA=0 op "$MC" "$T/k8-vero.json" build_chiusura)" = "0|0|" ]'
+check "opzione build_chiusura: FIC_BUILD_CHIUSURA=1 con la chiave false -> 1" '[ "$(FIC_BUILD_CHIUSURA=1 op "$MC" "$T/k8-falso.json" build_chiusura)" = "0|1|" ]'
+check "opzione build_chiusura: FIC_BUILD_CHIUSURA=x -> 1 e l AVVISO build_illeggibile" \
+  '[ "$(FIC_BUILD_CHIUSURA=x op "$MC" "$T/k8-falso.json" build_chiusura)" = "0|1|AVVISO: FIC_BUILD_CHIUSURA illeggibile (\"x\"): acceso, il build è richiesto" ]'
+caso_k8_vuota() { [ "$(FIC_BUILD_CHIUSURA= op "$1" "$T/k8-falso.json" build_chiusura)" = "0|0|" ]; }
+check "opzione build_chiusura: FIC_BUILD_CHIUSURA= vuota con la chiave false -> 0 (vale assente), niente AVVISO" 'caso_k8_vuota "$MC"'
+check "opzione build_chiusura: maat.json non valido -> 1 e l AVVISO" \
+  '[ "$(op "$MC" "$T/k2-rotto.json" build_chiusura)" = "0|1|AVVISO: ciclo.build_chiusura illeggibile ($T/k2-rotto.json): acceso, il build è richiesto" ]'
+check "opzione build_chiusura (en): l AVVISO in inglese" \
+  '[ "$(MAAT_LINGUA=en FIC_BUILD_CHIUSURA=2 op "$MC" "$T/k8-vero.json" build_chiusura)" = "0|1|AVVISO: FIC_BUILD_CHIUSURA unreadable (\"2\"): switched on, the build is required" ]'
+grb() { gr "$@" | tr '|' '\n' | grep -E '^build' | paste -sd '|' -; }   # only the build rows (stderr included)
+SSA=modules/app/apps/admin/utils/x.ts SSP=modules/app/packages/ui/b.ts SSB=modules/api/app/a.py
+caso_k8_pac() { [ "$(MCX=$1 grb std --file "$SSP")" = "build fe build" ]; }
+check "gate-richiesti std: file toccato sotto la radice del modulo con comandi.build -> riga build" '[ "$(grb std --file "$SSA")" = "build fe build" ]'
+check "gate-richiesti std: solo un file sotto radice_pacchetti (instradato pacchetti) -> riga build" 'caso_k8_pac "$MC"'
+check "gate-richiesti std: modulo con build non toccato -> nessuna riga build" '[ -z "$(grb std --file "$SSB")" ]'
+check "gate-richiesti std: file fuori da ogni modulo -> riga build" '[ "$(grb std --file README.md --file "$SSB")" = "build fe build" ]'
+check "gate-richiesti std senza nessun --file -> build di ogni modulo che lo dichiara" '[ "$(grb std)" = "build fe build" ]'
+check "gate-richiesti min con un file del modulo -> nessuna riga build" '[ -z "$(grb min --file "$SSA")" ]'
+check "gate-richiesti legacy = std, con i file" '[ "$(gr legacy --file "$SSA")" = "$(gr std --file "$SSA")" ] && [ "$(grb legacy --file "$SSA")" = "build fe build" ]'
+check "gate-richiesti full: la regola dei file toccati vale anche in full (modulo non toccato -> nessuna)" '[ -z "$(grb full --file "$SSB")" ]'
+check "gate-richiesti full spento: le righe di oggi (build di ogni modulo che lo dichiara)" \
+  '[ "$(FIC_BUILD_CHIUSURA=0 gr full --file "$SSB")" = "tests-be be test|tests-fe fe test|lint fe lint|build fe build" ]'
+# the same project with the key in maat.json ("harness": ">=1.9")
+"$FIC_PY" -c 'import json, sys
+c = json.load(open(sys.argv[1], encoding="utf-8")); c["harness"] = ">=1.9"
+for v, f in ((False, sys.argv[2]), (True, sys.argv[3])):
+    c["ciclo"] = {"build_chiusura": v}; json.dump(c, open(f, "w", encoding="utf-8"))' "$SS" "$T/k8-ss-falso.json" "$T/k8-ss-vero.json"
+check "gate-richiesti std, chiave false -> nessuna riga build (1.8)" '[ -z "$(GRC=$T/k8-ss-falso.json grb std --file "$SSA")" ]'
+check "gate-richiesti std, FIC_BUILD_CHIUSURA=0 con la chiave true -> nessuna" '[ -z "$(FIC_BUILD_CHIUSURA=0 GRC=$T/k8-ss-vero.json grb std --file "$SSA")" ]'
+check "gate-richiesti std, FIC_BUILD_CHIUSURA=x -> riga build e AVVISO build_illeggibile su stderr, exit 0" \
+  'o=$(FIC_BUILD_CHIUSURA=x MAAT_CONFIG=$T/k8-ss-falso.json "$FIC_PY" "$MC" gate-richiesti std --file "$SSA" 2>"$T/k8err"); [ $? = 0 ] && printf "%s\n" "$o" | tr -d "\r" | grep -qx "$(printf "build\tfe\tbuild")" && grep -qF "AVVISO: FIC_BUILD_CHIUSURA illeggibile (\"x\"): acceso" "$T/k8err"'
+check "gate-richiesti std, FIC_BUILD_CHIUSURA= vuota con la chiave false -> nessuna riga, niente AVVISO" \
+  '[ "$(FIC_BUILD_CHIUSURA= GRC=$T/k8-ss-falso.json gr std --file "$SSA")" = "tests-be be test|tests-fe fe test" ]'
+# nested module B under the radice_pacchetti of the frontend A, two modules with comandi.build (labels build-<m>)
+cat > "$T/k8-annidato.json" <<'EOF'
+{"versione_schema": 1,
+ "moduli": [{"nome": "fe", "radice": "app/fe", "radice_pacchetti": "app", "comandi": {"build": "npm run build"}},
+            {"nome": "ui", "radice": "app/ui"},
+            {"nome": "be", "radice": "api", "comandi": {"build": "make"}},
+            {"nome": "doc", "radice": "doc"}]}
+EOF
+check "gate-richiesti std: modulo B annidato nei radice_pacchetti di A, file sotto B -> build di A (non instradato ad A)" \
+  '[ "$(GRC=$T/k8-annidato.json grb std --file app/ui/x.ts)" = "build-fe fe build" ]'
+check "gate-richiesti std: file fuori da ogni modulo -> build di ogni modulo che lo dichiara, etichette build-<m>" \
+  '[ "$(GRC=$T/k8-annidato.json grb std --file package.json)" = "build-be be build|build-fe fe build" ]'
+check "gate-richiesti std: file di un modulo senza build e fuori dai pacchetti -> nessuna; etichetta sul conteggio dei moduli che lo dichiarano" \
+  '[ -z "$(GRC=$T/k8-annidato.json grb std --file doc/a.md)" ] && [ "$(GRC=$T/k8-annidato.json grb std --file api/m.go)" = "build-be be build" ]'
 imp() { # <reader> -> the outputs of the imported functions (MAAT_CONFIG_PY like plan-check.sh), one per line
   MAAT_CONFIG=$SS PROJECT_ROOT=$TD "$FIC_PY" -c '
 import importlib.util, sys
@@ -544,6 +695,9 @@ mutante() { # <name> <sed expression> -> path of the mutated reader; empty if th
   sed -e "$2" "$MC" > "$d/scripts/maat-config.py"
   cmp -s "$MC" "$d/scripts/maat-config.py" || printf '%s' "$d/scripts/maat-config.py"
 }
+m=$(mutante copia-radice 's/^        if m.get("copia") and norm(m.get("radice_pacchetti", m.get("radice", ""))) == "":$/        if False:/')
+[ -z "$m" ] || cp -r "$HERE/maat_msg.py" "$HERE/lib" "$(dirname "$m")/"   # the catalog next to the mutant: the same text
+check "controprova (1.8.0, A4): senza l avviso della copia alla radice -> rosso" '[ -n "$m" ] && ! caso_copia_radice "$m"'
 m=$(mutante ap 's/elif ap is False:/elif False:/')
 check "controprova: senza additionalProperties false la chiave sconosciuta passa -> rosso" '[ -n "$m" ] && ! caso_sconosciuta "$m"'
 m=$(mutante s1 's/if m.get("regola_test") == "specchio" and "specchio" not in m:/if False:/')
@@ -556,6 +710,36 @@ m=$(mutante s10 's/if m.get("preparati") and not m.get("preparazione"):/if False
 check "controprova: S10 disattivato -> preparati senza preparazione passa, rosso" '[ -n "$m" ] && ! caso_s10 "$m"'
 m=$(mutante s11 's/if not m or (int(m.group(1)), int(m.group(2))) < (1, 7):  # HARNESS-PER-TAGLIA/if False:/')
 check "controprova: S11 disattivato -> piano.taglia con harness >=1.6 passa, rosso" '[ -n "$m" ] && ! caso_s11 "$m"'
+m=$(mutante s12 's/if not m or (int(m.group(1)), int(m.group(2))) < (1, 8):  # HARNESS-PER-CICLO/if False:/')
+check "controprova: S12 disattivato -> ciclo con harness >=1.7 passa, rosso" '[ -n "$m" ] && ! caso_s12 "$m"'
+m=$(mutante s14 's/if not m or (int(m.group(1)), int(m.group(2))) < (1, 9):  # HARNESS-PER-OPZIONI-190/if False:/')
+[ -z "$m" ] || cp -r "$HERE/maat_msg.py" "$HERE/lib" "$(dirname "$m")/"
+check "controprova (1.9.0): S14 disattivato -> ciclo.correzione_test con harness >=1.8 passa, rosso" '[ -n "$m" ] && ! caso_s14 "$m" ">=1.8" correzione_test'
+m=$(mutante vuota 's/    if v is not None:   # VUOTA-ILLEGGIBILE/    if v:   #/')
+[ -z "$m" ] || cp -r "$HERE/maat_msg.py" "$HERE/lib" "$(dirname "$m")/"
+check "controprova (1.9.0): FIC_CORREZIONE_TEST vuota letta come assente -> 1 senza AVVISO, rosso" '[ -n "$m" ] && ! caso_k2_vuota "$m"'
+m=$(mutante uso 's/if len(args) != 1 or args\[0\] not in OPZIONI_190:/if len(args) != 1:/')
+[ -z "$m" ] || cp -r "$HERE/maat_msg.py" "$HERE/lib" "$(dirname "$m")/"
+check "controprova (1.9.0): opzione che accetta ogni nome -> opzione pippo non esce 64, rosso" '[ -n "$m" ] && ! caso_k2_uso "$m"'
+m=$(mutante k8-pac 's/ or sotto(f, norm(m\["radice_pacchetti"\])):   # BUILD-PACCHETTI-190/:/')
+[ -z "$m" ] || cp -r "$HERE/maat_msg.py" "$HERE/lib" "$(dirname "$m")/"
+check "controprova (1.9.0, K8): il build filtrato sulla sola radice -> il file di un pacchetto non fa il build, rosso" '[ -n "$m" ] && ! caso_k8_pac "$m"'
+m=$(mutante k8-vuota 's/        if v == "":   # BUILD-VUOTA-ASSENTE/        if False:   #/')
+[ -z "$m" ] || cp -r "$HERE/maat_msg.py" "$HERE/lib" "$(dirname "$m")/"
+check "controprova (1.9.0, K8): FIC_BUILD_CHIUSURA vuota illeggibile -> 1 con AVVISO, rosso" '[ -n "$m" ] && ! caso_k8_vuota "$m"'
+m=$(mutante s12n 's/and r < 0:  # RIPRESE-NON-NEGATIVE/and False:/')
+check "controprova: S12 senza il controllo del segno -> ciclo.riprese -1 passa, rosso" '[ -n "$m" ] && ! caso_s12n "$m"'
+m=$(mutante s13 's/if not m or (int(m.group(1)), int(m.group(2))) < (1, 8):  # HARNESS-PER-MODULI-180/if False:/')
+[ -z "$m" ] || cp -r "$HERE/maat_msg.py" "$HERE/lib" "$(dirname "$m")/"   # the catalog next to the mutant: it runs for real
+check "controprova: S13 disattivato -> simbolo_mancante con harness >=1.7 passa (valida esce 0), rosso" '[ -n "$m" ] && ! caso_s13 "$m" simbolo_mancante "[\"x\"]" && "$FIC_PY" "$m" valida "$T/ks13.json" >/dev/null 2>&1'
+m=$(mutante sep-enum 's/^/x/'); [ -z "$m" ] || { "$FIC_PY" - "$(dirname "$(dirname "$m")")/schemas/maat-config.schema.json" <<'EOF'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p, encoding="utf-8"))
+del s["properties"]["moduli"]["items"]["properties"]["separatori_test"]["items"]["enum"]
+json.dump(s, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+EOF
+  cp "$MC" "$m"; cp -r "$HERE/maat_msg.py" "$HERE/lib" "$(dirname "$m")/"; }   # the reader unchanged, the schema without the enum
+check "controprova: schema senza l enum di separatori_test -> il separatore . passa, rosso" '[ -n "$m" ] && ! caso_sep_enum "$m"'
 m=$(mutante moddi 's/^    return instrada(r, percorso)$/    return None/')
 check "controprova: modulo_di importato che non instrada -> diverso dalla CLI, rosso" '[ -n "$m" ] && [ "$(MAAT_ROOT=$PLUGIN imp "$m")" != "$IMP" ]'
 m=$(mutante corta 's/key=lambda c: -c\[0\]/key=lambda c: c[0]/g')
@@ -583,6 +767,27 @@ m=$(mutante wa 's/if i == 2 and not python_risponde(w):/if False:/')
 check "controprova: senza la sonda sotto WindowsApps lo stub dello Store e' tenuto, rosso" '[ -n "$m" ] && ! MCX=$m caso_stub'
 m=$(mutante wa-dopo 's/w = python_dal_path(v, w)   #/w = None   #/')
 check "controprova: senza la ricerca negli altri elementi del PATH il python3 vero dopo lo stub non si trova, rosso" '[ -n "$m" ] && ! MCX=$m caso_dopo'
+
+# 1.9.3 (S11): a copia_anche that contains radice_pacchetti -> exit 1 with the key; a folder outside the module is valid
+anche_cfg() { "$FIC_PY" -c 'import json, sys
+c = json.load(open(sys.argv[1], encoding="utf-8")); c["moduli"][0]["copia_anche"] = json.loads(sys.argv[3])
+json.dump(c, open(sys.argv[2], "w", encoding="utf-8"))' "$SS" "$1" "$2"; }
+anche_cfg "$T/anche-ok.json" '["dati", "modules/app/packages/ui"]'
+mc valida "$T/anche-ok.json" > "$T/out" 2>&1; check "copia_anche fuori dal modulo (o dentro) -> valido" '[ $? = 0 ]'
+caso_anche() { anche_cfg "$T/anche-ko.json" "[\"$2\"]"; "$FIC_PY" "${1:-$MC}" valida "$T/anche-ko.json" > "$T/out" 2>&1; local rc=$?
+  [ $rc = 1 ] && grep -qF "maat-config: $T/anche-ko.json: moduli.0.copia_anche: $2 contiene la radice_pacchetti del modulo (modules/app)" "$T/out"; }
+check "copia_anche [\".\"] contiene radice_pacchetti -> exit 1 (maat-config-193.anche_contains)" 'caso_anche "" .'
+check "copia_anche [\"modules\"] (genitore del modulo) -> exit 1" 'caso_anche "" modules'
+m=$(mutante anche 's/            if sotto(pac, norm(a)):  # ANCHE-CONTIENE/            if False:/')
+check "controprova: senza il controllo copia_anche [\".\"] passa valida, rosso" '[ -n "$m" ] && ! caso_anche "$m" .'
+# 1.9.3 (review): a copia_anche that is not a path inside the repository (.., absolute, a drive letter) -> exit 1
+caso_percorso() { anche_cfg "$T/anche-p.json" "[\"$2\"]"; "$FIC_PY" "${1:-$MC}" valida "$T/anche-p.json" > "$T/out" 2>&1; local rc=$?
+  [ $rc = 1 ] && grep -qF "maat-config: $T/anche-p.json: moduli.0.copia_anche: $2 non e' un percorso dentro il repository" "$T/out"; }
+for a in ../fuori /tmp/fuori C:/fuori dati/../../fuori; do
+  check "copia_anche [\"$a\"] fuori dal repository -> exit 1 (maat-config-193.anche_path)" "caso_percorso '' '$a'"
+done
+m=$(mutante percorso 's/^\( *\)if not rel_ok(norm(a)):  # ANCHE-PERCORSO$/\1if False:/')
+check "controprova: senza il controllo copia_anche [\"../fuori\"] passa valida, rosso" '[ -n "$m" ] && ! caso_percorso "$m" ../fuori'
 
 echo "maat-config.test.sh: $pass ok, $fail falliti"
 [ "$fail" = 0 ]

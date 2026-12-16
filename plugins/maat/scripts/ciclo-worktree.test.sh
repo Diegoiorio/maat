@@ -8,7 +8,8 @@
 # sync, STOP if the main tree's spec or run dir changed), rimuovi with changes / with spec or run dir not
 # synced back / with lock, live plan.lock or running phase / with an UNREGISTERED link (sentinel intact) /
 # clean (the source's node_modules INTACT: entries and content), per-worktree lock (run-phase.sh --lock-status),
-# --forza --branch, WSL copies of the worktree and of the lanes really deleted (forget_mirror, fake HOME).
+# --forza --branch, WSL copies of the worktree and of the lanes really deleted (forget_mirror, fake HOME); 1.8.2 (case 15):
+# line endings of a new worktree (core.autocrlf=true, text=auto with core.eol=crlf, core.worktree, eol=crlf, rimuovi, resume).
 # Counterproofs by mutation, ONLY in the fake repos: (1) rimuovi without scollega_e_verifica ⇒ the source's
 # node_modules is emptied (git worktree remove follows junctions), the «intact» check turns red; (2) links_left() { return 0; }
 # ⇒ an unregistered link no longer stops the removal and the sentinel is emptied.
@@ -126,6 +127,14 @@ check "stato da un worktree collegato → rifiuto (3) col messaggio" '[ $rc -eq 
 check "  stato: .claude/.ai-workflow del worktree invariata" '[ "$(aiw)" = "$aiw0" ]'
 out=$(cw stato uno 2>&1); rc=$?
 check "  controprova: stato dal tree principale → 0" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qx "percorso: $W1"' || printf '%s\n' "$out"
+# 1.9.3 (S8): the worktree is always --no-dev, so stato asks cycle-state.sh with --no-dev (a spy cycle-state.sh in a copy
+# of the plugin, MAAT_ROOT: the session's plugin)
+SPY="$T/plugin-spia"; mkdir -p "$SPY" && cp -r "$ROOT/." "$SPY/"
+printf '#!/usr/bin/env bash\necho "State: 000000000000"; echo "Next: STOP — argomenti: $*"\n' > "$SPY/scripts/cycle-state.sh"
+out=$(MAAT_ROOT=$SPY cw stato uno 2>&1); rc=$?
+check "S8: stato passa --no-dev a cycle-state.sh (il worktree e' sempre --no-dev)" '[ $rc -eq 0 ] && printf "%s\n" "$out" | grep -q "^ciclo: .*Next: STOP — argomenti: .*spec-uno.md --no-dev"'
+printf '%s\n' "$out" | grep -q "argomenti: .*--no-dev" || printf 'S8 stato (rc=%s):\n%s\n' "$rc" "$out" | sed 's/^/    /'
+rm -rf "$SPY"
 # 2en. 1.4.0, English (MAAT_LINGUA=en): crea (resume) and stato, the main output; the last line of crea is still the
 # path, the sub-commands and the marker as they are, no Italian of the catalog
 out=$(MAAT_LINGUA=en cw crea .claude/.ai-workflow/spec-uno.md 2>&1); rc=$?
@@ -496,6 +505,353 @@ check "premessa: mutazione 6 applicata" 'grep -q "# MUTANTE" "$MU/scripts/ciclo-
 r=$(caso_catena "$MU/scripts/ciclo-worktree.sh" "$T/cat2/proj"); rc=$?
 check "controprova 6: senza gli anelli il caso «catena» è rosso (crea non li copia)" '[ $rc -eq 1 ] && printf "%s" "$r" | grep -q "anelli non copiati"' || printf '  %s\n' "$r"
 cp "$CW" "$MU/scripts/ciclo-worktree.sh"
+
+# 15. 1.8.2 (D1): line endings of the cycle's worktree. With core.autocrlf=true (Git for Windows' default; it converts
+# on every OS) the checkout of `worktree add` writes CRLF; crea gives the worktree alone core.autocrlf false and
+# core.eol lf (config.worktree, extensions.worktreeConfig turned on in the main repository) and checks the files out
+# again with LF; `* text=auto` with core.eol=crlf simulates Git for Windows on Linux/macOS too. Fail-closed: core.worktree
+# set in the main repository → no config change, a WARNING line, files LF all the same; an eol= of .gitattributes wins
+# (the project decides). rimuovi turns the extension off only if crea turned it on and no other config.worktree is left
+# (the main tree's included); resume changes nothing. Counterproof 7: without the second checkout (1c) the first case is
+# red. GIT_CONFIG_NOSYSTEM: the system config of Git for Windows (core.autocrlf=true) does not enter these repos.
+export GIT_CONFIG_NOSYSTEM=1
+ha_cr() { [ "$(tr -cd '\r' < "$1" | wc -c)" -gt 0 ]; }
+cwr() { local R=$1 S=$2; shift 2; (cd "$R" && bash "$S" "$@") 2>&1; }
+wt_uno() { printf '%s/proj-fic-uno' "$(dirname "$(canon "$1")")"; }
+gd_of() { git -C "$1" rev-parse --absolute-git-dir 2>/dev/null; }
+caso_eol_autocrlf() { # $1 script, $2 repo folder → 0 if the worktree is LF with its own config and the main's unchanged,
+  # and rimuovi turns the extension off; the reason on stdout
+  local S=$1 R=$2 out rc W
+  mkrepo "$R" >/dev/null 2>&1 && git -C "$R" config core.autocrlf true || { echo "repo finto non creato"; return 2; }
+  out=$(cwr "$R" "$S" crea .claude/.ai-workflow/spec-uno.md); rc=$?
+  W=$(wt_uno "$R")
+  [ $rc -eq 0 ] && [ -d "$W" ] || { echo "crea: rc $rc"; printf '%s\n' "$out"; return 2; }
+  ! ha_cr "$W/a.txt" || { echo "a.txt del worktree in CRLF"; return 1; }
+  [ "$(git -C "$W" config core.autocrlf)" = false ] && [ "$(git -C "$W" config core.eol)" = lf ] ||
+    { echo "config del worktree: autocrlf=$(git -C "$W" config core.autocrlf) eol=$(git -C "$W" config core.eol)"; return 1; }
+  [ "$(git -C "$R" config core.autocrlf)" = true ] || { echo "core.autocrlf del principale cambiato"; return 1; }
+  [ -f "$(gd_of "$W")/config.worktree" ] || { echo "config.worktree del worktree assente"; return 1; }
+  printf '%s' "$out" | grep -q "^ciclo-worktree: fine riga del worktree: core.autocrlf false e core.eol lf" &&
+    printf '%s' "$out" | grep -q "^ciclo-worktree: extensions.worktreeConfig accesa nel repository principale" ||
+    { echo "righe di crea assenti"; printf '%s\n' "$out"; return 1; }
+  [ -z "$(git -C "$W" status --porcelain --untracked-files=all)" ] || { echo "worktree non pulito"; return 1; }
+  out=$(cwr "$R" "$S" rimuovi uno); rc=$?
+  [ $rc -eq 0 ] && ! git -C "$R" config --get extensions.worktreeConfig >/dev/null &&
+    printf '%s' "$out" | grep -q "^ciclo-worktree: extensions.worktreeConfig spenta nel repository principale" ||
+    { echo "rimuovi: rc $rc, estensione=$(git -C "$R" config --get extensions.worktreeConfig)"; printf '%s\n' "$out"; return 1; }
+  return 0
+}
+r=$(caso_eol_autocrlf "$CW" "$T/eol1/proj"); rc=$?
+check "1.8.2 core.autocrlf=true: worktree in LF, config solo del worktree, principale invariato; rimuovi spegne l'estensione" '[ $rc -eq 0 ]' || printf '  %s\n' "$r"
+# text=auto, core.autocrlf absent, core.eol=crlf (Git for Windows' native, here on every OS)
+R="$T/eol2/proj"; mkrepo "$R" >/dev/null 2>&1; printf '* text=auto\n' > "$R/.gitattributes"
+git -C "$R" add .gitattributes 2>/dev/null && git -C "$R" commit -qm attr && git -C "$R" config --unset core.autocrlf && git -C "$R" config core.eol crlf
+out=$(cwr "$R" "$CW" crea .claude/.ai-workflow/spec-uno.md); rc=$?; W=$(wt_uno "$R")
+check "1.8.2 * text=auto con core.eol=crlf: worktree in LF" '[ $rc -eq 0 ] && [ -f "$W/a.txt" ] && ! ha_cr "$W/a.txt" && [ "$(git -C "$W" config core.eol)" = lf ]' || printf '%s\n' "$out"
+# core.worktree set in the main repository: no extension, a WARNING, files LF all the same
+R="$T/eol3/proj"; mkrepo "$R" >/dev/null 2>&1; git -C "$R" config core.autocrlf true; git -C "$R" config core.worktree "$(canon "$R")"
+out=$(cwr "$R" "$CW" crea .claude/.ai-workflow/spec-uno.md); rc=$?; W=$(wt_uno "$R")
+check "1.8.2 core.worktree impostato: nessuna extensions.worktreeConfig, riga AVVISO, file comunque LF" '[ $rc -eq 0 ] && ! git -C "$R" config --get extensions.worktreeConfig >/dev/null && printf "%s" "$out" | grep -q "^ciclo-worktree: AVVISO — il checkout può scrivere CRLF ma il repository principale ha core.bare=true o core.worktree impostato" && [ -f "$W/a.txt" ] && ! ha_cr "$W/a.txt" && [ ! -e "$(gd_of "$W")/config.worktree" ]' || printf '%s\n' "$out"
+# an eol=crlf of .gitattributes wins: the file stays CRLF (the project decides)
+R="$T/eol4/proj"; mkrepo "$R" >/dev/null 2>&1; printf '* text eol=crlf\n' > "$R/.gitattributes"
+git -C "$R" add .gitattributes 2>/dev/null && git -C "$R" commit -qm attr && git -C "$R" config core.autocrlf true
+out=$(cwr "$R" "$CW" crea .claude/.ai-workflow/spec-uno.md); rc=$?; W=$(wt_uno "$R")
+check "1.8.2 * text eol=crlf nel .gitattributes: il file resta CRLF" '[ $rc -eq 0 ] && [ -f "$W/a.txt" ] && ha_cr "$W/a.txt"' || printf '%s\n' "$out"
+# rimuovi: an extension that was already on stays on
+R="$T/eol5/proj"; mkrepo "$R" >/dev/null 2>&1; git -C "$R" config core.autocrlf true; git -C "$R" config extensions.worktreeConfig true
+cwr "$R" "$CW" crea .claude/.ai-workflow/spec-uno.md >/dev/null; out=$(cwr "$R" "$CW" rimuovi uno); rc=$?
+check "1.8.2 rimuovi con l'estensione già accesa prima di crea: resta accesa" '[ $rc -eq 0 ] && [ "$(git -C "$R" config --get extensions.worktreeConfig)" = true ] && ! printf "%s" "$out" | grep -q "spenta"' || printf '%s\n' "$out"
+# rimuovi: the main tree has a config.worktree that is not empty (e.g. git sparse-checkout) → stays on, with the line
+R="$T/eol6/proj"; mkrepo "$R" >/dev/null 2>&1; git -C "$R" config core.autocrlf true
+cwr "$R" "$CW" crea .claude/.ai-workflow/spec-uno.md >/dev/null; git -C "$R" config --worktree maat.prova 1
+out=$(cwr "$R" "$CW" rimuovi uno); rc=$?
+check "1.8.2 rimuovi col config.worktree del tree principale non vuoto: estensione accesa, con la riga" '[ $rc -eq 0 ] && [ "$(git -C "$R" config --get extensions.worktreeConfig)" = true ] && printf "%s" "$out" | grep -q "^ciclo-worktree: extensions.worktreeConfig lasciata accesa nel repository principale: altri config.worktree non sono vuoti (.*config.worktree)"' || printf '%s\n' "$out"
+# resume: nothing changes (a worktree created before the main repository got core.autocrlf=true)
+R="$T/eol7/proj"; mkrepo "$R" >/dev/null 2>&1
+cwr "$R" "$CW" crea .claude/.ai-workflow/spec-uno.md >/dev/null; W=$(wt_uno "$R"); git -C "$R" config core.autocrlf true
+out=$(cwr "$R" "$CW" crea .claude/.ai-workflow/spec-uno.md); rc=$?
+check "1.8.2 ripresa: nessuna modifica (niente estensione, niente config.worktree, nessuna riga del fine riga)" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -q "ripresa" && ! git -C "$R" config --get extensions.worktreeConfig >/dev/null && [ ! -e "$(gd_of "$W")/config.worktree" ] && ! printf "%s" "$out" | grep -q "fine riga"' || printf '%s\n' "$out"
+# en: the line of crea in English
+R="$T/eol8/proj"; mkrepo "$R" >/dev/null 2>&1; git -C "$R" config core.autocrlf true
+out=$(cd "$R" && MAAT_LINGUA=en bash "$CW" crea .claude/.ai-workflow/spec-uno.md 2>&1); rc=$?
+check "1.8.2 en: righe di crea in inglese" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -q "^ciclo-worktree: line endings of the worktree: core.autocrlf false and core.eol lf" && ! printf "%s" "$out" | grep -q "fine riga"' || printf '%s\n' "$out"
+# counterproof 7: without the second checkout (1c) the first case is red (the file stays CRLF)
+cp "$CW" "$MU/scripts/ciclo-worktree.sh" && cp "$HERE/worktree-lib.sh" "$MU/scripts/worktree-lib.sh"
+sed -i 's/then eol_riestrai "\$1";/then : MUTANTE;/' "$MU/scripts/ciclo-worktree.sh"
+check "premessa: mutazione 7 applicata" 'grep -q ": MUTANTE" "$MU/scripts/ciclo-worktree.sh"'
+r=$(caso_eol_autocrlf "$MU/scripts/ciclo-worktree.sh" "$T/eol9/proj"); rc=$?
+check "controprova 7: senza la riestrazione in LF il caso core.autocrlf=true è rosso" '[ $rc -eq 1 ] && printf "%s" "$r" | grep -q "a.txt del worktree in CRLF"' || printf '  %s\n' "$r"
+cp "$CW" "$MU/scripts/ciclo-worktree.sh"
+# review D1 (1): two cycles side by side. crea A turns the extension on, crea B finds it on and inherits the ownership
+# (A's marker has eol_ext=1); rimuovi A keeps it (B's config.worktree), rimuovi B turns it off. With the extension on
+# before any crea of Maat, nobody owns it: it stays on.
+caso_eol_due() { # $1 script, $2 repo folder, $3 1 = extension on before → 0 if at the end it is absent ($3 empty) or on ($3=1)
+  local S=$1 R=$2 pre=${3:-} out k
+  mkrepo "$R" >/dev/null 2>&1 && git -C "$R" config core.autocrlf true || { echo "repo finto non creato"; return 2; }
+  [ -z "$pre" ] || git -C "$R" config extensions.worktreeConfig true
+  for k in "crea .claude/.ai-workflow/spec-uno.md" "crea .claude/.ai-workflow/spec-due.md" "rimuovi uno" "rimuovi due"; do
+    out=$(cwr "$R" "$S" $k) || { echo "$k: fallito"; printf '%s\n' "$out"; return 2; }
+  done
+  if [ -n "$pre" ]; then
+    [ "$(git -C "$R" config --get extensions.worktreeConfig)" = true ] || { echo "estensione dell'utente spenta"; return 1; }
+  else
+    ! git -C "$R" config --get extensions.worktreeConfig >/dev/null || { echo "estensione rimasta accesa"; return 1; }
+  fi
+  return 0
+}
+r=$(caso_eol_due "$CW" "$T/eol10/proj"); rc=$?
+check "1.8.2 due cicli affiancati (crea A, crea B, rimuovi A, rimuovi B): estensione assente alla fine" '[ $rc -eq 0 ]' || printf '  %s\n' "$r"
+r=$(caso_eol_due "$CW" "$T/eol11/proj" 1); rc=$?
+check "1.8.2 due cicli con l'estensione accesa prima di ogni crea: resta accesa" '[ $rc -eq 0 ]' || printf '  %s\n' "$r"
+# review D1 (2): .gitattributes decides for * (eol=, -text, binary): no action at all
+R="$T/eol12/proj"; mkrepo "$R" >/dev/null 2>&1; printf '* text=auto eol=lf\n' > "$R/.gitattributes"
+git -C "$R" add .gitattributes 2>/dev/null && git -C "$R" commit -qm attr && git -C "$R" config core.autocrlf true
+out=$(cwr "$R" "$CW" crea .claude/.ai-workflow/spec-uno.md); rc=$?; W=$(wt_uno "$R")
+check "1.8.2 * text=auto eol=lf con core.autocrlf=true: nessuna estensione, nessun config.worktree, file LF" '[ $rc -eq 0 ] && ! git -C "$R" config --get extensions.worktreeConfig >/dev/null && [ ! -e "$(gd_of "$W")/config.worktree" ] && [ -f "$W/a.txt" ] && ! ha_cr "$W/a.txt" && ! printf "%s" "$out" | grep -q "fine riga"' || printf '%s\n' "$out"
+# review D1 (4): the not_ignored exit removes the new worktree and the extension crea turned on
+caso_eol_non_ignorato() { # $1 script, $2 repo folder → 0 if STOP not_ignored and the extension absent afterwards
+  local S=$1 R=$2 out rc
+  mkrepo "$R" >/dev/null 2>&1 || { echo "repo finto non creato"; return 2; }
+  printf 'node_modules\n.venv\n.venv312\n.nuxt\n' > "$R/.gitignore"
+  git -C "$R" add .gitignore && git -C "$R" commit -qm noignore && git -C "$R" config core.autocrlf true || { echo "repo finto non creato"; return 2; }
+  out=$(cwr "$R" "$S" crea .claude/.ai-workflow/spec-uno.md); rc=$?
+  [ $rc -eq 3 ] && printf '%s' "$out" | grep -q "non e' gitignorato" || { echo "crea: rc $rc"; printf '%s\n' "$out"; return 2; }
+  ! git -C "$R" config --get extensions.worktreeConfig >/dev/null || { echo "estensione rimasta accesa"; return 1; }
+  return 0
+}
+r=$(caso_eol_non_ignorato "$CW" "$T/eol13/proj"); rc=$?
+check "1.8.2 uscita not_ignored: worktree rimosso, estensione assente" '[ $rc -eq 0 ]' || printf '  %s\n' "$r"
+# counterproof 8: without the inherited ownership the two-cycle case is red (the extension stays on)
+sed 's/^      eol_ext_inherited "\$1" \&\& EOL_EXT=1$/      : MUTANTE/' "$CW" > "$MU/scripts/ciclo-worktree.sh"
+check "premessa: mutazione 8 applicata" 'grep -q "^      : MUTANTE$" "$MU/scripts/ciclo-worktree.sh"'
+r=$(caso_eol_due "$MU/scripts/ciclo-worktree.sh" "$T/eol14/proj"); rc=$?
+check "controprova 8: senza la proprietà ereditata il caso dei due cicli è rosso" '[ $rc -eq 1 ] && printf "%s" "$r" | grep -q "estensione rimasta accesa"' || printf '  %s\n' "$r"
+# counterproof 9: not_ignored without turning the extension off → red
+sed 's/^      \[ \$EOL_EXT -eq 0 \] || eol_ext_spegni   # the extension turned on above does not stay on$/      : MUTANTE/' "$CW" > "$MU/scripts/ciclo-worktree.sh"
+check "premessa: mutazione 9 applicata" 'grep -q "^      : MUTANTE$" "$MU/scripts/ciclo-worktree.sh"'
+r=$(caso_eol_non_ignorato "$MU/scripts/ciclo-worktree.sh" "$T/eol15/proj"); rc=$?
+check "controprova 9: not_ignored senza spegnere l'estensione è rosso" '[ $rc -eq 1 ]' || printf '  %s\n' "$r"
+cp "$CW" "$MU/scripts/ciclo-worktree.sh"
+unset GIT_CONFIG_NOSYSTEM
+
+# 16. 1.9.0 (K3): the proof worktrees of worktree-lib.sh (interface (a) of spec 1.9.0: wt_prova_crea <label> <base>,
+#     wt_prova_albero <wt> <tree>, wt_prova_rimuovi <wt>), the ones run-phase.sh makes for a defective-test deviation.
+#     In a fake repo: created at the base beside the main tree (fic-prova-<label>-<time>, one line on stdout, marker in
+#     its own git dir), the main tree's dependencies LINKED (no physical copy), the preparati of the module COPIED from
+#     the main tree; a tree applied as uncommitted changes; different dependencies -> 2 with the file on stderr; usage
+#     -> 2; removed: the links first, the main tree's node_modules still there (entries and content), a second removal
+#     and a path never created -> 0; a real worktree without the fic-prova marker refused (nothing removed). Preparati
+#     (module of its own): present in the main tree -> copied, the preparazione never run (a counter proves it); absent
+#     -> the preparazione run in the worktree (not in the main tree), also through the WSL runner for `ambiente: wsl`;
+#     preparazione failing, writing no guide file, or absent -> 4 with the path printed. forget_mirror is a stub here.
+#     Counterproofs (mutated copies of the lib): (a) _wt_rimuovi without the check wt_ours -> the worktree without the
+#     marker is removed; (b) without unlink_deps -> where git follows a junction (SONDA above) the main tree's
+#     node_modules is emptied, elsewhere SALTATO like counterproof 1; (c) without the copy from the main tree -> the
+#     preparazione runs although the preparati are there; (d) without the final check of the guide file -> a
+#     preparazione that writes nothing passes.
+prova_caso() { # <worktree-lib.sh> <fake repo>: one line per failed expectation, nothing if all hold
+  local lib=$1 mp=$2 mpc b tr
+  mkrepo "$mp" >/dev/null 2>&1 || { echo "repo finto non creato"; return 0; }
+  (cd "$mp" && echo cambiato > a.txt && git commit -qam due) >/dev/null 2>&1
+  mpc=$(canon "$mp"); b=$(git -C "$mp" rev-parse HEAD~1); tr=$(git -C "$mp" rev-parse 'HEAD^{tree}')
+  local c0 s0; c0=$(nm_count "$mp") s0=$(nm_sum "$mp")
+  ( cd "$mp" && WT_TAG=prova MAIN=$mpc PROJECT_ROOT=$mpc
+    . "$lib" || { echo "worktree-lib.sh non caricata"; exit 0; }
+    forget_mirror() { echo "forget $1" >> "$mp.fm"; }
+    out=$(wt_prova_crea 03-fix "$b" 2> "$mp.crea"); r=$?
+    [ $r -eq 0 ] || echo "wt_prova_crea: exit $r: $(cat "$mp.crea")"
+    [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] || echo "stdout di wt_prova_crea non è una riga: «$out»"
+    wp=$out
+    case "$wp" in "$(dirname "$mpc")"/fic-prova-03-fix-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+      *) echo "percorso inatteso: $wp" ;; esac
+    [ "$(git -C "$wp" rev-parse HEAD 2>/dev/null)" = "$b" ] || echo "worktree non alla base"
+    mk="$(git -C "$wp" rev-parse --absolute-git-dir 2>/dev/null)/fic-prova"
+    [ "$(head -1 "$mk" 2>/dev/null)" = fic-prova ] && [ "$(canon "$(sed -n 's/^path=//p' "$mk")")" = "$(canon "$wp")" ] &&
+      grep -q '^created=' "$mk" || echo "marcatore fic-prova assente o con un altro percorso"
+    for p in node_modules modules/app/node_modules modules/app/apps/admin/node_modules modules/api/.venv; do
+      [ -L "$wp/$p" ] || echo "$p non collegato"
+    done
+    [ -z "$(find "$wp" -path "*node_modules/*" -print -quit)" ] || echo "copia fisica di node_modules"
+    [ -f "$wp/modules/app/apps/admin/.nuxt/tsconfig.json" ] && [ -f "$wp/modules/app/apps/admin/.nuxt/imports.d.ts" ] &&
+      [ ! -e "$wp/modules/app/apps/admin/.nuxt/altro.mjs" ] || echo "preparati non copiati dal tree principale (o copiato altro)"
+    wt_ours "$wp" fic-prova 2>/dev/null || echo "wt_ours rifiuta il proprio worktree"
+    wt_ours "$wp" fic-replay 2>/dev/null && echo "wt_ours accetta il prefisso di un altro"
+    o=$(wt_prova_albero "$wp" "$tr" 2>/dev/null); r=$?
+    [ $r -eq 0 ] && [ -z "$o" ] || echo "wt_prova_albero: exit $r, stdout «$o»"
+    [ "$(cat "$wp/a.txt" 2>/dev/null)" = cambiato ] || echo "albero non applicato"
+    [ "$(git -C "$wp" diff --name-only HEAD)" = a.txt ] && [ -z "$(git -C "$wp" diff --cached --name-only)" ] ||
+      echo "albero non come modifiche non committate"
+    cp "$mp/modules/app/package-lock.json" "$mp.lock"; echo '{"lock":9}' > "$mp/modules/app/package-lock.json"
+    wt_prova_albero "$wp" "$tr" > /dev/null 2> "$mp.dd"; r=$?
+    cp "$mp.lock" "$mp/modules/app/package-lock.json"
+    [ $r -eq 2 ] && grep -qx "modules/app/package-lock.json" "$mp.dd" || echo "dipendenze diverse: exit $r, stderr $(cat "$mp.dd")"
+    wt_prova_albero "$(dirname "$mpc")/altro" "$tr" 2>/dev/null; [ $? -eq 1 ] || echo "albero su un worktree non nostro: non 1"
+    wt_prova_crea 'a/b' "$b" > /dev/null 2>&1; [ $? -eq 2 ] || echo "label con / accettata"
+    wt_prova_crea 03-fix "" > /dev/null 2>&1; [ $? -eq 2 ] || echo "base vuota accettata"
+    [ -z "$(ls -d "$(dirname "$mpc")"/fic-prova-a* 2>/dev/null)" ] || echo "creato un worktree dal nome sbagliato"
+    git -C "$mp" worktree add -q --detach "$(dirname "$mpc")/fic-prova-senza" "$b" > /dev/null 2>&1
+    wt_prova_rimuovi "$(dirname "$mpc")/fic-prova-senza" 2>/dev/null && echo "rimosso un worktree senza marcatore"
+    [ -f "$(dirname "$mpc")/fic-prova-senza/a.txt" ] || echo "worktree senza marcatore cancellato"
+    git -C "$mp" worktree remove --force "$(dirname "$mpc")/fic-prova-senza" > /dev/null 2>&1
+    wt_prova_rimuovi "$(dirname "$mpc")/fic-prova-mai-creato-1" || echo "rimozione di un percorso mai creato: non 0"
+    o=$(wt_prova_rimuovi "$wp" 2> "$mp.rim"); r=$?
+    [ $r -eq 0 ] && [ -z "$o" ] || echo "wt_prova_rimuovi: exit $r, stdout «$o»: $(cat "$mp.rim")"
+    [ ! -e "$wp" ] || echo "worktree di prova rimasto"
+    grep -qx "forget $wp" "$mp.fm" 2>/dev/null || echo "forget_mirror non chiamata"
+    git -C "$mp" worktree list --porcelain | grep -q "fic-prova-03-fix" && echo "worktree ancora registrato"
+    wt_prova_rimuovi "$wp" 2>/dev/null || echo "seconda rimozione: non 0 (non idempotente)"
+    exit 0 ) 2>&1
+  [ "$(nm_count "$mp")" = "$c0" ] && [ "$(nm_sum "$mp")" = "$s0" ] || echo "node_modules del tree principale toccato"
+  [ -z "$(git -C "$mp" status --porcelain)" ] || echo "tree principale sporco"
+}
+# preparati: a module of its own; its preparazione counts its runs (CONTA) and writes the guide file, or fails
+# (PREP_FALLISCE), or writes nothing (PREP_NIENTE). <lib> <repo> <case> [ambiente]: one line per failed expectation
+prep_caso() {
+  local lib=$1 mp=$2 caso=$3 amb=${4:-nativo} mpc b
+  mkdir -p "$mp/m" && cd "$mp" || { echo "repo non creato"; return 0; }
+  { git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false
+    printf 'gen/\n' > .gitignore
+    printf 'echo x >> "$CONTA"; [ -n "${PREP_FALLISCE:-}" ] && exit 1; [ -n "${PREP_NIENTE:-}" ] && exit 0\nmkdir -p gen && echo g > gen/guida.txt && echo d > gen/a.d.ts\n' > m/prep.sh
+    mkdir -p .claude && printf '{"versione_schema": 1, "moduli": [{"nome": "m", "radice": "m", "ambiente": "%s", "preparazione": "bash prep.sh", "preparati": ["gen/guida.txt", "gen/*.d.ts"]}]}\n' "$amb" > .claude/maat.json
+    git add -A && git commit -qm init; } > /dev/null 2>&1 || { echo "repo non creato"; return 0; }
+  [ "$caso" = presenti ] && { mkdir -p m/gen && echo G > m/gen/guida.txt && echo D > m/gen/b.d.ts; }
+  mpc=$(canon "$mp"); b=$(git -C "$mp" rev-parse HEAD); : > "$mp.conta"
+  ( cd "$mp" && WT_TAG=prova MAIN=$mpc PROJECT_ROOT=$mpc CONTA=$mp.conta
+    export CONTA
+    [ "$caso" = fallisce ] && export PREP_FALLISCE=1
+    [ "$caso" = niente ] && export PREP_NIENTE=1
+    . "$lib" || { echo "worktree-lib.sh non caricata"; exit 0; }
+    forget_mirror() { :; }
+    # the WSL runner of the gates, faked: records the command and runs it here (FIC_GATES_WSL of gates.sh); the /mnt/<d>/
+    # paths of the WSL command become /<d>/ for Git Bash on Windows, as in the fake of gates.test.sh (a no-op on Linux)
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> %q\nbash -c "${1//\\/mnt\\//\\/}"\n' "$mp.wsl" > "$mp.wslrun"; chmod +x "$mp.wslrun"
+    export FIC_GATES_WSL=$mp.wslrun
+    if [ "$caso" = senza ]; then   # a module with preparati and no preparazione (maat.json would refuse it: S10)
+      _WT_CONF=$(printf 'prep\tm\tgen/guida.txt\t-\tgen/guida.txt\nprepamb\tm\tnativo\tm') _WT_CONF_OK=1
+    fi
+    wp=$(wt_prova_crea p-1 "$b" 2> "$mp.err"); r=$?
+    case "$caso" in
+      presenti)
+        [ $r -eq 0 ] || echo "presenti: exit $r: $(cat "$mp.err")"
+        [ "$(cat "$wp/m/gen/guida.txt" 2>/dev/null)" = G ] && [ "$(cat "$wp/m/gen/b.d.ts" 2>/dev/null)" = D ] || echo "presenti: preparati non copiati"
+        [ ! -s "$mp.conta" ] || echo "presenti: la preparazione è stata lanciata ($(wc -l < "$mp.conta") volte)" ;;
+      assenti)
+        [ $r -eq 0 ] || echo "assenti: exit $r: $(cat "$mp.err")"
+        [ "$(wc -l < "$mp.conta")" = 1 ] || echo "assenti: preparazione lanciata $(wc -l < "$mp.conta") volte, attesa 1"
+        [ -f "$wp/m/gen/guida.txt" ] || echo "assenti: file guida non scritto nel worktree"
+        [ ! -e "$mp/m/gen" ] || echo "assenti: la preparazione ha scritto nel tree principale"
+        if [ "$amb" = wsl ]; then grep -q "cd .*fic-prova-p-1-.*/m && bash prep.sh" "$mp.wsl" 2>/dev/null || echo "wsl: preparazione non passata dal runner WSL"
+        else [ ! -e "$mp.wsl" ] || echo "nativo: preparazione passata dal runner WSL"; fi ;;
+      fallisce|niente|senza)
+        [ $r -eq 4 ] || echo "$caso: exit $r, atteso 4: $(cat "$mp.err")"
+        [ -d "$wp" ] && [ "$(printf '%s\n' "$wp" | wc -l)" = 1 ] || echo "$caso: il worktree non resta o il percorso non è stampato («$wp»)" ;;
+    esac
+    [ -z "$wp" ] || wt_prova_rimuovi "$wp" 2>/dev/null || echo "$caso: rimozione fallita"
+    exit 0 ) 2>&1
+}
+prep_tutti() { # <lib> <prefix>: the five cases and the WSL one
+  local lib=$1 p=$2 c
+  for c in presenti assenti fallisce niente senza; do prep_caso "$lib" "$p-$c/proj" "$c"; done
+  prep_caso "$lib" "$p-wsl/proj" assenti wsl
+}
+r=$(prova_caso "$HERE/worktree-lib.sh" "$T/prova1/proj")
+check "1.9.0 wt_prova_*: crea alla base (una riga), marcatore, collegamenti, preparati copiati, applica l'albero, rimuove senza toccare le dipendenze vere" '[ -z "$r" ]' || printf '  %s\n' "$r"
+r=$(prep_tutti "$HERE/worktree-lib.sh" "$T/prep")
+check "1.9.0 wt_prova_crea, preparati: copiati se presenti (preparazione mai lanciata), altrimenti la preparazione nel worktree (anche WSL); fallita, senza file guida o assente -> 4" '[ -z "$r" ]' || printf '  %s\n' "$r"
+# 1.9.0 (K3 bis, review): the worktree added but its marker not written is removed (no leak: wt_prova_rimuovi would
+# refuse it); a <base>/<tree> outside [0-9A-Za-z^{}~._/-] never reaches eval (exit 2; wt_prova_albero 1, as «not
+# applied»). Counterproof (e) below: without the direct removal the worktree stays.
+marc_caso() { # <lib> <repo>: one line per failed expectation
+  local lib=$1 mp=$2 mpc b
+  mkrepo "$mp" >/dev/null 2>&1 || { echo "repo finto non creato"; return 0; }
+  mpc=$(canon "$mp"); b=$(git -C "$mp" rev-parse HEAD)
+  ( cd "$mp" && WT_TAG=prova MAIN=$mpc PROJECT_ROOT=$mpc
+    . "$lib" || { echo "worktree-lib.sh non caricata"; exit 0; }
+    forget_mirror() { :; }
+    _wt_esegui() { case "$1" in printf*) return 1 ;; *) eval "$1" ;; esac; }   # the marker cannot be written
+    out=$(wt_prova_crea m-1 "$b" 2>/dev/null); r=$?
+    [ $r -eq 1 ] && [ -z "$out" ] || echo "marcatore non scritto: exit $r, stdout «$out»"
+    [ -z "$(ls -d "$(dirname "$mpc")"/fic-prova-m-1-* 2>/dev/null)" ] || echo "worktree senza marcatore rimasto sul disco"
+    git -C "$mp" worktree list --porcelain | grep -q "fic-prova-m-1-" && echo "worktree senza marcatore ancora registrato"
+    unset -f _wt_esegui; _wt_esegui() { eval "$1"; }
+    : > "$mp.pwn"; rm -f "$mp.pwn"
+    wt_prova_crea m-2 "HEAD;touch $mp.pwn" > /dev/null 2>&1; r=$?
+    [ $r -eq 2 ] && [ ! -e "$mp.pwn" ] || echo "base con ; : exit $r, file creato: $([ -e "$mp.pwn" ] && echo sì || echo no)"
+    [ -z "$(ls -d "$(dirname "$mpc")"/fic-prova-m-2-* 2>/dev/null)" ] || echo "creato un worktree con la base rifiutata"
+    WT_ESEGUI=_wt_esegui _wt_applica "$mp" "\$(touch $mp.pwn)" 2>/dev/null; r=$?
+    [ $r -eq 2 ] && [ ! -e "$mp.pwn" ] || echo "_wt_applica con \$( ): exit $r"
+    wt_prova_albero "$(dirname "$mpc")/fic-prova-x" "a b" 2>/dev/null; r=$?
+    [ $r -eq 1 ] || echo "wt_prova_albero con un albero non valido: exit $r, atteso 1"
+    exit 0 ) 2>&1
+}
+r=$(marc_caso "$HERE/worktree-lib.sh" "$T/marc1/proj")
+check "1.9.0 wt_prova_crea: marcatore non scritto → il worktree è rimosso; base o albero non validi mai in eval (2; albero 1)" '[ -z "$r" ]' || printf '  %s\n' "$r"
+MP2="$T/mut-prova/scripts"; mkdir -p "$MP2"; cp -r "$HERE/lib" "$MP2/"
+muta() { # <name> <old line> <new line>: the lib with that line replaced (exactly one occurrence), or an error line
+  python3 - "$HERE/worktree-lib.sh" "$MP2/worktree-lib.sh" "$2" "$3" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+if s.count(sys.argv[3]) != 1:
+    print("MUTAZIONE NON APPLICABILE: " + sys.argv[3]); sys.exit(0)
+open(sys.argv[2], "w", encoding="utf-8").write(s.replace(sys.argv[3], sys.argv[4]))
+PY
+}
+m=$(muta a '  wt_ours "$wt" "$mk" || { WT_PROVA_ESITO=nostro; return 1; }' '  : MUTANTE')
+check "premessa: mutazione (a) applicata" '[ -z "$m" ] && grep -q "^  : MUTANTE$" "$MP2/worktree-lib.sh"' || echo "  $m"
+r=$(prova_caso "$MP2/worktree-lib.sh" "$T/prova2/proj")
+check "controprova (a): _wt_rimuovi senza wt_ours -> il worktree senza marcatore è rimosso" \
+  'printf "%s\n" "$r" | grep -q "rimosso un worktree senza marcatore"' || printf '  %s\n' "$r"
+m=$(muta b '  unlink_deps "$wt" || { WT_PROVA_ESITO=collegamenti; return 1; }' '  : MUTANTE')
+check "premessa: mutazione (b) applicata" '[ -z "$m" ] && grep -q "^  : MUTANTE$" "$MP2/worktree-lib.sh"' || echo "  $m"
+r=$(prova_caso "$MP2/worktree-lib.sh" "$T/prova3/proj")
+if [ $SEGUE -eq 1 ]; then
+  check "controprova (b): _wt_rimuovi senza unlink_deps -> node_modules del tree principale svuotato" \
+    'printf "%s\n" "$r" | grep -q "node_modules del tree principale toccato"' || printf '  %s\n' "$r"
+else
+  echo "SALTATO [1.9.0 controprova (b)]: git worktree remove non segue il collegamento ($([ $TWIN -eq 1 ] && echo giunzione || echo symlink)): nessun effetto da misurare"
+fi
+m=$(muta c '    if { [ -n "$guida" ] && [ -f "$MAIN/$pre$guida" ]; } || { [ -z "$guida" ] && _wt_prep_ha "$MAIN/$pre" "${gl[@]}"; }; then' '    if false; then')
+check "premessa: mutazione (c) applicata" '[ -z "$m" ]' || echo "  $m"
+r=$(prep_caso "$MP2/worktree-lib.sh" "$T/prep-c/proj" presenti)
+check "controprova (c): senza la copia dal tree principale -> la preparazione gira con i preparati presenti" \
+  'printf "%s\n" "$r" | grep -q "presenti: la preparazione è stata lanciata"' || printf '  %s\n' "$r"
+m=$(muta d '      echo "$tag: $(msg worktree-lib-190.prep_guide rad="$rad" guida="${guida:-${gl[*]}}")" >&2; return 4' '      :')
+check "premessa: mutazione (d) applicata" '[ -z "$m" ]' || echo "  $m"
+r=$(prep_caso "$MP2/worktree-lib.sh" "$T/prep-d/proj" niente)
+check "controprova (d): senza il controllo del file guida -> una preparazione che non scrive niente passa" \
+  'printf "%s\n" "$r" | grep -q "niente: exit 0, atteso 4"' || printf '  %s\n' "$r"
+m=$(muta e '      git -C "$MAIN" worktree remove --force "$wt" >&2 2>&1  # SENZA-MARCATORE' '      :')
+check "premessa: mutazione (e) applicata" '[ -z "$m" ]' || echo "  $m"
+r=$(marc_caso "$MP2/worktree-lib.sh" "$T/marc2/proj")
+check "controprova (e): senza la rimozione diretta il worktree senza marcatore resta" \
+  'printf "%s\n" "$r" | grep -q "worktree senza marcatore rimasto sul disco"' || printf '  %s\n' "$r"
+unlink_all
+
+# 1.9.3 (S10): an install inside the worktree renamed the link to the main tree's dependencies (.<name>-<random>) and
+# left a real folder in its place: crea (resume) STOPs with retired_link, stato warns, rimuovi names it next to the leftover
+# link. A real folder alone keeps the warning real_dir (exit 0). Counterproof: dep_ritirati that prints nothing -> exit 0.
+S10="$T/s10/proj"; mkrepo "$S10" >/dev/null 2>&1
+out=$( (cd "$S10" && bash "$CW" crea .claude/.ai-workflow/spec-uno.md) 2>&1); rc=$?
+S10W="$(dirname "$(canon "$S10")")/proj-fic-uno"; NMR=modules/app/apps/admin/node_modules
+check "S10: worktree creato, $NMR collegato" '[ $rc -eq 0 ] && [ -L "$S10W/$NMR" ]' || printf '%s\n' "$out"
+mv "$S10W/$NMR" "$S10W/modules/app/apps/admin/.node_modules-abc12" && mkdir "$S10W/$NMR"
+out=$( (cd "$S10" && bash "$CW" crea .claude/.ai-workflow/spec-uno.md) 2>&1); rc=$?
+check "S10: ripresa col collegamento rinominato -> STOP (3) retired_link" '[ $rc -eq 3 ] && printf "%s" "$out" | grep -qF "STOP — $NMR: il collegamento alle dipendenze del tree principale e'"'"' stato rinominato in modules/app/apps/admin/.node_modules-abc12"' || printf '%s\n' "$out"
+out=$( (cd "$S10" && bash "$CW" stato uno) 2>&1); rc=$?
+check "S10: stato -> AVVISO col testo di retired_link" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "AVVISO — $NMR: il collegamento alle dipendenze del tree principale e'"'"' stato rinominato"' || printf '%s\n' "$out"
+cp "$HERE/worktree-lib.sh" "$MU/scripts/worktree-lib.sh"; cp "$CW" "$MU/scripts/ciclo-worktree.sh"
+sed -i 's/^      \[ -L "\$l" \] \&\& printf .*# DEP-RITIRATO$/      :/' "$MU/scripts/worktree-lib.sh"
+if cmp -s "$HERE/worktree-lib.sh" "$MU/scripts/worktree-lib.sh"; then check "controprova S10: la mutazione si applica" false
+else
+  out=$( (cd "$S10" && bash "$MU/scripts/ciclo-worktree.sh" crea .claude/.ai-workflow/spec-uno.md) 2>&1); rc=$?
+  check "controprova S10: senza dep_ritirati la ripresa torna exit 0 col solo AVVISO (rosso)" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -q "cartella vera del worktree"' || printf '%s\n' "$out"
+fi
+out=$( (cd "$S10" && bash "$CW" rimuovi uno --forza) 2>&1); rc=$?
+check "S10: rimuovi -> STOP sul collegamento rimasto, col rimando al collegamento rinominato" '[ $rc -eq 3 ] && printf "%s" "$out" | grep -q "\.node_modules-abc12" && printf "%s" "$out" | grep -qF "rinomina modules/app/apps/admin/.node_modules-abc12 in $NMR"' || printf '%s\n' "$out"
+rmjunction "$S10W/modules/app/apps/admin/.node_modules-abc12"
+out=$( (cd "$S10" && bash "$CW" crea .claude/.ai-workflow/spec-uno.md) 2>&1); rc=$?
+check "S10: solo la cartella vera (nessun collegamento rinominato) -> AVVISO real_dir, exit 0" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -q "AVVISO — $NMR e'"'"' una cartella vera del worktree"' || printf '%s\n' "$out"
+unlink_all
 
 echo "ciclo-worktree.test.sh: $((n - fail))/$n ok"
 [ $fail -eq 0 ]

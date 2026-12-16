@@ -289,6 +289,88 @@ printf '%s\n' "2026-11-06T10:00:00Z · avvio · x" "2026-11-06T10:00:02Z · E3 0
 hs=$("$FIC_PY" "$W/cr-su.py" --projects "$WP/projects" "$WP/hv/spec-hs.run" 2>&1)
 { ! cmp -s "$CR" "$W/cr-su.py" && grep -q "   Size: piccola" <<< "$hs"; } && ok ||
   ko "controprova: un lettore che torna a piccola dopo l'escalation → Size: piccola (rosso)" "$hs"
+# --- 1.9.3 (S8): DEV_PENDING, from the Finalize: line of the spec and the mother's chiusura.txt: own field and line ---
+HP8="$W/hv/spec-dp.run"; mkdir -p "$HP8" && cp -r "$R/log" "$HP8/"
+printf '%s\n' "# DP" "## Review implementazione" "Review status: APPROVED" "Feature status: DEV_PENDING" \
+  "Finalize: DEV_PENDING — snapshot 0123456789ab — gate tests-be · dev: dev:RF1 e2e:e2e-1.spec.ts · 2026-12-09T10:00:00Z" > "$W/hv/spec-dp.md"
+hp=$("$FIC_PY" "$CR" --projects "$WP/projects" "$HP8" 2>&1)
+grep -qx "   DEV pendente: dev:RF1 e2e:e2e-1.spec.ts — non IMPLEMENTED" <<< "$hp" && ok || ko "S8: Finalize: DEV_PENDING → riga «DEV pendente: … — non IMPLEMENTED»" "$hp"
+hj=$("$FIC_PY" "$CR" --json --projects "$WP/projects" "$HP8" 2>&1)
+grep -q '"dev_pendente": "dev:RF1 e2e:e2e-1.spec.ts"' <<< "$hj" && ok || ko "S8 --json: campo dev_pendente" "$hj"
+printf 'Chiusura: DEV_PENDING — base b · tree t · gates PASS (k) · e2e NOT RUN (--no-dev): e2e-2.spec.ts · dev: spec-m-1:dev:RF1 · 2026-12-09T10:00:00Z\n' > "$HP8/chiusura.txt"
+hj=$("$FIC_PY" "$CR" --json --projects "$WP/projects" "$HP8" 2>&1)
+grep -q '"dev_pendente": "dev:RF1 e2e:e2e-1.spec.ts; spec-m-1:dev:RF1; e2e: e2e-2.spec.ts"' <<< "$hj" && ok || ko "S8 --json: dev_pendente anche dalla Chiusura: DEV_PENDING della madre" "$hj"
+grep -q "DEV pendente" <<< "$hv" && ko "S8: senza DEV_PENDING nessuna riga DEV pendente" "$hv" || ok
+# --- 1.8.0 (B10, D3): a final STOP of the driver on a decision no script verified is reported, from driver.log ---
+HD="$W/hv/spec-hd.run"; mkdir -p "$HD" && cp -r "$R/log" "$HD/"
+printf '%s\n' "2026-11-16T10:00:00Z Next: PLAN — x" \
+  "2026-11-16T10:00:09Z Decisione non verificata da script: 01-plan · decisione umana: spec — FR2 si legge in due modi · decisione non verificata da script: spec" \
+  "2026-11-16T10:00:09Z Driver result: STOP — PHASE RESULT plan: STOP — d" > "$HD/driver.log"
+hd=$("$FIC_PY" "$CR" --projects "$WP/projects" "$WP/hv/spec-hd.run" 2>&1)
+grep -qx "   DECISIONE NON VERIFICATA DA SCRIPT 01-plan: decisione umana: spec — FR2 si legge in due modi · decisione non verificata da script: spec" <<< "$hd" && ok ||
+  ko "driver.log con una decisione non verificata: la riga del rapporto la segnala con la fase" "$hd"
+hj=$("$FIC_PY" "$CR" --json --projects "$WP/projects" "$WP/hv/spec-hd.run" 2>&1)
+{ grep -q '"decisioni_non_verificate": \[' <<< "$hj" && grep -q '"fase": "01-plan"' <<< "$hj"; } && ok || ko "--json: decisioni_non_verificate con la fase" "$hj"
+grep -q "NON VERIFICATA" <<< "$hs" && ko "senza la riga in driver.log nessuna segnalazione" "$hs" || ok
+sed 's/^        if NON_VERIFICATA_RIGA in l:$/        if False:/' "$CR" > "$W/cr-nv.py"
+hd=$("$FIC_PY" "$W/cr-nv.py" --projects "$WP/projects" "$WP/hv/spec-hd.run" 2>&1)
+{ ! cmp -s "$CR" "$W/cr-nv.py" && ! grep -q "NON VERIFICATA" <<< "$hd"; } && ok ||
+  ko "controprova: un lettore che ignora la riga del driver non segnala la decisione (rosso)" "$hd"
+# --- 1.9.0 (K4): the deviations accepted by script and judge, per family (log/<label>.deviazioni-test and .deviazioni-impl,
+# verdict ACCEPT, the echoed template not), never among the STOPs; the line «accesa per default» when the defective-test
+# family entered the verification and maat.json neither sets ciclo.correzione_test nor a "harness" beyond 1.8
+HK="$W/hk/proj/.claude/.ai-workflow/spec-hk.run"; mkdir -p "$HK" && cp -r "$R/log" "$HK/"
+printf 'test-data: T4 — other names — collide\tACCEPT\t0\ndati-test: T6 — x — y\tACCEPT | STOP — <reason>\t0\n' > "$HK/log/01-test-red.deviazioni-test"
+printf 'test-difettoso: T5 — stato-condiviso — DATI resta modificata\tACCEPT — only the copy\t0\n' > "$HK/log/03-implement.deviazioni-impl"
+printf '{"fase":"implement","esito":"OK","deviazioni":["test-difettoso: T5 — stato-condiviso — DATI resta modificata"]}\n' > "$HK/log/03-implement.result.json"
+crk() { (unset MAAT_CONFIG; "$FIC_PY" "${2:-$CR}" --projects "$WP/projects" "$1" 2>&1); }
+hk=$(crk "$HK")
+grep -qx "   Deviazioni accettate: test-data 1 · test difettoso 1" <<< "$hk" && ok || ko "1.9.0 deviazioni accettate per famiglia (il modello ripetuto non conta)" "$hk"
+grep -q "STOP .*T5\|STOP .*test-difettoso" <<< "$hk" && ko "1.9.0 una deviazione accettata non è fra gli STOP" "$hk" || ok
+grep -qx "   correzione con prova dei test difettosi 1.9: accesa per default" <<< "$hk" && ok ||
+  ko "1.9.0 senza maat.json (harness assente, chiave assente) e la famiglia entrata: riga «accesa per default»" "$hk"
+hj=$( (unset MAAT_CONFIG; "$FIC_PY" "$CR" --json --projects "$WP/projects" "$HK" 2>&1) )
+{ grep -q '"test-difettoso": 1' <<< "$hj" && grep -q '"correzione_test_default": true' <<< "$hj"; } && ok || ko "1.9.0 --json: deviazioni_accettate e correzione_test_default" "$hj"
+MJK="$W/hk/proj/.claude/maat.json"
+for c in '{"harness": ">=1.8"}:si' '{"harness": ">=1.9"}:no' '{"harness": ">=1.8", "ciclo": {"correzione_test": true}}:no' '{"ciclo": {"correzione_test": false}}:no' '{"harness": ">=1.7"}:si'; do
+  printf '%s\n' "${c%:*}" > "$MJK"; hk=$(crk "$HK"); a=no
+  grep -q "accesa per default" <<< "$hk" && a=si
+  [ "$a" = "${c##*:}" ] && ok || ko "1.9.0 riga «accesa per default» con maat.json ${c%:*}: attesa ${c##*:}" "$hk"
+done
+printf '{"harness": ">=1.8"}\n' > "$MJK"
+rm "$HK/log/03-implement.deviazioni-impl"; printf '{"fase":"implement","esito":"OK","deviazioni":[]}\n' > "$HK/log/03-implement.result.json"
+hk=$(crk "$HK")
+grep -q "accesa per default" <<< "$hk" && ko "1.9.0 la famiglia non è entrata nella verifica: nessuna riga «accesa per default»" "$hk" || ok
+grep -qx "   Deviazioni accettate: test-data 1 · test difettoso 0" <<< "$hk" && ok || ko "1.9.0 solo test-data accettate" "$hk"
+printf 'test-difettoso: T5 — stato-condiviso — DATI resta modificata\tACCEPT\t0\n' > "$HK/log/03-implement.deviazioni-impl"
+sed 's/^            fam = next((n for n, pref in FAMIGLIE_DEV if t.startswith(pref)), None)$/            fam = "test-data" if t.startswith("test-data: ") else None/' "$CR" > "$W/cr-fam.py"
+hk=$(crk "$HK" "$W/cr-fam.py")
+{ ! cmp -s "$CR" "$W/cr-fam.py" && ! grep -q "test difettoso 1" <<< "$hk"; } && ok ||
+  ko "controprova: un lettore che non conosce la famiglia test-difettoso non la conta (rosso)" "$hk"
+# 1.9.0 (K3 bis, review): the «Deviazione accettata:» lines of driver.log count too (deleting the file does not lower
+# the count), once per label, family and test (file and line together: still 1). Counterproof: driver.log not read.
+printf '%s\n' "2026-11-23T10:00:00Z Deviazione accettata: 03-implement · test-difettoso · T5 · sha=0123456789ab" > "$HK/driver.log"
+hk=$(crk "$HK")
+grep -qx "   Deviazioni accettate: test-data 1 · test difettoso 1" <<< "$hk" && ok || ko "1.9.0 file e riga di driver.log della stessa deviazione: contata una volta" "$hk"
+rm -f "$HK/log/03-implement.deviazioni-impl"
+hk=$(crk "$HK")
+grep -qx "   Deviazioni accettate: test-data 1 · test difettoso 1" <<< "$hk" && ok || ko "1.9.0 .deviazioni-impl cancellato: la riga di driver.log la conta ancora" "$hk"
+sed 's/^        if DEV_ACCETTATA_RIGA not in l:$/        if True:/' "$CR" > "$W/cr-dl.py"
+hk=$(crk "$HK" "$W/cr-dl.py")
+{ ! cmp -s "$CR" "$W/cr-dl.py" && grep -q "test difettoso 0" <<< "$hk"; } && ok ||
+  ko "controprova: un lettore che ignora driver.log perde la deviazione col file cancellato (rosso)" "$hk"
+# 1.9.3 (S5): the third family, rilievo-test (a test corrected on a finding of the review), from the file and driver.log
+printf 'rilievo-test: T2 — 0a1b2c3d — il teardown solleva\tACCEPT — only the teardown\t0\n' > "$HK/log/05-fix.deviazioni-impl"
+printf '%s\n' "2026-12-09T10:00:00Z Deviazione accettata: 07-fix · rilievo-test · T3 · sha=0123456789ab" >> "$HK/driver.log"
+hk=$(crk "$HK")
+grep -qx "   Deviazioni accettate: test-data 1 · test difettoso 1 · rilievo-test 2" <<< "$hk" && ok || ko "1.9.3 S5 terza famiglia rilievo-test contata (file e driver.log)" "$hk"
+hj=$( (unset MAAT_CONFIG; "$FIC_PY" "$CR" --json --projects "$WP/projects" "$HK" 2>&1) )
+grep -q '"rilievo-test": 2' <<< "$hj" && ok || ko "1.9.3 S5 --json: rilievo-test in deviazioni_accettate" "$hj"
+sed 's/^                ("rilievo-test", ("rilievo-test: ", "finding-test: ")))   # 1.9.3 (S5): the third family$/                )/' "$CR" > "$W/cr-rt.py"
+hk=$(crk "$HK" "$W/cr-rt.py")
+{ ! cmp -s "$CR" "$W/cr-rt.py" && ! grep -q "rilievo-test 2" <<< "$hk"; } && ok ||
+  ko "controprova S5: un lettore senza la famiglia rilievo-test non la conta (rosso)" "$hk"
+rm -f "$HK/log/05-fix.deviazioni-impl"
 mcols() { # $1 csv file → per row: number of fields and last field, "|" between rows
   "$FIC_PY" -c 'import csv, sys
 print("|".join("%d:%s" % (len(r), r[-1]) for r in csv.reader(open(sys.argv[1], encoding="utf-8", newline=""))))' "$1" | tr -d '\r'
@@ -418,6 +500,32 @@ done
 [ "$(printf '%s\n' "$out" | grep -c '^+ link_dep ')" = "$nd" ] && ok || ko "replay --dry-run: collegamenti attesi $nd" "$out"
 lu=$(printf '%s\n' "$out" | grep -n '^+ unlink_deps ' | cut -d: -f1); lr=$(printf '%s\n' "$out" | grep -n 'worktree remove --force' | cut -d: -f1)
 [ -n "$lu" ] && [ -n "$lr" ] && [ "$lu" -lt "$lr" ] && ok || ko "replay --dry-run: unlink_deps deve precedere worktree remove ($lu/$lr)" "$out"
+# 1.9.0 (K3): the worktree is created by wt_prova_crea and the tree applied by wt_prova_albero of worktree-lib.sh, their
+# commands through the act of replay.sh: the lines of --dry-run are those of 1.8.x, rebuilt here from its strings
+# (worktree add, marker, relative .git, one link_dep per dependency, read-tree), in that order
+stessi_comandi() { # <dry-run output>: nothing if the creation lines are those of 1.8.x, otherwise what differs
+  local o=$1 l1 mq wq bq l2 t st e p r riga ultima=0
+  l1=$(printf '%s\n' "$o" | grep -m1 '^+ git -C [^ ]* worktree add --detach ')
+  read -r _ _ _ mq _ _ _ wq bq <<< "$l1"
+  [ -n "$wq" ] && [ "$bq" = "$HEAD_SHA" ] || { echo "riga worktree add: «$l1»"; return 0; }
+  l2=$(printf '%s\n' "$o" | grep -m1 "^+ printf 'fic-replay")
+  t=${l2% > *}; st=${t##* }
+  e=("+ git -C $mq worktree add --detach $wq $HEAD_SHA"
+     "+ printf 'fic-replay\npath=%s\ncreated=%s\n' $wq $st > \"\$(git -C $wq rev-parse --absolute-git-dir)/fic-replay\""
+     "+ fic_relgit $wq")
+  for p in "$MAINT"/node_modules "$MAINT"/modules/app/node_modules "$MAINT"/modules/app/apps/*/node_modules \
+           "$MAINT"/modules/app/packages/*/node_modules "$MAINT"/modules/api/.venv; do
+    [ -e "$p" ] || continue; r=${p#"$MAINT"/}; e+=("+ link_dep $mq/$r $wq/$r")
+  done
+  e+=("+ git -C $wq read-tree -u --reset $TREE && git -C $wq read-tree HEAD")
+  for riga in "${e[@]}"; do
+    r=$(printf '%s\n' "$o" | grep -nxF -- "$riga" | head -1 | cut -d: -f1)
+    if [ -z "$r" ]; then echo "manca: $riga"; elif [ "$r" -le "$ultima" ]; then echo "fuori ordine: $riga"; else ultima=$r; fi
+  done
+  [ "$(printf '%s\n' "$o" | grep -c '^+ link_dep ')" = "$(( ${#e[@]} - 4 ))" ] || echo "collegamenti in più"
+}
+d=$(stessi_comandi "$out")
+[ -z "$d" ] && ok || ko "1.9.0 replay --dry-run: i comandi di creazione non sono quelli di 1.8.x" "$d"$'\n'"$out"
 out=$(rp --remove "$W/fic-replay-esiste" --dry-run 2>&1)   # refused earlier: no unlink printed
 if printf '%s\n' "$out" | grep -q 'unlink_deps'; then ko "--remove rifiutato ha stampato unlink_deps" "$out"; else ok; fi
 
@@ -505,7 +613,9 @@ mkdir -p "$LK/main/node_modules" "$LK/main/modules/app/node_modules/pkg" "$LK/ma
 echo tieni > "$LK/main/node_modules/r.txt"; echo tieni > "$LK/main/modules/app/node_modules/pkg/index.js"
 echo tieni > "$LK/main/modules/api/.venv/Scripts/python.txt"
 echo del-worktree > "$WTX/modules/app/apps/admin/node_modules/mio.txt"   # REAL folder of the worktree
-src_sum() { find "$LK/main" -exec cksum {} + 2>/dev/null | sort; }
+# files only (1.9.4): the Git Bash of the Windows runner prints «4294967295 0 <dir>» for a folder, and the link_dep check
+# below leaves the empty parents of its own node_modules (apps/admin) in the source
+src_sum() { find "$LK/main" -type f -exec cksum {} + 2>/dev/null | sort; }
 src_before=$(src_sum)
 lk=$( ( FIC_REPLAY_LIB=1; export MAAT_CONFIG=$MSS; . "$RP" || { echo "sorgente di replay.sh fallito"; exit 0; }
   ls=$(dep_links "$LK/main" | tr '\n' ' ')
@@ -561,6 +671,34 @@ for b in ("01-implement", "02-implement"):
     e, why = m.esito_of(b + ".jsonl", [])
     print(b, e, m.stop_class(why))' "$(cygpath -m "$CR" 2>/dev/null || printf '%s' "$CR")" 2>&1 | tr -d '\r')
 [ "$eo" = "$(printf '01-implement STOP deviazione\n02-implement STOP deviazione')" ] && ok || ko "riga d'esito inglese e italiana: stesso STOP e stessa causa" "$eo"
+
+# --- 1.8.1 (G2-3): a sub-session ended on the usage limit (the real event: the last `result` with api_error_status 429
+# and api_error usage_limit_reached, reduced and anonymised) has no .esito: it is a STOP of its own cause «limite
+# d'uso», not a phase without an outcome and not a human STOP; another API error (529) is a STOP of the class of its
+# text; the same event with an .esito (the phase ended anyway) changes nothing. Counterproof: without the reading of the
+# last result the phase has no outcome again.
+LU="$W/runs/spec-lim.run/log"; mkdir -p "$LU"
+N9R='{"duration_api_ms":118778,"stop_reason":"stop_sequence","session_id":"s-n9","total_cost_usd":0.7681564000000001,"permission_denials":[],"terminal_reason":"api_error","is_error":true,"num_turns":1,"subtype":"success","api_error_status":429,"api_error_origin":"first_party","api_error":"usage_limit_reached","result":"You'"'"'ve hit your 5-hour limit · resets 5:10pm (Europe/Rome)","type":"result","duration_ms":605,"result_index":2}'
+printf '%s\n' '{"type":"result","session_id":"s-n9","duration_ms":1000,"result":"Reviewer launched in background."}' "$N9R" > "$LU/01-review.jsonl"
+printf '%s\n' '{"type":"result","session_id":"s-529","is_error":true,"api_error_status":529,"api_error":"overloaded_error","result":"Overloaded","duration_ms":300}' > "$LU/02-review.jsonl"
+printf '%s\n' "$N9R" > "$LU/03-review.jsonl"; printf 'PHASE RESULT review: OK — approvata\nstate=x\n' > "$LU/03-review.esito"
+lim_cr() { "$FIC_PY" "$1" --json --projects "$WP/projects" "$WP/runs/spec-lim.run" 2>&1 | tr -d '\r' | "$FIC_PY" -c 'import json, sys
+sys.stdin.reconfigure(encoding="utf-8"); sys.stdout.reconfigure(encoding="utf-8")
+c = json.load(sys.stdin)[0]
+print(";".join("%s=%s=%s" % (p["label"], p["esito"], p["stop_class"]) for p in c["phases"]))
+print(json.dumps(c["stops_by_cause"], sort_keys=True, ensure_ascii=False))
+print(c["stops"][0]["testo"] if c["stops"] else "-")' | tr -d '\r'; }
+o=$(lim_cr "$CR")
+[ "$o" = "$(printf '%s\n' "01-review=STOP=limite d'uso;02-review=STOP=altro;03-review=OK=" '{"altro": 1, "limite d'"'"'uso": 1}' "usage_limit_reached 429: You've hit your 5-hour limit · resets 5:10pm (Europe/Rome)")" ] &&
+  ok || ko "1.8.1: limite d'uso (429) → STOP con la causa propria «limite d'uso»; 529 → STOP «altro»; con un .esito → l'esito della riga" "$o"
+o=$("$FIC_PY" "$CR" --projects "$WP/projects" "$WP/runs/spec-lim.run" 2>&1 | tr -d '\r')
+printf '%s\n' "$o" | grep -qF "STOP 01-review [limite d'uso] usage_limit_reached 429: You've hit your 5-hour limit" && ok || ko "1.8.1: la riga STOP del riepilogo con la causa «limite d'uso»" "$o"
+"$FIC_PY" -c 'import sys
+t = open(sys.argv[1], encoding="utf-8").read()
+open(sys.argv[2], "w", encoding="utf-8").write(t.replace("    if api:   # 1.8.1 (G2-3): the API error of the last result is the STOP of the phase  # STOP-API", "    if False:", 1))' \
+  "$(cygpath -m "$CR" 2>/dev/null || printf '%s' "$CR")" "$WP/mut-lim.py"
+if cmp -s "$CR" "$W/mut-lim.py"; then ko "controprova limite d'uso: la mutazione non si applica"
+else o=$(lim_cr "$W/mut-lim.py"); printf '%s\n' "$o" | sed -n 1p | grep -q "^01-review=None=;" && ok || ko "controprova: senza la lettura dell'ultimo result la fase sul limite resta senza esito (deve essere rossa)" "$o"; fi
 
 # --- 1.4.0: English summary, STOP_CLASSES in both languages ---
 # the readable output in English (MAAT_LINGUA=en): same numbers, the class names and the JSON/CSV values of D7 as they are

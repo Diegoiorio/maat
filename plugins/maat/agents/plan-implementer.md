@@ -167,6 +167,29 @@ purely defensive becomes a major finding). **In doubt it is not defensive**: sto
 - **not** defensive: the order of two checks of an endpoint (secret before body) chosen differently from the
   plan — it changes the observable response (which error a caller gets), so it is a STOP.
 
+**A defective acceptance test** (`defective-test: <Tn> — <class> — <why>`): only when a test of the file cannot pass with
+correct code because acceptance test `<Tn>` leaks state it creates itself. `<Tn>` is the test that pollutes (its patch or
+its data reach the others), not the one that fails: **never touch the failing test**. Two classes: `shared-state` (Tn
+changes data defined in the test file → `copy.deepcopy(NAME)` with `import copy`, or `structuredClone(NAME)` / `{ ...NAME }`
+/ `[...NAME]`, at its first use in Tn) and `unrestored-patch` (Tn's `X.attr = v` → `monkeypatch.setattr(X, "attr", v)`, with
+`monkeypatch` added to Tn's parameters; a `patch(...).start()` → `with patch(...)` around the rest of Tn or `.stop()` in a
+`finally`; Tn's `vi.spyOn` → `.mockRestore()` in a `finally`, or `vi.restoreAllMocks()` there only if no `vi.spyOn` is
+outside Tn). Correct only inside Tn's body, one transformation, nothing else: never the assertions on the expected texts,
+never the state of a production module (no reset, `cache_clear`, `reload`). If the old test fails on its expected text the
+defect is in the code. **In doubt: STOP without the prefix.** The phase then runs `plan-check.sh corretto` and the judge on
+its blocks only (`workers/implement.md`); report the deviation verbatim.
+- good: `defective-test: T5 — shared-state — T5 changes the module constant DATA in place, T7 then reads it`;
+- **not** this: `defective-test: T2 — shared-state — the cache keeps the old value` when the cache is in the code: a STOP.
+
+**An acceptance test changed on a finding** (`finding-test: <Tn> — <key> — <why>`, also `rilievo-test: `): `fix` mode only,
+when a `RILIEVO SU TEST DI ACCETTAZIONE (driver): <key> · <Tn> · …` line of the prompt names that test and the finding asks
+to change it. Change only what the finding asks; never weaken an assertion (no broader exception, no looser comparison, no
+assertion moved under a condition or after a `return`); a finding that asks for another expected behaviour than the plan
+row is a STOP. For a vitest (JS) test the body of Tn may not change at all, comment and blank lines included
+(1.9.3: any change is a STOP); outside it only imports of new names. The phase then runs `plan-check.sh giudizio …
+--famiglia rilievo-test` and the judge (`workers/fix.md`).
+- good: `finding-test: T2 — 0a1b2c3d — the teardown raises on a record already removed: Exception caught only there`.
+
 ## Modes
 
 - `full` — implement the plan step by step, in its order. ⚠️ It may arrive **restricted to a block of

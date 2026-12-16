@@ -72,6 +72,22 @@ outside the project). It holds:
   tree during the cycle: to work in parallel use another worktree
   (`git worktree add ../<repo>-lavoro -b <branch> develop`)», or the cycle itself in its own worktree (`--worktree`,
   «Worktree mode» below);
+- `log/<label>.ripresa` (1.8.0) — written by `driver.py run` on a phase that stopped **resumable** (`classifica`:
+  plan still `DRAFT`, an `Open decision:` not valid, a missing stub, an agent not collected), before it relaunches the
+  same phase with the prompt line `RIPRESA (driver): <n>/<max> — <cause> — open findings: <file>`. One `field=value`
+  per line (`classe`, `regola`, `fase`, `causa`, `prova`, `esito=rilancio|limite|senza-progresso`, `n` of the cycle,
+  `n_fase`, `max`, `state`, `piano`, `rilievi`) plus `declassata: <key>` per Open decision made non-valid; the same
+  write is the line `Ripresa: <label> · esito=… · n=… · declassata=… · sha=<sha of the file>` in `driver.log`, and a
+  `.ripresa` without that line is ignored (`AVVISO`). At most `ciclo.riprese` (default 2) per phase type and 3 per
+  cycle, each with progress (another plan fingerprint or other open findings; in test-red, DA9, another **cause**:
+  the field `rilievi` ends with `;<key>`, the sha256[:8] of the sorted missing symbols of `rosso_simbolo` or, without
+  them, of the `causa` with its whitespace compressed, and only that key is compared: the same cause twice is
+  `senza-progresso`, a human STOP); `ciclo.riprese: 0` or
+  `FIC_RIPRESE=0` = the STOP of 1.7. A plan that prints `OK` on a spec still `DRAFT` or `NEEDS HUMAN DECISION` is
+  not resumable: a final human STOP, registered as `Stop umano: <label> · regola=… · state=<State>` in `driver.log`
+  (row R4 of `next`: stopped until the State changes; `state=sha:<sha256[:12] of the spec file>` when the State
+  could not be computed, stopped while the file has that hash; `state=-` when neither could, stopped until a person,
+  after checking the spec, deletes that line);
 - `log/<label>.esito` — the phase's `PHASE RESULT` line (`ESITO FASE` up to 1.2.x, still read) (from the final `result` event only) and the
   `State` at its end, written by `run-phase.sh`: how `cycle-state.sh` knows an implement or a fix
   finished;
@@ -131,7 +147,8 @@ outside the project). It holds:
   the reviewer and do not change), and when the key cannot be computed;
 - `chiusura.txt` — on a chain's **mother** only: the outcome of the closure phase, written by `run-phase.sh`
   (`Chiusura: IMPLEMENTED — base <b> · tree <t> · gates PASS · e2e <…> · <UTC>` or `NEEDS_VERIFICATION —
-  <reason>`); to relaunch a failed closure, rename it `chiusura.txt.visto` (see "Chains");
+  <reason>`; 1.9.3, with `--no-dev`: `DEV_PENDING — … · e2e NOT RUN (--no-dev): <spec…> · dev: <ring>:<tokens>; … ·
+  <UTC>`, never DONE); to relaunch a failed closure, rename it `chiusura.txt.visto` (see "Chains");
 - `counterproof/` — `mutations.json` and one `<id>.json` result per counterproof, written by
   `${CLAUDE_PLUGIN_ROOT}/scripts/counterproof.sh` (see "Counterproofs"). The `cp-run.sh` files and sidecars left in older
   run directories are history: no new cycle uses them;
@@ -165,7 +182,14 @@ halfway, and the cycle's review does not see their files in its diff. Opt-in; wi
   does not bring them; on resume the worktree's win); copies the modules' `preparati` (files written by their
   `preparazione`) from the main tree when their guide file is there (the lint and `vitest-classify` need them:
   without them the lint is `BLOCKED`); checks the worktree's WSL
-  copy `~/fic-mirror-<hash>` (node_modules seeded in hardlinks from `~/fic-mirror`); prints the path (last line);
+  copy `~/fic-mirror-<hash>` (node_modules seeded in hardlinks from `~/fic-mirror`); prints the path (last line).
+  **Never install inside a cycle worktree.** Its dependency folders are links to the main tree's: an install that
+  succeeds writes into the main tree's dependencies, one that fails can rename the link and leave a real folder in its
+  place. A new dependency is installed in the main tree (with `--ignore-scripts` when the post-install step fails
+  there too, then the framework's prepare step on its own) and committed; then a new cycle worktree from a base that
+  has it (`crea` refuses different dependency files). Since 1.9.3 a link renamed that way (`.<name>-*`) is a STOP on
+  resume, a warning in `stato` and named by `rimuovi`; the session guard gives an install run in a cycle worktree
+  its own reason;
 - `stato <name>` — where, branch, the cycle's `State`/`Next` (`cycle-state.sh` on the worktree's spec), lock, changed files;
 - `riporta <name> [--forza]` — spec and run directory back to the main tree's `.claude/.ai-workflow/`, for
   `cycle-report.py` and the user; never the code. The run directory is **aligned**, not merged (full copy next to it,
@@ -186,7 +210,8 @@ The cycle runs the worktree's `driver.py` and `run-phase.sh` with cwd in the wor
 worktree's git dir (`.git/worktrees/<id>/`) and the WSL copy is the worktree's (`~/fic-mirror-<hash>`), so only the
 **local** work of two cycles in two worktrees runs side by side. **The DEV stays shared** (code sync, e2e context): a
 second cycle, or an e2e of the declared remote verification (`verifica_remota` in `.claude/maat.json`) from the main tree, could sync different code onto it and give a false PASS.
-So `--worktree` forces `--no-dev` (the cycle ends at best `NEEDS_VERIFICATION`) and refuses `--with-e2e`; the DEV
+So `--worktree` forces `--no-dev` (the cycle ends at best `NEEDS_VERIFICATION`, or `DEV_PENDING` when only the plan's
+DEV items are missing: not IMPLEMENTED) and refuses `--with-e2e`; the DEV
 verification is done afterwards, from the main tree, on the integrated code. `driver.py` and `run-phase.sh` do not
 change. Integration is the user's: commit in the worktree and merge `fic/<name>`, or `git -C <wt> diff | git apply` in
 the main tree.
@@ -225,7 +250,12 @@ review and `finalize.sh` — no ring closes without its `Finalize: IMPLEMENTED`.
   <mother>`. `run-phase.sh` does it under the code lock: `touched.txt` = union of the rings', `base.txt` = the
   first ring's, gates at level `full` on the final tree; a sub-session only if the rings have
   `[e2e-locator:` lines. It writes `<run-dir>/chiusura.txt`; the mother is `DONE` only with `Chiusura:
-  IMPLEMENTED` on the current code.
+  IMPLEMENTED` on the current code and every ring IMPLEMENTED.
+- **`DEV_PENDING` in a chain (1.9.3, `--no-dev` only).** A ring signed `DEV_PENDING` by `finalize.sh` is closed for
+  the chain (`plan-check.sh closed --dev-pendente` exit 5): ring k+1 starts, and the closing writes `Chiusura:
+  DEV_PENDING` (no e2e sub-session) → `Next: DEV-PENDING`, `Driver result: DEV_PENDING` (exit 5). Without `--no-dev`
+  the same ring is open (`WAIT`): the cycle promotes it first, with the DEV verification. A `Chiusura: IMPLEMENTED`
+  counts only if every ring is IMPLEMENTED.
 - **On ring k>1**: `PLAN` becomes `WAIT` until ring k−1's plan is `APPROVED` (L6: plans run ahead of the
   code); `IMPLEMENT` becomes `WAIT` until ring k−1 is closed. At the start of the ring (no code phase yet) the
   working tree must be ring k−1's last `.post-tree`: otherwise `STOP` (human edits the ring would take as its
@@ -242,7 +272,18 @@ review and `finalize.sh` — no ring closes without its `Finalize: IMPLEMENTED`.
 - **Basis of a ring**: `madre`, `prec` and, once ring k−1 is closed, `interfaccia` join `spec` and `plan`
   (`plan-check.sh basis`). The ring's plan becomes `STALE` — row 6, re-open it with a delta round — when the
   mother changes, ring k−1's plan is re-opened, its real interface differs, or any file the plan cites is in
-  ring k−1's `touched.txt` while the plan was approved before k−1 closed.
+  ring k−1's `touched.txt` while the plan was approved before k−1 closed, **unless** the plan recorded `citati`
+  (approved after k−1's code was reviewed) and the cited and interface files have the same content in k−1's last
+  `.post-tree` (1.9.3). `citati` is written by code, never by the plan author: at the start of every plan phase
+  `run-phase.sh` records ring k−1's state (`plan-check.sh basis --citati-inizio`, `log/<label>.citati-pre`, only
+  with k−1 open and its review already `APPROVED`); at the end of an OK plan phase `plan-check.sh basis
+  --write-citati` appends ` · citati <fp>` to the `Approved basis:` line — the content of every file the plan cites
+  plus k−1's `Interfaccia per:` files — only if every plan label has its start file, k−1 has the same `Reviewed
+  snapshot` at every start and now, and those files did not change during the phase. Otherwise nothing is written
+  (a `citati` of an earlier launch is removed) and the rule above applies. At k−1's closing the content is compared
+  with its last `.post-tree`: different → `STALE (citati: <first cited file in its touched.txt>)`, or `STALE
+  (citati)` when none is in its `touched.txt` or the `.post-tree` is missing. The benefit needs the plan phase of k to start after k−1
+  is reviewed `APPROVED`; a plan written while k−1 is still implementing keeps the rule above.
 
 ## The size of the cycle (1.7.0)
 
@@ -317,9 +358,13 @@ No counter of this skill's own: the review's counters (rounds, post-approval bud
 written in its section and bound the loop across invocations. STOP also on a deviation from the
 plan (not on purely defensive ones, `defensive: `: recorded, judged by the review), a migration to apply, `NEEDS HUMAN DECISION` from either skill, and a `NEEDS_VERIFICATION`
 obtained in this invocation, whatever its cause (a later invocation makes one promotion attempt:
-`cycle-state.sh` row 12) — a `BLOCKED` environment gate (tunnel, WSL timeout), `NOT RUN (--no-dev)`,
+`cycle-state.sh` row 12; 1.9.3: `DEV_PENDING` is not a STOP but its own end, exit 5, and a later invocation without
+`--no-dev` makes the promotion attempt with the DEV verification, row 12d) — a `BLOCKED` environment gate (tunnel, WSL timeout), `NOT RUN (--no-dev)`,
 `NOT RUN (file misto)`, an approval made stale by the freshness check, gate artefacts the user must
-accept. Code is not "fixed" for an environment problem: report the cause and the command.
+accept. Code is not "fixed" for an environment problem: report the cause and the command. Since 1.9.3
+`finalize.sh` promotes it **in the same phase** when the only open rows of the evidence table are gates of the
+driver (format 2 plan, no obligation, no DEV item, same contract and tree, evidence complete, code `FRESH`, no
+blocker/major finding): the cycle goes on to `DONE`; otherwise the STOP says why (`promozione: no — <reason>`).
 
 ## Sub-session permissions — declared, not hidden
 
@@ -357,7 +402,9 @@ uses it (`workers/<fase>.md`, `autore.md`, `revisori.md`, `formato-1.md`, `fresc
 | Choice of the next phase, resumption table (FIC «Resumption», step 3) | `cycle-state.sh` / `driver.py next` | `cycle-state.test.sh` (on the driver, the only engine since 1.6.0), `tools/esempi-equiv.test.sh` (the expected outputs) |
 | Anti-loop: same phase and same `State:` → STOP (FIC «Resumption») | `driver.py run` | `driver.test.sh` §4, counterproof §6 |
 | `PHASE RESULT … STOP` (or `ESITO FASE … STOP`) → STOP; run-phase exits 4/5/6/7 as STOP/WAIT (FIC step 5) | `driver.py run` | `driver.test.sh` §4 |
+| 1.8.0: the class of a STOP (`classifica`: TECNICO as before, UMANO final with its proof, RIPRENDIBILE → `.ripresa` and the relaunch of the same phase); limits per cycle (`ciclo.riprese` per phase type, 3 in all), progress required, the anti-loop key `(word, State, resumes)`; `next` rows R1–R4 (a second invocation after the limit, or after a plan `OK` on `DRAFT`, stops) | `driver.py run`, `cycle-state.sh` rows R1–R4, `maat-config.py valida` (S12) | `driver-esiti.test.sh` §14–15, `cycle-state.test.sh`, `maat-config.test.sh` |
 | `NEEDS_VERIFICATION` obtained in this invocation → STOP (FIC «Resumption», «Termination») | `driver.py run` | `driver.test.sh` §4 |
+| 1.9.3 (S8): `DEV_PENDING` (only with `--no-dev`, signed by `finalize.sh`) → `Driver result: DEV_PENDING`, exit 5, never DONE; a ring's `DEV-PENDING` back to the mother | `driver.py run`, `cycle-state.sh` rows 12d and C2-dev, `finalize.sh --no-dev`, `plan-check.sh closed --dev-pendente` | `driver.test.sh` §17, `finalize.test.sh` §6g, `plan-check.test.sh` |
 | Phase still running (`.running` without `.exit`) → no launch (FIC step 2) | `driver.py run` (exit 4) | `driver.test.sh` §4 |
 | Numbered labels, `--worker=<fase>` phase prompt, forwarded flags (FIC step 4) | `driver.py run` | `driver.test.sh` §4 |
 | Context pack before each phase (FIC step 4.0) | `driver.py run` → `context-pack.sh` | `driver.test.sh` §4, `context-pack.test.sh` |
@@ -379,13 +426,15 @@ uses it (`workers/<fase>.md`, `autore.md`, `revisori.md`, `formato-1.md`, `fresc
 | Review ∥ VERIFY, discard on a changed key, driver counterproofs only on a coherent `gen` list (FIC «Run directory», «Worker review», IRC Step 2.5) | `run-phase.sh` | `run-phase.test.sh` §8, §8b-8d |
 | Signing of the final state, verdict = AND, a fresh `Finalize:` for DONE (FIC «Run directory», IRC Step 3) | `finalize.sh`, `cycle-state.sh` 13f | `finalize.test.sh`, `cycle-state.test.sh` |
 | Check of the test-red reds and acceptance tests unchanged after implement/fix; a test file in a block's `scrive:` = prescribed change: acceptance functions unchanged (ast) or not checkable → OK with `AVVISO` and `tests` fingerprint re-recorded, function changed → STOP (FIC «Worker test-red») | `run-phase.sh` (`verify_red`, `tests_guard`), `plan-check.sh rossi` | `run-phase.test.sh` §10, `plan-check.test.sh` |
+| Static conflict of the reds: a test asserting the absence of a value the plan adds (`### Stringhe e data-test`) → STOP, unless the line falls inside the body of an acceptance test of the plan (`path::[Class::]name`: the `def` body; the `it(`/`test(` whose title chain is `uguale` to the name in `nomi_test.py`, up to the next test), which is its own assertion; dynamic title, name not found or ambiguous, unreadable file → still a conflict (FIC «Worker test-red») | `plan-check.sh rossi` (`CONFLITTO-STATICO`, `ESCLUDI-ACCETTAZIONE`, `accept_span`) | `plan-check.test.sh` |
 | Lanes: block independence, after-the-fact check, merged lists, PHASE RESULT line derived from the lane's JSON if missing (FIC «Worker implement») | `blocks-independent.py`, `run-phase.sh` (`launch_lanes`), decision in `driver.py` | `blocks-independent.test.sh`, `run-phase.test.sh` §11, `driver.test.sh` §7 |
 | Implementer blocks in format 2 (FIC «Implement, in 2–4 blocks»): lotti with estimated context under the ceiling | `driver.py` (`lotti`, line `LOTTI`) | `driver.test.sh` §7 |
 | Chains: C1–C4, WAIT/STOP, ring diff, closure (FIC «Chains») | `cycle-state.sh`, `run-phase.sh` (exit 7, `ring_prompt`, closure) | `cycle-state.test.sh`, `run-phase.test.sh` §9 |
 | Code lock and per-spec lock (FIC «Sub-session permissions») | `run-phase.sh` | `run-phase.test.sh` §2-3 |
 | Harness fingerprint (FIC step 5, exit 6) | `run-phase.sh`, `cycle-state.sh` row 0 | `run-phase.test.sh` §7, `cycle-state.test.sh` |
 | Sub-session prohibitions: PROD, ssh/rsync, state-changing git, docker, psql, installs (child-rules) | `guard.py` (PreToolUse hook) | `guard.test.sh` |
-| No end of turn without `PHASE RESULT` or with uncollected jobs (child-rules) | `stop-hook.py` | `stop-hook.test.sh` |
+| No end of turn without `PHASE RESULT` or with uncollected jobs (child-rules); since 1.8.0 also an asynchronous agent that has not notified a final status | `stop-hook.py` | `stop-hook.test.sh` |
+| Agents in the foreground (1.8.0, D2): `Agent`/`Task` with `run_in_background` denied in a sub-session (`FIC_PHASE`), also with `--universal`; the hook matcher of the phase includes `Agent\|Task` | `guard.py`, `run-phase.sh` | `guard.test.sh`, `run-phase.test.sh` |
 | Structure of a format-2 plan: traceability ↔ tests ↔ steps ↔ files, blocks, test table, removed strings still asserted, presence/absence by position (PRC «Plan format 2», «Lint») | `plan-check.sh lint2` | `plan-check.test.sh` |
 | EXISTING non-regression tests outside the table of the Test plan (Piano di test): a row with the assertion «stays green» (or «remains green», «keeps passing»; Italian «resta verde», «rimane verde», «continua a passare») → VIOLAZIONE; they go in the note under the table, traceability «not verifiable by test (invariance, …)» (Italian «non verificabile a test (invarianza, …)») (PRC `autore.md`, harness-pt15) | `plan-check.sh lint2` (`INVARIANZA`) | `plan-check.test.sh` |
 | Reds possible on the base (1.6.0, block Z): a Python call in a row's backticks that does not fit the signature of an EXISTING function of the Touched files (stubs go only into new files) and a red that does not name the `TypeError` → VIOLAZIONE; a Python test id `file.py::Class.method` → VIOLAZIONE with the `::` form; a row in a module with `report: nessuno` → AVVISO (test-red would be BLOCKED) | `plan-check.sh lint2` (`CONTROLLO-FIRMA-LINT2`, `CONTROLLO-ID-PY-LINT2`) | `plan-check.test.sh` |
@@ -402,4 +451,17 @@ uses it (`workers/<fase>.md`, `autore.md`, `revisori.md`, `formato-1.md`, `fresc
 | Eligibility for the gate-only path, EXCLUDED-CHANGED (IRC «Freshness») | `review-surface.sh check` | `test-review-surface.sh` |
 | Classification of lint outside the module's `radice` (IRC Step 2.5) | `test-fast.sh --lint --base` | `test-fast.test.sh` |
 | Execution and outcomes of the counterproofs (FIC «Counterproofs») | `counterproof.sh` | `counterproof.test.sh` |
+| Repository files that the tests read as data outside their module (sources cited by a document, a schema): their folders are declared in the module's `copia_anche`, copied into the counterproof mirror, into every private copy of step 2 and into the copy of `test-fast.sh` (1.9.3); a `copia_anche` that contains `radice_pacchetti` is refused | `counterproof.sh`, `test-fast.sh`, `maat-config.py valida` | `counterproof.test.sh` §13b, `test-fast.test.sh` §34, `maat-config.test.sh` |
+| Counterproofs of a module at the repository root without `copia` (1.8.0, A4): whole-mirror sync without `.git`, the cycles folder, `.fic-*` at any depth and every module's `collega_nel_worktree`; the lock of every module under one deadline; `copia` at the root refused (64) and announced by `maat-doctor` and `maat-config.py valida` | `counterproof.sh`, `maat-doctor.sh`, `maat-config.py` | `counterproof.test.sh` §16c, `maat-doctor.test.sh` §8b, `maat-config.test.sh` |
+| Reading a session transcript (1.8.0): a `Bash` call with its command and result, an `Agent` call with its `subagent_type`, input and result, the count of results of a type, the agents and jobs still open at the close; the main session only (no sidechain) | `transcript.py` | `transcript.test.sh` |
+| Typed `Open decision:` (1.8.0, D3): `cut`, `budget`, `scope`, `proof` checked by the driver on the files and the transcript (a falsified line or a claim about the code without an executed proof → resumable with the decision declassified, key `declassata:`); `recurrence`, `dispute`, `partial`, `spec` not mechanical → final STOP «decisione non verificata da script», flagged by the review prompt and `cycle-report.py` | `driver.py` (`classifica`), `cycle-report.py` | `driver-esiti.test.sh` §14–15, `cycle-report.test.sh` |
+| Probes (1.8.0, D3): a risk line `sonda: <Tn> — decisione: <key>` valid only with its key declassified by a `.ripresa` registered in `driver.log`, once per key, with an expected text not in the red-if (`lint2` VIOLAZIONE otherwise); `rossi`: red on the expected text → `limite_dimostrato` (human STOP), green on the base → `sonda_smentita` (not a STOP) | `plan-check.sh lint2`, `plan-check.sh rossi` (`sonde`), `run-phase.sh` (`verify_red`), `driver.py` | `plan-check.test.sh`, `run-phase.test.sh`, `driver-esiti.test.sh` |
+| Additive stubs in existing production files (1.8.0, D4): `accept` prints `stub <path>`; the diff pre-tree → post-tree (`git diff -w --ignore-blank-lines`) may only add, or grow a list statement inside its last brackets, else «stub non additivo»; `stub_esistenti` in `stubs.json`, outside L2; a missing-symbol collection or import red is `rosso_simbolo` (table `SIMBOLO_MANCANTE`, `moduli[].simbolo_mancante`) → resumable; a `red if` of the base that is a compile error → VIOLAZIONE | `plan-check.sh` (`accept`, `additivo`, `stubs`, `rossi`, `lint2`), `nomi_test.py`, `run-phase.sh` (`verify_red`), `driver.py` | `plan-check.test.sh`, `run-phase.test.sh`, `driver-esiti.test.sh` |
+| A STOP of test-red leaves the tree as it started (1.8.0, D4): the files of the phase (scope only) are parked in `<run-dir>/staging/` with `staging.fp` and `staging.origine=stop`, before a final STOP and before each resume; the next test-red copies them back and still launches its sub-session | `run-phase.sh` | `run-phase.test.sh` |
+| Test-data deviations (1.8.0, A1): `test-data: ` accepted only if no file outside the scope, every test `dimostrato`, the judge `maat:spec-plan-reviewer-light` found in the main session with the Tn row, the traceability row, the deviation and the diff recomputed by `diff-test` in its input and `Deviation verdict: ACCEPT`, and `deviazione` finds every requirement of the row still covered; `log/<label>.deviazioni-test`, `log/deviazioni-accettate.txt`; `_json_rule` treats it as defensive only then | `run-phase.sh` (`verify_red`), `plan-check.sh` (`deviazione`, `diff-test`), `driver.py` (`_json_rule`), `cycle-state.sh` | `run-phase.test.sh`, `plan-check.test.sh`, `driver-esiti.test.sh` |
+| Names of nested tests (1.8.0, D1-bis): Go `TestX/sub`, pytest class and `[param]`, Rust `mod::t`, vitest `describe` attributed to the test the plan names (`uguale` / `discendente` = the test, `antenato` claimed, never a conflict); separators per language, `moduli[].separatori_test`. 1.9.4: a vitest name whose leaf is the source title of an `it` run by a describe matrix (one `describe` per target, the title with the suffix ` (<target>)`) claims every variant (1.9.5: also with the `describe` titles of the source before the leaf, `<describe> > <title>` for `<describe> > <target> > <title> (<target>)`), and each variant must be red on the declared text (the first that is not decides, `variante_verde` for a variant green in the tree of the file); the claim holds only on the JSON of a whole-file run of the counterproof at test-red (`rossi --intero`, `intero_richiesto`): complete, the same number of tests and of failed tests on the per-file line of the log of the gates (lines of that file that disagree = no count) and the same red cases, with their repetitions, no literal test of the name in any state (also at the level of the string: the titles joined by « > »), two variants or more, every variant red (passed, skipped or todo = `variante_verde`), otherwise no claim (STOP); a name no case of the log carries, next to similar reds of its file, is `nome_non_attribuito` (STOP, with the name to write as vitest prints it) | `nomi_test.py` used by `plan-check.sh rossi` and `counterproof.sh` | `nomi_test.test.sh`, `plan-check.test.sh`, `counterproof.test.sh` |
+| Proofs of a `defective-test` / `finding-test` deviation on a vitest file (1.9.4): the vitest log never lists the cases of a green file, so «green» is seen in the JSON of a whole-file run of the counterproof (`casi_completo`, `file_fallito` false, every case of Tn `verde`): the old Tn on tree A, the new Tn in the two runs of the victim, the corrected Tn of a `finding-test`; otherwise STOP «not seen green». The JSON files read enter the sha of the proofs | `run-phase.sh` (`S2_PY visto`), `counterproof.sh` (`segmenti`, `file_fallito`) | `run-phase-s2.test.sh`, `counterproof.test.sh` |
+| F11 ignores the negated lists of the plan template (1.8.0, A2): in a sentence, the list right before `: no implication` / `: nessuna implicazione` does not count; any other sentence and a declared `permissions` surface do | `plan-check.sh taglia` | `plan-check.test.sh` |
+| Counterproof keeps the mode and owner of the mutated file, a symbolic link stays a link (outside the module → `bloccato`), mode or type changed after the restore → exit 5 (1.8.0, A5); runs recorded before they exist and a cleanup that waits at most 5 s for the groups and the children (1.8.0, C1) | `counterproof.sh` | `counterproof.test.sh` §11, §16b |
+| Limits of the test suites (1.8.0, C2–C4): `MAAT_SUITE_TIMEOUT` per suite, `MAAT_GRUPPO_TIMEOUT` for the group, `suite: avvio` and `TIMEOUT … dopo` lines, the `FAIL` lines of a failed suite in the summary; `ci.yml` sets both below the job's limit | `tools/suite.sh` | `tools/suite.test.sh` |
 | Lines loaded per phase ≤300 (pt14 goal) | `driver.py righe` | `driver.test.sh` §8 |

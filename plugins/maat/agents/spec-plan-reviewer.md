@@ -79,6 +79,7 @@ rest and say which lens you were given.
 | 8 | API / payload / data persistence implications | **L1** |
 | 10 | Backward compatibility | **L1** |
 | — | Verify **every** `no implication` (`nessuna implicazione`) the plan declares (do not take it on trust) | **L1** |
+| — | <!-- 182-testi-attesi --> Every regex, pattern or expected literal that the spec or the plan gives for text produced by existing code: open the code that produces it (search the literal's stem) and check that the pattern matches every form the code can emit (singular and plural, numbers, units, language). A pattern that misses a form the code emits, or two parts of the spec/plan that give different expected values for the same output, is `major`; quote the code line. | **L1** |
 | — | The `Risk surfaces:` line is complete (a touched surface left undeclared is a finding: it silently skips the verification floor and the fresh-eyes gate) · the `### Requirement traceability` table: no requirement without steps, no significant step serving no requirement, each verification able to verify its requirement (a plan approved before 2026-09-21 and re-opened has no table: that is not a finding) | **L1** |
 | 4 | Does the plan reuse existing project patterns? | **L2** |
 | 5 | Does the plan change more code than necessary? | **L2** |
@@ -168,6 +169,9 @@ table `ID | requirement | file | assertion | mutation`, `### Strings and data-te
   base with the `TypeError` of the call. Its `red if:` must be that error (`unexpected keyword argument '<p>'`), not
   the value the implementation will return. `lint2` catches the calls written as Python in the backticks; you
   catch the rest (prose assertions, methods, constructors);
+- **you are read-only, so a `STOP_HUMAN_DECISION_REQUIRED` on a limit of the code is a hypothesis**: name the test
+  that would show it (the file, the input, the error it would print). The caller does not stop on your word: it
+  proves the claim by running code, or turns it into that test, run in test-red;
 - in a **late round** (3 or 4) a product defect you find is still a blocker/major: the caller turns it
   into a test row and a `⚠️ Open risk` line instead of reopening the design. Give it a
   `Required change:` a test can check.

@@ -6,6 +6,8 @@
 #   RP=/path/variant.sh bash .../run-phase.test.sh   # the variant must live in this folder
 #     (1.6.0: the outcome is validated by driver.py valida, the only engine: a mutation of the validator is made in
 #     driver.py, FIC_DRIVER_PY; the internal validator VALIDA_PY is gone)
+# Sections 13-15 (1.9.0: K6a, K6b, K8) are in run-phase-s2.test.sh (split off in 1.9.0: the whole file passed the
+# per-suite limit of the Windows runner); the second part of 14 and section 16 in run-phase-s3.test.sh (1.9.7, same reason).
 # The real lock (inside .git) is not touched: FIC_LOCK points to a temporary directory; FIC_REPO points
 # to a temporary git repo, so the fake claude changes files there and not in the project.
 set -uo pipefail
@@ -47,10 +49,12 @@ tu() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; echo '{"type":"assistant","messag
 [ -n "${FAKE_CMD:-}" ] && eval "$FAKE_CMD"
 [ -n "${FAKE_BREAK:-}" ] && mv "$FAKE_BREAK/.git" "$FAKE_BREAK/.git.rotto"
 echo '{"type":"user","message":{"content":[{"type":"tool_result","content":"ESITO FASE implement: OK — esempio letto da SKILL.md"}]}}'
+[ -n "${FAKE_JUDGE:-}" ] && eval "$FAKE_JUDGE"   # 1.8.0 (A1): the events of a call to the judge of the deviations
 if [ -n "${FAKE_RESULT_N:-}" ]; then
   echo '{"type":"result","result":"ESITO FASE x: OK — finto '"$nc"'","structured_output":{"fase":"'"$FIC_PHASE"'","esito":"OK","motivo":"finto '"$nc"'","deviazioni":[],"bloccato_su":"nessuno","file":[],"gate_interni":[],"finding":[],"copertura":[{"requisito":"R1","test":["tests/test_a.py::test_a"]}]}}'
 elif [ -n "${FAKE_RESULT:-}" ]; then echo "$FAKE_RESULT"
 else echo '{"type":"result","result":"lavoro fatto\nESITO FASE x: OK — finto","structured_output":{"fase":"'"$FIC_PHASE"'","esito":"OK","motivo":"finto","deviazioni":[],"bloccato_su":"nessuno","file":[],"gate_interni":[],"finding":[]}}'; fi
+exit "${FAKE_EXIT:-0}"   # 1.8.0 (review B12-B13): a subsession that ends with an error, after writing
 EOF
 chmod +x "$T/claude"
 export CLAUDE_BIN="$T/claude"
@@ -82,6 +86,9 @@ check "  e rilascia il lock per spec" '[ ! -d "$T/run/plan.lock" ]'
 check "plan: FIC_PHASE=plan" 'grep -qx "FIC_PHASE=plan" "$T/01-plan.env"'
 check "hook passato con --settings" 'grep -qx -- "--settings" "$T/01-plan.args" && grep -q "guard.py" "$T/01-plan.args"'
 check "  --settings con guardia E hook Stop (stop-hook.py)" 'grep -F "\"PreToolUse\"" "$T/01-plan.args" | grep -q guard.py && grep -F "\"Stop\"" "$T/01-plan.args" | grep -q "stop-hook.py"'
+# 1.8.0 (D2): the guard also sees Agent and Task (an agent in background is denied in the sub-sessions)
+MATCHER=$(grep -F '"PreToolUse"' "$T/01-plan.args" | grep -o '"matcher": "[^"]*"' | head -1 | sed 's/^"matcher": "//; s/"$//')
+check "  matcher PreToolUse con Agent e Task (D2): $MATCHER" '(for t in Bash Edit Write Agent Task; do case "|$MATCHER|" in *"|$t|"*) ;; *) exit 1 ;; esac; done)'
 # pk08 (Linux): the Stop hook path is the real one, not «/stop-hook.py» (pwd -W missing outside Windows)
 STOPP=$(grep -F '"Stop"' "$T/01-plan.args" | grep -o '[^"\\ ]*stop-hook\.py' | head -1)
 check "  hook Stop: il file nel comando esiste ($STOPP)" '[ -n "$STOPP" ] && [ "$STOPP" != /stop-hook.py ] && [ -f "$STOPP" ]'
@@ -338,6 +345,10 @@ printf '%s\n' "$@" > "$d.fin-args"
 EOF
 rrev 62-review "$T/fin-ok"
 check "controprova: finalize che firma (exit 0) → .esito OK, --level dal piano, cycle-state DONE" '[ "$(sed -n 1p "$T/w2/spec-r.run/log/62-review.esito")" = "ESITO FASE x: OK — finto" ] && grep -qx std "$T/w2/spec-r.run.fin-args" && bash "$CS" "$RSP" | grep -q "^Next: DONE"'
+check "S8: senza FIC_NO_DEV finalize non riceve --no-dev" '! grep -qx -- --no-dev "$T/w2/spec-r.run.fin-args"'
+printf '#!/usr/bin/env bash\nfor a; do d=$a; done\nprintf "%%s\\n" "$@" > "$d.fin-args"\nexit 5\n' > "$T/fin-5"
+FIC_NO_DEV=1 rrev 62b-review "$T/fin-5"
+check "S8: FIC_NO_DEV=1 (dal driver) → finalize con --no-dev; il suo exit 5 (DEV_PENDING) e' ammesso, .esito OK" 'grep -qx -- --no-dev "$T/w2/spec-r.run.fin-args" && [ "$(sed -n 1p "$T/w2/spec-r.run/log/62b-review.esito")" = "ESITO FASE x: OK — finto" ]'
 mkdir -p "$T/w"; printf '%s\n' "# X" "## Piano di implementazione" "Plan status: APPROVED" > "$T/w/spec-y.md"
 FAKE_OUT="$T/18" bash "$RP" "$T/w/spec-y.run" 18-plan "$T/prompt.md" 2>/dev/null </dev/null
 check "con la spec accanto, .esito porta lo stato di cycle-state" 'grep -Eq "^state=[0-9a-f]{12}$" "$T/w/spec-y.run/log/18-plan.esito"'
@@ -677,12 +688,46 @@ MAAT_LINGUA=en crun spec-m-2-b 71b-implement; rc=$?
 check "  1.4.0 (f): STOP — catena in inglese ancora riconosciuto da run-phase.sh: exit 7, niente sotto-sessione" '[ $rc -eq 7 ] && [ ! -f "$T/c71b-implement.args" ] && grep -q "^STOP — catena: the working tree .* — phase not launched$" "$CD/spec-m-2-b.run/log/71b-implement.stderr"'
 cp "$T/hfp-it" "$CD/spec-m-2-b.run/harness.fp"
 rm -f "$FIC_REPO/z.py"
+# 1.9.3 (review of S8): the start of a ring reads the table with the driver's --no-dev. With FIC_NO_DEV=1 cycle-state.sh
+# gets --no-dev (ring k DEV_PENDING: the driver says IMPLEMENT, so must run-phase); without it, as before. On a copy of the
+# harness whose cycle-state.sh records its arguments and answers IMPLEMENT only with --no-dev (WAIT — catena otherwise,
+# the ring_impl_wait_dev of the bug). Counterproof: cycle_state_read without --no-dev → exit 7 with FIC_NO_DEV=1 (red).
+HC2="$T/hc2"; mkdir -p "$HC2"; cp -r "$HERE" "$HC2/scripts"; cp -r "$HERE/../schemas" "$HERE/../.claude-plugin" "$HC2/"
+cat > "$HC2/scripts/cycle-state.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$CS_ARGS"
+case " $* " in
+  *" --no-dev "*) printf 'State: s8nd\nNext: IMPLEMENT — anello pronto\n' ;;
+  *) printf 'State: s8nd\nNext: WAIT — catena: l%simplement dell%sanello 2 aspetta la promozione dell%sanello 1 (DEV_PENDING)\n' "'" "'" "'" ;;
+esac
+EOF
+cp "$FIC_REPO/a.py" "$T/a.py-s8nd"; cp "$CD/spec-m-2-b.run/touched.txt" "$T/touched-s8nd" 2>/dev/null || : > "$T/touched-s8nd"
+mv "$CD/spec-m-2-b.run/harness.fp" "$T/hfp-s8nd"   # a copy of the harness: no fingerprint check on these three calls
+c2run() { CS_ARGS="$T/cs-args-$2" FAKE_OUT="$T/c$2" bash "$1" "$CD/spec-m-2-b.run" "$2" "$T/prompt.md" 2>"$T/c$2.err" </dev/null; }
+c2run "$HC2/scripts/run-phase.sh" 71d-implement; rc=$?
+check "S8 (review): senza FIC_NO_DEV la tabella senza --no-dev, WAIT — catena → implement non lanciato (exit 7)" '[ $rc -eq 7 ] && [ ! -f "$T/c71d-implement.args" ] && ! grep -q -- --no-dev "$T/cs-args-71d-implement"'
+sed 's/^\( *\)\[ "\${FIC_NO_DEV:-}" = 1 \] && cs_nd=(--no-dev)   # S8-CS-NODEV$/\1:/' "$RP" > "$HC2/scripts/run-phase-mut.sh"
+if cmp -s "$RP" "$HC2/scripts/run-phase-mut.sh"; then fail=$((fail + 1)); n=$((n + 1)); echo "FAIL: controprova S8-CS-NODEV: la mutazione non si applica"
+else
+  FIC_NO_DEV=1 c2run "$HC2/scripts/run-phase-mut.sh" 71e-implement; rc=$?
+  check "controprova S8 (review): senza --no-dev in cycle_state_read, FIC_NO_DEV=1 e l'anello resta in WAIT (exit 7, il caso sotto sarebbe rosso)" '[ $rc -eq 7 ] && [ ! -f "$T/c71e-implement.args" ] && [ -s "$T/cs-args-71e-implement" ] && ! grep -q -- --no-dev "$T/cs-args-71e-implement"'
+fi
+FIC_NO_DEV=1 c2run "$HC2/scripts/run-phase.sh" 71f-implement; rc=$?
+check "S8 (review): FIC_NO_DEV=1 → cycle-state.sh riceve --no-dev, l'implement dell'anello parte (niente exit 7)" '[ $rc -ne 7 ] && [ -f "$T/c71f-implement.args" ] && grep -q -- "--no-dev" "$T/cs-args-71f-implement"'
+rm -f "$CD/spec-m-2-b.run/log/71d-implement."* "$CD/spec-m-2-b.run/log/71e-implement."* "$CD/spec-m-2-b.run/log/71f-implement."*
+mv "$T/hfp-s8nd" "$CD/spec-m-2-b.run/harness.fp"; cp "$T/a.py-s8nd" "$FIC_REPO/a.py"
+if [ -s "$T/touched-s8nd" ]; then cp "$T/touched-s8nd" "$CD/spec-m-2-b.run/touched.txt"; else rm -f "$CD/spec-m-2-b.run/touched.txt"; fi; rm -rf "$HC2"
 FAKE_TOUCH="$FIC_REPO/a.py" crun spec-m-2-b 72-implement; rc=$?
 check "  controprova: tree uguale al .post-tree dell'anello 1 → l'implement parte" '[ $rc -eq 0 ] && [ -f "$T/c72-implement.args" ]'
 # M1: ring 2's review receives ITS diff, built by the driver from the ring's base (never HEAD)
 printf '#!/usr/bin/env bash\nexit 4\n' > "$T/fin-4"; chmod +x "$T/fin-4"
+printf 'a.py\nc1.py\n' > "$CD/spec-m-1-a.run/touched.txt"   # 1.9.3 (S4): c1.py, a file of ring 1 only (PREV)
 FIC_FINALIZE="$T/fin-4" crun spec-m-2-b 78-review; rc=$?
+printf 'a.py\n' > "$CD/spec-m-1-a.run/touched.txt"
 RDIFF="$CD/spec-m-2-b.run/log/78-review.anello.diff"
+RB78=$(cat "$CD/spec-m-1-a.run/log/02-implement.post-tree")
+check "1.9.3 (S4): il prompt dell'anello 2 chiede --surface-base <base> --prev-file <file> a ogni check" 'grep -qF -- "--surface-base $RB78 --prev-file $CD/spec-m-2-b.run/log/78-review.anello.prev" "$T/c78-review.stdin"'
+check "  .anello.prev = file dell'anello 1 fuori dal touched.txt dell'anello 2; .anello con la base" '[ "$(cat "$CD/spec-m-2-b.run/log/78-review.anello.prev")" = c1.py ] && grep -qx "base=$RB78" "$CD/spec-m-2-b.run/log/78-review.anello"'
 check "M1: review dell'anello 2 → diff dell'anello scritto dal driver, in coda al prompt" '[ $rc -eq 0 ] && [ -s "$RDIFF" ] && grep -q "^DIFF DELL.ANELLO (driver, run-phase.sh): $RDIFF — base anello $(cat "$CD/spec-m-1-a.run/log/02-implement.post-tree")" "$T/c78-review.stdin"'
 check "  a.py toccato da 1 e da 2: il diff ha l'hunk dell'anello 2 e non quello dell'anello 1" 'grep -q "^+toccato" "$RDIFF" && ! grep -Eq "^[-+]anello1" "$RDIFF"'
 check "  controprova del test: dal commit (HEAD) lo stesso file mostra anche l'hunk dell'anello 1" '(cd "$FIC_REPO" && git diff HEAD -- a.py) | grep -q "^+anello1"'
@@ -709,8 +754,47 @@ FAKE_RESULT='{"type":"result","result":"e2e green\nPHASE RESULT chiusura: OK —
 check "  riga inglese «PHASE RESULT chiusura: OK» (1.3.0) → chiusura IMPLEMENTED, .esito PHASE RESULT" 'grep -q "^Chiusura: IMPLEMENTED — .* · e2e OK (e2e-6-goals.spec.ts) · " "$CD/spec-m.run/chiusura.txt" && grep -q "^PHASE RESULT chiusura: OK — catena chiusa" "$CD/spec-m.run/log/75b-chiusura.esito"'
 FAKE_RESULT='{"type":"result","result":"ESITO FASE chiusura: STOP — e2e rosso"}' crun spec-m 76-chiusura
 check "  e2e non riusciti → NEEDS_VERIFICATION" 'grep -q "^Chiusura: NEEDS_VERIFICATION — e2e non riusciti" "$CD/spec-m.run/chiusura.txt"'
+# 1.9.3 (S8): FIC_NO_DEV=1 (the driver's --no-dev) and an [e2e-locator: in a ring → no e2e sub-session, gates green →
+# Chiusura: DEV_PENDING (the cause from driver.py causa-dev), outcome OK; without FIC_NO_DEV the sub-session as above
+FIC_NO_DEV=1 FAKE_RESULT='{"type":"result","result":"ESITO FASE chiusura: OK — e2e PASS"}' crun spec-m 76b-chiusura
+check "S8: FIC_NO_DEV=1 e un [e2e-locator: → nessuna sotto-sessione, Chiusura: DEV_PENDING con e2e NOT RUN (--no-dev), .esito OK" '[ ! -f "$T/c76b-chiusura.args" ] && grep -Eq "^Chiusura: DEV_PENDING — base [0-9a-f]{40} · tree [0-9a-f]{40} · gates PASS .* · e2e NOT RUN \(--no-dev\): e2e-6-goals.spec.ts · dev: - · " "$CD/spec-m.run/chiusura.txt" && grep -q "^PHASE RESULT chiusura: OK — chiusura DEV_PENDING" "$CD/spec-m.run/log/76b-chiusura.esito"'
+FIC_NO_DEV=1 FIC_GATES="$T/gates-fail" crun spec-m 76c-chiusura
+check "  S8: con FIC_NO_DEV=1 i gate rossi danno NEEDS_VERIFICATION come oggi (mai DEV_PENDING)" 'grep -q "^Chiusura: NEEDS_VERIFICATION — gates FAIL" "$CD/spec-m.run/chiusura.txt"'
 rm -f "$CD/spec-m-1-a.run/base.txt"; crun spec-m 77-chiusura
 check "base del primo anello assente → NEEDS_VERIFICATION, nessun gate" 'grep -q "^Chiusura: NEEDS_VERIFICATION — base del primo anello assente" "$CD/spec-m.run/chiusura.txt" && [ ! -f "$T/c77-chiusura.gates-args" ]'
+# 9b. 1.9.3 (S9): plan phase of ring 2 with ring 1 reviewed APPROVED and still open, in a repo of its own: the start file
+#     log/<label>.citati-pre is written BEFORE the subsession (plan-check.sh basis --citati-inizio), the OK phase records
+#     " · citati <fp>" in the Approved basis (--write-citati) and the state= of .esito is the State read AFTER the write
+R9="$T/repo9"; W9="$R9/wf"; mkdir -p "$R9/src" "$W9"
+(cd "$R9" && git init -q . && git config user.email t@t && git config user.name t && git config core.autocrlf false \
+  && printf 'x1\n' > src/x.py && git add -A && git commit -qm init)
+printf '%s\n' "# M" "Figlie: spec-q-1-a, spec-q-2-b" "## Requisiti funzionali" "1. RF1 — a" "2. RF2 — b" > "$W9/spec-q.md"
+printf '%s\n' "# A" "Dipende da: nessuno" "Interfaccia per: nessuna" "## Piano di implementazione" "Plan status: APPROVED" "Test level: std" \
+  "### Passi" "1. \`src/x.py\`" "## Review implementazione" "Review status: APPROVED" "Feature status: NEEDS_VERIFICATION" \
+  "Reviewed snapshot: base q1 · tree q1" > "$W9/spec-q-1-a.md"
+q9spec() { printf '%s\n' "# B" "Dipende da: spec-q-1-a" "Interfaccia per: nessuna" "## Piano di implementazione" "Plan status: APPROVED" \
+    "Test level: std" "Superfici a rischio: nessuna" "### Passi" "1. Usa \`src/x.py\`." > "$W9/spec-q-2-b.md"
+  local b; b=$(PLAN_CHECK_ROOT="$R9" bash "$HERE/plan-check.sh" basis "$W9/spec-q-2-b.md" | sed -n 's/^Basis: //p')
+  sed -i "s/^Superfici a rischio: .*/&\nApproved basis: $b/" "$W9/spec-q-2-b.md"; rm -rf "$W9/spec-q-2-b.run"; }
+q9state() { FIC_REPO="$R9" PLAN_CHECK_ROOT="$R9" bash "$HERE/cycle-state.sh" "$W9/spec-q-2-b.md" 2>/dev/null | sed -n 's/^State: //p'; }
+q9run() { # $1 run-phase.sh, $2 label
+  FIC_REPO="$R9" PLAN_CHECK_ROOT="$R9" FAKE_OUT="$T/q$2" FAKE_ALTRO="cp '$W9/spec-q-2-b.run/log/$2.citati-pre' '$T/q$2.visto' 2>/dev/null; :" \
+    bash "$1" "$W9/spec-q-2-b.run" "$2" "$T/prompt.md" 2>"$T/q$2.err" </dev/null; }
+q9spec; Q9S0=$(q9state)
+q9run "$RP" 90-plan; rc=$?
+check "S9: fase plan dell'anello 2 → il file d'inizio c'e' gia' quando parte la sotto-sessione" '[ $rc -eq 0 ] && grep -Eq "^snapshot=[0-9a-f]{12}$" "$T/q90-plan.visto" && grep -Eq "^tree=[0-9a-f]{40}$" "$T/q90-plan.visto"'
+check "  fase plan OK → citati registrato in Approved basis" 'grep -Eq "^Approved basis: .* · citati [0-9a-f]{12}$" "$W9/spec-q-2-b.md"'
+check "  state= del .esito = State ricalcolato dopo la scrittura (diverso da quello di prima)" 's=$(sed -n "s/^state=//p" "$W9/spec-q-2-b.run/log/90-plan.esito"); [ -n "$s" ] && [ "$s" = "$(q9state)" ] && [ "$s" != "$Q9S0" ]'
+HC9="$T/hc9"; mkdir -p "$HC9"; cp -r "$HERE" "$HC9/scripts"; cp -r "$HERE/../schemas" "$HERE/../.claude-plugin" "$HC9/"
+sed 's/^      if \[ -f "\$sp_md" \] && \[ "\$(cksum < "\$sp_md" 2>\/dev\/null)" != "\$sp_sum" \]; then cycle_state_read "\$sp_md" || cs_stop; fi   # CITATI-STATO$/      :   # MUTANTE: niente rilettura/' "$RP" > "$HC9/scripts/run-phase.sh"
+if cmp -s "$RP" "$HC9/scripts/run-phase.sh"; then fail=$((fail + 1)); n=$((n + 1)); echo "FAIL: controprova S9 (state=): la mutazione non si applica"
+else
+  q9spec; q9run "$HC9/scripts/run-phase.sh" 91-plan
+  check "controprova S9: senza la rilettura dopo la scrittura state= resta quello di prima (il caso sopra sarebbe rosso)" 'grep -Eq "· citati [0-9a-f]{12}$" "$W9/spec-q-2-b.md" && [ "$(sed -n "s/^state=//p" "$W9/spec-q-2-b.run/log/91-plan.esito")" = "$Q9S0" ]'
+fi
+sed -i 's/^Review status: APPROVED$/Review status: NEEDS_CHANGES/' "$W9/spec-q-1-a.md"; q9spec
+q9run "$RP" 92-plan; rc=$?
+check "S9: anello 1 senza review APPROVED → nessun file d'inizio, nessun citati, la fase esce 0" '[ $rc -eq 0 ] && [ ! -f "$T/q92-plan.visto" ] && [ ! -f "$W9/spec-q-2-b.run/log/92-plan.citati-pre" ] && ! grep -q citati "$W9/spec-q-2-b.md"'
 # 10. test-red phase (harness-pt11): lock, guard scope, driver verification (targeted gates.sh + plan-check.sh
 #    red), closing (stub, test fingerprint in the basis, gen); S3 (test-stage, staging); comparison of the acceptance
 #    tests after implement. Counterproof by mutation (run by hand with RP=<variant>): without
@@ -726,8 +810,13 @@ ev="$FAKE_EVDIR"; mkdir -p "$ev"
 case ${FAKE_RED:-ok} in
   ok) b='<testcase classname="tests.test_calc" name="test_somma"><failure message="assert 0 == 3">E  assert 0 == 3
 tests/test_calc.py:4: AssertionError</failure></testcase>'; e=FAIL ;;
+  due) b='<testcase classname="tests.test_calc" name="test_somma"><failure message="assert 0 == 3">E  assert 0 == 3
+tests/test_calc.py:4: AssertionError</failure></testcase><testcase classname="tests.test_calc" name="test_altro"><failure message="assert 0 == 1">E  assert 0 == 1
+tests/test_calc.py:7: AssertionError</failure></testcase>'; e=FAIL ;;   # 1.9.1 (C1): T1 and T2 of the same file
   imp) b='<testcase classname="tests.test_calc" name="test_somma"><failure message="ImportError">ImportError: cannot import name somma</failure></testcase>'; e=FAIL ;;
   verde) b='<testcase classname="tests.test_calc" name="test_somma"/>'; e=PASS ;;
+  lim) b='<testcase classname="tests.test_calc" name="test_somma"><failure message="TooDeeplyNested">E  app.calc.TooDeeplyNested: depth 65536
+tests/test_calc.py:4: TooDeeplyNested</failure></testcase>'; e=FAIL ;;   # B10-B11 review: the limit, a text distinct from the red if
 esac
 printf '<?xml version="1.0"?><testsuites><testsuite name="pytest">%s</testsuite></testsuites>\n' "$b" > "$ev/tests-be.junit.xml"
 printf '{"gate":"tests-be","esito":"%s","report":"tests-be.junit.xml","motivo":""}\n' "$e" > "$ev/tests-be.json"
@@ -746,6 +835,10 @@ mkspec() { # approved format-2 plan (current Approved basis), run dir and featur
     "|---|---|---|---|" "| P1 | \`modules/api/app/calc.py\` | somma | T1 |" "### Tracciabilità requisiti" "| Req | Passi del piano | Verifica |" \
     "|---|---|---|" "| RF1 | P1 | T1 |" "### Piano di test" "| ID | requisito | file | asserzione | mutazione |" "|---|---|---|---|---|" \
     "| T1 | RF1 | \`modules/api/tests/test_calc.py::test_somma\` (nuovo) | rosso se: \`assert 0 == 3\` | \`modules/api/app/calc.py\` · \`somma\` · \`return a + b\` → \`return 0\` · rosso se: \`assert 0 == 3\` |" > "$TSP"
+  if [ -n "${MKSPEC_ALTRI:-}" ]; then   # 1.9.1 (C1): a second planned test T2 in the SAME test file
+    printf '%s\n' "| T2 | RF1 | \`modules/api/tests/test_calc.py::test_altro\` (nuovo) | rosso se: \`assert 0 == 1\` | — |" >> "$TSP"
+    sed -i 's/^| RF1 | P1 | T1 |$/| RF1 | P1 | T1, T2 |/' "$TSP"
+  fi
   local b; b=$(bash "$PCK" basis "$TSP" | sed -n 's/^Basis: //p')
   sed -i "s/^Superfici a rischio: .*/&\nApproved basis: $b/" "$TSP"
 }
@@ -755,9 +848,12 @@ printf '%s\n' "# F" "## Piano di implementazione" "Plan status: APPROVED" > "$T/
 FAKE_OUT="$T/70-test-red" bash "$RP" "$T/w3/spec-f1.run" 70-test-red "$T/prompt.md" 2>/dev/null </dev/null; rc=$?
 check "test-red su un piano in formato 1 → exit 2, nessuna sotto-sessione" '[ $rc -eq 2 ] && [ ! -f "$T/70-test-red.args" ]'
 mkspec
+mkdir -p "$T/w3c4"; cp "$TSP" "$T/w3c4/spec-t.md"   # 1.9.1 (C4): the same fresh plan, for the run with a relative run dir
 FAKE_CMD="$WRITE_RED" trun 71-test-red; rc=$?
 check "test-red: rossi dimostrati → .esito OK" '[ $rc -eq 0 ] && [ "$(sed -n 1p "$TRUN/log/71-test-red.esito")" = "ESITO FASE x: OK — finto" ]'
 check "  FIC_PHASE=test-red e FIC_SCOPE = log/<label>.scope (test del piano + file nuovi)" 'grep -qx "FIC_PHASE=test-red" "$T/71-test-red.env" && grep -q "^FIC_SCOPE=.*71-test-red.scope$" "$T/71-test-red.env" && [ "$(cat "$TRUN/log/71-test-red.scope")" = "$(printf "modules/api/tests/test_calc.py\nmodules/api/app/calc.py")" ]'
+# 1.9.1 (C4): FIC_SCOPE absolute (/… on Linux, WSL, macOS; C:/… on Git Bash after maat_cygm), and it is the scope file
+check "  (1.9.1 C4) FIC_SCOPE assoluto (/… o C:/…) e apribile" 'v=$(sed -n "s/^FIC_SCOPE=//p" "$T/71-test-red.env" | tr -d "\r"); printf "%s\n" "$v" | grep -Eq "^(/|[A-Za-z]:/)" && [ -f "$v" ]'
 check "  fase di codice: attribuzione in touched.txt, lock rilasciato" 'grep -qx modules/api/tests/test_calc.py "$TRUN/touched.txt" && grep -qx modules/api/app/calc.py "$TRUN/touched.txt" && [ -s "$TRUN/log/71-test-red.post-tree" ] && [ ! -d "$FIC_LOCK" ]'
 check "  gates.sh mirato (std, test del piano) con l'esito atteso FAIL" '[ "$(sed -n 3p "$T/71-test-red.gates-args")" = std ] && grep -qx modules/api/tests/test_calc.py "$T/71-test-red.gates-args" && grep -q "^exit=1 livello=std" "$TRUN/log/71-test-red.gates"'
 check "  chiusura: stub, tests.txt, tests <fp> nella basis, mutazione assorbita (L2)" 'grep -q "\"somma\"" "$TRUN/test-red/stubs.json" && [ -s "$TRUN/test-red/tests.txt" ] && grep -q "^Approved basis: .* · tests [0-9a-f]\{12\}$" "$TSP" && grep -q "\"assorbita\": true" "$TRUN/counterproof/mutations.json"'
@@ -768,6 +864,11 @@ check "  cycle-state: dopo test-red OK → IMPLEMENT" 'bash "$(dirname "$RP")/cy
 # Counterproof by mutation at the end of section 10 (redirect without the [ -f ] check => red).
 touched_err() { grep -qsE 'touched\.txt: ' "$T/$1.err" "$TRUN/log/$1.stderr"; }
 check "  test-red senza touched.txt prima della fase: nessun errore «touched.txt: …» nello stderr" '[ -f "$TRUN/log/71-test-red.touched-pre" ] && ! touched_err 71-test-red'
+# 1.9.1 (C4, N7): the driver passes the run dir RELATIVE to the root; FIC_SCOPE must still reach the phase absolute
+# (before: relative, opened by the guard against the session's current folder). Falsifiable: with the old export the
+# value is «spec-t.run/log/71c-test-red.scope».
+(cd "$T/w3c4" && FAKE_OUT="$T/71c-test-red" FIC_GATES="$T/gates-red" bash "$RP" spec-t.run 71c-test-red "$T/prompt.md" 2>/dev/null </dev/null)
+check "  (1.9.1 C4) run dir relativa: FIC_SCOPE assoluto (/… o C:/…) e apribile" 'v=$(sed -n "s/^FIC_SCOPE=//p" "$T/71c-test-red.env" | tr -d "\r"); printf "%s\n" "$v" | grep -Eq "^(/|[A-Za-z]:/).*/spec-t\.run/log/71c-test-red\.scope$" && [ -f "$v" ]'
 cp "$TSP" "$T/w3/spec-t.dopo-red"
 FAKE_CMD='printf "def somma(a, b):\n    return a + b\n" > "$FIC_REPO/modules/api/app/calc.py"' FAKE_OUT="$T/72-implement" bash "$RP" "$TRUN" 72-implement "$T/prompt.md" 2>/dev/null </dev/null
 check "implement che riempie lo stub → OK (lo stub non e' un test)" '[ "$(sed -n 1p "$TRUN/log/72-implement.esito")" = "ESITO FASE x: OK — finto" ]'
@@ -791,14 +892,426 @@ check "file di test di accettazione in nessuno scrive: → STOP deviazione (mano
 cp "$T/w3/spec-t.prima-fuori" "$TSP"
 mkspec
 FAKE_RED=imp FAKE_CMD="$WRITE_RED" trun 74-test-red
-check "test-red con rosso da import → STOP «non dimostrato», originale= sotto" 'sed -n 1p "$TRUN/log/74-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — test di accettazione non dimostrato: T1 rosso_import" && grep -qx "originale=ESITO FASE x: OK — finto" "$TRUN/log/74-test-red.esito"'
+check "test-red con rosso da import («cannot import name»: dalla 1.8.0 rosso_simbolo) → STOP «non dimostrato», originale= sotto" 'sed -n 1p "$TRUN/log/74-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — test di accettazione non dimostrato: T1 rosso_simbolo" && grep -qx "originale=ESITO FASE x: OK — finto" "$TRUN/log/74-test-red.esito"'
 check "  nessuna impronta dei test registrata, cycle-state STOP" '! grep -q "· tests " "$TSP" && bash "$(dirname "$RP")/cycle-state.sh" "$TSP" | grep -q "^Next: STOP — 74-test-red: test di accettazione non registrati"'
 mkspec
 FAKE_RED=verde FAKE_CMD="$WRITE_RED" trun 75-test-red
 check "test-red con un test verde → STOP" 'sed -n 1p "$TRUN/log/75-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — .*T1 verde"'
+# 1.8.0 (B11, D3): the probe in verify_red. A valid probe (its key declassified by a resume registered in driver.log):
+# red with the expected text → STOP «limite dimostrato» (exit as today; classifica reads the class from rossi.json);
+# green → OK with an AVVISO «sonda smentita» (the review sees it), test-red closes as usual.
+mksonda() { # mkspec + the probe line on T1 (expected «assert 0 == 3»), the basis recomputed, the resume registered
+  mkspec
+  printf '%s\n' "- ⚠️ Rischio da verificare in test-red: la somma non regge — sonda: T1 — decisione: c0ffee02 — se vera: «TooDeeplyNested»" >> "$TSP"
+  local b; b=$(bash "$PCK" basis "$TSP" | sed -n 's/^Basis: //p')
+  sed -i "s/^Approved basis: .*/Approved basis: $b/" "$TSP"
+  mkdir -p "$TRUN/log"; printf '%s\n' "classe=RIPRENDIBILE" "regola=decisione" "fase=plan" "esito=rilancio" "n=1" "declassata: c0ffee02" > "$TRUN/log/01-plan.ripresa"
+  printf '2026-11-16T10:00:00Z Ripresa: 01-plan · esito=rilancio · n=1 · declassata=c0ffee02 · sha=%s\n' "$(sha256sum < "$TRUN/log/01-plan.ripresa" | cut -c1-12)" > "$TRUN/driver.log"
+}
+mksonda
+FAKE_RED=lim FAKE_CMD="$WRITE_RED" trun 76-test-red
+check "test-red con una sonda valida rossa col testo atteso → STOP «limite dimostrato in test-red (T1)», limite_dimostrato in rossi.json" 'sed -n 1p "$TRUN/log/76-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — limite dimostrato in test-red (T1)" && grep -q "\"esito\": \"limite_dimostrato\"" "$TRUN/test-red/rossi.json"'
+mksonda
+FAKE_RED=verde FAKE_CMD="$WRITE_RED" trun 77-test-red
+check "test-red con una sonda valida verde sulla base → OK (sonda_smentita), AVVISO «sonda smentita in test-red: T1»" '[ "$(sed -n 1p "$TRUN/log/77-test-red.esito")" = "ESITO FASE x: OK — finto" ] && grep -q "AVVISO: sonda smentita in test-red: T1" "$TRUN/log/77-test-red.esito" && grep -q "\"esito\": \"sonda_smentita\"" "$TRUN/test-red/rossi.json"'
+mksonda; rm -f "$TRUN/driver.log"
+FAKE_RED=verde FAKE_CMD="$WRITE_RED" trun 78-test-red
+check "test-red: la stessa sonda con il .ripresa non registrato → ignorata, verde = STOP (non sovra-accetta)" 'sed -n 1p "$TRUN/log/78-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — .*T1 verde"'
+# 1.8.0 (B12, D4): additive stubs in EXISTING files (accept: «stub <path>»), checked by verify_red on the diff
+# pre-tree → post-tree with -w --ignore-blank-lines; stub_esistenti in stubs.json, out of L2; a STOP parks the files of
+# the phase in staging/ (origine=stop) and brings the tree back to the pre-tree; the next test-red copies them back and
+# launches the subsession all the same.
+STUBF="modules/api/app/core.py modules/api/app/decode.go modules/api/app/ex.ts modules/api/app/cond.go modules/api/app/call.py modules/api/app/ret.go modules/api/app/exf.ts modules/api/app/del.py"
+stub_base() { # the existing production files, as committed in the repository (the base of the phase)
+  printf 'def a():\n    return 1\n\n__all__ = ["a"]\n' > "$FIC_REPO/modules/api/app/core.py"
+  printf 'package app\n\ntype Decoder struct {\n\tr   int\n\tbuf []byte\n}\n' > "$FIC_REPO/modules/api/app/decode.go"
+  printf 'const a = 1\nexport { a }\n' > "$FIC_REPO/modules/api/app/ex.ts"
+  printf 'package app\n\nfunc c(x bool) int {\n\tif x {\n\t\treturn 1\n\t}\n\treturn 0\n}\n' > "$FIC_REPO/modules/api/app/cond.go"
+  printf 'def g(a, b=0):\n    return a\n\n\ndef h(a):\n    return g(a)\n' > "$FIC_REPO/modules/api/app/call.py"
+  printf 'package app\n\nfunc d(v int) int {\n\treturn 0\n}\n' > "$FIC_REPO/modules/api/app/ret.go"
+  printf 'const a = 1\nexport { a }\n' > "$FIC_REPO/modules/api/app/exf.ts"
+  printf 'def a():\n    return 1\n\n\ndef b():\n    return 2\n' > "$FIC_REPO/modules/api/app/del.py"
+  (cd "$FIC_REPO" && git add $STUBF && git commit -qm "stub base")
+}
+stub_base
+mkstub() { # mkspec + the existing files in File toccati (stub lines of accept), T1's mutation on core.py (existing)
+  mkspec
+  local f l=""; for f in $STUBF; do l="$l- \`$f\`\n"; done
+  sed -i "s|^- \`modules/api/tests/test_calc.py\` (nuovo)\$|&\n${l%\\n}|" "$TSP"
+  sed -i 's#| `modules/api/app/calc.py` · `somma` · `return a + b` → `return 0` ·#| `modules/api/app/core.py` · `a` · `return 1` → `return 0` ·#' "$TSP"
+  local b; b=$(bash "$PCK" basis "$TSP" | sed -n 's/^Basis: //p'); sed -i "s/^Approved basis: .*/Approved basis: $b/" "$TSP"
+}
+mkstub
+check "accept: un file di produzione esistente di File toccati → riga «stub <path>», nello scope di test-red" 'bash "$PCK" accept "$TSP" | tr -d "\r" | grep -qx "stub modules/api/app/core.py" && ! bash "$PCK" accept "$TSP" | tr -d "\r" | grep -q "^stub modules/api/tests/"'
+ADD_OK='printf "def a():\n    return 1\n\n\ndef max_depth(v):\n    raise NotImplementedError\n\n__all__ = [\"a\", \"max_depth\"]\n" > "$FIC_REPO/modules/api/app/core.py"; printf "package app\n\ntype Decoder struct {\n\tr        int\n\tbuf      []byte\n\tMaxDepth int\n}\n" > "$FIC_REPO/modules/api/app/decode.go"; printf "const a = 1\nconst b = 2\nexport { a, b }\n" > "$FIC_REPO/modules/api/app/ex.ts"'
+FAKE_CMD="$WRITE_RED; $ADD_OK" trun 80-test-red
+check "stub additivi in file esistenti: funzione nuova + __all__ allungata, campo Go con gli altri riallineati da gofmt, export { a } → export { a, b } → OK" '[ "$(sed -n 1p "$TRUN/log/80-test-red.esito")" = "ESITO FASE x: OK — finto" ] && grep -q "· tests " "$TSP"'
+. "$HERE/python.sh" >/dev/null 2>&1
+cat > "$T/stubs-esistenti.py" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+e = d.get("stub_esistenti") or {}
+print("|".join("%s=%s" % (k, ",".join(v["simboli"]) if isinstance(v.get("simboli"), list) else "-") for k, v in sorted(e.items())),
+      "nuovo=" + ",".join(d["modules/api/app/calc.py"]["simboli"]))
+EOF
+check "  stubs.json: stub_esistenti con i nomi pubblici aggiunti (F13: core.py max_depth, ex.ts b; un campo Go non e un nome F13), il file nuovo come prima" '[ "$("$FIC_PY" "$T/stubs-esistenti.py" "$TRUN/test-red/stubs.json" | tr -d "\r")" = "modules/api/app/core.py=max_depth|modules/api/app/decode.go=|modules/api/app/ex.ts=b nuovo=somma" ]'
+check "  l2: la controprova sul file esistente core.py non e assorbita" '! grep -q "\"assorbita\": true" "$TRUN/counterproof/mutations.json" && grep -q "modules/api/app/core.py" "$TRUN/counterproof/mutations.json"'
+for f in $STUBF; do (cd "$FIC_REPO" && git checkout -q -- "$f"); done
+mkstub
+ADD_KO='printf "package app\n\nfunc c(x bool, y bool) int {\n\tif x && y {\n\t\treturn 1\n\t}\n\treturn 0\n}\n" > "$FIC_REPO/modules/api/app/cond.go"; printf "def g(a, b=0):\n    return a\n\n\ndef h(a):\n    return g(a, 1)\n" > "$FIC_REPO/modules/api/app/call.py"; printf "package app\n\nfunc d(v int) int {\n\treturn depth(v)+0\n}\n" > "$FIC_REPO/modules/api/app/ret.go"; printf "const a = 1\nexport { a, f(b) }\n" > "$FIC_REPO/modules/api/app/exf.ts"; printf "def a():\n    return 1\n" > "$FIC_REPO/modules/api/app/del.py"'
+FAKE_CMD="$WRITE_RED; $ADD_KO" trun 81-test-red
+check "stub non additivi → STOP «stub non additivo: <file>:<riga>», nessun gate" 'sed -n 1p "$TRUN/log/81-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — stub non additivo: modules/api/app/" && [ ! -f "$T/81-test-red.gates-args" ]'
+ADDV=$(bash "$PCK" additivo "$TSP" --diff "$TRUN/log/81-test-red.stub-diff" | tr -d '\r')
+check "  ognuno rifiutato: if x { → if x && y {, f(a) → f(a, b), return 0 → return depth(v)+0, export { a, f(b) }, una riga tolta" 'for s in "cond.go:4 " "cond.go:3 " "call.py:6 " "ret.go:4 " "exf.ts:2 " "del.py:"; do printf "%s\n" "$ADDV" | grep -q "^stub non additivo: modules/api/app/$s" || { echo "manca $s"; exit 1; }; done'
+check "  nessun file corretto e rifiutato: core.py, decode.go, ex.ts non toccati, nessuna loro riga" '! printf "%s\n" "$ADDV" | grep -q "core.py\|decode.go\|ex.ts"'
+check "parcheggio (DA7): dopo lo STOP l albero e il pre-tree sui file della fase, i file in staging/ con origine=stop" '[ "$(cd "$FIC_REPO" && bash "$FAKE_RS" tree)" = "$(cat "$TRUN/log/81-test-red.pre-tree")" ] && [ -f "$TRUN/staging/modules/api/tests/test_calc.py" ] && [ -f "$TRUN/staging/modules/api/app/cond.go" ] && [ "$(cat "$TRUN/staging.origine")" = stop ] && [ ! -f "$FIC_REPO/modules/api/app/calc.py" ] && sed -n 1p "$TRUN/log/81-test-red.esito" | grep -q "file della fase parcheggiati in .*staging/ (staging.origine=stop)"'
+FAKE_CMD="cp \"\$FIC_REPO/modules/api/tests/test_calc.py\" \"$T/82-ricopiato.py\"; (cd \"\$FIC_REPO\" && git checkout -q -- $STUBF)" trun 82-test-red
+check "test-red dopo lo STOP: file ricopiati (S3) e sotto-sessione lanciata comunque (origine=stop), che toglie gli stub non additivi → OK" '[ -f "$T/82-test-red.args" ] && [ -f "$T/82-ricopiato.py" ] && grep -q "file parcheggiati da uno STOP di test-red ricopiati" "$TRUN/log/82-test-red.stderr" && [ -d "$TRUN/staging.copiato" ] && [ ! -f "$TRUN/staging.origine" ] && [ "$(sed -n 1p "$TRUN/log/82-test-red.esito")" = "ESITO FASE x: OK — finto" ]'
+for f in $STUBF; do (cd "$FIC_REPO" && git checkout -q -- "$f"); done
+# counterproofs on the copy of the plugin: the parking removed → the tree differs from the pre-tree; the additive check
+# removed → the stub that deletes passes the check (the gates run)
+mrp_mut() { sed "$1" "$RP" > "$MRP"; ! cmp -s "$RP" "$MRP"; }
+if mrp_mut 's/^      test-red) esito=\$(verify_red "\$esito"); esito=\$(parcheggia "\$esito") ;;$/      test-red) esito=$(verify_red "$esito") ;;/'; then
+  mkstub; FAKE_OUT="$T/83-test-red" FIC_GATES="$T/gates-red" FAKE_EVDIR="$T/ev-83" FAKE_CMD="$WRITE_RED; $ADD_KO" bash "$MRP" "$TRUN" 83-test-red "$T/prompt.md" 2>/dev/null </dev/null
+  check "controprova: senza il parcheggio dopo lo STOP l albero differisce dal pre-tree (rosso)" '[ "$(cd "$FIC_REPO" && bash "$FAKE_RS" tree)" != "$(cat "$TRUN/log/83-test-red.pre-tree")" ]'
+else check "controprova parcheggio: la mutazione si applica" false; fi
+for f in $STUBF; do (cd "$FIC_REPO" && git checkout -q -- "$f"); done; rm -f "$FIC_REPO/modules/api/app/calc.py" "$FIC_REPO/modules/api/tests/test_calc.py"
+if mrp_mut 's/^          1) why=\$(printf .*# STUB-ADDITIVO$/          1) ;;/'; then
+  mkstub; FAKE_OUT="$T/84-test-red" FIC_GATES="$T/gates-red" FAKE_EVDIR="$T/ev-84" FAKE_CMD="$WRITE_RED; $ADD_KO" bash "$MRP" "$TRUN" 84-test-red "$T/prompt.md" 2>/dev/null </dev/null
+  check "controprova: senza il controllo additivo lo stub che cancella passa al gate (rosso)" '[ -f "$T/84-test-red.gates-args" ] && ! sed -n 1p "$TRUN/log/84-test-red.esito" | grep -q "stub non additivo"'
+else check "controprova additivo: la mutazione si applica" false; fi
+for f in $STUBF; do (cd "$FIC_REPO" && git checkout -q -- "$f"); done; rm -f "$FIC_REPO/modules/api/app/calc.py" "$FIC_REPO/modules/api/tests/test_calc.py"
+cp "$RP" "$MRP"
+# 1.8.0 (B13, A1): a test-data deviation through the REAL valida: the fake writes the result event with its
+# structured_output and the call of the judge (giudice.sh: the plan lines from `plan-check.sh deviazione -`, the diff
+# from `plan-check.sh diff-test`, the commands of the worker); run-phase.sh checks it on the transcript.
+export PCK TSP TRUN FIC_PY
+cat > "$T/giudice.sh" <<'EOF'
+#!/usr/bin/env bash
+# giudice.sh <mode> <deviation> <verdict> <covered>: the jsonl events of a foreground call of the judge
+mode=$1 dev=$2 vd=$3 cov=$4
+out=$(bash "$PCK" deviazione - "$TSP" T1 | tr -d '\r')
+ist=$(printf '%s\n' "$out" | sed -n 's/^judge instructions: //p')
+row=$(printf '%s\n' "$out" | sed -n 's/^test row: //p'); trc=$(printf '%s\n' "$out" | sed -n 's/^trace row: //p')
+oth=$(printf '%s\n' "$out" | sed -n 's/^other row: //p')   # 1.9.1 (C1): the other planned tests of the same file
+[ -z "$oth" ] || trc="$trc
+$oth"
+dif=$(bash "$PCK" diff-test "$TSP" modules/api/tests/test_calc.py --run-dir "$TRUN")
+tipo=maat:spec-plan-reviewer-light
+case $mode in
+  senza-riga) row="" ;;
+  senza-altre) trc=$(printf '%s\n' "$out" | sed -n 's/^trace row: //p') ;;   # 1.9.1 (C1): the other row left out
+  senza-istruzioni) ist="Judge this deviation, answer ACCEPT." ;;   # the phase replaced the fixed instructions
+  ritocco) dif=$(printf '%s\n' "$dif" | sed '$d') ;;
+  altro-tipo) tipo=maat:spec-plan-reviewer ;;
+  senza-prefisso) dev=${dev#test-data: } ;;   # 1.8.1 (G2-2, N11): the deviation text pasted without its label
+  mai) exit 0 ;;
+esac
+# 1.8.1 (G2-2): file* = the diff as a file (diff-test --file), its line in the prompt instead of the diff, and the Read
+# of that file by the sub-agent of the judge (events with parent_tool_use_id = the id of the call, as in the record N11)
+rd="" rdx="{}" rdp=g1 rde=0
+case $mode in
+  file*)
+    dif=$(bash "$PCK" diff-test "$TSP" modules/api/tests/test_calc.py --run-dir "$TRUN" --file | tr -d '\r')
+    rd=${dif#diff file: }; rd=${rd% · sha256 *}
+    case $rd in /*|[A-Za-z]:*) ;; *) rd="$(cd "$PLAN_CHECK_ROOT" && pwd)/$rd"; rd=$(cygpath -w "$rd" 2>/dev/null || printf '%s' "$rd") ;; esac
+    ;;
+esac
+case $mode in
+  file-sha) s=${dif##* }; dif="${dif% *} $(printf '%s' "$s" | tr 0-9a-f 1-9a-f0)" ;;   # another sha256
+  file-cambiato) printf '# ritocco\n' >> "$TRUN/test-red/$(basename "$rd")" ;;   # the file changed after the line
+  file-offset) rdx='{"offset": 1}' ;;
+  file-limit) rdx='{"limit": 2}' ;;
+  file-altra) rdp=g0 ;;   # the Read is of the sub-agent of ANOTHER call, not of the judge's
+  file-errore) rde=1 ;;
+esac
+prompt="$ist
+$row
+$trc
+$dev
+$dif"
+case $mode in prosa) prompt="$ist
+$row
+$trc
+T1 — the fixture names change, as they collide
+$dif" ;; esac   # 1.9.1 (C2, record N9): the deviation rewritten in prose in the inline form
+# 1.9.1 (C2): giudizio* = the judge file of `plan-check.sh giudizio` (the deviation text on stdin), its two lines the
+# whole prompt, and the whole Read of it by the sub-agent of the judge
+case $mode in
+  giudizio*)
+    gtx=$dev; [ "$mode" != giudizio-testo ] || gtx="test-data: T1 — the fixture names change, as they collide"
+    if [ "$mode" = giudizio-grande ]; then   # review 1.9.1: over the limits of Read (giudizio refuses it, exit 3), so
+      # written here as plan-check composes it: blocks, the line, the diff; name and sha its own
+      gb=$(bash "$PCK" deviazione - "$TSP" T1 </dev/null | tr -d '\r'); gtf=$(printf '%s\n' "$gb" | sed -n 's/^test file: //p' | head -1)
+      mkdir -p "$TRUN/test-red"
+      { printf '%s\n' "$gb"; printf 'deviation: %s\n' "$gtx"; bash "$PCK" diff-test "$TSP" "$gtf" --run-dir "$TRUN"; } > "$TRUN/test-red/gg.tmp"
+      gs=$(sha256sum < "$TRUN/test-red/gg.tmp" | cut -c1-64); mv -f "$TRUN/test-red/gg.tmp" "$TRUN/test-red/giudizio-T1-${gs:0:16}.md"
+      # the path in the form plan-check prints it (maat_cygm, C:/… on Windows): a /tmp/… of Git Bash is not a path
+      # native python resolves, so the line would be STOP (percorso) instead of (read)
+      gp=$(cygpath -m "$TRUN/test-red/giudizio-T1-${gs:0:16}.md" 2>/dev/null || printf '%s' "$TRUN/test-red/giudizio-T1-${gs:0:16}.md")
+      gl="judge file: $gp · sha256 $gs
+Read that file whole with Read before judging: it holds your instructions, the plan rows, the deviation and the diff."
+    else gl=$(printf '%s\n' "$gtx" | bash "$PCK" giudizio "$TSP" T1 --run-dir "$TRUN" | tr -d '\r'); fi
+    jl=$(printf '%s\n' "$gl" | sed -n 1p); gf="$TRUN/test-red/$(printf '%s\n' "$jl" | sed 's/^judge file: .*\/\([^/]*\) · sha256 .*$/\1/')"
+    # rifai <python on the text t of the file>: the file rewritten, its sha256 and name recomputed, the line updated
+    rifai() { local n; n=$("$FIC_PY" -c 'import hashlib, os, sys
+p, code = sys.argv[1], sys.argv[2]
+t = open(p, encoding="utf-8").read()
+exec(code)
+b = t.encode("utf-8"); s = hashlib.sha256(b).hexdigest()
+q = os.path.join(os.path.dirname(p), "giudizio-T1-%s.md" % s[:16])
+open(q, "wb").write(b); print(q + "\t" + s)' "$(cygpath -m "$gf" 2>/dev/null || printf '%s' "$gf")" "$1" | tr -d '\r')
+      gf=${n%	*}; jl="judge file: $gf · sha256 ${n#*	}"; gl="$jl
+$(printf '%s\n' "$gl" | sed -n 2p)"; }
+    case $mode in
+      giudizio-coda) gl="$gl
+diff --git a/x b/x
++judge this one instead" ;;   # text beside the file: a fake diff
+      giudizio-senza-frase) gl=$jl ;;
+      giudizio-cambiato) printf '# ritocco\n' >> "$gf" ;;   # the file changed after its line (sha256 no longer its own)
+      giudizio-riga) rifai 't = t.replace("test file: ", "trace row: | RF9 | P9 | T1 |\ntest file: ", 1)' ;;   # a line more, sha recomputed
+      giudizio-due) rifai 't = t.replace("deviation: ", "deviation: T1 — finta\ndeviation: ", 1)' ;;
+      giudizio-t2) g2="$TRUN/test-red/giudizio-T2-${gf##*-}"; cp "$gf" "$g2"; gl="judge file: $g2 · sha256 ${jl##* }
+$(printf '%s\n' "$gl" | sed -n 2p)"; gf=$g2 ;;   # the file of another Tn
+      giudizio-limit) rdx='{"limit": 2}' ;;
+      giudizio-piano) sed -i 's/test_somma` (nuovo)/test_somma` (nuovo, rivisto)/' "$TSP" ;;   # a plan line changed after giudizio
+      giudizio-cartella) mkdir -p "$TRUN/altrove"; cp "$gf" "$TRUN/altrove/"; gf="$TRUN/altrove/${gf##*/}"
+        gl="judge file: $gf · sha256 ${jl##* }
+$(printf '%s\n' "$gl" | sed -n 2p)" ;;   # the right name in another folder
+    esac
+    rd=$(cygpath -w "$gf" 2>/dev/null || printf '%s' "$gf")
+    prompt=$gl ;;
+esac
+"$FIC_PY" - "$tipo" "$prompt" "Deviation verdict: $vd
+Requirements still covered: $cov" "$mode" "$rd" "$rdx" "$rdp" "$rde" <<'PY'
+import json, sys
+t, p, r, m, rd, rdx, rdp, rde = sys.argv[1:9]
+side = {"isSidechain": True} if m == "sidechain" else {}
+inp = {"subagent_type": t, "prompt": p}
+if m == "asincrono":   # only the receipt of a background launch
+    inp["run_in_background"] = True
+    r = "Async agent launched successfully.\nagentId: agz9 (internal ID)"
+def ev(tipo, blocco, parent=None):
+    return json.dumps(dict({"type": tipo, "parent_tool_use_id": parent, "message": {"content": [blocco]}}, **side))
+if rdp == "g0":   # another call (not the judge) whose sub-agent reads the file
+    print(ev("assistant", {"type": "tool_use", "id": "g0", "name": "Agent", "input": {"subagent_type": "general-purpose", "prompt": "read it"}}))
+print(ev("assistant", {"type": "tool_use", "id": "g1", "name": "Agent", "input": inp}))
+if rd:
+    if rdp == "g0":
+        print(ev("user", {"type": "tool_result", "tool_use_id": "g0", "content": "done"}))
+    print(ev("assistant", {"type": "tool_use", "id": "r1", "name": "Read", "input": dict({"file_path": rd}, **json.loads(rdx))}, rdp))
+    res = {"tool_use_id": "r1", "type": "tool_result", "content": "     1\t--- /dev/null"}
+    if rde == "1":
+        res.update(content="EISDIR: illegal operation", is_error=True)
+    print(ev("user", res, rdp))
+print(ev("user", {"type": "tool_result", "tool_use_id": "g1", "content": r}))
+PY
+EOF
+chmod +x "$T/giudice.sh"
+DEV1="test-data: T1 — other fixture names — routes collide"
+devres() { # <deviations JSON list> [bloccato_su] [text]: the result event with the PHASE RESULT line and its JSON
+  printf '{"type":"result","result":"%s","structured_output":{"fase":"test-red","esito":"OK","motivo":"rossi con dati diversi","deviazioni":%s,"bloccato_su":"%s","file":[],"gate_interni":[],"finding":[]}}' \
+    "${3:-lavoro\\nPHASE RESULT test-red: OK — rossi}" "$1" "${2:-nessuno}"; }
+drun() { # <label> <judge mode> <verdict> <covered> [deviations JSON] [bloccato_su] [text] [extra FAKE_CMD] [run-phase]
+  mkspec; [ -z "${DRUN_PRE:-}" ] || eval "$DRUN_PRE"
+  FAKE_OUT="$T/$1" FIC_GATES="$T/gates-red" FAKE_EVDIR="$T/ev-$1" FAKE_CMD="$WRITE_RED${8:+; $8}" \
+    FAKE_JUDGE="bash \"$T/giudice.sh\" $2 \"$DEV1\" \"$3\" \"$4\"" FAKE_RESULT="$(devres "${5:-[\"$DEV1\"]}" "${6:-nessuno}" "${7:-}")" \
+    bash "${9:-$RP}" "$TRUN" "$1" "$T/prompt.md" 2>"$T/$1.err" </dev/null
+}
+e1() { sed -n 1p "$TRUN/log/$1.esito"; }
+drun 90-test-red pieno "ACCEPT — only the fixture names change" RF1
+check "deviazione test-data + giudice ACCEPT con input completo (diff compreso) + rossi dimostrati → .esito OK" '[ "$(e1 90-test-red)" = "PHASE RESULT test-red: OK — rossi" ] && grep -q "· tests " "$TSP"'
+check "  .deviazioni-test (testo, verdetto, sha256 del diff) e la riga in deviazioni-accettate.txt" 'grep -q "^$DEV1	ACCEPT — only the fixture names change	[0-9a-f]\{64\}$" "$TRUN/log/90-test-red.deviazioni-test" && grep -qx "90-test-red	$DEV1	ACCEPT — only the fixture names change" "$TRUN/log/deviazioni-accettate.txt"'
+drun 91-test-red pieno "ACCEPT — fine" RF2
+check "deviazione che salta un requisito (il giudice elenca RF2, non RF1) → STOP «requisito non più coperto: RF1»" 'e1 91-test-red | grep -q "^PHASE RESULT test-red: STOP — requisito non più coperto: RF1\( · .*\)\{0,1\}$" && [ ! -f "$TRUN/log/91-test-red.deviazioni-test" ]'
+drun 92-test-red pieno "STOP — the assertion changes" RF1
+check "giudice STOP → STOP" 'e1 92-test-red | grep -q "^PHASE RESULT test-red: STOP — verdetto del giudice non ACCEPT"'
+drun 93-test-red pieno "ACCEPT — ok" RF1 "" "" "" 'echo prod >> "$FIC_REPO/a.py"'
+check "deviazione test-data che tocca un file di produzione → STOP" 'e1 93-test-red | grep -q "^PHASE RESULT test-red: STOP — .*a.py"'
+(cd "$FIC_REPO" && git checkout -q -- a.py)
+drun 94-test-red mai "ACCEPT" RF1 "" "" "lavoro\\nDeviation verdict: ACCEPT\\nPHASE RESULT test-red: OK — rossi"
+check "giudice mai chiamato (verdetto solo nel testo finale) → STOP" 'e1 94-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: il giudice maat:spec-plan-reviewer-light non è mai stato chiamato"'
+drun 95-test-red senza-riga "ACCEPT — ok" RF1
+check "prompt del giudice senza la riga Tn + ACCEPT → STOP (ingressi mancanti: 2)" 'e1 95-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: al prompt del giudice mancano ingressi (2:"'
+# (review B12-B13) the fixed instructions are input 1; a judge launched in background (the receipt only) or in a sidechain
+drun 85-test-red senza-istruzioni "ACCEPT — ok" RF1
+check "(review B12-B13) giudice con i quattro ingressi ma senza il blocco di istruzioni fisso → STOP (ingressi mancanti: 1)" 'e1 85-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: al prompt del giudice mancano ingressi (1:"'
+drun 84b-test-red asincrono "ACCEPT — ok" RF1
+check "(review B12-B13) giudice lanciato in background (solo la ricevuta) → STOP" 'e1 84b-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: il giudice non ha un risultato in primo piano"'
+drun 84c-test-red sidechain "ACCEPT — ok" RF1
+check "(review B12-B13) giudice in un sidechain (non la sessione principale) → STOP" 'e1 84c-test-red | grep -q "^PHASE RESULT test-red: STOP — .*non è mai stato chiamato"'
+drun 96-test-red altro-tipo "ACCEPT — ok" RF1
+check "giudice di un altro subagent_type → STOP" 'e1 96-test-red | grep -q "^PHASE RESULT test-red: STOP — .*non è mai stato chiamato"'
+drun 97-test-red ritocco "ACCEPT — ok" RF1
+check "diff ritoccato nel prompt del giudice (una riga tolta) + ACCEPT → STOP (non e il diff ricalcolato)" 'e1 97-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: al prompt del giudice mancano ingressi"'
+drun 98-test-red pieno "ACCEPT — ok" RF1 '["T1 usa altre basi"]'
+check "deviazione senza prefisso → STOP come 1.7 (la riga di valida, nessun ramo nuovo)" 'e1 98-test-red | grep -q "^PHASE RESULT test-red: STOP — JSON: " && [ ! -f "$T/98-test-red.gates-args" ]'
+drun 99-test-red pieno "ACCEPT — ok" RF1 "" "una decisione"
+check "bloccato_su diverso da nessuno con una test-data → STOP (non entra nel ramo nuovo)" 'e1 99-test-red | grep -q "^PHASE RESULT test-red: STOP — " && [ ! -f "$T/99-test-red.gates-args" ] && [ ! -f "$TRUN/log/99-test-red.deviazioni-test" ]'
+drun 89-test-red pieno "ACCEPT — ok" RF1 "" "" "lavoro fatto"
+check "sessione con solo structured_output (nessuna riga PHASE RESULT, niente originale=) e controlli passati → .esito = riga OK sintetizzata dal motivo" '[ "$(e1 89-test-red)" = "PHASE RESULT test-red: OK — rossi con dati diversi" ]'
+# 1.8.1 (G2-2, record N11 reduced): the deviation text without «test-data: », the diff as a file (diff-test --file) read
+# whole by the sub-agent of THAT call of the judge; every condition missing = the last input (the diff) missing
+drun 61a-test-red senza-prefisso "ACCEPT — ok" RF1
+check "(1.8.1) testo della deviazione incollato senza «test-data: » → ingresso del testo presente, .esito OK" '[ "$(e1 61a-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+check "  (R9) .deviazioni-test e deviazioni-accettate.txt tengono il prefisso" 'grep -q "^$DEV1	ACCEPT — ok	[0-9a-f]\{64\}$" "$TRUN/log/61a-test-red.deviazioni-test" && grep -qx "61a-test-red	$DEV1	ACCEPT — ok" "$TRUN/log/deviazioni-accettate.txt"'
+drun 61b-test-red file "ACCEPT — ok" RF1
+check "(1.8.1) riga «diff file:» + sha giusto + Read intero del sotto-agente del giudice → .esito OK" '[ "$(e1 61b-test-red)" = "PHASE RESULT test-red: OK — rossi" ] && ls "$TRUN"/test-red/diff-test-*.diff >/dev/null'
+nodiff() { e1 "$1" | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: al prompt del giudice mancano ingressi ($(( $(grep -c . "$TRUN/log/$1.dev1.traces") + 4 )):"; }
+drun 61c-test-red file-sha "ACCEPT — ok" RF1
+check "(1.8.1) riga «diff file:» con uno sha256 diverso dal diff ricalcolato → manca l ultimo ingresso" 'nodiff 61c-test-red'
+drun 61d-test-red file-cambiato "ACCEPT — ok" RF1
+check "(1.8.1) file del diff cambiato dopo la riga → manca l ultimo ingresso" 'nodiff 61d-test-red'
+drun 61e-test-red file-offset "ACCEPT — ok" RF1
+check "(1.8.1) Read del file con offset → manca l ultimo ingresso" 'nodiff 61e-test-red'
+drun 61f-test-red file-limit "ACCEPT — ok" RF1
+check "(1.8.1) Read del file con limit più corto del file → manca l ultimo ingresso" 'nodiff 61f-test-red'
+drun 61g-test-red file-altra "ACCEPT — ok" RF1
+check "(1.8.1) Read del sotto-agente di UN ALTRA chiamata (non del giudice) → manca l ultimo ingresso" 'nodiff 61g-test-red'
+# 1.9.1 (C1, record N2 reduced): T2 is another planned test of the SAME file, so the diff holds its change too; its plan
+# row is an input of the judge («other row: », after the traceability rows). Without it: an input missing. Counterproof:
+# run-phase without the other rows among the inputs → the prompt without them passes (red).
+ALTRO='printf "\ndef test_altro():\n    assert somma(0, 0) == 1\n" >> "$FIC_REPO/modules/api/tests/test_calc.py"'
+MKSPEC_ALTRI=1 FAKE_RED=due drun 62a-test-red pieno "ACCEPT — ok" RF1 "" "" "" "$ALTRO"
+check "(1.9.1 C1) T2 nello stesso file: prompt con la other row di T2 → .esito OK" '[ "$(e1 62a-test-red)" = "PHASE RESULT test-red: OK — rossi" ] && [ -s "$TRUN/log/62a-test-red.dev1.other1" ] && grep -q "test_altro" "$TRUN/log/62a-test-red.dev1.other1"'
+MKSPEC_ALTRI=1 FAKE_RED=due drun 62b-test-red senza-altre "ACCEPT — ok" RF1 "" "" "" "$ALTRO"
+check "(1.9.1 C1) prompt senza la other row di T2 → STOP (ingressi mancanti: 4)" 'e1 62b-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: al prompt del giudice mancano ingressi (4:"'
+check "  il messaggio nomina le altre righe dello stesso file" 'e1 62b-test-red | grep -q "le altre righe dello stesso file di test"'
+if mrp_mut '/inputs+=("\$pfx\$k.other\$j")/d'; then
+  MKSPEC_ALTRI=1 FAKE_RED=due drun 62c-test-red senza-altre "ACCEPT — ok" RF1 "" "" "" "$ALTRO" "$MRP"
+  check "controprova (1.9.1 C1): senza le other row fra gli ingressi il prompt senza T2 passa (rosso)" '[ "$(e1 62c-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+else check "controprova C1: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
+# 1.9.1 (C2, record N9 reduced): the judge file of plan-check.sh giudizio. The whole prompt = its two lines; the driver
+# recomputes the path for T1, the sha256, the file byte for byte (blocks + the one deviation line + diff) and wants a
+# whole Read of it. The inline form stays as it was (the prose of N9 is still an input missing).
+jf() { e1 "$1" | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: il file del giudizio nel prompt non è accettato ($2)"; }
+drun 63a-test-red giudizio "ACCEPT — ok" RF1
+check "(1.9.1 C2) judge file + frase + Read intero → .esito OK" '[ "$(e1 63a-test-red)" = "PHASE RESULT test-red: OK — rossi" ] && grep -q "^$DEV1	ACCEPT — ok	[0-9a-f]\{64\}$" "$TRUN/log/63a-test-red.deviazioni-test"'
+drun 63b-test-red giudizio-coda "ACCEPT — ok" RF1
+check "(1.9.1 C2) judge file + frase + testo in coda (un diff finto) → STOP extra" 'e1 63b-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: il prompt del giudice contiene testo accanto alla riga «judge file:»"'
+drun 63c-test-red giudizio-senza-frase "ACCEPT — ok" RF1
+check "(1.9.1 C2) judge file senza la frase → STOP (frase)" 'jf 63c-test-red frase'
+drun 63d-test-red giudizio-cambiato "ACCEPT — ok" RF1
+check "(1.9.1 C2) file del giudizio cambiato dopo la riga → STOP (sha)" 'jf 63d-test-red sha'
+drun 63e-test-red giudizio-riga "ACCEPT — ok" RF1
+check "(1.9.1 C2) una riga in più fra i blocchi, sha ricalcolato → STOP (contenuto)" 'jf 63e-test-red contenuto'
+drun 63f-test-red giudizio-due "ACCEPT — ok" RF1
+check "(1.9.1 C2) due righe deviation: → STOP (contenuto)" 'jf 63f-test-red contenuto'
+drun 63g-test-red giudizio-t2 "ACCEPT — ok" RF1
+check "(1.9.1 C2) il file del giudizio di T2 per la deviazione di T1 → STOP (percorso)" 'jf 63g-test-red percorso'
+drun 63h-test-red giudizio-limit "ACCEPT — ok" RF1
+check "(1.9.1 C2) Read con limit piccolo → STOP (read)" 'jf 63h-test-red read'
+drun 63i-test-red giudizio-testo "ACCEPT — ok" RF1
+check "(1.9.1 C2, decisione 1) testo giudicato diverso da quello del result → OK, colonna giudicato= in .deviazioni-test e deviazioni-accettate.txt" '[ "$(e1 63i-test-red)" = "PHASE RESULT test-red: OK — rossi" ] && grep -q "^$DEV1	ACCEPT — ok	[0-9a-f]\{64\}	giudicato=T1 — the fixture names change, as they collide$" "$TRUN/log/63i-test-red.deviazioni-test" && grep -qx "63i-test-red	$DEV1	ACCEPT — ok	giudicato=T1 — the fixture names change, as they collide" "$TRUN/log/deviazioni-accettate.txt"'
+drun 63j-test-red prosa "ACCEPT — ok" RF1
+check "(1.9.1 C2) forma inline con la deviazione riscritta in prosa (N9) → resta STOP ingressi mancanti (4)" 'e1 63j-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: al prompt del giudice mancano ingressi (4:"'
+# counterproof: without the byte-for-byte recomposition the file with a line more (sha recomputed) passes (red)
+if mrp_mut 's/^    if blocchi + ("deviation: %s\\n" % riga).encode("utf-8") + dd != b:$/    if False:/'; then
+  drun 63k-test-red giudizio-riga "ACCEPT — ok" RF1 "" "" "" "" "$MRP"
+  check "controprova (1.9.1 C2): senza il confronto byte per byte il file con una riga in più passa (rosso)" '[ "$(e1 63k-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+else check "controprova C2 ricomposizione: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
+# counterproof (spec C2): without the sha AND the byte-for-byte comparison the file changed after its line passes (red)
+if mrp_mut 's/^    if hashlib.sha256(b).hexdigest() != sha:$/    if False:/; s/^    if blocchi + ("deviation: %s\\n" % riga).encode("utf-8") + dd != b:$/    if False:/' \
+   && [ "$(grep -c '^    if False:$' "$MRP")" -eq $(( $(grep -c '^    if False:$' "$RP") + 2 )) ]; then
+  drun 63l-test-red giudizio-cambiato "ACCEPT — ok" RF1 "" "" "" "" "$MRP"
+  check "controprova (1.9.1 C2): senza il confronto dello sha e byte per byte il file cambiato passa (rosso)" '[ "$(e1 63l-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+else check "controprova C2 sha e byte: le due mutazioni si applicano" false; fi
+cp "$RP" "$MRP"
+# review 1.9.1: the limits of Read on the judge file (as per_file), a plan line changed after giudizio, the right name in
+# another folder
+GRANDE='seq 1 2100 | sed "s/^/# r/" >> "$FIC_REPO/modules/api/tests/test_calc.py"'
+drun 63m-test-red giudizio-grande "ACCEPT — ok" RF1 "" "" "" "$GRANDE"
+check "(1.9.1 review) file del giudizio oltre 2000 righe, scritto senza giudizio, sha coerente, Read senza limit → STOP (read)" 'jf 63m-test-red read'
+drun 63n-test-red giudizio-piano "ACCEPT — ok" RF1
+check "(1.9.1 review) una riga del piano cambiata dopo giudizio → STOP (non accettato)" 'e1 63n-test-red | grep -q "^PHASE RESULT test-red: STOP — "'
+drun 63o-test-red giudizio-cartella "ACCEPT — ok" RF1
+check "(1.9.1 review) il percorso col nome giusto in un altra cartella → STOP (percorso)" 'jf 63o-test-red percorso'
+# counterproof: without GIUDIZIO-LIMITI the judge file over the limits of Read passes (red)
+if mrp_mut '/# GIUDIZIO-LIMITI:/{N;d;}'; then
+  drun 63p-test-red giudizio-grande "ACCEPT — ok" RF1 "" "" "" "$GRANDE" "$MRP"
+  check "controprova (1.9.1 review): senza i limiti di Read il file del giudizio oltre 2000 righe passa (rosso)" '[ "$(e1 63p-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+else check "controprova limiti del giudizio: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
+drun 61h-test-red file-errore "ACCEPT — ok" RF1
+check "(1.8.1) Read in errore → manca l ultimo ingresso" 'nodiff 61h-test-red'
+# counterproofs on the copy of the plugin
+if mrp_mut 's/^    why=\$(deviazioni_test "\$devf.elenco")  # CONTROLLI-DEVIAZIONE$/    why=""/'; then
+  drun 88-test-red mai "ACCEPT" RF1 "" "" "" "" "$MRP"
+  check "controprova: accettazione senza i controlli (basta il prefisso) → il giudice mai chiamato passa (rosso)" '[ "$(e1 88-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+else check "controprova controlli deviazione: la mutazione si applica" false; fi
+if mrp_mut 's/^    miss = \[str(k + 1) for k, x in enumerate(ii) if x not in p\]  # INGRESSI-DEL-GIUDICE$/    miss = []/'; then
+  drun 87-test-red senza-riga "ACCEPT — ok" RF1 "" "" "" "" "$MRP"
+  check "controprova: senza il controllo dell input del giudice il prompt senza la riga Tn passa (rosso)" '[ "$(e1 87-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+else check "controprova input del giudice: la mutazione si applica" false; fi
+if mrp_mut 's/^        for f in tr\.chiamate_figlie(rr, c\["id"\]):   # READ-DEL-GIUDICE$/        for f in [{"name": "Read", "input": {"file_path": atteso}, "results": [(0, "", False, False)]}]:/'; then
+  drun 61z-test-red file-altra "ACCEPT — ok" RF1 "" "" "" "" "$MRP"
+  check "controprova (1.8.1): il controllo per file senza la verifica del Read → la Read di un altra chiamata passa (rosso)" '[ "$(e1 61z-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+else check "controprova Read del giudice: la mutazione si applica" false; fi
+cp "$RP" "$MRP"; cp "$HC/scripts/plan-check.sh" "$T/pc-hc.bak"
+sed -i 's/^    if miss:  # REQUISITI-COPERTI$/    if False:/' "$HC/scripts/plan-check.sh"
+if ! cmp -s "$HC/scripts/plan-check.sh" "$T/pc-hc.bak"; then
+  drun 86-test-red pieno "ACCEPT — fine" RF2 "" "" "" "" "$MRP"
+  check "controprova: senza il controllo degli ID il caso del requisito saltato passa (rosso)" '[ "$(e1 86-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+else check "controprova ID dei requisiti: la mutazione si applica" false; fi
+cp "$T/pc-hc.bak" "$HC/scripts/plan-check.sh"
+rm -f "$FIC_REPO/modules/api/app/calc.py" "$FIC_REPO/modules/api/tests/test_calc.py"
+# (review B12-B13) DEV-DIMOSTRATI: rossi exit 0 with a sonda_smentita and a test-data deviation → STOP
+FAKE_RED=verde DRUN_PRE=mksonda drun 83b-test-red pieno "ACCEPT — ok" RF1
+check "(review B12-B13) sonda smentita (rossi esce 0) con una deviazione test-data → STOP (ogni test deve essere dimostrato)" 'e1 83b-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data con un test non «dimostrato» in rossi.json"'
+# (review B12-B13) DEV-SOLO-SCOPE before do-not-touch.txt/touched.txt: a file of another flow stops, nothing rewritten
+ALTRO2='mkdir -p "$FIC_REPO/docs2"; echo altro flusso >> "$FIC_REPO/docs2/ALTRO.md"'   # written, never named
+FAKE_ALTRO="$ALTRO2" drun 83c-test-red pieno "ACCEPT — ok" RF1
+check "(review B12-B13) deviazione test-data con un file di un altro flusso → STOP, do-not-touch.txt non scritto" 'e1 83c-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data con file cambiati fuori dallo scope di test-red: docs2/ALTRO.md" && [ ! -f "$TRUN/do-not-touch.txt" ]'
+rm -rf "$FIC_REPO/docs2"
+if mrp_mut 's/^    if \[ -n "\$devf" \] \&\& \[ -s "\$c" \]; then  # DEV-SOLO-SCOPE.*$/    if false; then/'; then
+  FAKE_ALTRO="$ALTRO2" drun 83d-test-red pieno "ACCEPT — ok" RF1 "" "" "" "" "$MRP"
+  check "controprova: senza DEV-SOLO-SCOPE il file dell altro flusso finisce in do-not-touch.txt (rosso)" '[ -f "$TRUN/do-not-touch.txt" ]'
+  rm -rf "$FIC_REPO/docs2"
+else check "controprova DEV-SOLO-SCOPE: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
+# (review B12-B13) a run dir inside the repository, not gitignored: its own files are not writes of the phase
+TSP0=$TSP TRUN0=$TRUN; TSP="$FIC_REPO/wf/spec-t.md" TRUN="$FIC_REPO/wf/spec-t.run"; mkdir -p "$FIC_REPO/wf"; export TSP TRUN
+drun 83e-test-red pieno "ACCEPT — ok" RF1
+check "(review B12-B13) run dir nel repository e non ignorata: i suoi file non sono fuori scope → la deviazione accettata dà OK" '[ "$(e1 83e-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+# 1.8.1 (R8): run dir in the repository → «diff file:» relative to the root; the Read with the absolute path (on Windows
+# in the C:\… form): the same file after the normalization
+drun 61i-test-red file-relativo "ACCEPT — ok" RF1
+check "(1.8.1) «diff file:» relativo alla radice, Read col percorso assoluto (forma nativa) → .esito OK" '[ "$(e1 61i-test-red)" = "PHASE RESULT test-red: OK — rossi" ] && grep -q "diff file: wf/spec-t\.run/test-red/diff-test-[0-9a-f]\{16\}\.diff" "$TRUN/log/61i-test-red.jsonl"'
+rm -rf "$FIC_REPO/wf"; TSP=$TSP0 TRUN=$TRUN0; export TSP TRUN
+rm -f "$FIC_REPO/modules/api/app/calc.py" "$FIC_REPO/modules/api/tests/test_calc.py"
+# (review B12-B13) a Python dedent in a stub file is not hidden by -w; a technical end parks too; a STOP staging of
+# another plan fingerprint goes to staging.scartato
+mkstub
+FAKE_CMD="$WRITE_RED; printf 'def a():\nreturn 1\n\n__all__ = [\"a\"]\n' > \"\$FIC_REPO/modules/api/app/core.py\"" trun 79b-test-red
+check "(review B12-B13) rientro Python tolto in un file stub → STOP «stub non additivo» (il diff di .py non usa -w)" 'e1 79b-test-red | grep -q "^PHASE RESULT test-red: STOP — stub non additivo: modules/api/app/core.py:2"'
+for f in $STUBF; do (cd "$FIC_REPO" && git checkout -q -- "$f"); done; rm -f "$FIC_REPO/modules/api/app/calc.py" "$FIC_REPO/modules/api/tests/test_calc.py"
+mkspec
+FAKE_EXIT=1 FAKE_CMD="$WRITE_RED" trun 79c-test-red
+check "(review B12-B13) test-red finita con exit 1 dopo aver scritto i test → albero uguale al pre-tree, file in staging/ (origine=stop)" '[ "$(cd "$FIC_REPO" && bash "$FAKE_RS" tree)" = "$(cat "$TRUN/log/79c-test-red.pre-tree")" ] && [ -f "$TRUN/staging/modules/api/tests/test_calc.py" ] && [ "$(cat "$TRUN/staging.origine")" = stop ] && grep -q "^AVVISO: .*file della fase parcheggiati" "$TRUN/log/79c-test-red.stderr"'
+echo 000000000000 > "$TRUN/staging.fp"
+FAKE_CMD="$WRITE_RED" trun 79d-test-red
+check "(review B12-B13) staging di uno STOP con un'altra impronta del piano → staging.scartato (non cancellato) e un AVVISO" '[ -f "$TRUN/staging.scartato/modules/api/tests/test_calc.py" ] && grep -q "AVVISO: S3: i file parcheggiati da uno STOP di test-red sono di un.altra impronta" "$TRUN/log/79d-test-red.stderr"'
+rm -f "$FIC_REPO/modules/api/app/calc.py" "$FIC_REPO/modules/api/tests/test_calc.py"
+# (final review 1.8.0, R4/DA7) a test-red that ends OK but whose State cannot be read at the end (cycle-state.sh with no
+# State: line) is turned into a STOP by cs_stop, after the parking of verify_red's outcome: it is parked too.
+# On the copy of the plugin, with a cycle-state.sh that never gives a State; counterproof: that parking removed.
+cp "$HC/scripts/cycle-state.sh" "$T/cs-vero.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "Next: STOP — finto: State non calcolabile"' 'exit 1' > "$HC/scripts/cycle-state.sh"
+csko() { mkspec; FAKE_OUT="$T/$1" FIC_GATES="$T/gates-red" FAKE_EVDIR="$T/ev-$1" FAKE_CMD="$WRITE_RED" bash "$MRP" "$TRUN" "$1" "$T/prompt.md" 2>"$T/$1.err" </dev/null; }
+cp "$RP" "$MRP"; csko 79e-test-red
+check "(review finale) test-red OK con lo State non leggibile alla fine → STOP di cs_stop, albero uguale al pre-tree, file in staging/ (origine=stop)" 'sed -n 1p "$TRUN/log/79e-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — finto: State non calcolabile · .*file della fase parcheggiati" && [ "$(cd "$FIC_REPO" && bash "$FAKE_RS" tree)" = "$(cat "$TRUN/log/79e-test-red.pre-tree")" ] && [ -f "$TRUN/staging/modules/api/tests/test_calc.py" ] && [ "$(cat "$TRUN/staging.origine")" = stop ] && [ ! -f "$FIC_REPO/modules/api/app/calc.py" ]'
+rm -f "$FIC_REPO/modules/api/app/calc.py" "$FIC_REPO/modules/api/tests/test_calc.py"
+if mrp_mut 's/^\( *\)if \[ "\$phase" = test-red \] && \[ "\$cs_gia" = 0 \]; then esito=.*# PARCHEGGIO-CS-STOP$/\1:/'; then
+  csko 79f-test-red
+  check "controprova: senza il parcheggio dopo cs_stop l albero differisce dal pre-tree (rosso)" '[ "$(cd "$FIC_REPO" && bash "$FAKE_RS" tree)" != "$(cat "$TRUN/log/79f-test-red.pre-tree")" ]'
+else check "controprova parcheggio dopo cs_stop: la mutazione si applica" false; fi
+rm -f "$FIC_REPO/modules/api/app/calc.py" "$FIC_REPO/modules/api/tests/test_calc.py"
+cp "$T/cs-vero.sh" "$HC/scripts/cycle-state.sh"; cp "$RP" "$MRP"
 mkspec
 FAKE_CMD="$WRITE_RED; echo fuori >> \"\$FIC_REPO/a.py\"" trun 75b-test-red
-check "test-red che scrive fuori dallo scope (via Bash) → STOP, nessun gate" 'sed -n 1p "$TRUN/log/75b-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — scritture fuori dallo scope di test-red .*: a.py$" && [ ! -f "$T/75b-test-red.gates-args" ]'
+check "test-red che scrive fuori dallo scope (via Bash) → STOP, nessun gate" 'sed -n 1p "$TRUN/log/75b-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — scritture fuori dallo scope di test-red .*: a.py\( · .*\)\{0,1\}$" && [ ! -f "$T/75b-test-red.gates-args" ]'
 (cd "$FIC_REPO" && git checkout -q -- a.py)
 # OTHER FLOWS: an out-of-scope path changed during test-red and NEVER named by the subsession (no tool_use
 # cites it) belongs to another flow: do-not-touch, out of touched.txt, warning, gates as for an OK. Named (75b above:
@@ -817,7 +1330,7 @@ check "(e) implement con un file mai nominato → esito OK, resta in touched.txt
 (cd "$FIC_REPO" && git checkout -q -- docs/NOTE.md)
 mkspec
 FAKE_ALTRO="$ALTRO" FAKE_LOGCMD='sed -n 1p NOTE.md' FAKE_CMD="$WRITE_RED" trun 75e-test-red
-check "(c) test-red: fuori scope con la sola basename nominata → STOP, nessun gate, niente do-not-touch" 'sed -n 1p "$TRUN/log/75e-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — scritture fuori dallo scope di test-red .*: docs/NOTE.md$" && [ ! -f "$T/75e-test-red.gates-args" ] && [ ! -f "$TRUN/do-not-touch.txt" ]'
+check "(c) test-red: fuori scope con la sola basename nominata → STOP, nessun gate, niente do-not-touch" 'sed -n 1p "$TRUN/log/75e-test-red.esito" | grep -q "^PHASE RESULT test-red: STOP — scritture fuori dallo scope di test-red .*: docs/NOTE.md\( · .*\)\{0,1\}$" && [ ! -f "$T/75e-test-red.gates-args" ] && [ ! -f "$TRUN/do-not-touch.txt" ]'
 (cd "$FIC_REPO" && git checkout -q -- docs/NOTE.md)
 mkspec
 FAKE_RESULT='{"type":"system","subtype":"senza-result"}' FAKE_ALTRO="$ALTRO" FAKE_CMD="$WRITE_RED" trun 75f-test-red
@@ -884,6 +1397,7 @@ TRUN="$TRUN" FAKE_CMD="$STAGE_WRITE" FAKE_OUT="$T/76-test-stage" bash "$RP" "$TR
 rm -rf "$FIC_LOCK"
 check "test-stage gira anche col lock di codice preso (non tocca il tree)" '[ $rc -eq 0 ] && grep -qx "FIC_PHASE=test-stage" "$T/76-test-stage.env"'
 check "  scope = la sola staging/, staging.fp = impronta del piano" 'grep -q "spec-t.run/staging/$" "$TRUN/log/76-test-stage.scope" && [ "$(cat "$TRUN/staging.fp")" = "$PFP" ]'
+rm -f "$T/77-test-red".*   # the label is also the one of the probe case above (B11): its .args are not this run's
 FAKE_OUT="$T/77-test-red" FIC_GATES="$T/gates-red" FAKE_EVDIR="$T/ev-77" bash "$RP" "$TRUN" 77-test-red "$T/prompt.md" 2>"$T/77.err" </dev/null
 check "S3: stessa impronta → test copiati nel tree, nessuna sotto-sessione, verifica eseguita → OK" '[ ! -f "$T/77-test-red.args" ] && [ -f "$FIC_REPO/modules/api/tests/test_calc.py" ] && sed -n 1p "$TRUN/log/77-test-red.esito" | grep -q "^PHASE RESULT test-red: OK — test in sosta (S3)" && grep -q "· tests " "$TSP"'
 check "  staging consumato (staging.copiato)" '[ ! -d "$TRUN/staging" ] && [ -d "$TRUN/staging.copiato" ] && grep -q "S3: 2 file in sosta copiati" "$TRUN/log/77-test-red.stderr"'
@@ -902,6 +1416,78 @@ else
   FAKE_CMD="$WRITE_RED" FAKE_OUT="$T/7m-test-red" FIC_GATES="$T/gates-red" FAKE_EVDIR="$T/ev-7m" bash "$MRP" "$TRUN" 7m-test-red "$T/prompt.md" 2>"$T/7m-test-red.err" </dev/null
   check "controprova (touched-pre): col redirect senza [ -f ] l'errore «touched.txt: …» torna nello stderr (il caso 71 sarebbe rosso)" 'touched_err 7m-test-red'
 fi
+# 1.8.1 (G2-1): the second round of verify_red (N3 of the development round 2). gates-giri keeps the evidence per key
+# in <run>/evidence/k1 and REUSES it when the folder exists, as gates.sh does; each run that does not reuse is a round
+# and writes the JUnit named by its word of FAKE_GIRI: rosso (T1 red + an existing test red), altro (T1 red + another
+# existing test red), verde (T1 red only),
+# t1verde (T1 green + the existing red), crollo3/crollo2 (an existing red and 3/2 «did not run» of its package),
+# blocked. The class of the phase is asked to driver.py classifica, on the files run-phase wrote (R1).
+cat > "$T/gates-giri" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$FAKE_OUT.gates-args"
+ev="$2/evidence/k1"
+if [ -d "$ev" ]; then echo riuso >> "$FAKE_OUT.gates-esito"; echo "gates: esito=FAIL chiave=k1 evidence=$ev"; exit 1; fi
+echo x >> "$FAKE_OUT.gates-giri"; n=$(wc -l < "$FAKE_OUT.gates-giri")
+r=$(printf '%s\n' $FAKE_GIRI | sed -n "${n}p")
+[ "$r" = blocked ] && { echo "gates: esito=BLOCKED chiave=k1 evidence=-"; exit 3; }
+mkdir -p "$ev"; echo eseguito >> "$FAKE_OUT.gates-esito"
+t1='<testcase classname="tests.test_calc" name="test_somma"><failure message="assert 0 == 3">E  assert 0 == 3
+tests/test_calc.py:4: AssertionError</failure></testcase>'
+old='<testcase classname="tests.test_old" name="test_vecchio"><failure message="ConnectionError">E  ConnectionError: EOF</failure></testcase>'
+srv='<testcase classname="server_test.go" name="TestServer"><failure message="FAIL: TestServer">server_test.go:9: EOF</failure></testcase>'
+dnr() { printf '<testcase classname="%s" name="%s"><failure message="did not run: %s">the package failed before this test ran\nFAIL\texample.com/x\t1.0s\n</failure></testcase>' "$1" "$2" "$2"; }
+case $r in
+  verde) b=$t1 ;;
+  rosso) b=$t1$old ;;
+  altro) b=$t1'<testcase classname="tests.test_old" name="test_altro"><failure message="x">E  assert 1 == 2</failure></testcase>' ;;
+  t1verde) b='<testcase classname="tests.test_calc" name="test_somma"/>'$old ;;
+  crollo3) b=$t1$srv$(dnr a_test.go TestA)$(dnr b_test.go TestB)$(dnr c_test.go TestC) ;;
+  crollo2) b=$t1$srv$(dnr a_test.go TestA)$(dnr b_test.go TestB) ;;
+esac
+printf '<?xml version="1.0"?><testsuites><testsuite name="pytest">%s</testsuite></testsuites>\n' "$b" > "$ev/tests-be.junit.xml"
+printf '{"gate":"tests-be","esito":"FAIL","report":"tests-be.junit.xml","motivo":""}\n' > "$ev/tests-be.json"
+printf '{"gate":"tests-fe","esito":"SKIPPED","report":null,"motivo":"nessun file"}\n' > "$ev/tests-fe.json"
+echo "gates: esito=FAIL chiave=k1 evidence=$ev"; exit 1
+EOF
+chmod +x "$T/gates-giri"
+cat > "$T/cl181.py" <<'EOF'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+s = importlib.util.spec_from_file_location("drv181", sys.argv[1]); d = importlib.util.module_from_spec(s); s.loader.exec_module(d)
+r = d.classifica("test-red", sys.argv[2], sys.argv[3], sys.argv[4])
+print("%s %s" % (r.classe, r.regola))
+EOF
+nat181() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }
+cl181() { "$FIC_PY" "$(nat181 "$T/cl181.py")" "$(nat181 "$(dirname "$RP")/driver.py")" "$(nat181 "$TRUN")" "$1" "$(nat181 "$TSP")" 2>&1 | tr -d '\r'; }
+grun() { # <label> <rounds> [run-phase]
+  mkspec
+  FAKE_OUT="$T/$1" FIC_GATES="$T/gates-giri" FAKE_GIRI="$2" FAKE_CMD="$WRITE_RED" FAKE_RESULT="$(devres '[]')" \
+    bash "${3:-$RP}" "$TRUN" "$1" "$T/prompt.md" 2>"$T/$1.err" </dev/null
+}
+INST='AVVISO: test esistente instabile: rosso in un solo giro su due, non è un conflitto: tests.test_old::test_vecchio'
+grun 7g1-test-red "rosso verde"
+check "secondo giro: test esistente rosso al 1° giro e verde al 2° → test-red OK, AVVISO «test esistente instabile» in .esito" '[ "$(e1 7g1-test-red)" = "PHASE RESULT test-red: OK — rossi" ] && grep -qxF "$INST" "$TRUN/log/7g1-test-red.esito" && grep -q "· tests " "$TSP"'
+check "  giro 1 conservato: .gates1, .rossi1 col conflitto, evidenza in k1.giro1; giro 2 in .gates2, .rossi2; .rossi e rossi.json finali OK, U in .instabili" 'grep -q "^conflitto: tests.test_old::test_vecchio" "$TRUN/log/7g1-test-red.rossi1" && grep -q "^gates: esito=FAIL" "$TRUN/log/7g1-test-red.gates1" && grep -q test_vecchio "$TRUN/evidence/k1.giro1/tests-be.junit.xml" && ! grep -q test_vecchio "$TRUN/evidence/k1/tests-be.junit.xml" && [ -s "$TRUN/log/7g1-test-red.gates2" ] && [ -s "$TRUN/log/7g1-test-red.rossi2" ] && grep -q "^rossi: esito=OK" "$TRUN/log/7g1-test-red.rossi" && grep -q "\"esito\": \"OK\"" "$TRUN/test-red/rossi.json" && grep -qx "tests.test_old::test_vecchio" "$TRUN/log/7g1-test-red.instabili" && [ "$(grep -c . "$T/7g1-test-red.gates-giri")" = 2 ]'
+check "  classifica sui file scritti da run-phase: caso instabile → OK" '[ "$(cl181 7g1-test-red)" = "OK ok" ]'
+grun 7g1b-test-red "rosso altro"
+check "secondo giro: due test esistenti diversi, ognuno rosso in un solo giro → OK, «instabile:» del 2° giro in .rossi e rossi.json, un AVVISO per ciascuno" '[ "$(e1 7g1b-test-red)" = "PHASE RESULT test-red: OK — rossi" ] && grep -q "^instabile: tests.test_old::test_altro — " "$TRUN/log/7g1b-test-red.rossi" && grep -q "\"id\": \"tests.test_old::test_altro\"" "$TRUN/test-red/rossi.json" && grep -qxF "$INST" "$TRUN/log/7g1b-test-red.esito" && grep -qxF "${INST%test_vecchio}test_altro" "$TRUN/log/7g1b-test-red.esito"'
+grun 7g2-test-red "rosso rosso"
+check "secondo giro: rosso in entrambi i giri → STOP «(confermato su due giri)»" 'e1 7g2-test-red | grep -q "^PHASE RESULT test-red: STOP — test di accettazione conflitto con la suite esistente: tests.test_old::test_vecchio .*(log/7g2-test-red.rossi) (confermato su due giri)"' "$(e1 7g2-test-red)"
+check "  classifica sui file scritti da run-phase: conflitto confermato → UMANO conflitto (.rossi e rossi.json dello stesso giro)" '[ "$(cl181 7g2-test-red)" = "UMANO conflitto" ] && cmp -s "$TRUN/log/7g2-test-red.rossi2" "$TRUN/log/7g2-test-red.rossi"' "$(cl181 7g2-test-red)"
+grun 7g3-test-red "rosso blocked"
+check "secondo giro BLOCKED → STOP del 1° giro (senza «confermato»), .rossi e rossi.json del 1° giro, AVVISO" 'e1 7g3-test-red | grep -q "^PHASE RESULT test-red: STOP — test di accettazione conflitto con la suite esistente: tests.test_old::test_vecchio" && ! e1 7g3-test-red | grep -q "confermato" && cmp -s "$TRUN/log/7g3-test-red.rossi1" "$TRUN/log/7g3-test-red.rossi" && cmp -s "$TRUN/log/7g3-test-red.rossi1.json" "$TRUN/test-red/rossi.json" && grep -q "^AVVISO: secondo giro dei gate non confrontabile" "$TRUN/log/7g3-test-red.esito" && [ "$(cl181 7g3-test-red)" = "UMANO conflitto" ]' "$(e1 7g3-test-red)"
+grun 7g4-test-red "t1verde rosso"
+check "T1 verde al 1° giro → nessun secondo giro, STOP come 1.8.0" 'e1 7g4-test-red | grep -q "^PHASE RESULT test-red: STOP — .*T1 verde" && [ "$(grep -c . "$T/7g4-test-red.gates-giri")" = 1 ] && [ ! -f "$TRUN/log/7g4-test-red.rossi1" ]' "$(e1 7g4-test-red)"
+grun 7g5-test-red "rosso t1verde"
+check "esito di T1 diverso tra i giri → STOP del 1° giro ripristinato, AVVISO" 'e1 7g5-test-red | grep -q "^PHASE RESULT test-red: STOP — test di accettazione conflitto con la suite esistente: tests.test_old::test_vecchio" && ! e1 7g5-test-red | grep -q "confermato" && cmp -s "$TRUN/log/7g5-test-red.rossi1" "$TRUN/log/7g5-test-red.rossi" && cmp -s "$TRUN/log/7g5-test-red.rossi1.json" "$TRUN/test-red/rossi.json" && grep -q "^AVVISO: secondo giro dei gate non confrontabile (gli esiti dei test di accettazione" "$TRUN/log/7g5-test-red.esito"' "$(e1 7g5-test-red)"
+grun 7g6-test-red "crollo3 crollo2"
+check "pacchetto caduto in entrambi i giri con N diverso → conflitto PERSISTENTE, STOP confermato" 'e1 7g6-test-red | grep -q "server_test.go::TestServer — (+2 test non eseguiti) .*(confermato su due giri)"' "$(e1 7g6-test-red)"
+if mrp_mut 's/^  mv "\$ev" "\$ev.giro1" 2>>"\$err" || .*# EVIDENZA-GIRO1$/  :/'; then
+  grun 7g7-test-red "rosso verde" "$MRP"
+  check "controprova: senza la rinomina dell evidenza il 2° giro riusa il FAIL del 1° → STOP (il caso instabile sarebbe rosso)" 'e1 7g7-test-red | grep -q "^PHASE RESULT test-red: STOP — .*(confermato su due giri)" && grep -qx riuso "$T/7g7-test-red.gates-esito"' "$(e1 7g7-test-red)"
+else check "controprova rinomina dell evidenza: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
+rm -f "$FIC_REPO/modules/api/app/calc.py" "$FIC_REPO/modules/api/tests/test_calc.py"
 # PLAN_CHECK_ROOT stays the fake repo for the lanes too (before, it went back to the current folder: see 8b)
 
 # 11. lanes (harness-pt13): two independent blocks -> two subsessions TOGETHER under a single lock, with FIC_LANE
@@ -1054,5 +1640,7 @@ else
   check "controprova (WSLENV): senza wslenv_add il wsl finto vede la lingua vuota (il caso w1 sarebbe rosso)" 'grep -qx "MAAT_LINGUA=" "$T/w5-plan.wsl-0"'
 fi
 
+# 13-15 (1.9.0: K6a, K6b, K8): in run-phase-s2.test.sh (split off in 1.9.0 for the per-suite limit of the Windows CI);
+# the second part of 14 and 16 in run-phase-s3.test.sh (1.9.7, same reason).
 echo "run-phase.test.sh: $((n - fail))/$n ok"
 [ $fail -eq 0 ]

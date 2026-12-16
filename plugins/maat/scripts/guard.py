@@ -44,6 +44,9 @@ TWO LAYERS OF RULES (R3.6, pk05):
      given by FIC_SCOPE (one per line, relative to the repo; a line ending with / acts as a prefix):
      test-red = the plan's test files + the files the plan declares new (stubs); test-stage = only
      <run-dir>/staging/. Scope missing or unreadable: everything denied. No full suites, as in `plan`.
+  6. Every sub-session (FIC_PHASE set, also with --universal, 1.8.0): `Agent`/`Task` with `run_in_background: true`
+     denied — a -p sub-session that waits for a background agent closes with nobody to wake it up (D2); several
+     Agent calls in the same message already run in parallel. The main session (no FIC_PHASE) is unchanged.
 
 WHAT STAYS UNCOVERED, by choice (no sandbox on native Windows; every test goes through `wsl bash -lc`,
 so a real capability allowlist is not applicable here): obfuscated commands (base64, variables
@@ -131,6 +134,8 @@ GIT_ENV_RE = re.compile(r"GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE)\b", re.IGNOR
 CD_LIKE = {"cd", "chdir", "set-location", "sl"}
 CD_UNKNOWN = {"pushd", "popd", "push-location", "pop-location"}
 SHELL_TOOLS = {"Bash", "PowerShell"}
+# 1.8.0 (D2): the sub-agent tools; in a sub-session (FIC_PHASE) never in background (main(): agent_bg)
+AGENT_TOOLS = {"Agent", "Task"}
 # network commands: in the content of a script, produzione counts only as their argument (or as a command)
 NET_TOOLS = {"ssh", "scp", "sftp", "rsync", "curl", "wget", "http", "https", "nc", "ncat", "telnet", "ping"}
 # heredoc: `<<EOF`, `<<-'EOF'`, `<< "EOF"` (not `<<<`)
@@ -296,6 +301,14 @@ MSG = {
         "en": ("`{what}`: package installation",
                "core rule (installations)",
                "confirm only if you really mean to install: it changes the environment")},
+    # 1.9.3 (S10): the same rule, with its reason, when the command runs in a cycle worktree (ciclo-worktree.sh)
+    "install_wt": {
+        "it": ("`{what}`: installazione di pacchetti in un worktree di ciclo",
+               "regola del nucleo (installazioni; mai dentro un worktree di ciclo)",
+               "non installare nel worktree di ciclo: le sue cartelle delle dipendenze sono collegamenti a quelle del tree principale, un'installazione riuscita scrive nelle dipendenze del tree principale e una fallita può rinominare il collegamento e lasciare al suo posto una cartella vera; installa nel tree principale (con --ignore-scripts se anche lì fallisce il passo dopo l'installazione, poi il passo di preparazione del framework da solo), fai il commit, poi crea un nuovo worktree di ciclo da una base che lo contiene"),
+        "en": ("`{what}`: package installation in a cycle worktree",
+               "core rule (installations; never inside a cycle worktree)",
+               "never install inside a cycle worktree: its dependency folders are links to the main tree's, an install that succeeds writes into the main tree's dependencies and one that fails can rename the link and leave a real folder in its place; install in the main tree (with --ignore-scripts when the post-install step fails there too, then the framework's prepare step on its own), commit, then create a new cycle worktree from a base that has it")},
     "rm_rf": {
         "it": ("`{what}`: cancellazione ricorsiva forzata",
                "regola del nucleo (rm -rf e Remove-Item -Recurse -Force)",
@@ -331,6 +344,13 @@ MSG = {
         "en": ("`{what}`: taglia.txt belongs to the driver, phase {fase} does not write it",
                "core rule (the size of the cycle is decided by a script)",
                "taglia.txt belongs to the driver: to ask for more weight write the line Size request: full in the plan")},
+    "file_driver": {
+        "it": ("`{what}`: è un file del driver, la fase {fase} non lo scrive",
+               "regola del nucleo (i file del driver nella cartella del run: driver.log, log/, prompts/, test-red/)",
+               "li scrivono run-phase.sh e plan-check.sh; un test di accettazione da cambiare è una deviazione del PHASE RESULT"),
+        "en": ("`{what}`: a file of the driver, phase {fase} does not write it",
+               "core rule (the driver's files in the run folder: driver.log, log/, prompts/, test-red/)",
+               "run-phase.sh and plan-check.sh write them; an acceptance test to change is a deviation of the PHASE RESULT")},
     "lavoro_fase": {
         "it": ("`{what}`: scrittura fuori da {lav} nella fase {fase}",
                "regola del nucleo (fasi in sola lettura: si scrive solo nella cartella di lavoro)",
@@ -338,6 +358,14 @@ MSG = {
         "en": ("`{what}`: write outside {lav} in phase {fase}",
                "core rule (read-only phases: writes only in the work folder)",
                "counterproof revert and restore are done with Bash (git show … >, cp)")},
+    # 1.8.0 (D2): an agent in background leaves a -p sub-session waiting with nobody to wake it up
+    "agent_bg": {
+        "it": ("`{what}`: agente in background nella fase {fase}",
+               "regola del nucleo (sotto-sessioni: agenti solo in primo piano)",
+               "lancia gli agenti in primo piano: più chiamate Agent nello stesso messaggio girano già in parallelo"),
+        "en": ("`{what}`: agent in background in phase {fase}",
+               "core rule (sub-sessions: agents in the foreground only)",
+               "launch the agents in the foreground: several Agent calls in the same message already run in parallel")},
 }
 
 # Project rules (load_config). stato: None = valid maat.json, "assente", "non_valido".
@@ -708,9 +736,9 @@ def _check_simple(toks, depth):
     if b in ("psql", "pg_restore", "dropdb"):
         deny("db", what=b)
     if b in ("pip", "pip3", "npm", "pnpm", "yarn", "uv") and any(a in ("install", "i", "add", "ci") for a in args):
-        deny("install", what=b + " " + next(a for a in args if a in ("install", "i", "add", "ci")))
+        deny(chiave_install(), what=b + " " + next(a for a in args if a in ("install", "i", "add", "ci")))
     if b.startswith("python") and "-m" in args and any(a in ("pip", "ensurepip") for a in args) and "install" in args:
-        deny("install", what="python -m pip install")
+        deny(chiave_install(), what="python -m pip install")
     if b == "rm":
         flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
         long = {a for a in args if a.startswith("--")}
@@ -867,6 +895,28 @@ def linked_worktree(d):
     return gd != cd
 
 
+def chiave_install():
+    """1.9.3 (S10): the reason of an install: install_wt when the command's directory (hook cwd, cd, git -C, as for the
+    git rules) is in a linked worktree whose root holds a cycle marker (<cartelle.lavoro>/spec-*.worktree), otherwise
+    install. Only the text changes: the decision (ask in the main session, deny in a sub-session) is the same."""
+    d = MODE["cwd"]
+    if not d or not linked_worktree(d):
+        return "install"
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
+    try:
+        r = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                           timeout=10, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return "install"
+    top = r.stdout.strip()
+    if r.returncode != 0 or not top:
+        return "install"
+    import glob
+    if glob.glob(os.path.join(top, lavoro(top), "spec-*.worktree")):  # INSTALL-WT
+        return "install_wt"
+    return "install"
+
+
 def plugin_wrapper(p):
     """Step 3-bis: is p (already normalised with norm) a plugin wrapper under MAAT_ROOT/scripts/?"""
     root = os.environ.get("MAAT_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -922,10 +972,26 @@ def check_heredoc(cmd):
         deny("heredoc_py")
 
 
+def scope_file():
+    """1.9.1 (C4): the FIC_SCOPE file to open. Absolute: as is. Relative: resolved on FIC_REPO (the documented base,
+    «relative to the repo») with norm(), NEVER on the current folder of the session or of the hook (a `cd` into
+    evidence/ made an in-scope Edit denied). Relative without an absolute FIC_REPO: "" (unreadable -> denied)."""
+    s = os.environ.get("FIC_SCOPE") or ""
+    if not s:
+        return ""
+    t = s.replace("\\", "/")
+    if t.startswith("/") or re.match(r"^[a-zA-Z]:/", t):
+        return s
+    repo = (os.environ.get("FIC_REPO") or "").replace("\\", "/")
+    if not (repo.startswith("/") or re.match(r"^[a-zA-Z]:/", repo)):
+        return ""
+    return norm(t, norm(repo, repo))
+
+
 def in_scope(rel):
     """Rule 5: is rel (relative to the repo, in pfold form) in the FIC_SCOPE scope? Unreadable scope -> no."""
     try:
-        with open(os.environ.get("FIC_SCOPE") or "", encoding="utf-8") as f:
+        with open(scope_file(), encoding="utf-8") as f:
             entries = [pfold(ln.strip().replace("\\", "/")) for ln in f if ln.strip()]
     except OSError:
         return False
@@ -986,9 +1052,13 @@ def check_write(path, data):
     # also the expected sha (taglia.sha) and the phase logs and prompts (log/, prompts/: the proof of the full plan
     # branch is read from the log). Case-insensitive, on the normalised path. A Bash append to the live log is the class
     # of writes the guard does not see (docstring): the JSON parse and the three reviewer calls make it costlier only.
+    # 1.9.0 (K0.8): also test-red/ (tests.txt, rossi.json: the basis of tests_guard), written by run-phase.sh and
+    # plan-check.sh only, never by a phase session.
     pn = os.path.normpath(path).replace("\\", "/").lower() if path else ""
-    if phase and re.search(r"\.run/(taglia\.txt|taglia\.sha|driver\.log)$|\.run/(log|prompts)/", pn):  # TAGLIA-DEL-DRIVER
-        deny("taglia_fase", what=path.replace("\\", "/"), fase=phase)
+    if phase and re.search(r"\.run/(taglia\.txt|taglia\.sha|driver\.log)$|\.run/(log|prompts|test-red)/", pn):  # TAGLIA-DEL-DRIVER
+        # taglia.txt and taglia.sha keep their text (the remedy is the Size request: line); the other driver files theirs
+        deny("taglia_fase" if re.search(r"\.run/taglia\.(txt|sha)$", pn) else "file_driver",
+             what=path.replace("\\", "/"), fase=phase)
     phase = os.environ.get("FIC_PHASE", "")
     if (phase not in READONLY_PHASES and phase not in SCOPED_PHASES) or not path:
         return
@@ -1058,6 +1128,8 @@ def main():
         if tool == "PowerShell":   # in PowerShell `\` is a path separator, not an escape
             cmd = cmd.replace("\\", "/")
         check_command(cmd)
+    elif tool in AGENT_TOOLS and os.environ.get("FIC_PHASE") and ti.get("run_in_background"):   # AGENTE-BG
+        deny("agent_bg", what=tool, fase=os.environ.get("FIC_PHASE"))   # 1.8.0 (D2): before the universal pass
     elif MODE["universal"]:
         pass   # the per-phase rules (FIC_PHASE) apply only in sub-sessions
     elif tool in WRITE_TOOLS:

@@ -1,0 +1,1 @@
+Chiusura: DEV_PENDING — base {{base}} · tree {{tree:2}} · gates PASS (k) · e2e NOT RUN (--no-dev): e2e-1-x.spec.ts · dev: - · 2026-01-01T12:00:00Z

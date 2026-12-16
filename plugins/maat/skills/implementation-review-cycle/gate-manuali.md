@@ -71,6 +71,15 @@ conclusive (environment: tunnel down, WSL timeout, Node missing) · `SKIPPED` no
 test exists for the touched files — declared, never silent) · `NOT RUN` not attempted (`--no-dev`,
 or a plan gate without observed evidence).
 
+**DEV items with `--no-dev` (1.9.3).** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/plan-check.sh" dev <spec>` lists the plan's
+DEV items, one `dev: <token> — <line>` each (`[e2e-locator: <spec>]` → `e2e:<spec>`, `[dev: <ID>]` → `dev:<ID>`). With
+`--no-dev` each item gets **its own row** of the evidence table, the Gate cell **starting** with `dev: <token>` (for
+example `| dev: dev:T3 | yes | psql … | NOT RUN (--no-dev) | — |`), one row per token, never one token for two rows.
+The decision table does not change (`APPROVED | --no-dev` → `NEEDS_VERIFICATION`). `finalize.sh --no-dev` then signs
+`DEV_PENDING` (not IMPLEMENTED) only if these rows match the items one to one and everything else is verified; a row
+written in another form is not recognised and the spec stays `NEEDS_VERIFICATION`. `obligation:` rows are never DEV
+items.
+
 A timeout or a setup failure of the runner is `BLOCKED`, never `FAIL`: on `/mnt/c` vitest can be
 ~100× slower than in the container (`vitest.config.ts`), and a test that times out there accuses
 code that is fine. The BLOCKED line carries the equivalent container command, so the user can run

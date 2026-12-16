@@ -25,6 +25,16 @@ Usage:
   maat-config.py gate-richiesti <min|std|full|legacy> [--file f]…
       the gates of the level, «etichetta<TAB>modulo<TAB>tipo»: tests-<modulo> (modules with comandi.test or with files
       touched under the radice), controlli-<modulo>, lint and build (with -<modulo> if several modules declare them).
+      1.9.0 (K8): with the build at closing on (opzione build_chiusura) and level std, full or legacy, build is in the
+      list even if gate.<level> does not name it, only for the modules with comandi.build that have a file under their
+      radice or radice_pacchetti (every one for a file outside every module, or without --file); an unreadable
+      switch adds an «AVVISO: …» line on stderr (on), exit unchanged.
+  maat-config.py opzione correzione_test|build_chiusura
+      1.9.0: the switch ciclo.correzione_test (default true) with FIC_CORREZIONE_TEST (0|1, wins over the key): prints
+      1 or 0, exit 0; an unreadable value (the variable not 0/1, also empty; maat.json not valid; the key not a
+      boolean) -> 0 and an «AVVISO: …» line on stderr (switched off). build_chiusura (K8, default true) with
+      FIC_BUILD_CHIUSURA: the opposite side, an unreadable value -> 1 with the AVVISO (switched on), and an empty
+      variable counts as unset. Another name, or none: exit 64 with the usage.
   maat-config.py test-di <modulo> [--file f]…     the tests that regola_test selects for the files (relative to the repo)
   maat-config.py python <modulo>                  the {python} interpreter of the module (exit 2: it does not use it)
   maat-config.py chiave <modulo>                  the key entries: «etichetta<TAB>file|comando|assente<TAB>cartella<TAB>valore»
@@ -60,7 +70,9 @@ Messages (1.4.0): from the catalog lib/messages.tsv (T below), English by defaul
 Read by gates.sh in both languages: «python not found» (and its Italian form) and the «NOT RUN (dichiarato): » /
 «NOT RUN (declared): » prefix; frozen: «SALTATA: » of the skipped checks and the «assente» type of `chiave`.
 """
+import contextlib
 import copy
+import io
 import json
 import os
 import posixpath
@@ -283,6 +295,49 @@ def s11(cfg):
         yield "harness", T("maat-config-170.s11")
 
 
+def s12(cfg):
+    """1.8.0: ciclo (ciclo.riprese, the resumes of a stopped phase) exists from 1.8: a file that uses it declares
+    "harness": ">=1.8" or newer; ciclo.riprese is an integer >= 0 (0 = the STOP of 1.7)."""
+    if "ciclo" not in cfg:
+        return
+    r = (cfg.get("ciclo") or {}).get("riprese")
+    if isinstance(r, int) and not isinstance(r, bool) and r < 0:  # RIPRESE-NON-NEGATIVE
+        yield "ciclo.riprese", T("maat-config-180.s12_negative", v=r)
+    m = re.match(r"^>=([0-9]+)\.([0-9]+)$", str(cfg.get("harness") or ""))
+    if not m or (int(m.group(1)), int(m.group(2))) < (1, 8):  # HARNESS-PER-CICLO
+        yield "harness", T("maat-config-180.s12")
+
+
+def s13(cfg):
+    """1.8.0 (B12-B13 review): the module keys of 1.8 (moduli[].simbolo_mancante, moduli[].separatori_test) need
+    "harness": ">=1.8" or newer, as ciclo (S12): an older Maat refuses the file instead of ignoring the key."""
+    usate = [(i, k) for i, md in moduli(cfg) for k in ("simbolo_mancante", "separatori_test") if k in md]
+    if not usate:
+        return
+    m = re.match(r"^>=([0-9]+)\.([0-9]+)$", str(cfg.get("harness") or ""))
+    if not m or (int(m.group(1)), int(m.group(2))) < (1, 8):  # HARNESS-PER-MODULI-180
+        for i, k in usate:
+            yield "moduli.%d.%s" % (i, k), T("maat-config-180.s13", k=k)
+
+
+OPZIONI_190 = ("correzione_test", "build_chiusura")
+
+
+def s14(cfg):
+    """1.9.0 (K2): ciclo.correzione_test and ciclo.build_chiusura exist from 1.9: a file that uses one of them
+    declares "harness": ">=1.9" or newer; each is a boolean (the schema gives them no type: this check says it)."""
+    c = cfg.get("ciclo") or {}
+    usate = [k for k in OPZIONI_190 if k in c]
+    if not usate:
+        return
+    for k in usate:
+        if not isinstance(c[k], bool):
+            yield "ciclo." + k, T("maat-config-190.s14_type", k="ciclo." + k, v=json.dumps(c[k], ensure_ascii=False))
+    m = re.match(r"^>=([0-9]+)\.([0-9]+)$", str(cfg.get("harness") or ""))
+    if not m or (int(m.group(1)), int(m.group(2))) < (1, 9):  # HARNESS-PER-OPZIONI-190
+        yield "harness", T("maat-config-190.s14")
+
+
 # Semantic checks: declared here and in the schema `description` (documentation only: the messages are the
 # maat-config.s* keys of the catalog).
 SEMANTICA = [
@@ -297,6 +352,9 @@ SEMANTICA = [
     ("S9", "generati[]: no golden, snapshot or lint baseline", s9),
     ("S10", "moduli[].preparati => preparazione present", s10),
     ("S11", "piano.taglia => harness >=1.7 or newer", s11),
+    ("S12", "ciclo => harness >=1.8 or newer; ciclo.riprese >= 0", s12),
+    ("S13", "moduli[].simbolo_mancante or separatori_test => harness >=1.8 or newer", s13),
+    ("S14", "ciclo.correzione_test or ciclo.build_chiusura => harness >=1.9 or newer; a boolean", s14),
 ]
 
 
@@ -399,6 +457,12 @@ def norm(p):
 
 def sotto(p, r):
     return r == "" or p == r or p.startswith(r + "/")
+
+
+def rel_ok(p):
+    """A relative path inside the repository: not absolute, no drive letter, no «..» segment (as in counterproof.sh;
+    "" is the root, refused by sotto)."""
+    return not p.startswith("/") and not re.match(r"^[A-Za-z]:", p) and ".." not in p.split("/")
 
 
 def formatta(v):
@@ -581,6 +645,27 @@ def cmd_valida(args):
     if len(args) > 1:
         raise Uscita(64, T("maat-config.usage_valida"))
     _cfg, p = carica(args[0] if args else None)
+    # 1.8.0 (A4, DA3): a module with copia at the root of the repository is not supported (counterproof exit 64,
+    # test-fast.sh refuses it): a warning here, before the cycle, not an error (the file stays valid)
+    for i, m in moduli(_cfg):   # AVVISO-COPIA-RADICE
+        if m.get("copia") and norm(m.get("radice_pacchetti", m.get("radice", ""))) == "":
+            err(T("maat-config-180.root_copy", name=p, i=i, nome=m.get("nome", "")))
+    # 1.9.3 (S11): a copia_anche that contains the module's radice_pacchetti (".", the root, a parent) is refused:
+    # test-fast.sh and counterproof.sh would refuse it at every run (BLOCKED); here before the cycle
+    rifiuti = 0
+    for i, m in moduli(_cfg):
+        pac = norm(m.get("radice_pacchetti", m.get("radice", "")))
+        for a in m.get("copia_anche", []):
+            # 1.9.3 (review): only a relative path inside the repository (rel_ok of counterproof.sh)
+            if not rel_ok(norm(a)):  # ANCHE-PERCORSO
+                err(T("maat-config-193.anche_path", name=p, i=i, a=a))
+                rifiuti += 1
+                continue
+            if sotto(pac, norm(a)):  # ANCHE-CONTIENE
+                err(T("maat-config-193.anche_contains", name=p, i=i, a=a, pkg=pac or "."))
+                rifiuti += 1
+    if rifiuti:
+        raise Uscita(1)
     print("maat-config: " + T("maat-config.valid", p=p))
 
 
@@ -616,6 +701,55 @@ def cmd_leggi(args):
                 return
             raise Uscita(3, T("maat-config.key_missing", k=args[0]))
     print(formatta(v))
+
+
+VARIABILE_OPZIONE = {"correzione_test": "FIC_CORREZIONE_TEST", "build_chiusura": "FIC_BUILD_CHIUSURA"}
+
+
+def valore_opzione(nome):
+    """1.9.0 (K0.1): the switch ciclo.<nome>, with its variable FIC_<NOME> that wins over the key: (1 | 0, warning)
+    with warning "" or the text of the AVVISO line. correzione_test (default on): an unreadable value (the variable not
+    0/1, empty included; maat.json not valid, a key that is not a boolean included: S14) -> 0, switched off (the STOP of 1.8).
+    build_chiusura (K8, interface (c), default on): the opposite side, because on is the safe one here (it requires
+    more and accepts nothing by itself): an unreadable value -> 1 with maat-config-190.build_illeggibile, and an EMPTY
+    variable counts as unset (the key decides)."""
+    var = VARIABILE_OPZIONE[nome]
+    illeggibile = 0 if nome == "correzione_test" else 1
+
+    def avviso(k, why):
+        if nome == "correzione_test":
+            return T("maat-config-190.opzione_illeggibile", k=k, why=why)
+        return T("maat-config-190.build_illeggibile", k=k, why=why)
+    v = os.environ.get(var)
+    if nome == "build_chiusura" and v is not None:
+        if v == "":   # BUILD-VUOTA-ASSENTE: FIC_BUILD_CHIUSURA= (empty) is unset, the key decides
+            v = None
+    if v is not None:   # VUOTA-ILLEGGIBILE: FIC_CORREZIONE_TEST= (empty) is set, so unreadable
+        if v in ("0", "1"):
+            return int(v), ""
+        return illeggibile, avviso(var, why=json.dumps(v[:40], ensure_ascii=False))
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):   # the reader's errors belong to maat-config valida, not here
+        try:
+            cfg, _p = carica()
+        except Uscita as u:
+            if u.codice == 4:
+                return 1, ""
+            return illeggibile, avviso("ciclo." + nome, why=percorso_config())
+    c = cfg.get("ciclo") or {}
+    if nome not in c:
+        return 1, ""
+    return int(c[nome]), ""
+
+
+def cmd_opzione(args):
+    """1.9.0: «opzione <nome>» prints 1 or 0, exit 0; an unreadable value adds one AVVISO line on stderr."""
+    if len(args) != 1 or args[0] not in OPZIONI_190:
+        raise Uscita(64, T("maat-config-190.usage_opzione"))
+    v, avviso = valore_opzione(args[0])
+    if avviso:
+        sys.stderr.write("AVVISO: %s\n" % avviso)
+    print(v)
 
 
 def instrada(r, p):
@@ -655,6 +789,22 @@ def modulo_di_nome(r, nome):
     return m
 
 
+def file_del_build(r, files, m):
+    """1.9.0 (K8): the touched files that make module m (resolved, with comandi.build) build: those under its radice or
+    its radice_pacchetti, independent of instrada (a shared package declared as a module of its own does not take
+    the build away from the frontend that uses it), plus every file outside every module (fail-closed)."""
+    out = []
+    for f in (norm(x) for x in files):
+        if instrada(r, f) is None or sotto(f, norm(m["radice"])) or sotto(f, norm(m["radice_pacchetti"])):   # BUILD-PACCHETTI-190
+            out.append(f)
+    return out
+
+
+def moduli_build(r, files, m):
+    """True if module m builds at closing: no --file at all (every module), or a file of file_del_build."""
+    return not files or bool(file_del_build(r, files, m))
+
+
 def cmd_gate_richiesti(args):
     """The gates of a level: one line «etichetta<TAB>modulo<TAB>tipo» (tipo = test | controlli | lint | build).
     tests-<modulo> for each module with comandi.test or with a touched file under its root (without a test command
@@ -669,7 +819,17 @@ def cmd_gate_richiesti(args):
     o = opzioni(args[1:], ("file",), ())
     cfg, _p = carica()
     r = risolto(cfg)
-    tipi = r["gate"][livello]
+    tipi = list(r["gate"][livello])
+    # 1.9.0 (K8, S4 point 2, interface (c)): with the build at closing on (ciclo.build_chiusura / FIC_BUILD_CHIUSURA)
+    # and level std, full or legacy, the build rows are those of the modules with comandi.build that have a touched
+    # file under their radice or radice_pacchetti (independent of instrada), every such module for a file outside
+    # every module or without any --file; even if gate.<level> does not list build. Off, or min: the rows of 1.8.
+    build_su = False
+    if livello != "min":
+        acceso, avviso = valore_opzione("build_chiusura")
+        if avviso:
+            sys.stderr.write("AVVISO: %s\n" % avviso)
+        build_su = acceso == 1
     toccati = set()
     for f in o["file"]:
         d = instrada(r, f)
@@ -682,7 +842,11 @@ def cmd_gate_richiesti(args):
     if "controlli" in tipi:
         gruppi.append([("controlli-" + m["nome"], m["nome"], "controlli") for m in r["moduli"] if m.get("controlli")])
     for tipo in ("lint", "build"):
-        if tipo in tipi:
+        if tipo == "build" and build_su:
+            con = [m for m in r["moduli"] if "build" in m.get("comandi", {})]
+            sel = [m for m in con if moduli_build(r, o["file"], m)]
+            gruppi.append([("build" if len(con) == 1 else "build-" + m["nome"], m["nome"], "build") for m in sel])
+        elif tipo in tipi:
             con = [m for m in r["moduli"] if tipo in m.get("comandi", {})]
             gruppi.append([(tipo if len(con) == 1 else tipo + "-" + m["nome"], m["nome"], tipo) for m in con])
     for g in gruppi:
@@ -1152,7 +1316,7 @@ def cmd_componi(args):
 
 
 COMANDI = {"valida": cmd_valida, "leggi": cmd_leggi, "modulo-di": cmd_modulo_di, "comando": cmd_comando,
-           "gate-richiesti": cmd_gate_richiesti, "test-di": cmd_test_di, "python": cmd_python,
+           "gate-richiesti": cmd_gate_richiesti, "test-di": cmd_test_di, "python": cmd_python, "opzione": cmd_opzione,
            "chiave": cmd_chiave,
            "copia-modulo": cmd_copia_modulo, "comando-copia": cmd_comando_copia,
            "elenco-moduli": cmd_elenco, "generati": cmd_generati, "sonda-produzione": cmd_sonda, "componi": cmd_componi}
