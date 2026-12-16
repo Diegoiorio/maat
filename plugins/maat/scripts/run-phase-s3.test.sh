@@ -634,7 +634,6 @@ cp "$RP" "$MRP"
 s2x vs "${VIT[@]}" -- "$DEVV" "" 'mkdir -p "$TRUN2/log/vs-implement.ta-T9" && printf "{\"casi\": []}\n" > "$TRUN2/log/vs-implement.ta-T9/ta-T9.json"'
 VSP="$TRUN2/log/vs-implement.dif-T1"
 check "1.9.4 C: un ta-T9.json lasciato nella cartella non entra nello sha (solo i file di .visti)" '[ "$(se1 vs)" = "PHASE RESULT implement: OK — fatto" ] && [ -f "$TRUN2/log/vs-implement.ta-T9/ta-T9.json" ] && ! grep -q T9 "$VSP.visti" && s=$(cat "$VSP.corretto" "$VSP.diff" "$VSP.prova-a.esiti.json" "$VSP.prova-a2.esiti.json" "$VSP.prova-b.esiti.json" "$VSP.verde2.esiti.json" $(cat "$VSP.visti") | sha256sum | cut -c1-64) && grep -q "	$s$" "$TRUN2/log/vs-implement.deviazioni-impl"' "$(se1 vs)"
-check "1.9.4 C: pytest, nessun file in .visti (lo sha di 1.9.3)" '[ ! -s "$TRUN2/log/b1-implement.dif-T1.visti" ]'
 # controprova C (a part, R5 after its fixture below): the checks marked VISTO-A and VISTO-FASE taken out
 if mrp_mut 's/^.*# VISTO-A$/    :/; s/^.*# VISTO-FASE$/    :/; s/^.*# VISTO-R5$/    :/'; then
   s2x cva "${VIT[@]}" S2_CPSENZA_ta_T1=uno -- "$DEVV" "" "" "$MRP"

@@ -659,6 +659,8 @@ check "  correzioni.json: gli esiti misurati di V (due giri su A, da sola, due g
 check "  nota nel changelog del piano «- nota (test corretto, b1-implement): …», impronta del piano invariata" 'grep -qxF -- "- nota (test corretto, b1-implement): $DEVS" "$TSP2" && bash "$PCK" basis "$TSP2" | grep -qx "Status: FRESH"'
 check "  alberi di prova: gate su .prova-a, .prova-a2, .prova-b, .verde2 con FIC_BUILD_CHIUSURA=0, i gate della fase senza" '( for k in a a2 b v2; do grep -q "^$k FIC_BUILD_CHIUSURA=0 root=" "$T/b1.gates-s2" || exit 1; done ) && grep -q "^a FIC_BUILD_CHIUSURA=0 root=$TW/fic-prova-b1-implement-a-" "$T/b1.gates-s2" && ! grep "^fase " "$T/b1.gates-s2" | grep -qv "FIC_BUILD_CHIUSURA=assente"'
 check "  lanci singoli: V su A (worktree di prova), Tn nuovo sul tree della fase" 'grep -q "^v1 $TW/fic-prova-b1-implement-a-[^ ]* modules/api/tests/test_fmtp.py::test_vittima$" "$T/b1.cp-s2" && grep -q "^tn $RW modules/api/tests/test_fmtp.py::test_uno$" "$T/b1.cp-s2"'
+# 1.9.8: moved here from run-phase-s3 (b1 runs only in this file; there the file never existed and the check always passed)
+check "1.9.4 C: pytest, .visti creato e vuoto (lo sha di 1.9.3)" '[ -f "$TRUN2/log/b1-implement.dif-T1.visti" ] && [ ! -s "$TRUN2/log/b1-implement.dif-T1.visti" ]'
 check "  worktree di prova rimossi" 'nowt && ! git -C "$FIC_REPO" worktree list | grep -q fic-prova'
 st=$(bash "$(dirname "$RP")/cycle-state.sh" "$TSP2" 2>/dev/null | sed -n 's/^Next: //p'); printf '%s
 ' "$st" > "$T/b1.next"

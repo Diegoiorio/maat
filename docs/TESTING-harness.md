@@ -298,7 +298,7 @@ with the bash engine.
 `windows` are green only if all the groups of their platform are, and **`ci`** only if all three are: `ci` is the
 check to require on `main`. `concurrency`: on a branch a new push stops the run of the same event and branch still
 going; on `main` and on tags every commit has its own run, never cancelled. Limits per job (about 1.5 × the longest
-measured job, rounded up to 5 minutes): Linux 25 minutes, Windows 40 (worst job 1546 s), macOS 30 (longest 984 s,
+measured job, rounded up to 5 minutes): Linux 25 minutes (30 since 1.9.8, group limit 1500 s), Windows 40 (worst job 1546 s), macOS 30 (longest 984 s,
 with the Homebrew setup). Since 1.8.0 each job also sets `MAAT_SUITE_TIMEOUT`, the limit of each suite in
 `tools/suite.sh`, below the job's: 1200 s on Linux and macOS, 1800 s on Windows (`tools/suite.test.sh` checks that
 every job of the groups sets it below `timeout-minutes` × 60), and `MAAT_GRUPPO_TIMEOUT`, the seconds of all the

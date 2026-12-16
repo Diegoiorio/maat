@@ -91,11 +91,11 @@ Maat is installed **once for each project** you want to use it in.
 and run these two commands, copying them exactly as they are:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.7 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.8 --scope project
 claude plugin install maat@maat --scope project
 ```
 
-- The first command tells Claude Code **where to get Maat from**: the GitHub repo, at version `v1.9.7` (the part
+- The first command tells Claude Code **where to get Maat from**: the GitHub repo, at version `v1.9.8` (the part
   after `#`). This address is the "source".
 - The second one installs the `maat` plugin from that source.
 - `--scope project` saves the choice in the project's `.claude/settings.json` file. If you commit that file, whoever
@@ -131,7 +131,7 @@ The setup:
 **Check, whenever you want.** From the project folder:
 
 ```bash
-bash ~/.claude/plugins/cache/maat/maat/1.9.7/scripts/maat-doctor.sh
+bash ~/.claude/plugins/cache/maat/maat/1.9.8/scripts/maat-doctor.sh
 ```
 
 The check changes nothing and prints one line per verification:
@@ -300,15 +300,18 @@ so existing specs, approved plans and cycles keep working; don't translate an ap
 ## Updating to a new version
 
 Maat never updates itself: it stays at the version written in the source. To move to a new version, for example
-`v1.9.7`, from the project folder:
+`v1.9.8`, from the project folder:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.7 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.9.8 --scope project
 claude plugin update maat@maat --scope project
 ```
 
 Then restart Claude Code and run the check: the version line must say OK. Don't update while a cycle is running. If
 you do, the cycle notices, stops and asks you to confirm.
+
+From 1.9.7 to 1.9.8 no default changes and no change in behaviour: a test check that could not fail now checks the
+right run, and the Linux CI groups have more time. The harness fingerprint changes: update between cycles.
 
 From 1.9.6 to 1.9.7 no default changes and no change in behaviour: the longest test suite is split in two for the
 Windows CI. The harness fingerprint changes: update between cycles. See `CHANGELOG.md`.

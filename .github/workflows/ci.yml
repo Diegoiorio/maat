@@ -45,7 +45,8 @@ jobs:
     # Measure (CI of 1.6.0): the three groups took 558, 694 and 682 s. Longest group ~12 min, plus ~2 min of setup
     # = 14; limit = first multiple of 5 min above 1.5 × 14 = 21 → 25. 1.8.0: five groups (tools/suite-gruppi.list) of
     # about 7-10 minutes on the times of the first CI of 1.8.0; the limit stays.
-    timeout-minutes: 25
+    # 1.9.8: groups 1-5 took 900-1065 s of their 1200 (CI of 1.9.7): job 30, group 1500 (= 30 × 60 - 300), suite 1200.
+    timeout-minutes: 30
     # 1.8.0: the limit of each suite (tools/suite.sh), below the job's: a suite that hangs ends with rc=124 and a
     # TIMEOUT line naming it, and the job goes on to the next one instead of dying without saying where.
     # MAAT_GRUPPO_TIMEOUT: the seconds of all the suites of the group, 300 below the job's (setup, upload of the
@@ -55,7 +56,7 @@ jobs:
     # 100 on Windows, 116 on macOS (Homebrew from its cache); 116 + the 10 s of `timeout -k` + 2 minutes = 246 <= 300.
     env:
       MAAT_SUITE_TIMEOUT: "1200"
-      MAAT_GRUPPO_TIMEOUT: "1200"
+      MAAT_GRUPPO_TIMEOUT: "1500"
     strategy:
       fail-fast: false
       matrix:
