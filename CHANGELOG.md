@@ -2,6 +2,19 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.9.8 — a test check that could not fail, and more time for the Linux CI groups
+
+A patch with no change to how Maat behaves.
+
+- **`run-phase-s2.test.sh`.** The check «pytest, nothing in `.visti`» (1.9.4) stayed in `run-phase-s3.test.sh` when
+  1.9.7 split the file, but the case it looks at (`b1`) runs only in `run-phase-s2.test.sh`: there the file never
+  existed and the check always passed. It moved next to the checks of `b1` and now also requires the file to exist
+  (created empty for a pytest test).
+- **CI.** The Linux groups took 900–1065 s of their 1200 s on the CI of 1.9.7: job limit 30 minutes (from 25), group
+  limit 1500 s (= 30 × 60 − 300, as on macOS); the per-suite limit stays 1200 s.
+
+The harness fingerprint changes: update between cycles.
+
 ## 1.9.7 — the slowest test suite split in two for the Windows CI
 
 A patch with no change to how Maat behaves. On the CI of 1.9.6 the Windows job of `run-phase-s2.test.sh`, alone in its
