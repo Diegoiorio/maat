@@ -1,0 +1,27 @@
+{
+  "versione_schema": 1,
+  "harness": ">=1.9",
+  "lingua": "en",
+  "moduli": [
+    {
+      "nome": "git-extras",
+      "radice": ".",
+      "regola_test": "specchio",
+      "specchio": { "da": "bin/{m}", "a": "tests/{m}.bats" },
+      "ambiente": "nativo",
+      "report": "junit",
+      "comandi": {
+        "test": "python3 .claude/bench/bats-junit.py {report} && : {test}"
+      },
+      "controlli": [
+        { "glob": "bin/*", "comando": "bash -n {file}" },
+        { "glob": "helper/*", "comando": "bash -n {file}" }
+      ],
+      "controprova": {
+        "runner": "pytest",
+        "comando": "python3 .claude/bench/bats-junit.py {report}"
+      }
+    }
+  ],
+  "piattaforma": { "copia_wsl": "no" }
+}

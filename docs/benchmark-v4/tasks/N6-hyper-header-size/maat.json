@@ -1,0 +1,24 @@
+{
+  "versione_schema": 1,
+  "harness": ">=1.9",
+  "lingua": "en",
+  "moduli": [
+    {
+      "nome": "hyper",
+      "radice": ".",
+      "regola_test": "specchio",
+      "specchio": { "da": "src/**/{m}.rs", "a": "tests/**/*.rs" },
+      "ambiente": "nativo",
+      "report": "junit",
+      "comandi": {
+        "test": "python3 .claude/bench/cargo-junit.py {report} --features full && : {test}"
+      },
+      "controprova": {
+        "runner": "pytest",
+        "comando": "python3 .claude/bench/cargo-junit.py {report} --features full --tests -- {nome}; r=$?; python3 .claude/bench/junit-name.py {report} {nome}; exit $r"
+      },
+      "file_dipendenze": ["Cargo.toml"]
+    }
+  ],
+  "piattaforma": { "copia_wsl": "no" }
+}
