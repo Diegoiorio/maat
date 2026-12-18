@@ -1,0 +1,4 @@
+# Not counted (spec, «Notes on the environment»): they pass, but together they rewrite a tracked documentation page
+# with the path where `echo` is found, and in the benchmark's sandbox that path is not the one in the repository.
+^TestSystemOperatorDisabledScenarios$
+^TestSystemOperatorEnabledScenarios$
