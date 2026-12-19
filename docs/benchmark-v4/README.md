@@ -97,10 +97,17 @@ All of these were fixed before this commit, and C9 of N5 was run after its fixes
 - **Order of the runs:** 3 blocks (protocol v4, §3), shuffled inside each block with the first drand «quicknet» round one
   hour after the freeze commit (`run-bench.sh seed <commit>` then `schedule <seed>`). The order is published before the
   first run.
+  - freeze commit `2bd06638b2558177eed7bc59c5ec1b834dbb90df` (merge of
+    [pull request #27](https://github.com/Diegoiorio/maat/pull/27)), committer date 2026-12-18T22:25:12Z;
+  - drand round `34944316`, of 2026-12-18T23:25:12Z;
+  - seed `0ae9dca24f45c3a574e816194312368b32ca730a5383e0a6b890ee920587c7a4`;
+  - the whole record is [`seed.txt`](seed.txt) and the order is [`schedule.tsv`](schedule.tsv). Block 1 is rows 1–10:
+    E2-baseline-1, N4-maat-1, N1-baseline-1, N5-maat-1, N6-maat-1, N4-baseline-1, N1-maat-1, N6-baseline-1,
+    E2-maat-1, N5-baseline-1.
 - **Early stop:** checked once, after block 2, with `run-bench.sh stop-check`; its output is published here.
 - **Quota:** a run starts only below 60% of the five-hour window and 75% of the weekly one; the usage is read every
   5 minutes during each run.
-- **End date:** the runs are not finished after **2027-03-19**, 3 months after the freeze commit, whatever the reason
+- **End date:** the runs are not finished after **2027-03-18**, 3 months after the freeze commit, whatever the reason
   (protocol v3, §5). A task not run by then is reported as not run.
 
 ## Results
