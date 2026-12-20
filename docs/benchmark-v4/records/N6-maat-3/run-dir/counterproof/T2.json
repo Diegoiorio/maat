@@ -1,0 +1,33 @@
+{
+  "id": "T2",
+  "file": "src/proto/h1/io.rs",
+  "simbolo": "Buffered::parse",
+  "mutazione": {
+    "cerca": "if curr_len > 0 && curr_len >= max_header_size {",
+    "sostituisci": "if false {"
+  },
+  "test": {
+    "percorso": "tests/server.rs"
+  },
+  "rosso_se": {
+    "test_id": "tests/server.rs::max_header_size_server_refusal",
+    "asserzione": "server never-ending head: expected 431"
+  },
+  "esito": "rosso_asserzione",
+  "controprova": "PASS",
+  "motivo": "red on the named test and on the expected assertion",
+  "runner": "pytest",
+  "luogo": "mirror",
+  "comando": "(cd /home/bench/fic-mirror && python3 .claude/bench/cargo-junit.py /tmp/tmp.xzmObmA9wJ/report --features full --tests -- 'max_header_size_server_refusal'; r=$?; python3 .claude/bench/junit-name.py /tmp/tmp.xzmObmA9wJ/report 'max_header_size_server_refusal'; exit $r)",
+  "rc_runner": 1,
+  "durata_s": 9.2,
+  "duplicato_di": null,
+  "eseguita_per": [
+    "T2"
+  ],
+  "messaggio": "FAIL: max_header_size_server_refusal thread 'max_header_size_server_refusal' (47996) panicked at tests/server.rs:3110:5: assertion `left == right` failed: server never-ending head: expected 431 left: [] right: [431] note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+  "output_coda": [
+    "cargo-junit: 1 cases, 1 failed, cargo test exit 101 -> /tmp/tmp.xzmObmA9wJ/report",
+    "junit-name: 0 case(s) named max_header_size_server_refusal"
+  ]
+}

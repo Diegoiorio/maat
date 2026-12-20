@@ -469,11 +469,12 @@ since; the cycle that completed ran without it. It cannot be reproduced from thi
 
 Not proven yet:
 
-- that Maat produces better code than Claude Code alone: no benchmark has been completed. Versions 2 and 3 were stopped
-  by the author after 8 and 3 runs ([`docs/benchmark/`](docs/benchmark/README.md),
-  [`docs/benchmark-v3/`](docs/benchmark-v3/README.md)). Version 4, which measures 1.9.8 on tasks never used to develop
-  Maat, is fixed in advance in [`docs/BENCHMARK-PROTOCOL-v4.md`](docs/BENCHMARK-PROTOCOL-v4.md); its status and results
-  are in [`docs/benchmark-v4/`](docs/benchmark-v4/README.md);
+- that Maat produces better code than Claude Code alone. Version 4 of the benchmark
+  ([`docs/benchmark-v4/`](docs/benchmark-v4/README.md), 26 runs, protocol fixed in advance) found the opposite for
+  1.9.8: Claude Code alone passed every hidden test; Maat completed 8 runs of 13, failed one task 3 times out of 3
+  because of its own checks, and cost about 5 times as much. Where both delivered, Maat had fewer defects (2 against 5)
+  and disclosed more of them. Versions 2 and 3 were stopped by the author after 8 and 3 runs
+  ([`docs/benchmark/`](docs/benchmark/README.md), [`docs/benchmark-v3/`](docs/benchmark-v3/README.md));
 - that Maat finds, on its own, defects nobody had described: in the pilot above the defect the cycle fixed was
   already described in the spec;
 - how often a cycle completes without help, across different projects;

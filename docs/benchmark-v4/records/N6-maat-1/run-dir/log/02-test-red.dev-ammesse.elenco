@@ -1,0 +1,1 @@
+test-data: T1 — the case "head of exactly the limit plus a 2000-byte body" runs with limit 64 in both loop iterations instead of 37 — a POST head carrying Content-Length: 2000 cannot fit in 37 bytes, so the case is only feasible at 64; the assertion (200 and the service saw all 2000 bytes) is unchanged

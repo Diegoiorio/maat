@@ -1,0 +1,1241 @@
+diff --git a/changelog.d/+portal-call-async.added.rst b/changelog.d/+portal-call-async.added.rst
+new file mode 100644
+index 0000000..79ff433
+--- /dev/null
++++ b/changelog.d/+portal-call-async.added.rst
+@@ -0,0 +1,2 @@
++Added the ``BlockingPortal.call_async()`` method for calling into a blocking portal from
++another event loop without blocking it, with cancellation propagated to the portal
+diff --git a/changelog.d/+portal-future-cancel.fixed.rst b/changelog.d/+portal-future-cancel.fixed.rst
+new file mode 100644
+index 0000000..a7cfc14
+--- /dev/null
++++ b/changelog.d/+portal-future-cancel.fixed.rst
+@@ -0,0 +1,2 @@
++Fixed cancelling the future returned by ``BlockingPortal.start_task_soon()`` blocking the
++calling thread until the portal's event loop was free
+diff --git a/docs/snippets/threads/call_async.py b/docs/snippets/threads/call_async.py
+new file mode 100644
+index 0000000..d70ca78
+--- /dev/null
++++ b/docs/snippets/threads/call_async.py
+@@ -0,0 +1,19 @@
++import anyio
++from anyio.from_thread import start_blocking_portal
++
++
++async def handle_request(value: int) -> int:
++    # This runs in the portal's event loop (asyncio here)
++    await anyio.sleep(0.1)
++    return value * 2
++
++
++async def main() -> None:
++    # This runs in another event loop (Trio here), in the main thread
++    with anyio.move_on_after(5):
++        result = await portal.call_async(handle_request, 21)
++        print(result)
++
++
++with start_blocking_portal("asyncio") as portal:
++    anyio.run(main, backend="trio")
+diff --git a/docs/threads.rst b/docs/threads.rst
+index bbc0e91..adf5c94 100644
+--- a/docs/threads.rst
++++ b/docs/threads.rst
+@@ -112,6 +112,22 @@ to signal readiness by calling ``task_status.started()``:
+ 
+ .. literalinclude:: snippets/threads/start_task.py
+ 
++Calling a portal from another event loop
++++++++++++++++++++++++++++++++++++++++++
++
++The methods above block the calling thread. If the caller runs an event loop of its own
++(which may even be of a different backend than the portal's), use
++:meth:`~.BlockingPortal.call_async` instead. It awaits the result without blocking the
++caller's event loop, and carries over the return value, the exceptions and the context
++variables of the caller:
++
++.. literalinclude:: snippets/threads/call_async.py
++
++If the calling task is cancelled, the task running in the portal is cancelled too, and
++the caller waits for it to finish. Pass ``abandon_on_cancel=True`` to let the caller's
++cancellation proceed at once, without waiting for the task in the portal (whose outcome
++is then ignored).
++
+ 
+ Using asynchronous context managers
+ +++++++++++++++++++++++++++++++++++
+diff --git a/src/anyio/_backends/_asyncio.py b/src/anyio/_backends/_asyncio.py
+index 91e86ab..184b661 100644
+--- a/src/anyio/_backends/_asyncio.py
++++ b/src/anyio/_backends/_asyncio.py
+@@ -2852,6 +2852,30 @@ class AsyncIOBackend(AsyncBackend):
+         loop.call_soon_threadsafe(wrapper)
+         return f.result()
+ 
++    @classmethod
++    def run_sync_soon_from_thread(
++        cls,
++        func: Callable[[Unpack[PosArgsT]], object],
++        args: tuple[Unpack[PosArgsT]],
++        token: object,
++    ) -> None:
++        def wrapper() -> None:
++            try:
++                set_current_async_library("asyncio")
++                func(*args)
++            except BaseException:
++                pass
++
++        loop = cast("AbstractEventLoop", token)
++        if loop.is_closed():
++            raise RunFinishedError
++
++        try:
++            loop.call_soon_threadsafe(wrapper)
++        except RuntimeError:
++            # The loop was closed in the meantime
++            raise RunFinishedError from None
++
+     @classmethod
+     async def open_process(
+         cls,
+diff --git a/src/anyio/_backends/_trio.py b/src/anyio/_backends/_trio.py
+index 6bc0b52..859a989 100644
+--- a/src/anyio/_backends/_trio.py
++++ b/src/anyio/_backends/_trio.py
+@@ -1200,6 +1200,27 @@ class TrioBackend(AsyncBackend):
+         except trio.RunFinishedError:
+             raise RunFinishedError from None
+ 
++    @classmethod
++    def run_sync_soon_from_thread(
++        cls,
++        func: Callable[[Unpack[PosArgsT]], object],
++        args: tuple[Unpack[PosArgsT]],
++        token: object,
++    ) -> None:
++        def wrapper() -> None:
++            # An exception escaping from a run_sync_soon() callback would crash the
++            # Trio run loop
++            try:
++                func(*args)
++            except BaseException:
++                pass
++
++        trio_token = cast("trio.lowlevel.TrioToken", token)
++        try:
++            trio_token.run_sync_soon(wrapper)
++        except trio.RunFinishedError:
++            raise RunFinishedError from None
++
+     @classmethod
+     async def open_process(
+         cls,
+diff --git a/src/anyio/abc/_eventloop.py b/src/anyio/abc/_eventloop.py
+index dbe0bfa..7c64b07 100644
+--- a/src/anyio/abc/_eventloop.py
++++ b/src/anyio/abc/_eventloop.py
+@@ -235,6 +235,40 @@ class AsyncBackend(metaclass=ABCMeta):
+     ) -> T_Retval:
+         pass
+ 
++    @classmethod
++    def run_sync_soon_from_thread(
++        cls,
++        func: Callable[[Unpack[PosArgsT]], object],
++        args: tuple[Unpack[PosArgsT]],
++        token: object,
++    ) -> None:
++        """
++        Schedule a synchronous callable to be run in the event loop thread, without
++        waiting for it to run.
++
++        The callable runs as a plain callback of the event loop (not in a task). Any
++        exception it raises is discarded.
++
++        The default implementation uses a helper thread that calls
++        :meth:`run_sync_from_thread`; backends should override it with a native,
++        non-blocking mechanism.
++
++        :param func: a callable
++        :param args: positional arguments for the callable
++        :param token: the native event loop token of the target event loop
++        :raises RunFinishedError: if the event loop is known to be no longer running
++
++        """
++        from threading import Thread
++
++        def run() -> None:
++            try:
++                cls.run_sync_from_thread(func, args, token)
++            except BaseException:
++                pass
++
++        Thread(target=run, daemon=True).start()
++
+     @classmethod
+     @abstractmethod
+     async def open_process(
+diff --git a/src/anyio/from_thread.py b/src/anyio/from_thread.py
+index 2b011fe..65d5f04 100644
+--- a/src/anyio/from_thread.py
++++ b/src/anyio/from_thread.py
+@@ -11,13 +11,13 @@ __all__ = (
+ 
+ import sys
+ from collections.abc import Awaitable, Callable, Coroutine, Generator
+-from concurrent.futures import Future
++from concurrent.futures import CancelledError, Future
+ from contextlib import (
+     AbstractAsyncContextManager,
+     AbstractContextManager,
+     contextmanager,
+ )
+-from contextvars import Context
++from contextvars import Context, copy_context
+ from dataclasses import dataclass, field
+ from functools import partial
+ from inspect import isawaitable
+@@ -32,15 +32,17 @@ from typing import (
+ )
+ 
+ from ._core._eventloop import (
++    current_async_library,
+     get_cancelled_exc_class,
++    set_current_async_library,
+     threadlocals,
+ )
+ from ._core._eventloop import run as run_eventloop
+-from ._core._exceptions import NoEventLoopError
++from ._core._exceptions import NoEventLoopError, RunFinishedError
+ from ._core._synchronization import Event
+ from ._core._tasks import CancelScope, create_task_group
+ from .abc._tasks import TaskStatus
+-from .lowlevel import EventLoopToken, current_token
++from .lowlevel import EventLoopToken, checkpoint_if_cancelled, current_token
+ 
+ if sys.version_info >= (3, 11):
+     from typing import Self, TypeVarTuple, Unpack
+@@ -121,6 +123,64 @@ def run_sync(
+     )
+ 
+ 
++def _run_sync_soon(
++    token: EventLoopToken,
++    func: Callable[[Unpack[PosArgsT]], object],
++    *args: Unpack[PosArgsT],
++) -> None:
++    """
++    Schedule ``func(*args)`` to run in the event loop of ``token`` without waiting.
++
++    :raises RunFinishedError: if the event loop is known to be no longer running
++
++    """
++    token.backend_class.run_sync_soon_from_thread(func, args, token.native_token)
++
++
++class _AsyncCallState:
++    """
++    Shared state of one :meth:`BlockingPortal.call_async` call.
++
++    The ``done`` event belongs to the caller's event loop; it is set (through the
++    caller's event loop token) once the outcome fields have been written. The
++    ``scope`` and ``cancel_requested`` fields are only touched from the portal's event
++    loop thread.
++    """
++
++    __slots__ = (
++        "cancel_requested",
++        "cancelled",
++        "caller_token",
++        "done",
++        "exception",
++        "result",
++        "scope",
++    )
++
++    def __init__(self, caller_token: EventLoopToken) -> None:
++        self.caller_token = caller_token
++        self.done = Event()
++        self.scope: CancelScope | None = None
++        self.cancel_requested = False
++        self.cancelled = False
++        self.result: Any = None
++        self.exception: BaseException | None = None
++
++    def request_cancel(self) -> None:
++        # Runs in the portal's event loop thread
++        self.cancel_requested = True
++        if self.scope is not None:
++            self.scope.cancel("the caller of call_async() was cancelled")
++
++    def notify_done(self) -> None:
++        # Runs in the portal's event loop thread
++        try:
++            _run_sync_soon(self.caller_token, self.done.set)
++        except RunFinishedError:
++            # The caller's event loop is gone (the caller abandoned the call)
++            pass
++
++
+ class _BlockingAsyncContextManager(AbstractContextManager, Generic[T_co]):
+     _enter_future: Future[T_co]
+     _exit_future: Future[bool | None]
+@@ -253,9 +313,13 @@ class BlockingPortal:
+                 if event_loop_thread_id == get_ident():
+                     scope.cancel("the future was cancelled")
+                 elif event_loop_thread_id is not None:
+-                    run_sync(
+-                        scope.cancel, "the future was cancelled", token=self._token
+-                    )
++                    # Do not wait for the event loop: it may be busy
++                    try:
++                        _run_sync_soon(
++                            self._token, scope.cancel, "the future was cancelled"
++                        )
++                    except RunFinishedError:
++                        pass
+ 
+         try:
+             retval_or_awaitable = func(*args, **kwargs)
+@@ -339,6 +403,152 @@ class BlockingPortal:
+         """
+         return cast(T_Retval, self.start_task_soon(func, *args).result())
+ 
++    async def _run_async_call(
++        self,
++        func: Callable[[Unpack[PosArgsT]], Awaitable[T_Retval] | T_Retval],
++        args: tuple[Unpack[PosArgsT]],
++        state: _AsyncCallState,
++    ) -> None:
++        # Runs as a task in the portal's task group
++        try:
++            if state.cancel_requested:
++                # The caller was cancelled before the target got to start
++                state.cancelled = True
++                return
++
++            with CancelScope() as scope:
++                state.scope = scope
++                try:
++                    retval_or_awaitable = func(*args)
++                    if isawaitable(retval_or_awaitable):
++                        state.result = await retval_or_awaitable
++                    else:
++                        state.result = retval_or_awaitable
++                except get_cancelled_exc_class():
++                    state.cancelled = True
++                    raise
++                except BaseException as exc:
++                    state.exception = exc
++                    # Let base exceptions fall through, like with start_task_soon()
++                    if not isinstance(exc, Exception):
++                        raise
++                finally:
++                    state.scope = None
++        finally:
++            state.notify_done()
++
++    @overload
++    async def call_async(
++        self,
++        func: Callable[[Unpack[PosArgsT]], Awaitable[T_Retval]],
++        *args: Unpack[PosArgsT],
++        abandon_on_cancel: bool = False,
++    ) -> T_Retval: ...
++
++    @overload
++    async def call_async(
++        self,
++        func: Callable[[Unpack[PosArgsT]], T_Retval],
++        *args: Unpack[PosArgsT],
++        abandon_on_cancel: bool = False,
++    ) -> T_Retval: ...
++
++    async def call_async(
++        self,
++        func: Callable[[Unpack[PosArgsT]], Awaitable[T_Retval] | T_Retval],
++        *args: Unpack[PosArgsT],
++        abandon_on_cancel: bool = False,
++    ) -> T_Retval:
++        """
++        Call the given function in the portal's event loop thread, from an event loop
++        running in another thread, without blocking the caller's event loop.
++
++        The function is called in a new task of the portal's task group. If it returns
++        an awaitable, that is awaited on in the portal's event loop. The task runs in a
++        copy of the caller's context.
++
++        If the calling task is cancelled, the task in the portal is cancelled too.
++        Then, if ``abandon_on_cancel`` is ``False``, the caller waits for that task to
++        finish: if it raised an exception other than a cancellation, that exception is
++        raised in the caller, otherwise the caller's cancellation continues. If
++        ``abandon_on_cancel`` is ``True``, the cancellation continues at once and the
++        outcome of the task in the portal is discarded.
++
++        :param func: any callable
++        :param args: positional arguments for the callable
++        :param abandon_on_cancel: ``True`` to return at once when the caller is
++            cancelled, without waiting for the task in the portal to finish
++        :return: the return value of the callable (or the result of awaiting it)
++        :raises RuntimeError: if the portal is not running or if this method is called
++            from within the portal's event loop thread
++        :raises concurrent.futures.CancelledError: if the task in the portal was
++            cancelled by the portal (and not by the caller)
++        :raises BaseException: whatever exception the callable raised
++
++        .. versionadded:: 4.16.0
++
++        """
++        self._check_running()
++        await checkpoint_if_cancelled()
++        state = _AsyncCallState(current_token())
++
++        context = copy_context()
++
++        def spawn() -> None:
++            # Runs in the portal's event loop thread
++            try:
++                # The portal's backend may differ from the caller's one, so set the
++                # current async library of the target's context to the portal's one
++                context.run(set_current_async_library, current_async_library())
++                context.run(
++                    self._task_group.start_soon,
++                    self._run_async_call,
++                    func,
++                    args,
++                    state,
++                )
++            except BaseException as exc:
++                state.exception = exc
++                state.notify_done()
++
++        try:
++            _run_sync_soon(self._token, spawn)
++        except RunFinishedError:
++            raise RuntimeError("This portal is not running") from None
++
++        try:
++            await state.done.wait()
++        except get_cancelled_exc_class():
++            try:
++                _run_sync_soon(self._token, state.request_cancel)
++            except RunFinishedError:
++                pass
++
++            if abandon_on_cancel:
++                raise
++
++            with CancelScope(shield=True):
++                await state.done.wait()
++
++            if state.exception is not None and not state.cancelled:
++                try:
++                    raise state.exception
++                finally:
++                    del state.exception
++
++            raise
++
++        if state.cancelled:
++            raise CancelledError("the task was cancelled in the portal")
++
++        if state.exception is not None:
++            try:
++                raise state.exception
++            finally:
++                del state.exception
++
++        return cast(T_Retval, state.result)
++
+     @overload
+     def start_task_soon(
+         self,
+diff --git a/tests/test_from_thread.py b/tests/test_from_thread.py
+index d46d20e..6b30776 100644
+--- a/tests/test_from_thread.py
++++ b/tests/test_from_thread.py
+@@ -4,11 +4,12 @@ import math
+ import sys
+ import threading
+ import time
+-from collections.abc import AsyncGenerator, Callable, Coroutine
++from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
+ from concurrent import futures
+ from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+ from contextlib import asynccontextmanager, suppress
+ from contextvars import ContextVar
++from functools import partial
+ from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar
+ 
+ import pytest
+@@ -25,6 +26,7 @@ from anyio import (
+     get_available_backends,
+     get_cancelled_exc_class,
+     get_current_task,
++    move_on_after,
+     run,
+     sleep,
+     to_thread,
+@@ -859,3 +861,759 @@ class TestBlockingPortalProvider:
+                 raise RuntimeError("boom")
+ 
+         assert future.cancelled()
++
++
++async def _async_add(a: int, b: int) -> int:
++    await checkpoint()
++    return a + b
++
++
++def _sync_add(a: int, b: int) -> int:
++    return a + b
++
++
++class _CustomError(Exception):
++    def __init__(self, code: int, detail: str) -> None:
++        super().__init__(code, detail)
++        self.code = code
++        self.detail = detail
++
++
++@pytest.fixture(
++    params=[
++        pytest.param(("asyncio", "start"), id="asyncio-portal"),
++        pytest.param(("trio", "start"), id="trio-portal"),
++        pytest.param(("asyncio", "async_with"), id="asyncio-portal-async-with"),
++        pytest.param(("trio", "async_with"), id="trio-portal-async-with"),
++    ]
++)
++def foreign_portal(
++    request: pytest.FixtureRequest,
++) -> Generator[tuple[BlockingPortal, str], None, None]:
++    """
++    A blocking portal running in an event loop of another thread, made either with
++    ``start_blocking_portal()`` or with ``async with BlockingPortal()``.
++
++    """
++    backend, kind = request.param
++    if backend not in get_available_backends():
++        pytest.skip(f"{backend} is not available")
++
++    if kind == "start":
++        with start_blocking_portal(backend) as portal:
++            yield portal, backend
++
++        return
++
++    portal_future: Future[BlockingPortal] = Future()
++
++    async def run_portal() -> None:
++        async with BlockingPortal() as portal_:
++            portal_future.set_result(portal_)
++            await portal_.sleep_until_stopped()
++
++    thread = threading.Thread(
++        target=run, args=(run_portal,), kwargs={"backend": backend}
++    )
++    thread.start()
++    portal = portal_future.result(5)
++    try:
++        yield portal, backend
++    finally:
++        with suppress(RuntimeError):
++            portal.call(portal.stop)
++
++        thread.join(5)
++        assert not thread.is_alive()
++
++
++def _cancelled_exc_class_of(backend: str) -> type[BaseException]:
++    if backend == "trio":
++        import trio
++
++        return trio.Cancelled
++
++    import asyncio
++
++    return asyncio.CancelledError
++
++
++async def _wait_until(predicate: Callable[[], bool], timeout: float = 5) -> None:
++    with fail_after(timeout):
++        while not predicate():
++            await sleep(0.01)
++
++
++class TestCallAsync:
++    """Tests for :meth:`BlockingPortal.call_async`."""
++
++    # FR1: results
++
++    async def test_coroutine_function(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        assert await portal.call_async(_async_add, 1, 2) == 3
++
++    async def test_plain_function(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        assert await portal.call_async(_sync_add, 1, 2) == 3
++
++    async def test_callable_returning_coroutine(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        assert await portal.call_async(lambda: _async_add(3, 4)) == 7
++        assert await portal.call_async(partial(_async_add, 5), 6) == 11
++
++    async def test_non_coro_awaitable(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        @return_non_coro_awaitable
++        async def func() -> str:
++            return "test"
++
++        portal, _ = foreign_portal
++        assert await portal.call_async(func) == "test"
++
++    async def test_identity_none_and_argument_order(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        obj = object()
++
++        async def return_it(value: object) -> object:
++            await checkpoint()
++            return value
++
++        def return_nothing() -> None:
++            pass
++
++        assert await portal.call_async(return_it, obj) is obj
++        assert await portal.call_async(return_nothing) is None
++        assert await portal.call_async(lambda *args: args, 1, "b", 3.0, None) == (
++            1,
++            "b",
++            3.0,
++            None,
++        )
++
++    # FR2: the target runs in the portal, as a task of the portal's backend
++
++    async def test_runs_in_portal_thread(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++
++        async def async_thread_id() -> int:
++            return threading.get_ident()
++
++        caller_thread = threading.get_ident()
++        portal_thread = await portal.call_async(threading.get_ident)
++        assert portal_thread != caller_thread
++        assert await portal.call_async(async_thread_id) == portal_thread
++
++    async def test_portal_backend_features(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, portal_backend = foreign_portal
++        sniffio = pytest.importorskip("sniffio")
++
++        async def target() -> tuple[str, type[BaseException], list[int], int, bool]:
++            assert sniffio.current_async_library() == portal_backend
++            assert get_current_task() is not None
++            results: list[int] = []
++            event = Event()
++
++            async def child(value: int) -> None:
++                await event.wait()
++                results.append(value)
++
++            async with create_task_group() as tg:
++                tg.start_soon(child, 1)
++                tg.start_soon(child, 2)
++                await sleep(0.01)
++                event.set()
++
++            with move_on_after(0.01) as scope:
++                await sleep(5)
++
++            with CancelScope() as inner:
++                inner.cancel()
++                await sleep(5)
++
++            worker_thread = await to_thread.run_sync(threading.get_ident)
++            assert inner.cancelled_caught
++            return (
++                sniffio.current_async_library(),
++                get_cancelled_exc_class(),
++                sorted(results),
++                worker_thread,
++                scope.cancelled_caught,
++            )
++
++        library, exc_class, results, worker_thread, timed_out = (
++            await portal.call_async(target)
++        )
++        assert library == portal_backend
++        assert exc_class is _cancelled_exc_class_of(portal_backend)
++        assert results == [1, 2]
++        assert worker_thread != threading.get_ident()
++        assert timed_out
++
++    # FR3: exceptions
++
++    async def test_exception_from_coroutine(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++
++        async def raise_custom() -> NoReturn:
++            await checkpoint()
++            raise _CustomError(42, "boom")
++
++        with pytest.raises(_CustomError) as exc:
++            await portal.call_async(raise_custom)
++
++        assert exc.value.args == (42, "boom")
++        assert exc.value.code == 42
++        assert exc.value.detail == "boom"
++        assert await portal.call_async(_sync_add, 1, 1) == 2
++
++    async def test_exception_from_plain_function(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++
++        def raise_custom() -> NoReturn:
++            raise _CustomError(7, "sync")
++
++        with pytest.raises(_CustomError) as exc:
++            await portal.call_async(raise_custom)
++
++        assert exc.value.code == 7
++        with pytest.raises(KeyError) as key_exc:
++            await portal.call_async({}.__getitem__, "missing")
++
++        assert key_exc.value.args == ("missing",)
++        assert await portal.call_async(_sync_add, 2, 2) == 4
++
++    # FR4: context variables
++
++    async def test_contextvars(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        var: ContextVar[str] = ContextVar("var", default="default")
++
++        def sync_get_and_set() -> str:
++            value = var.get()
++            var.set("changed by sync target")
++            return value
++
++        async def async_get_and_set() -> str:
++            await checkpoint()
++            value = var.get()
++            var.set("changed by async target")
++            return value
++
++        var.set("caller")
++        assert await portal.call_async(sync_get_and_set) == "caller"
++        assert var.get() == "caller"
++        assert await portal.call_async(async_get_and_set) == "caller"
++        assert var.get() == "caller"
++
++    async def test_contextvars_concurrent(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        var: ContextVar[int] = ContextVar("var")
++        results: dict[int, int] = {}
++
++        async def target() -> int:
++            await sleep(0.05)
++            return var.get()
++
++        async def caller(i: int) -> None:
++            var.set(i)
++            results[i] = await portal.call_async(target)
++
++        async with create_task_group() as tg:
++            for i in range(5):
++                tg.start_soon(caller, i)
++
++        assert results == {i: i for i in range(5)}
++
++    # FR5: no blocking of the caller's loop, concurrency
++
++    async def test_caller_loop_not_blocked(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        portal_event = await portal.call_async(Event)
++
++        async def target() -> str:
++            await portal_event.wait()
++            return "done"
++
++        async def setter() -> None:
++            await sleep(0.05)
++            await portal.call_async(portal_event.set)
++
++        async with create_task_group() as tg:
++            tg.start_soon(setter)
++            with fail_after(5):
++                assert await portal.call_async(target) == "done"
++
++    async def test_many_concurrent_calls(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        count = 20
++        running = 0
++        all_running = await portal.call_async(Event)
++        results: dict[int, int] = {}
++
++        async def target(i: int) -> int:
++            nonlocal running
++            running += 1
++            if running == count:
++                all_running.set()
++
++            await all_running.wait()
++            return i * 10
++
++        async def caller(i: int) -> None:
++            results[i] = await portal.call_async(target, i)
++
++        with fail_after(10):
++            async with create_task_group() as tg:
++                for i in range(count):
++                    tg.start_soon(caller, i)
++
++        assert results == {i: i * 10 for i in range(count)}
++
++    @pytest.mark.usefixtures("deactivate_blockbuster")
++    def test_calls_from_several_loops_and_threads(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        participants = 3
++        arrived = 0
++        all_arrived = portal.call(Event)
++        results: dict[str, object] = {}
++        errors: list[BaseException] = []
++
++        async def target(label: str) -> str:
++            nonlocal arrived
++            arrived += 1
++            if arrived == participants:
++                all_arrived.set()
++
++            with fail_after(10):
++                await all_arrived.wait()
++
++            return label
++
++        async def async_caller(label: str) -> None:
++            results[label] = await portal.call_async(target, label)
++
++        def run_thread(label: str, backend: str | None) -> None:
++            try:
++                if backend is None:
++                    results[label] = portal.call(target, label)
++                else:
++                    run(async_caller, label, backend=backend)
++            except BaseException as exc:
++                errors.append(exc)
++
++        callers = [("asyncio", "asyncio"), ("plain", None)]
++        if "trio" in get_available_backends():
++            callers.append(("trio", "trio"))
++        else:
++            callers.append(("asyncio2", "asyncio"))
++
++        threads = [
++            threading.Thread(target=run_thread, args=caller) for caller in callers
++        ]
++        for thread in threads:
++            thread.start()
++
++        for thread in threads:
++            thread.join(15)
++
++        assert not errors
++        assert results == {label: label for label, _ in callers}
++
++    # FR6: cancellation of the caller (default)
++
++    async def test_cancel_reaches_target(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, portal_backend = foreign_portal
++        started = threading.Event()
++        caught: list[type[BaseException]] = []
++        finalized = threading.Event()
++
++        async def target() -> None:
++            started.set()
++            try:
++                await sleep(10)
++            except BaseException as exc:
++                caught.append(type(exc))
++                raise
++            finally:
++                finalized.set()
++
++        reached = False
++        with fail_after(5):
++            with CancelScope() as scope:
++                async with create_task_group() as tg:
++                    tg.start_soon(portal.call_async, target)
++                    await _wait_until(started.is_set)
++                    scope.cancel()
++
++                reached = True
++
++        assert not reached
++        assert scope.cancelled_caught
++        assert finalized.is_set()
++        assert caught == [_cancelled_exc_class_of(portal_backend)]
++        assert await portal.call_async(_sync_add, 1, 2) == 3
++
++    async def test_cancel_cleanup_error_raised(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++
++        async def target() -> None:
++            try:
++                await sleep(10)
++            finally:
++                raise _CustomError(1, "cleanup failed")
++
++        with pytest.raises(_CustomError, match="cleanup failed"):
++            with fail_after(0.1):
++                await portal.call_async(target)
++
++    async def test_cancel_target_returns_value(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, portal_backend = foreign_portal
++        exc_class = _cancelled_exc_class_of(portal_backend)
++
++        async def target() -> str:
++            try:
++                await sleep(10)
++            except exc_class:
++                return "swallowed"
++
++            return "not cancelled"
++
++        reached = False
++        with move_on_after(0.1) as scope:
++            await portal.call_async(target)
++            reached = True
++
++        assert not reached
++        assert scope.cancelled_caught
++
++    async def test_cancel_fail_after(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        with pytest.raises(TimeoutError):
++            with fail_after(0.1):
++                await portal.call_async(sleep, 10)
++
++    async def test_cancel_task_group(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        started = threading.Event()
++
++        async def target() -> None:
++            started.set()
++            await sleep(10)
++
++        with fail_after(5):
++            async with create_task_group() as tg:
++                tg.start_soon(portal.call_async, target)
++                await _wait_until(started.is_set)
++                tg.cancel_scope.cancel()
++
++    async def test_cancel_waits_for_slow_cleanup(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        cleanup_done = threading.Event()
++
++        async def target() -> None:
++            try:
++                await sleep(10)
++            finally:
++                with CancelScope(shield=True):
++                    await sleep(0.3)
++
++                cleanup_done.set()
++
++        with move_on_after(0.05):
++            await portal.call_async(target)
++
++        assert cleanup_done.is_set()
++
++    async def test_already_cancelled(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        ran: list[str] = []
++
++        async def async_target() -> None:
++            ran.append("async start")
++            await sleep(1)
++            ran.append("async end")
++
++        def sync_target() -> None:
++            ran.append("sync")
++
++        reached = False
++        with CancelScope() as scope:
++            scope.cancel()
++            await portal.call_async(sync_target)
++            reached = True
++
++        assert not reached
++        with CancelScope() as scope:
++            scope.cancel()
++            await portal.call_async(async_target)
++            reached = True
++
++        assert not reached
++        # Give the portal a chance to run anything that was wrongly scheduled
++        await portal.call_async(sleep, 0.05)
++        assert "sync" not in ran
++        assert "async end" not in ran
++
++    @pytest.mark.usefixtures("deactivate_blockbuster")
++    async def test_cancel_while_portal_busy(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        blocking = threading.Event()
++        release = threading.Event()
++        ticks = 0
++
++        def block_portal() -> None:
++            blocking.set()
++            release.wait(10)
++
++        async def ticker() -> None:
++            nonlocal ticks
++            while not release.is_set():
++                ticks += 1
++                await sleep(0.01)
++
++        async def releaser() -> None:
++            await sleep(0.4)
++            release.set()
++
++        with fail_after(10):
++            async with create_task_group() as tg:
++                tg.start_soon(portal.call_async, block_portal)
++                await _wait_until(blocking.is_set)
++                tg.start_soon(ticker)
++                tg.start_soon(releaser)
++                with move_on_after(0.1) as scope:
++                    await portal.call_async(sleep, 10)
++
++                # The caller waits for the (blocked) portal to process the target
++                assert release.is_set()
++                assert scope.cancelled_caught
++                assert ticks > 5
++
++        assert await portal.call_async(_sync_add, 1, 2) == 3
++
++    # FR7: cancellation with abandon_on_cancel=True
++
++    async def test_abandon_slow_cleanup(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        cleanup_done = threading.Event()
++
++        async def target() -> None:
++            try:
++                await sleep(10)
++            finally:
++                with CancelScope(shield=True):
++                    await sleep(0.3)
++
++                cleanup_done.set()
++                raise _CustomError(2, "ignored")
++
++        reached = False
++        with move_on_after(0.05) as scope:
++            await portal.call_async(target, abandon_on_cancel=True)
++            reached = True
++
++        assert not reached
++        assert scope.cancelled_caught
++        assert not cleanup_done.is_set()
++        await _wait_until(cleanup_done.is_set)
++        # The portal keeps working and the error does not crash it
++        await sleep(0.05)
++        assert await portal.call_async(_sync_add, 1, 2) == 3
++
++    async def test_abandon_return_value_ignored(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, portal_backend = foreign_portal
++        exc_class = _cancelled_exc_class_of(portal_backend)
++        done = threading.Event()
++
++        async def target() -> str:
++            try:
++                await sleep(10)
++            except exc_class:
++                with CancelScope(shield=True):
++                    await sleep(0.1)
++
++                done.set()
++                return "ignored"
++
++            return "not cancelled"
++
++        with pytest.raises(TimeoutError):
++            with fail_after(0.05):
++                await portal.call_async(target, abandon_on_cancel=True)
++
++        await _wait_until(done.is_set)
++
++    @pytest.mark.usefixtures("deactivate_blockbuster")
++    async def test_abandon_while_portal_busy(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        blocking = threading.Event()
++        release = threading.Event()
++
++        def block_portal() -> None:
++            blocking.set()
++            release.wait(10)
++
++        try:
++            async with create_task_group() as tg:
++                tg.start_soon(portal.call_async, block_portal)
++                await _wait_until(blocking.is_set)
++                with move_on_after(0.1) as scope:
++                    await portal.call_async(sleep, 10, abandon_on_cancel=True)
++
++                assert scope.cancelled_caught
++                assert not release.is_set()
++                release.set()
++        finally:
++            release.set()
++
++        assert await portal.call_async(_sync_add, 1, 2) == 3
++
++    async def test_abandon_without_cancellation(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        assert await portal.call_async(_async_add, 1, 2, abandon_on_cancel=True) == 3
++
++        def raise_custom(code: int, detail: str) -> NoReturn:
++            raise _CustomError(code, detail)
++
++        with pytest.raises(_CustomError) as exc:
++            await portal.call_async(raise_custom, 3, "x", abandon_on_cancel=True)
++
++        assert exc.value.code == 3
++
++    # FR9: errors of use
++
++    async def test_stopped_portal(self) -> None:
++        async with BlockingPortal() as portal:
++            pass
++
++        with pytest.raises(RuntimeError, match="This portal is not running"):
++            await portal.call_async(_sync_add, 1, 2)
++
++    async def test_stopped_foreign_portal(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        await portal.call_async(portal.stop)
++        with pytest.raises(RuntimeError, match="This portal is not running"):
++            await portal.call_async(_sync_add, 1, 2)
++
++    async def test_call_from_portal_thread(self) -> None:
++        ran = False
++
++        def target() -> None:
++            nonlocal ran
++            ran = True
++
++        async with BlockingPortal() as portal:
++            with pytest.raises(
++                RuntimeError, match="cannot be called from the event loop thread"
++            ):
++                await portal.call_async(target)
++
++            assert not ran
++            # The portal is still usable
++            assert await to_thread.run_sync(portal.call, _sync_add, 1, 2) == 3
++
++    async def test_call_from_portal_task(
++        self, foreign_portal: tuple[BlockingPortal, str]
++    ) -> None:
++        portal, _ = foreign_portal
++        with pytest.raises(
++            RuntimeError, match="cannot be called from the event loop thread"
++        ):
++            await portal.call_async(portal.call_async, _sync_add, 1, 2)
++
++        assert await portal.call_async(_sync_add, 1, 2) == 3
++
++
++@pytest.mark.usefixtures("deactivate_blockbuster")
++@pytest.mark.parametrize("portal_backend", ["asyncio", "trio"])
++def test_cancel_start_task_soon_future_portal_busy(portal_backend: str) -> None:
++    """FR8: Future.cancel() of start_task_soon() must not wait for a busy portal."""
++    if portal_backend not in get_available_backends():
++        pytest.skip(f"{portal_backend} is not available")
++
++    blocking = threading.Event()
++    release = threading.Event()
++    finalized = threading.Event()
++
++    def block_portal() -> None:
++        blocking.set()
++        release.wait(10)
++
++    async def target() -> None:
++        try:
++            await sleep(10)
++        finally:
++            finalized.set()
++
++    with start_blocking_portal(portal_backend) as portal:
++        # A task that is waiting normally
++        future = portal.start_task_soon(target)
++        portal.call(wait_all_tasks_blocked)
++        try:
++            blocker = portal.start_task_soon(block_portal)
++            assert blocking.wait(5)
++            start = time.monotonic()
++            assert future.cancel() is True
++            assert time.monotonic() - start < 1
++            assert not finalized.is_set()
++        finally:
++            release.set()
++
++        assert finalized.wait(5)
++        blocker.result(5)
++        assert future.cancelled()
++        assert portal.call(_sync_add, 1, 2) == 3

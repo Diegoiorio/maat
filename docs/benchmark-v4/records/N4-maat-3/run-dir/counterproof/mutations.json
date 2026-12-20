@@ -1,0 +1,18 @@
+[
+  {
+    "id": "T1",
+    "file": "pkg/yqlib/operator_if_then_else.go",
+    "simbolo": "ifThenElseOperator",
+    "mutazione": {
+      "cerca": "isTruthyNode(conditionResult)",
+      "sostituisci": "!isTruthyNode(conditionResult)"
+    },
+    "test": {
+      "percorso": "pkg/yqlib/operator_if_then_else_test.go"
+    },
+    "rosso_se": {
+      "test_id": "pkg/yqlib/operator_if_then_else_test.go::TestIfThenElseOperatorScenarios",
+      "asserzione": "desc: first truthy condition wins"
+    }
+  }
+]

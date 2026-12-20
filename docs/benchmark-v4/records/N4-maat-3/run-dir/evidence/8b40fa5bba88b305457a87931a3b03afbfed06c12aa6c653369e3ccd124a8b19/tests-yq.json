@@ -1,0 +1,16 @@
+{
+ "gate": "tests-yq",
+ "esito": "FAIL",
+ "comando": "cd '/home/bench/bench4-run/home/copies/N4-maat-3' && python3 .claude/bench/go-junit.py '<report>' && go vet ./... && : 'pkg/yqlib/expression_parser_test.go' 'pkg/yqlib/operator_if_then_else_test.go'",
+ "exit": 1,
+ "durata_s": 1.0,
+ "report": "tests-yq.junit.xml",
+ "riepilogo": "365 tests, 3 failed, 0 errors, 0 skipped",
+ "motivo": "",
+ "file": [
+  "pkg/yqlib/expression_parser_test.go",
+  "pkg/yqlib/operator_if_then_else_test.go"
+ ],
+ "chiave": "8b40fa5bba88b305457a87931a3b03afbfed06c12aa6c653369e3ccd124a8b19",
+ "eseguito_il": "2026-12-19T15:00:47Z"
+}

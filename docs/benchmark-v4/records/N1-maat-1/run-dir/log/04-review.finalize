@@ -1,0 +1,3 @@
+finalize: Evidence composed — 11 requirements, 11 not covered
+finalize: esito=IMPLEMENTED — confirmed: gates tests-anyio at the current key (evidence/020aa7ac1383…), counterproofs red on assertion
+exit=0

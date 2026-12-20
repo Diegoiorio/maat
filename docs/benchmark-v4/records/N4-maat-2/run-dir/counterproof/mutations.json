@@ -1,0 +1,18 @@
+[
+  {
+    "id": "T1",
+    "file": "pkg/yqlib/operator_conditional.go",
+    "simbolo": "conditionalIfOperator",
+    "mutazione": {
+      "cerca": "isTruthyNode(condition)",
+      "sostituisci": "true"
+    },
+    "test": {
+      "percorso": "pkg/yqlib/operator_conditional_test.go"
+    },
+    "rosso_se": {
+      "test_id": "pkg/yqlib/operator_conditional_test.go::TestConditionalOperatorScenarios",
+      "asserzione": "desc:"
+    }
+  }
+]

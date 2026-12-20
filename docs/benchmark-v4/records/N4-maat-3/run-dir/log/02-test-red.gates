@@ -1,0 +1,4 @@
+tests-yq: FAIL (eseguito) — 365 tests, 3 failed, 0 errors, 0 skipped
+controlli-yq: PASS (eseguito) — 2 entries run, 0 failed, 0 skipped
+gates: esito=FAIL chiave=8b40fa5bba88b305457a87931a3b03afbfed06c12aa6c653369e3ccd124a8b19 evidence=/home/bench/bench4-run/home/copies/N4-maat-3/.claude/.ai-workflow/spec-if-then-else.run/evidence/8b40fa5bba88b305457a87931a3b03afbfed06c12aa6c653369e3ccd124a8b19
+exit=1 livello=std (test-red: the acceptance tests must be red)

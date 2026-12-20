@@ -1,0 +1,4 @@
+/maat:full-implementation-cycle --worker=review header-size
+
+DEVIAZIONI DIFENSIVE (driver, run-phase.sh): .claude/.ai-workflow/spec-header-size.run/log/deviazioni-difensive.txt — deviations from the plan declared «defensive: » (or «difensiva: ») by implement/fix, which did not stop the cycle (label, text). Pass them to implementation-review-cycle to judge: if one of these deviations is not purely defensive (it changes an observable behaviour, an API contract, an expected visible string, the permissions or the data written in the cases the plan foresees), it is a major finding.
+05-fix	defensive: src/proto/h1/io.rs:206 — lint attribute #[allow(unused_variables)] on the if-let statement so the T2 mutation compiles under deny(warnings) without the tracing feature — lint-only, no change to generated code, behaviour or P3 lines

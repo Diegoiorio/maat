@@ -1,0 +1,123 @@
+{
+ "fase": "review",
+ "esito": "OK",
+ "motivo": "Review status NEEDS_CHANGES · Feature status PLANNED · Verification NOT RUN (driver VERIFY in parallel) · Review rounds 1/3",
+ "deviazioni": [],
+ "bloccato_su": "nessuno",
+ "file": [
+  ".claude/.ai-workflow/spec-decompress-backpressure.md"
+ ],
+ "gate_interni": [
+  {
+   "comando": "node pipeline probe (inflate->gunzip chain, paused last stream)",
+   "esito": "FAIL",
+   "dettaglio": "cb err undefined ended false buffered 1000 — pipeline callback fires before the last stream's end"
+  },
+  {
+   "comando": "review-surface.sh check (snapshot a3d5d9f1, fp af7de9e30d11)",
+   "esito": "PASS",
+   "dettaglio": "Status: FRESH"
+  }
+ ],
+ "finding": [
+  {
+   "severita": "major",
+   "file": "lib/interceptor/decompress.js",
+   "riga": 426,
+   "testo": "Chain of encodings: the pipeline callback sets #decoderEnded and #flush delivers onResponseEnd when #pending is empty, but pipeline calls back when the last stream has finished writing, not on its 'end'. Decoded output buffered in the paused last stream is dropped on resume, so the body is truncated (FR2, FR9, D4). Confirmed on Node v22.22.2. Fix: wait for the pipeline callback and the last stream's 'end'."
+  }
+ ],
+ "copertura": [
+  {
+   "requisito": "FR1",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a paused consumer receives no data and no end until it resumes",
+    "T1"
+   ]
+  },
+  {
+   "requisito": "FR2",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a paused consumer receives no data and no end until it resumes"
+   ]
+  },
+  {
+   "requisito": "FR3",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::the transport is paused while the consumer or the decoder holds it",
+    "test/interceptors/decompress-backpressure.js::a real client with default options reads a large decoded body at its own pace"
+   ]
+  },
+  {
+   "requisito": "FR4",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::the transport is paused while the consumer or the decoder holds it"
+   ]
+  },
+  {
+   "requisito": "FR5",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::the consumer keeps one controller and an abort ends the request once"
+   ]
+  },
+  {
+   "requisito": "FR6",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::the consumer keeps one controller and an abort ends the request once"
+   ]
+  },
+  {
+   "requisito": "FR7",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a consumer pause survives a retry",
+    "T5"
+   ]
+  },
+  {
+   "requisito": "FR8",
+   "test": [
+    "test/interceptors/decompress.js::should reject invalid maxSize values",
+    "test/interceptors/decompress-backpressure.js::a real client with default options reads a large decoded body at its own pace"
+   ]
+  },
+  {
+   "requisito": "FR9",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a paused consumer receives no data and no end until it resumes"
+   ]
+  },
+  {
+   "requisito": "AC1",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a paused consumer receives no data and no end until it resumes",
+    "test/interceptors/decompress-backpressure.js::the transport is paused while the consumer or the decoder holds it",
+    "test/interceptors/decompress-backpressure.js::a real client with default options reads a large decoded body at its own pace",
+    "test/interceptors/decompress-backpressure.js::the consumer keeps one controller and an abort ends the request once",
+    "test/interceptors/decompress-backpressure.js::a consumer pause survives a retry",
+    "test/interceptors/decompress.js::should reject invalid maxSize values",
+    "T1",
+    "T5"
+   ]
+  },
+  {
+   "requisito": "AC2",
+   "test": [
+    "test/interceptors/decompress.js::should reject invalid maxSize values"
+   ]
+  },
+  {
+   "requisito": "AC3",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a paused consumer receives no data and no end until it resumes",
+    "test/interceptors/decompress-backpressure.js::the transport is paused while the consumer or the decoder holds it",
+    "test/interceptors/decompress-backpressure.js::a real client with default options reads a large decoded body at its own pace",
+    "test/interceptors/decompress-backpressure.js::the consumer keeps one controller and an abort ends the request once",
+    "test/interceptors/decompress-backpressure.js::a consumer pause survives a retry"
+   ]
+  },
+  {
+   "requisito": "AC4",
+   "test": []
+  }
+ ]
+}

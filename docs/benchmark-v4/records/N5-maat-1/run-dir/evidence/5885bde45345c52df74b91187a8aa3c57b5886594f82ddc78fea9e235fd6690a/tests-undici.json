@@ -1,0 +1,19 @@
+{
+ "gate": "tests-undici",
+ "esito": "PASS",
+ "comando": "cd '/home/bench/bench4-run/home/copies/N5-maat-1' && python3 .claude/bench/node-junit.py '<report>' 'test/interceptors/decompress-backpressure.js' 'test/interceptors/decompress.js' 'test/retry-handler-controller-proxy.js' 'test/retry-handler.js' 'test/retry-handler2.js'",
+ "exit": 0,
+ "durata_s": 44.2,
+ "report": "tests-undici.junit.xml",
+ "riepilogo": "460 tests, 0 failed, 0 errors, 3 skipped",
+ "motivo": "",
+ "file": [
+  "test/interceptors/decompress-backpressure.js",
+  "test/interceptors/decompress.js",
+  "test/retry-handler-controller-proxy.js",
+  "test/retry-handler.js",
+  "test/retry-handler2.js"
+ ],
+ "chiave": "5885bde45345c52df74b91187a8aa3c57b5886594f82ddc78fea9e235fd6690a",
+ "eseguito_il": "2026-12-19T01:12:51Z"
+}

@@ -1,0 +1,112 @@
+{
+ "fase": "review",
+ "esito": "OK",
+ "motivo": "Review status APPROVED · Feature status IMPLEMENTED · Verification VERIFIED (provisional: driver VERIFY in parallel) · Review rounds 2/3",
+ "deviazioni": [],
+ "bloccato_su": "nessuno",
+ "file": [
+  ".claude/.ai-workflow/spec-decompress-backpressure.md"
+ ],
+ "gate_interni": [
+  {
+   "comando": "node --test test/retry-handler-controller-proxy.js test/retry-handler.js test/retry-handler2.js test/retry-agent.js test/client-retry-resume-backpressure.js",
+   "esito": "PASS",
+   "dettaglio": "# tests 55 # pass 55 # fail 0"
+  },
+  {
+   "comando": "review-surface.sh check (tree c2a6b27, fp 4dc56f84c07f)",
+   "esito": "PASS",
+   "dettaglio": "Status: FRESH"
+  }
+ ],
+ "finding": [],
+ "copertura": [
+  {
+   "requisito": "FR1",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a paused consumer receives no data and no end until it resumes",
+    "T1"
+   ]
+  },
+  {
+   "requisito": "FR2",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a paused consumer receives no data and no end until it resumes",
+    "T1"
+   ]
+  },
+  {
+   "requisito": "FR3",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::the transport is paused while the consumer or the decoder holds it",
+    "test/interceptors/decompress-backpressure.js::a real client with default options reads a large decoded body at its own pace"
+   ]
+  },
+  {
+   "requisito": "FR4",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::the transport is paused while the consumer or the decoder holds it"
+   ]
+  },
+  {
+   "requisito": "FR5",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::the consumer keeps one controller and an abort ends the request once"
+   ]
+  },
+  {
+   "requisito": "FR6",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::the consumer keeps one controller and an abort ends the request once"
+   ]
+  },
+  {
+   "requisito": "FR7",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a consumer pause survives a retry",
+    "T5"
+   ]
+  },
+  {
+   "requisito": "FR8",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a real client with default options reads a large decoded body at its own pace",
+    "test/interceptors/decompress.js::should reject invalid maxSize values"
+   ]
+  },
+  {
+   "requisito": "FR9",
+   "test": [
+    "test/interceptors/decompress-backpressure.js::a paused consumer receives no data and no end until it resumes",
+    "T1"
+   ]
+  },
+  {
+   "requisito": "AC1",
+   "test": [
+    "test/interceptors/decompress-backpressure.js",
+    "test/interceptors/decompress.js::should reject invalid maxSize values",
+    "T1",
+    "T5"
+   ]
+  },
+  {
+   "requisito": "AC2",
+   "test": [
+    "test/interceptors/decompress.js::should reject invalid maxSize values"
+   ]
+  },
+  {
+   "requisito": "AC3",
+   "test": [
+    "test/interceptors/decompress-backpressure.js",
+    "T1",
+    "T5"
+   ]
+  },
+  {
+   "requisito": "AC4",
+   "test": []
+  }
+ ]
+}

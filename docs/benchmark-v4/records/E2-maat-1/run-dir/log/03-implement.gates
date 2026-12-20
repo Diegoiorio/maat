@@ -1,0 +1,4 @@
+tests-git-extras: PASS (eseguito) — 81 tests, 0 failed, 0 errors, 6 skipped
+controlli-git-extras: PASS (eseguito) — 1 entries run, 0 failed, 0 skipped
+gates: esito=PASS chiave=e2331b29085c2b2ec90c58d0c96ed53ce05f1d9283920e9fe4cff9b4935f78ea evidence=/home/bench/bench4-run/home/copies/E2-maat-1/.claude/.ai-workflow/spec-changelog-exclude.run/evidence/e2331b29085c2b2ec90c58d0c96ed53ce05f1d9283920e9fe4cff9b4935f78ea
+exit=0 livello=std

@@ -1,0 +1,2 @@
+std
+tests/git-changelog.bats

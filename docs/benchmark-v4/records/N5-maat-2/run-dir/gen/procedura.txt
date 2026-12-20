@@ -1,0 +1,13 @@
+Plan format: 2
+Impronta piano: b6c742b8542e
+Test level: std
+vitest: (nessuno)
+pytest: test/interceptors/decompress-backpressure.js test/interceptors/decompress.js
+altri: (nessuno)
+cmd pytest: python3 .claude/bench/node-junit.py /home/bench/bench4-run/home/copies/N5-maat-2/.claude/.ai-workflow/spec-decompress-backpressure.run/gen/tests-undici.junit.xml 'test/interceptors/decompress-backpressure.js' 'test/interceptors/decompress.js'
+cmd counterproof: PROJECT_ROOT=/home/bench/bench4-run/home/copies/N5-maat-2 MAAT_CONFIG=/home/bench/bench4-run/home/copies/N5-maat-2/.claude/maat.json bash /home/bench/bench-run-config/plugins/cache/maat/maat/1.9.8/scripts/counterproof.sh /home/bench/bench4-run/home/copies/N5-maat-2/.claude/.ai-workflow/spec-decompress-backpressure.run/counterproof/mutations.json
+mutazioni: 1
+blocco B1: scrive=lib/interceptor/decompress.js · dopo=nessuno
+blocco B2: scrive=lib/handler/retry-handler.js · dopo=nessuno
+blocco B3: scrive=test/interceptors/decompress-backpressure.js,test/interceptors/decompress.js · dopo=nessuno
+blocco B4: scrive=docs/docs/api/Interceptors.md,types/interceptors.d.ts · dopo=B1

@@ -1,0 +1,7 @@
+schema=gates-1
+tree=336019700a447af8f8ca65676c9d3326f9373a9b
+livello=std
+cmd.tests-anyio=cd '<repo>' && <repo>/.venv/bin/python -m pytest -q -p no:cacheprovider -o timeout=120 --ignore=tests/test_sockets.py --deselect=tests/test_lazyimport.py::test_sourceless_install --deselect=tests/test_pytest_plugin.py::test_keyboardinterrupt_during_test --deselect=tests/test_pytest_plugin.py::test_dynamic_async_fixture_access_does_not_hang --junitxml='<report>' tests && : 'tests/streams/test_buffered.py' 'tests/streams/test_file.py' 'tests/streams/test_memory.py' 'tests/streams/test_stapled.py' 'tests/streams/test_text.py' 'tests/streams/test_tls.py' 'tests/test_all_attributes.py' 'tests/test_concurrency_utils.py' 'tests/test_contextmanagers.py' 'tests/test_debugging.py' 'tests/test_eventloop.py' 'tests/test_fileio.py' 'tests/test_from_thread.py' 'tests/test_functools.py' 'tests/test_futures.py' 'tests/test_itertools.py' 'tests/test_lazyimport.py' 'tests/test_lowlevel.py' 'tests/test_pytest_plugin.py' 'tests/test_signals.py' 'tests/test_sockets.py' 'tests/test_subprocesses.py' 'tests/test_synchronization.py' 'tests/test_taskgroups.py' 'tests/test_tempfile.py' 'tests/test_to_interpreter.py' 'tests/test_to_process.py' 'tests/test_to_thread.py' 'tests/test_typedattr.py'
+python=Python 3.12.3
+TZ=<non impostata>
+CI=<non impostata>

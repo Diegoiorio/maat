@@ -1,0 +1,33 @@
+{
+  "id": "T1",
+  "file": "src/proto/h1/io.rs",
+  "simbolo": "parse",
+  "mutazione": {
+    "cerca": "if head_len > max_header_size {",
+    "sostituisci": "if false {"
+  },
+  "test": {
+    "percorso": "tests/server.rs"
+  },
+  "rosso_se": {
+    "test_id": "tests/server.rs::max_header_size_server_exact_limit",
+    "asserzione": "max_header_size(36): expected 431"
+  },
+  "esito": "rosso_raccolta",
+  "controprova": "FAIL",
+  "motivo": "the test file fails at collection: no test run",
+  "runner": "pytest",
+  "luogo": "mirror",
+  "comando": "(cd /home/bench/fic-mirror && python3 .claude/bench/cargo-junit.py /tmp/tmp.7TaKLhl9mc/report --features full --tests -- 'max_header_size_server_exact_limit'; r=$?; python3 .claude/bench/junit-name.py /tmp/tmp.7TaKLhl9mc/report 'max_header_size_server_exact_limit'; exit $r)",
+  "rc_runner": 1,
+  "durata_s": 15.2,
+  "duplicato_di": null,
+  "eseguita_per": [
+    "T1"
+  ],
+  "messaggio": "the build failed error: unused variable: `max_header_size` --> src/proto/h1/io.rs:206:29 | 206 | if let Some(max_header_size) = self.max_header_size { | ^^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_max_header_size` | note: the lint level is defined here --> src/lib.rs:5:47 | 5 | #![cfg_attr(all(test, feature = \"full\"), deny(warnings))] | ^^^^^^^^ = note: `#[deny(unused_variables)]` implied by `#[deny(warnings)]` error: unused variable: `head_len` --> src/proto/h1/io.rs:207:25 | 207 | let head_len = before_len.saturating_sub(self.read_buf.len()); | ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_head_len` error: could not compile `hyper` (lib test) due to 2 previous errors warning: build failed, waiting for other jobs to finish... the build failed error: unused variable: `max_header_size` --> src/proto/h1/io.rs:206:29 | 206 | if let Some(max_header_size) = self.max_header_size { | ^^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_max_header_size` | note: the lint level is defined here --> src/lib.rs:5:47 | 5 | #![cfg_attr(all(test, feature = \"full\"), deny(warnings))] | ^^^^^^^^ = note: `#[deny(unused_variables)]` implied by `#[deny(warnings)]` error: unused variable: `head_len` --> src/proto/h1/io.rs:207:25 | 207 | let head_len = before_len.saturating_sub(self.read_buf.len()); | ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_head_len` error: could not compile `hyper` (lib test) due to 2 previous errors warning: build failed, waiting for other jobs to finish...",
+  "output_coda": [
+    "cargo-junit: 2 cases, 2 failed, cargo test exit 101 -> /tmp/tmp.7TaKLhl9mc/report",
+    "junit-name: 0 case(s) named max_header_size_server_exact_limit"
+  ]
+}

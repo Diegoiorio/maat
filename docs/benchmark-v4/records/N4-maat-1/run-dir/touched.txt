@@ -1,0 +1,4 @@
+pkg/yqlib/expression_parser_test.go
+pkg/yqlib/lexer_conditional.go
+pkg/yqlib/operator_if.go
+pkg/yqlib/operator_if_test.go

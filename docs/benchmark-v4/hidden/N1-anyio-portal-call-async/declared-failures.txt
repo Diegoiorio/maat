@@ -1,0 +1,9 @@
+# Declared at the starting commit (protocol, §4a): left out of the project's suite check. Same list as the spec.
+# The whole file: about 460 of its tests fail or error in the isolated network (IPv6, local addresses), and the list
+# is not the same in every run; it does not use blocking portals.
+--ignore=tests/test_sockets.py
+# Needs the network: pip downloads the build dependencies from the package index.
+tests/test_lazyimport.py::test_sourceless_install
+# pytest in a subprocess with a fixed 3-second limit: fail at times on a busy machine (seen in C3 and in a hidden trial).
+tests/test_pytest_plugin.py::test_keyboardinterrupt_during_test
+tests/test_pytest_plugin.py::test_dynamic_async_fixture_access_does_not_hang

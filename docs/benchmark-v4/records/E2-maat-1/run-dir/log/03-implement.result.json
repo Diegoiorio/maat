@@ -1,0 +1,30 @@
+{
+ "fase": "implement",
+ "esito": "OK",
+ "motivo": "batch 1/1 (B1,B2,B3) done, steps P1–P6, 5/5 tests pass in tests/git-changelog.bats, no deviations",
+ "deviazioni": [],
+ "bloccato_su": "nessuno",
+ "file": [
+  "bin/git-changelog",
+  "man/git-changelog.md",
+  "tests/git-changelog.bats"
+ ],
+ "gate_interni": [
+  {
+   "comando": "bash -n bin/git-changelog",
+   "esito": "PASS",
+   "dettaglio": "SYNTAX_OK"
+  },
+  {
+   "comando": "bats tests/git-changelog.bats",
+   "esito": "PASS",
+   "dettaglio": "ok 5 usage lists the exclude option"
+  },
+  {
+   "comando": "suite del livello",
+   "esito": "NOT RUN",
+   "dettaglio": "the driver runs it after the phase"
+  }
+ ],
+ "finding": []
+}

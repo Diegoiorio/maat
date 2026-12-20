@@ -1,0 +1,1 @@
+defensive: lane 1: lib/interceptor/decompress.js:95-113,231-235,212 — optional chaining (`?.`) when reading the transport's controller (`aborted`, `reason`, `rawHeaders`, `rawTrailers`, `pause`/`resume`/`abort`) — this only matters for a transport that never passes a controller; every case in the plan binds one in its first callback, so nothing it covers changes

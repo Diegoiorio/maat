@@ -1,0 +1,64 @@
+{
+  "id": "T5",
+  "file": "lib/handler/retry-handler.js",
+  "simbolo": "attach",
+  "mutazione": {
+    "cerca": "if (this.#paused) controller.pause()",
+    "sostituisci": ""
+  },
+  "test": {
+    "percorso": "test/interceptors/decompress-backpressure.js"
+  },
+  "rosso_se": {
+    "test_id": "test/interceptors/decompress-backpressure.js::a consumer pause survives a retry",
+    "asserzione": "new connection delivered data while paused"
+  },
+  "esito": "rosso_asserzione",
+  "controprova": "PASS",
+  "motivo": "red on the named test and on the expected assertion",
+  "runner": "pytest",
+  "luogo": "mirror",
+  "comando": "(cd /home/bench/fic-mirror && python3 .claude/bench/node-junit.py --only /tmp/tmp.ED7zXi1FZ7/report 'test/interceptors/decompress-backpressure.js::a consumer pause survives a retry')",
+  "rc_runner": 1,
+  "durata_s": 8.6,
+  "duplicato_di": null,
+  "eseguita_per": [
+    "T5"
+  ],
+  "messaggio": "FAIL: a consumer pause survives a retry: new connection delivered data while paused (retry alone: 2 chunks, 1 ends, 0 errors) new connection delivered data while paused (retry alone: 2 chunks, 1 ends, 0 errors) AssertionError [ERR_ASSERTION]: new connection delivered data while paused (retry alone: 2 chunks, 1 ends, 0 errors) at run (test/interceptors/decompress-backpressure.js:724:16) at async TestContext.<anonymous> (test/interceptors/decompress-backpressure.js:745:3) at async Test.run (node:internal/test_runner/test:1054:7) at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) actual: false expected: true (test declared at test/interceptors/decompress-backpressure.js:679)",
+  "output_coda": [
+    "(node:36028) ExperimentalWarning: DecompressInterceptor is experimental and subject to change",
+    "(Use `node --trace-warnings ...` to show where the warning was created)",
+    "✔ a paused consumer receives no data and no end until it resumes (989.00369ms)",
+    "✔ the transport is paused while the consumer or the decoder holds it (211.45254ms)",
+    "✔ a real client with default options reads a large decoded body at its own pace (658.436633ms)",
+    "✔ the consumer keeps one controller and an abort ends the request once (100.968381ms)",
+    "✖ a consumer pause survives a retry (168.266173ms)",
+    "ℹ tests 5",
+    "ℹ suites 0",
+    "ℹ pass 4",
+    "ℹ fail 1",
+    "ℹ cancelled 0",
+    "ℹ skipped 0",
+    "ℹ todo 0",
+    "ℹ duration_ms 7061.513435",
+    "",
+    "✖ failing tests:",
+    "",
+    "test at test/interceptors/decompress-backpressure.js:679:1",
+    "✖ a consumer pause survives a retry (168.266173ms)",
+    "  AssertionError [ERR_ASSERTION]: new connection delivered data while paused (retry alone: 2 chunks, 1 ends, 0 errors)",
+    "      at run (/home/bench/fic-mirror/test/interceptors/decompress-backpressure.js:724:16)",
+    "      at async TestContext.<anonymous> (/home/bench/fic-mirror/test/interceptors/decompress-backpressure.js:745:3)",
+    "      at async Test.run (node:internal/test_runner/test:1054:7)",
+    "      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {",
+    "    generatedMessage: false,",
+    "    code: 'ERR_ASSERTION',",
+    "    actual: false,",
+    "    expected: true,",
+    "    operator: '==',",
+    "    diff: 'simple'",
+    "  }",
+    "node-junit: 1 files, 5 cases, 1 failed, 0 skipped, node exit 1 -> /tmp/tmp.ED7zXi1FZ7/report"
+  ]
+}

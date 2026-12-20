@@ -1,0 +1,12 @@
+classe=RIPRENDIBILE
+regola=aperti
+fase=test-red
+causa=agents or background jobs not collected at the closing of the session: bnu0mow5r
+prova=log/02-test-red.jsonl
+esito=rilancio
+n=1
+n_fase=1
+max=2
+state=2452195116e7
+piano=c31332a95ffe
+rilievi=-;744d47de

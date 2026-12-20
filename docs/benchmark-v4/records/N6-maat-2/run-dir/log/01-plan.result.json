@@ -1,0 +1,43 @@
+{
+ "fase": "plan",
+ "esito": "OK",
+ "motivo": "plan APPROVED after one full round (L1/L2/L3 all approved, 0 blocker/major), Taglia: piena, Test level: std, 5 acceptance tests",
+ "deviazioni": [],
+ "bloccato_su": "nessuno",
+ "file": [
+  ".claude/.ai-workflow/spec-header-size.md"
+ ],
+ "gate_interni": [
+  {
+   "comando": "plan-check.sh skeleton",
+   "esito": "PASS",
+   "dettaglio": "Scheletro: SOTTO IL TETTO"
+  },
+  {
+   "comando": "plan-check.sh lint --baseline",
+   "esito": "PASS",
+   "dettaglio": "lint: OK"
+  },
+  {
+   "comando": "plan-check.sh lint2",
+   "esito": "PASS",
+   "dettaglio": "lint2: OK"
+  },
+  {
+   "comando": "plan-check.sh taglia",
+   "esito": "PASS",
+   "dettaglio": "Taglia: piena — files 7/3 · steps 7/6 · api-contract: declared"
+  },
+  {
+   "comando": "plan-check.sh basis",
+   "esito": "PASS",
+   "dettaglio": "Status: FRESH"
+  },
+  {
+   "comando": "plan-check.sh gen",
+   "esito": "PASS",
+   "dettaglio": "gen exit 0 (2 AVVISO: mutation search not yet in io.rs, expected before implementation)"
+  }
+ ],
+ "finding": []
+}

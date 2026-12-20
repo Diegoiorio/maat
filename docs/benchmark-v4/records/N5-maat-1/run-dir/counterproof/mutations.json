@@ -1,0 +1,34 @@
+[
+  {
+    "id": "T1",
+    "file": "lib/interceptor/decompress.js",
+    "simbolo": "#canDeliver",
+    "mutazione": {
+      "cerca": "return !this.#controller.paused && !this.#terminated",
+      "sostituisci": "return !this.#terminated"
+    },
+    "test": {
+      "percorso": "test/interceptors/decompress-backpressure.js"
+    },
+    "rosso_se": {
+      "test_id": "test/interceptors/decompress-backpressure.js::a paused consumer receives no data and no end until it resumes",
+      "asserzione": "data delivered while paused"
+    }
+  },
+  {
+    "id": "T5",
+    "file": "lib/handler/retry-handler.js",
+    "simbolo": "attach",
+    "mutazione": {
+      "cerca": "if (this.#paused) controller.pause()",
+      "sostituisci": ""
+    },
+    "test": {
+      "percorso": "test/interceptors/decompress-backpressure.js"
+    },
+    "rosso_se": {
+      "test_id": "test/interceptors/decompress-backpressure.js::a consumer pause survives a retry",
+      "asserzione": "new connection delivered data while paused"
+    }
+  }
+]

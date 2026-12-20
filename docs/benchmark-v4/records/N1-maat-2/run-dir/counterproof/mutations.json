@@ -1,0 +1,34 @@
+[
+  {
+    "id": "T3",
+    "file": "src/anyio/from_thread.py",
+    "simbolo": "call_async",
+    "mutazione": {
+      "cerca": "target_scope.cancel(\"the caller was cancelled\")",
+      "sostituisci": "pass"
+    },
+    "test": {
+      "percorso": "tests/test_from_thread.py"
+    },
+    "rosso_se": {
+      "test_id": "tests/test_from_thread.py::TestCallAsync::test_cancel_waits_for_target",
+      "asserzione": "'not cancelled'"
+    }
+  },
+  {
+    "id": "T5",
+    "file": "src/anyio/from_thread.py",
+    "simbolo": "_call_func",
+    "mutazione": {
+      "cerca": "pending_scope.cancel(\"the future was cancelled\")",
+      "sostituisci": "pass"
+    },
+    "test": {
+      "percorso": "tests/test_from_thread.py"
+    },
+    "rosso_se": {
+      "test_id": "tests/test_from_thread.py::TestBlockingPortal::test_start_task_soon_cancel_while_busy",
+      "asserzione": "task not cancelled"
+    }
+  }
+]

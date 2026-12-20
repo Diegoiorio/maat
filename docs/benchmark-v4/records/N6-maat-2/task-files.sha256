@@ -1,0 +1,8 @@
+0fddadc4a72af19b6a57abf1b624530b2b5c3dcf9bad04a1ebd60e78235fe8eb  tasks/N6-hyper-header-size/Cargo.lock
+8f1c8f0d470de6c80a9e19c837d6a5f8b0795cbadb6bea9579849d3d782815aa  tasks/N6-hyper-header-size/adapter/cargo-junit.py
+f34a9bfb09c4e28935e0fc45ab200861bd7c6b480ddb913facd188bdf6ba8beb  tasks/N6-hyper-header-size/adapter/junit-name.py
+3e503ffd2d2f0c135bc5d8c97cba5aff82676478d90cb002333ed9583b92c5a0  tasks/N6-hyper-header-size/exclude.txt
+4710e53739fb57a7193d35fc5e9554814e6b076e5aeee2ce93230f3c63e257ae  tasks/N6-hyper-header-size/maat.json
+84f222551fae56d28c721c1c988a28df3fff61b0b04f233e598d30793717c776  tasks/N6-hyper-header-size/sandbox.env
+8037f8129a8d065597a7181d8a4ecca5a86ca7c138e559a53a01183f3bbbe0ca  tasks/N6-hyper-header-size/setup-env.sh
+5e950eb9f442a82f32264438abd5430d910c4e6ff53ece6a41540156e964c9a1  tasks/N6-hyper-header-size/spec-header-size.md

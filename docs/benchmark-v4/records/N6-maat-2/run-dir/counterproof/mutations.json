@@ -1,0 +1,34 @@
+[
+  {
+    "id": "T1",
+    "file": "src/proto/h1/io.rs",
+    "simbolo": "parse",
+    "mutazione": {
+      "cerca": "if head_len > max_header_size {",
+      "sostituisci": "if false {"
+    },
+    "test": {
+      "percorso": "tests/server.rs"
+    },
+    "rosso_se": {
+      "test_id": "tests/server.rs::max_header_size_server_exact_limit",
+      "asserzione": "max_header_size(36): expected 431"
+    }
+  },
+  {
+    "id": "T2",
+    "file": "src/proto/h1/io.rs",
+    "simbolo": "parse",
+    "mutazione": {
+      "cerca": "if curr_len > max_header_size {",
+      "sostituisci": "if false {"
+    },
+    "test": {
+      "percorso": "tests/server.rs"
+    },
+    "rosso_se": {
+      "test_id": "tests/server.rs::max_header_size_server_refuses_without_waiting",
+      "asserzione": "endless head: expected 431 before the read timeout"
+    }
+  }
+]

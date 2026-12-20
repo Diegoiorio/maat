@@ -1,0 +1,484 @@
+diff --git a/src/client/conn/http1.rs b/src/client/conn/http1.rs
+index 8e59c1f..43c2564 100644
+--- a/src/client/conn/http1.rs
++++ b/src/client/conn/http1.rs
+@@ -132,6 +132,7 @@ pub struct Builder {
+     h1_title_case_headers: bool,
+     h1_preserve_header_case: bool,
+     h1_max_headers: Option<usize>,
++    h1_max_header_size: Option<usize>,
+     #[cfg(feature = "ffi")]
+     h1_preserve_header_order: bool,
+     h1_read_buf_exact_size: Option<usize>,
+@@ -353,6 +354,7 @@ impl Builder {
+             h1_title_case_headers: false,
+             h1_preserve_header_case: false,
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             #[cfg(feature = "ffi")]
+             h1_preserve_header_order: false,
+             h1_max_buf_size: None,
+@@ -501,6 +503,21 @@ impl Builder {
+         self
+     }
+ 
++    /// Set the maximum size of response headers (including the status line) in bytes.
++    ///
++    /// If the server sends headers exceeding this limit, the error "message head is too large"
++    /// is returned.
++    ///
++    /// If not configured, then the [`max_buf_size`](Builder::max_buf_size) will naturally be reached and applied.
++    ///
++    /// This value is also used as the maximum size limit for chunked trailers.
++    ///
++    /// Default is `None`.
++    pub fn max_header_size(&mut self, val: usize) -> &mut Self {
++        self.h1_max_header_size = Some(val);
++        self
++    }
++
+     /// Set whether to support preserving original header order.
+     ///
+     /// Currently, this will record the order in which headers are received, and store this
+@@ -588,6 +605,9 @@ impl Builder {
+             if let Some(max_headers) = opts.h1_max_headers {
+                 conn.set_http1_max_headers(max_headers);
+             }
++            if let Some(max_header_size) = opts.h1_max_header_size {
++                conn.set_http1_max_header_size(max_header_size);
++            }
+             #[cfg(feature = "ffi")]
+             if opts.h1_preserve_header_order {
+                 conn.set_preserve_header_order();
+diff --git a/src/proto/h1/conn.rs b/src/proto/h1/conn.rs
+index 11059cd..8a5a734 100644
+--- a/src/proto/h1/conn.rs
++++ b/src/proto/h1/conn.rs
+@@ -58,6 +58,7 @@ where
+                 method: None,
+                 h1_parser_config: ParserConfig::default(),
+                 h1_max_headers: None,
++                h1_max_header_size: None,
+                 #[cfg(feature = "server")]
+                 h1_header_read_timeout: None,
+                 #[cfg(feature = "server")]
+@@ -141,6 +142,10 @@ where
+         self.state.h1_max_headers = Some(val);
+     }
+ 
++    pub(crate) fn set_http1_max_header_size(&mut self, val: usize) {
++        self.state.h1_max_header_size = Some(val);
++    }
++
+     #[cfg(feature = "server")]
+     pub(crate) fn set_http1_header_read_timeout(&mut self, val: Duration) {
+         self.state.h1_header_read_timeout = Some(val);
+@@ -241,6 +246,7 @@ where
+                 req_method: &mut self.state.method,
+                 h1_parser_config: self.state.h1_parser_config.clone(),
+                 h1_max_headers: self.state.h1_max_headers,
++                h1_max_header_size: self.state.h1_max_header_size,
+                 preserve_header_case: self.state.preserve_header_case,
+                 #[cfg(feature = "ffi")]
+                 preserve_header_order: self.state.preserve_header_order,
+@@ -309,7 +315,7 @@ where
+                 self.try_keep_alive(cx);
+             }
+         } else if msg.expect_continue && msg.head.version.gt(&Version::HTTP_10) {
+-            let h1_max_header_size = None; // TODO: remove this when we land h1_max_header_size support
++            let h1_max_header_size = self.state.h1_max_header_size;
+             self.state.reading = Reading::Continue(Decoder::new(
+                 msg.decode,
+                 self.state.h1_max_headers,
+@@ -317,7 +323,7 @@ where
+             ));
+             wants = wants.add(Wants::EXPECT);
+         } else {
+-            let h1_max_header_size = None; // TODO: remove this when we land h1_max_header_size support
++            let h1_max_header_size = self.state.h1_max_header_size;
+             self.state.reading = Reading::Body(Decoder::new(
+                 msg.decode,
+                 self.state.h1_max_headers,
+@@ -946,6 +952,7 @@ struct State {
+     method: Option<Method>,
+     h1_parser_config: ParserConfig,
+     h1_max_headers: Option<usize>,
++    h1_max_header_size: Option<usize>,
+     #[cfg(feature = "server")]
+     h1_header_read_timeout: Option<Duration>,
+     #[cfg(feature = "server")]
+diff --git a/src/proto/h1/io.rs b/src/proto/h1/io.rs
+index ab7438a..bcd0204 100644
+--- a/src/proto/h1/io.rs
++++ b/src/proto/h1/io.rs
+@@ -188,6 +188,7 @@ where
+                     req_method: parse_ctx.req_method,
+                     h1_parser_config: parse_ctx.h1_parser_config.clone(),
+                     h1_max_headers: parse_ctx.h1_max_headers,
++                    h1_max_header_size: parse_ctx.h1_max_header_size,
+                     preserve_header_case: parse_ctx.preserve_header_case,
+                     #[cfg(feature = "ffi")]
+                     preserve_header_order: parse_ctx.preserve_header_order,
+@@ -200,8 +201,14 @@ where
+                 self.partial_len = None;
+                 return Poll::Ready(Ok(msg));
+             } else {
+-                let max = self.read_buf_strategy.max();
+                 let curr_len = self.read_buf.len();
++                if let Some(max_header_size) = parse_ctx.h1_max_header_size {
++                    if curr_len >= max_header_size {
++                        debug!("max_header_size ({}) reached, closing", max_header_size);
++                        return Poll::Ready(Err(crate::Error::new_too_large()));
++                    }
++                }
++                let max = self.read_buf_strategy.max();
+                 if curr_len >= max {
+                     debug!("max_buf_size ({}) reached, closing", max);
+                     return Poll::Ready(Err(crate::Error::new_too_large()));
+@@ -697,6 +704,7 @@ mod tests {
+                 req_method: &mut None,
+                 h1_parser_config: Default::default(),
+                 h1_max_headers: None,
++                h1_max_header_size: None,
+                 preserve_header_case: false,
+                 #[cfg(feature = "ffi")]
+                 preserve_header_order: false,
+diff --git a/src/proto/h1/mod.rs b/src/proto/h1/mod.rs
+index a17dbae..344d5a8 100644
+--- a/src/proto/h1/mod.rs
++++ b/src/proto/h1/mod.rs
+@@ -73,6 +73,7 @@ pub(crate) struct ParseContext<'ctx> {
+     req_method: &'ctx mut Option<Method>,
+     h1_parser_config: ParserConfig,
+     h1_max_headers: Option<usize>,
++    h1_max_header_size: Option<usize>,
+     preserve_header_case: bool,
+     #[cfg(feature = "ffi")]
+     preserve_header_order: bool,
+diff --git a/src/proto/h1/role.rs b/src/proto/h1/role.rs
+index b83c8ab..262de24 100644
+--- a/src/proto/h1/role.rs
++++ b/src/proto/h1/role.rs
+@@ -180,6 +180,11 @@ impl Http1Transaction for Server {
+             ) {
+                 Ok(httparse::Status::Complete(parsed_len)) => {
+                     trace!("Request.parse Complete({})", parsed_len);
++                    if let Some(max_header_size) = ctx.h1_max_header_size {
++                        if parsed_len > max_header_size {
++                            return Err(Parse::TooLarge);
++                        }
++                    }
+                     len = parsed_len;
+                     let uri = req.path.expect("httparse completed");
+                     if uri.len() > MAX_URI_LEN {
+@@ -1053,6 +1058,11 @@ impl Http1Transaction for Client {
+                 ) {
+                     Ok(httparse::Status::Complete(len)) => {
+                         trace!("Response.parse Complete({})", len);
++                        if let Some(max_header_size) = ctx.h1_max_header_size {
++                            if len > max_header_size {
++                                return Err(Parse::TooLarge);
++                            }
++                        }
+                         let status = StatusCode::from_u16(res.code.expect("httparse completed"))?;
+ 
+                         let reason = {
+@@ -1694,6 +1704,7 @@ mod tests {
+                 req_method: &mut method,
+                 h1_parser_config: Default::default(),
+                 h1_max_headers: None,
++                h1_max_header_size: None,
+                 preserve_header_case: false,
+                 #[cfg(feature = "ffi")]
+                 preserve_header_order: false,
+@@ -1722,6 +1733,7 @@ mod tests {
+             req_method: &mut Some(crate::Method::GET),
+             h1_parser_config: Default::default(),
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             preserve_header_case: false,
+             #[cfg(feature = "ffi")]
+             preserve_header_order: false,
+@@ -1746,6 +1758,7 @@ mod tests {
+             req_method: &mut None,
+             h1_parser_config: Default::default(),
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             preserve_header_case: false,
+             #[cfg(feature = "ffi")]
+             preserve_header_order: false,
+@@ -1767,6 +1780,7 @@ mod tests {
+             req_method: &mut Some(crate::Method::GET),
+             h1_parser_config: Default::default(),
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             preserve_header_case: false,
+             #[cfg(feature = "ffi")]
+             preserve_header_order: false,
+@@ -1790,6 +1804,7 @@ mod tests {
+             req_method: &mut Some(crate::Method::GET),
+             h1_parser_config: Default::default(),
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             preserve_header_case: false,
+             #[cfg(feature = "ffi")]
+             preserve_header_order: false,
+@@ -1817,6 +1832,7 @@ mod tests {
+             req_method: &mut Some(crate::Method::GET),
+             h1_parser_config,
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             preserve_header_case: false,
+             #[cfg(feature = "ffi")]
+             preserve_header_order: false,
+@@ -1841,6 +1857,7 @@ mod tests {
+             req_method: &mut Some(crate::Method::GET),
+             h1_parser_config: Default::default(),
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             preserve_header_case: false,
+             #[cfg(feature = "ffi")]
+             preserve_header_order: false,
+@@ -1869,6 +1886,7 @@ mod tests {
+             req_method: &mut method,
+             h1_parser_config,
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             preserve_header_case: false,
+             #[cfg(feature = "ffi")]
+             preserve_header_order: false,
+@@ -1896,6 +1914,7 @@ mod tests {
+             req_method: &mut None,
+             h1_parser_config: Default::default(),
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             preserve_header_case: false,
+             #[cfg(feature = "ffi")]
+             preserve_header_order: false,
+@@ -1916,6 +1935,7 @@ mod tests {
+             req_method: &mut None,
+             h1_parser_config: Default::default(),
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             preserve_header_case: true,
+             #[cfg(feature = "ffi")]
+             preserve_header_order: false,
+@@ -1955,6 +1975,7 @@ mod tests {
+                     req_method: &mut None,
+                     h1_parser_config: Default::default(),
+                     h1_max_headers: None,
++                    h1_max_header_size: None,
+                     preserve_header_case: false,
+                     #[cfg(feature = "ffi")]
+                     preserve_header_order: false,
+@@ -1976,6 +1997,7 @@ mod tests {
+                     req_method: &mut None,
+                     h1_parser_config: Default::default(),
+                     h1_max_headers: None,
++                    h1_max_header_size: None,
+                     preserve_header_case: false,
+                     #[cfg(feature = "ffi")]
+                     preserve_header_order: false,
+@@ -2216,6 +2238,7 @@ mod tests {
+                     req_method: &mut Some(Method::GET),
+                     h1_parser_config: Default::default(),
+                     h1_max_headers: None,
++                    h1_max_header_size: None,
+                     preserve_header_case: false,
+                     #[cfg(feature = "ffi")]
+                     preserve_header_order: false,
+@@ -2237,6 +2260,7 @@ mod tests {
+                     req_method: &mut Some(m),
+                     h1_parser_config: Default::default(),
+                     h1_max_headers: None,
++                    h1_max_header_size: None,
+                     preserve_header_case: false,
+                     #[cfg(feature = "ffi")]
+                     preserve_header_order: false,
+@@ -2258,6 +2282,7 @@ mod tests {
+                     req_method: &mut Some(Method::GET),
+                     h1_parser_config: Default::default(),
+                     h1_max_headers: None,
++                    h1_max_header_size: None,
+                     preserve_header_case: false,
+                     #[cfg(feature = "ffi")]
+                     preserve_header_order: false,
+@@ -2828,6 +2853,7 @@ mod tests {
+                 req_method: &mut Some(Method::GET),
+                 h1_parser_config: Default::default(),
+                 h1_max_headers: None,
++                h1_max_header_size: None,
+                 preserve_header_case: false,
+                 #[cfg(feature = "ffi")]
+                 preserve_header_order: false,
+@@ -2872,6 +2898,7 @@ mod tests {
+                         req_method: &mut None,
+                         h1_parser_config: Default::default(),
+                         h1_max_headers: max_headers,
++                        h1_max_header_size: None,
+                         preserve_header_case: false,
+                         #[cfg(feature = "ffi")]
+                         preserve_header_order: false,
+@@ -2896,6 +2923,7 @@ mod tests {
+                         req_method: &mut None,
+                         h1_parser_config: Default::default(),
+                         h1_max_headers: max_headers,
++                        h1_max_header_size: None,
+                         preserve_header_case: false,
+                         #[cfg(feature = "ffi")]
+                         preserve_header_order: false,
+@@ -2972,6 +3000,78 @@ mod tests {
+         parse(Some(200), 210, false);
+     }
+ 
++    #[test]
++    #[cfg(feature = "server")]
++    fn test_h1_server_max_header_size() {
++        let _ = pretty_env_logger::try_init();
++
++        let req_str = "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
++        assert_eq!(req_str.len(), 37);
++
++        let parse_req = |max_header_size: Option<usize>| {
++            let mut bytes = BytesMut::from(req_str);
++            Server::parse(
++                &mut bytes,
++                ParseContext {
++                    cached_headers: &mut None,
++                    req_method: &mut None,
++                    h1_parser_config: Default::default(),
++                    h1_max_headers: None,
++                    h1_max_header_size: max_header_size,
++                    preserve_header_case: false,
++                    #[cfg(feature = "ffi")]
++                    preserve_header_order: false,
++                    h09_responses: false,
++                    #[cfg(feature = "client")]
++                    on_informational: &mut None,
++                },
++            )
++        };
++
++        // Server checks
++        parse_req(None).unwrap().unwrap();
++        parse_req(Some(37)).unwrap().unwrap();
++        parse_req(Some(50)).unwrap().unwrap();
++        assert!(matches!(parse_req(Some(36)), Err(Parse::TooLarge)));
++        assert!(matches!(parse_req(Some(10)), Err(Parse::TooLarge)));
++    }
++
++    #[test]
++    #[cfg(feature = "client")]
++    fn test_h1_client_max_header_size() {
++        let _ = pretty_env_logger::try_init();
++
++        let resp_str = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
++        assert_eq!(resp_str.len(), 38);
++
++        let parse_resp = |max_header_size: Option<usize>| {
++            let mut bytes = BytesMut::from(resp_str);
++            Client::parse(
++                &mut bytes,
++                ParseContext {
++                    cached_headers: &mut None,
++                    req_method: &mut None,
++                    h1_parser_config: Default::default(),
++                    h1_max_headers: None,
++                    h1_max_header_size: max_header_size,
++                    preserve_header_case: false,
++                    #[cfg(feature = "ffi")]
++                    preserve_header_order: false,
++                    h09_responses: false,
++                    #[cfg(feature = "client")]
++                    on_informational: &mut None,
++                },
++            )
++        };
++
++        // Client checks
++        parse_resp(None).unwrap().unwrap();
++        parse_resp(Some(38)).unwrap().unwrap();
++        parse_resp(Some(50)).unwrap().unwrap();
++        assert!(matches!(parse_resp(Some(37)), Err(Parse::TooLarge)));
++        assert!(matches!(parse_resp(Some(10)), Err(Parse::TooLarge)));
++    }
++
+     #[test]
+     fn test_is_complete_fast() {
+         let s = b"GET / HTTP/1.1\r\na: b\r\n\r\n";
+@@ -3016,6 +3116,7 @@ mod tests {
+                 req_method: &mut None,
+                 h1_parser_config: Default::default(),
+                 h1_max_headers: None,
++                h1_max_header_size: None,
+                 preserve_header_case: false,
+                 #[cfg(feature = "ffi")]
+                 preserve_header_order: false,
+@@ -3099,6 +3200,7 @@ mod tests {
+                     req_method: &mut None,
+                     h1_parser_config: Default::default(),
+                     h1_max_headers: None,
++                    h1_max_header_size: None,
+                     preserve_header_case: false,
+                     #[cfg(feature = "ffi")]
+                     preserve_header_order: false,
+@@ -3144,6 +3246,7 @@ mod tests {
+                     req_method: &mut None,
+                     h1_parser_config: Default::default(),
+                     h1_max_headers: None,
++                    h1_max_header_size: None,
+                     preserve_header_case: false,
+                     #[cfg(feature = "ffi")]
+                     preserve_header_order: false,
+diff --git a/src/server/conn/http1.rs b/src/server/conn/http1.rs
+index 180d507..8dc83ab 100644
+--- a/src/server/conn/http1.rs
++++ b/src/server/conn/http1.rs
+@@ -77,6 +77,7 @@ pub struct Builder {
+     h1_title_case_headers: bool,
+     h1_preserve_header_case: bool,
+     h1_max_headers: Option<usize>,
++    h1_max_header_size: Option<usize>,
+     h1_header_read_timeout: Dur,
+     h1_writev: Option<bool>,
+     max_buf_size: Option<usize>,
+@@ -248,6 +249,7 @@ impl Builder {
+             h1_title_case_headers: false,
+             h1_preserve_header_case: false,
+             h1_max_headers: None,
++            h1_max_header_size: None,
+             h1_header_read_timeout: Dur::Default(Some(Duration::from_secs(30))),
+             h1_writev: None,
+             max_buf_size: None,
+@@ -341,6 +343,21 @@ impl Builder {
+         self
+     }
+ 
++    /// Set the maximum size of request headers (including the start line) in bytes.
++    ///
++    /// If the client sends headers exceeding this limit, the server responds to the
++    /// client with "431 Request Header Fields Too Large" and closes the connection.
++    ///
++    /// If not configured, then the [`max_buf_size`](Builder::max_buf_size) will naturally be reached and applied.
++    ///
++    /// This value is also used as the maximum size limit for chunked trailers.
++    ///
++    /// Default is `None`.
++    pub fn max_header_size(&mut self, val: usize) -> &mut Self {
++        self.h1_max_header_size = Some(val);
++        self
++    }
++
+     /// Set a timeout for reading client request headers. If a client does not
+     /// transmit the entire header within this time, the connection is closed.
+     ///
+@@ -476,6 +493,9 @@ impl Builder {
+         if let Some(max_headers) = self.h1_max_headers {
+             conn.set_http1_max_headers(max_headers);
+         }
++        if let Some(max_header_size) = self.h1_max_header_size {
++            conn.set_http1_max_header_size(max_header_size);
++        }
+         if let Some(dur) = self
+             .timer
+             .check(self.h1_header_read_timeout, "header_read_timeout")

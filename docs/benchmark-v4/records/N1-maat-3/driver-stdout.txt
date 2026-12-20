@@ -1,0 +1,22 @@
+driver: Next: PLAN — no plan
+driver: Taglia: avvio — automatic size: T1 in the plan phase, T2 on the approved plan
+driver: context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-portal-call-async.run/context-pack.md — named files 4 (0 missing), ~862 tokens, DB: DB schema not declared
+driver: ▶ 01-plan started
+driver: ■ 01-plan finished: exit 0 · PHASE RESULT plan: OK — plan approved in 2 rounds (Taglia piena, std, 5 tests, 1 counterproof on T3), basis FRESH, gen OK
+driver: Next: TEST-RED — format-2 plan approved: acceptance tests and stubs to write and prove red before the implementation
+driver: Taglia: piena — files 4/3 · steps 11/6 · requirements 13/12 · api-contract: declared · security: permission (plan line 308) · request: full — cross-thread cancellation between two event loops of possibly different backends
+driver: context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-portal-call-async.run/context-pack.md — named files 10 (1 missing), ~1878 tokens, DB: DB schema not declared
+driver: ▶ 02-test-red started
+driver: ■ 02-test-red finished: exit 0 · PHASE RESULT test-red: OK — 5 red acceptance tests (T1-T5) in tests test_from_thread.py, additive stub BlockingPortal.call_async in src anyio from_thread.py
+driver: Next: IMPLEMENT — plan approved, no review
+driver: context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-portal-call-async.run/context-pack.md — named files 10 (1 missing), ~1899 tokens, DB: DB schema not declared
+driver: batches: lotto 1/2: B1 (~157k token, above the cap) · lotto 2/2: B2,B3 (~86k token)
+driver: lanes: blocks-independent: esito=serie motivo=dependent blocks (a single component)
+driver: ▶ 03-implement started
+driver: ■ 03-implement finished: exit 0 · PHASE RESULT implement: OK — B1 (P1-P3) in lotto 1/2, B2,B3 (P4-P11) in lotto 2/2, completion mode; T1-T5 44 passed, test_from_thread 266 passed; no deviations
+driver: Next: REVIEW — implementation finished (03-implement)
+driver: context-pack: exit 0 · context-pack: unchanged (sha256:673585afb1e826e6) — .claude/.ai-workflow/spec-portal-call-async.run/context-pack.md
+driver: ▶ 04-review started
+driver: ■ 04-review finished: exit 0 · PHASE RESULT review: OK — Review status APPROVED · Feature status IMPLEMENTED · Verification VERIFIED (provisional: driver VERIFY in parallel) · Review rounds 1/3
+driver: Next: DONE — code equal to the approved snapshot
+driver: Driver result: DONE — DONE — code equal to the approved snapshot

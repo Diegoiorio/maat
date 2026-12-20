@@ -1,0 +1,37 @@
+{
+ "gate": "controlli-undici",
+ "esito": "PASS",
+ "comando": "cd '/home/bench/bench4-run/home/copies/N5-maat-3' && node_modules/.bin/eslint 'test/interceptors/decompress-backpressure.js' ; cd '/home/bench/bench4-run/home/copies/N5-maat-3' && node_modules/.bin/eslint 'test/interceptors/decompress.js' ; cd '/home/bench/bench4-run/home/copies/N5-maat-3' && node_modules/.bin/eslint 'test/retry-handler-controller-proxy.js'",
+ "exit": 0,
+ "durata_s": 3.0,
+ "report": "controlli-undici.log",
+ "riepilogo": "3 entries run, 0 failed, 0 skipped",
+ "motivo": "",
+ "file": [
+  "test/interceptors/decompress-backpressure.js",
+  "test/interceptors/decompress.js",
+  "test/retry-handler-controller-proxy.js"
+ ],
+ "chiave": "89042f1629488a41e487eeec15392d7919a2bec01da48df6c5691eb867f1f5a5",
+ "eseguito_il": "2026-12-19T16:26:56Z",
+ "voci": [
+  {
+   "comando": "node_modules/.bin/eslint 'test/interceptors/decompress-backpressure.js'",
+   "esito": "PASS",
+   "exit": 0,
+   "motivo": ""
+  },
+  {
+   "comando": "node_modules/.bin/eslint 'test/interceptors/decompress.js'",
+   "esito": "PASS",
+   "exit": 0,
+   "motivo": ""
+  },
+  {
+   "comando": "node_modules/.bin/eslint 'test/retry-handler-controller-proxy.js'",
+   "esito": "PASS",
+   "exit": 0,
+   "motivo": ""
+  }
+ ]
+}

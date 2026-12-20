@@ -1,0 +1,15 @@
+{
+ "gate": "tests-git-extras",
+ "esito": "PASS",
+ "comando": "cd '/home/bench/bench4-run/home/copies/E2-maat-1' && python3 .claude/bench/bats-junit.py '<report>' && : 'tests/git-changelog.bats'",
+ "exit": 0,
+ "durata_s": 5.3,
+ "report": "tests-git-extras.junit.xml",
+ "riepilogo": "81 tests, 0 failed, 0 errors, 6 skipped",
+ "motivo": "",
+ "file": [
+  "tests/git-changelog.bats"
+ ],
+ "chiave": "e2331b29085c2b2ec90c58d0c96ed53ce05f1d9283920e9fe4cff9b4935f78ea",
+ "eseguito_il": "2026-12-19T03:07:20Z"
+}
