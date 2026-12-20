@@ -1,0 +1,54 @@
+{
+ "fase": "implement",
+ "esito": "OK",
+ "motivo": "lane 1: lane 1: B1 (P1–P5 parser core) and B2 (P6–P7 builders) implemented as planned; build, proto::h1 unit tests and T1–T5 targeted green; no deviations · lane 2: lane 2, B3 (P8–P9): T1–T5 from test-red already cover the block, no files changed; compile check PASS",
+ "deviazioni": [],
+ "bloccato_su": "nessuno",
+ "file": [
+  "src/proto/h1/mod.rs",
+  "src/proto/h1/role.rs",
+  "src/proto/h1/io.rs",
+  "src/proto/h1/conn.rs",
+  "src/proto/h1/decode.rs",
+  "src/server/conn/http1.rs",
+  "src/client/conn/http1.rs"
+ ],
+ "gate_interni": [
+  {
+   "comando": "cargo build --features full --offline",
+   "esito": "PASS",
+   "dettaglio": "Finished dev profile"
+  },
+  {
+   "comando": "cargo test --features full --offline --lib proto::h1",
+   "esito": "PASS",
+   "dettaglio": "test result: ok. 77 passed; 0 failed; 1 ignored"
+  },
+  {
+   "comando": "cargo test --features full --offline --test server max_header_size",
+   "esito": "PASS",
+   "dettaglio": "test result: ok. 3 passed; 0 failed"
+  },
+  {
+   "comando": "cargo test --features full --offline --test client max_header_size",
+   "esito": "PASS",
+   "dettaglio": "test result: ok. 2 passed; 0 failed"
+  },
+  {
+   "comando": "suite del livello",
+   "esito": "NOT RUN",
+   "dettaglio": "run by the driver after both lanes"
+  },
+  {
+   "comando": "cargo test --features full --test server --test client max_header_size --no-run",
+   "esito": "PASS",
+   "dettaglio": "Executable tests/server.rs (target/debug/deps/server-6683dd852086a3d9)"
+  },
+  {
+   "comando": "suite del livello",
+   "esito": "NOT RUN",
+   "dettaglio": "eseguite dal driver dopo la fase"
+  }
+ ],
+ "finding": []
+}

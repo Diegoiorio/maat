@@ -1,0 +1,1 @@
+driver: Driver result: STOP — PHASE RESULT fix: STOP — blocked on: the T1 mutation in the plan's Test plan doesn't compile under deny(warnings): plan revision (human decision) · proof: .claude/.ai-workflow/spec-header-size.run/log/05-fix.esito

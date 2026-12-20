@@ -1,0 +1,37 @@
+{
+ "gate": "controlli-yq",
+ "esito": "PASS",
+ "comando": "cd '/home/bench/bench4-run/home/copies/N4-maat-2' && test -z \"$(gofmt -l 'cmd/evaluate_sequence_command_test.go')\" ; cd '/home/bench/bench4-run/home/copies/N4-maat-2' && test -z \"$(gofmt -l 'pkg/yqlib/lexer_conditional_test.go')\" ; cd '/home/bench/bench4-run/home/copies/N4-maat-2' && test -z \"$(gofmt -l 'pkg/yqlib/operator_conditional_test.go')\"",
+ "exit": 0,
+ "durata_s": 0.0,
+ "report": "controlli-yq.log",
+ "riepilogo": "3 entries run, 0 failed, 0 skipped",
+ "motivo": "",
+ "file": [
+  "cmd/evaluate_sequence_command_test.go",
+  "pkg/yqlib/lexer_conditional_test.go",
+  "pkg/yqlib/operator_conditional_test.go"
+ ],
+ "chiave": "4bc1f55770373f6d30da6995fe5b075b992ea3308ca8235fbdbfa2967635b034",
+ "eseguito_il": "2026-12-19T08:22:31Z",
+ "voci": [
+  {
+   "comando": "test -z \"$(gofmt -l 'cmd/evaluate_sequence_command_test.go')\"",
+   "esito": "PASS",
+   "exit": 0,
+   "motivo": ""
+  },
+  {
+   "comando": "test -z \"$(gofmt -l 'pkg/yqlib/lexer_conditional_test.go')\"",
+   "esito": "PASS",
+   "exit": 0,
+   "motivo": ""
+  },
+  {
+   "comando": "test -z \"$(gofmt -l 'pkg/yqlib/operator_conditional_test.go')\"",
+   "esito": "PASS",
+   "exit": 0,
+   "motivo": ""
+  }
+ ]
+}

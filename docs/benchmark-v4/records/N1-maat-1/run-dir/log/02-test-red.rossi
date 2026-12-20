@@ -1,0 +1,24 @@
+rosso T1: dimostrato tests/test_from_thread.py:1004 — red on the declared assertion — NotImplementedError tests/test_from_thread.py:1004: in test_results_and_errors assert await portal.call_async(call_async_mul, 3, 4) == 12 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ src/anyio/from_t
+rosso T2: dimostrato tests/test_from_thread.py:1093 — red on the declared assertion — NotImplementedError tests/test_from_thread.py:1093: in test_runs_in_portal_concurrently sync_tid = await portal.call_async(sync_thread_id) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ src/anyio/from_thread
+rosso T3: dimostrato tests/test_from_thread.py:1309 — red on the declared assertion — NotImplementedError() [single exception in ExceptionGroup] + Exception Group Traceback (most recent call last): | File "/home/bench/bench4-run/home/copies/N1-maat-1/tests/test_from_thread.py", l
+rosso T4: dimostrato tests/test_from_thread.py:1358 — red on the declared assertion — NotImplementedError() [single exception in ExceptionGroup] + Exception Group Traceback (most recent call last): | File "/home/bench/bench4-run/home/copies/N1-maat-1/tests/test_from_thread.py", l
+rosso T5: dimostrato tests/test_from_thread.py:889 — red on the declared assertion — AssertionError: future.cancel() blocked for 1.02s while the portal loop was busy assert 1.016749220987549 < 0.5 tests/test_from_thread.py:889: in test_start_task_soon_cancel_does_not_block assert elap
+rossi: esito=OK — 5/5 acceptance tests red on their assertion
+stub changelog.d/+portal-call-async.added.rst: absent
+stub changelog.d/+portal-future-cancel.fixed.rst: absent
+stub src/anyio/from_thread.py: (no symbol)
+Tests: d41d130d32fb registrata in Approved basis
+AVVISO: mutation T3: search appears 0 times in src/anyio/from_thread.py (after the implementation exactly 1 is needed)
+Plan format: 2
+Impronta piano: c4a2ecbf64f4
+Test level: std
+vitest: (nessuno)
+pytest: tests/test_from_thread.py
+altri: (nessuno)
+cmd pytest: /home/bench/bench4-run/home/copies/N1-maat-1/.venv/bin/python -m pytest -q -p no:cacheprovider -o timeout=120 --ignore=tests/test_sockets.py --deselect=tests/test_lazyimport.py::test_sourceless_install --deselect=tests/test_pytest_plugin.py::test_keyboardinterrupt_during_test --deselect=tests/test_pytest_plugin.py::test_dynamic_async_fixture_access_does_not_hang --junitxml=/home/bench/bench4-run/home/copies/N1-maat-1/.claude/.ai-workflow/spec-portal-call-async.run/gen/tests-anyio.junit.xml tests && : 'tests/test_from_thread.py'
+cmd counterproof: PROJECT_ROOT=/home/bench/bench4-run/home/copies/N1-maat-1 MAAT_CONFIG=/home/bench/bench4-run/home/copies/N1-maat-1/.claude/maat.json bash /home/bench/bench-run-config/plugins/cache/maat/maat/1.9.8/scripts/counterproof.sh /home/bench/bench4-run/home/copies/N1-maat-1/.claude/.ai-workflow/spec-portal-call-async.run/counterproof/mutations.json
+mutazioni: 1
+blocco B1: scrive=src/anyio/abc/_eventloop.py,src/anyio/_backends/_asyncio.py,src/anyio/_backends/_trio.py · dopo=nessuno
+blocco B2: scrive=src/anyio/from_thread.py,changelog.d/+portal-call-async.added.rst,changelog.d/+portal-future-cancel.fixed.rst · dopo=B1
+blocco B3: scrive=tests/test_from_thread.py · dopo=nessuno
+gen: written .claude/.ai-workflow/spec-portal-call-async.run/gen/procedura.txt and counterproof/mutations.json

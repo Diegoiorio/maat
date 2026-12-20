@@ -1,0 +1,28 @@
+{
+ "fase": "test-red",
+ "esito": "OK",
+ "motivo": "5 acceptance tests red (T1–T5 in tests/server.rs, tests/client.rs), stub max_header_size in server/client http1 builders; T1 test-data deviation accepted by the judge",
+ "deviazioni": [
+  "test-data: T1 — the case \"head of exactly the limit plus a 2000-byte body\" runs with limit 64 in both loop iterations instead of 37 — a POST head carrying Content-Length: 2000 cannot fit in 37 bytes, so the case is only feasible at 64; the assertion (200 and the service saw all 2000 bytes) is unchanged"
+ ],
+ "bloccato_su": "nessuno",
+ "file": [
+  "tests/server.rs",
+  "tests/client.rs",
+  "src/server/conn/http1.rs",
+  "src/client/conn/http1.rs"
+ ],
+ "gate_interni": [
+  {
+   "comando": "cargo test --features full --test server max_header_size",
+   "esito": "FAIL",
+   "dettaglio": "test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 96 filtered out (expected red)"
+  },
+  {
+   "comando": "cargo test --features full --test client max_header_size",
+   "esito": "FAIL",
+   "dettaglio": "test result: FAILED. 0 passed; 2 failed (expected red)"
+  }
+ ],
+ "finding": []
+}

@@ -1,0 +1,53 @@
+{
+ "esito": "OK",
+ "riassunto": "5/5 acceptance tests red on their assertion",
+ "evidence": "/home/bench/bench4-run/home/copies/N6-maat-2/.claude/.ai-workflow/spec-header-size.run/evidence/07ed608ac303b1e5c1588df2cb1c221e7396c3eed0b9b09f6b487f4c97f23673",
+ "conflitti": [],
+ "conflitti_suite": [],
+ "instabili": [],
+ "gemelli": {},
+ "non_attribuiti": {},
+ "intero_richiesto": [],
+ "test": {
+  "T1": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: max_header_size_server_exact_limit thread 'max_header_size_server_exact_limit' (10214) panicked at tests/server.rs:3002:5: assertion `left == right` failed: max_header_size(36): expected 431, got \"HTTP/1.1 200 OK\\r\\ncontent-length: 2\\r\\ndate: Sat, 19 Dec 2026 08:37:58 GMT\\r\\n\\r\\nok\" left: [200] right: [431]",
+   "posizione": "tests/server.rs:3002",
+   "file": "tests/server.rs",
+   "nome": "max_header_size_server_exact_limit"
+  },
+  "T2": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: max_header_size_server_refuses_without_waiting thread 'max_header_size_server_refuses_without_waiting' (10215) panicked at tests/server.rs:3081:5: assertion `left == right` failed: endless head: expected 431 before the read timeout, got \"\" left: [] right: [431]",
+   "posizione": "tests/server.rs:3081",
+   "file": "tests/server.rs",
+   "nome": "max_header_size_server_refuses_without_waiting"
+  },
+  "T3": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: conn::max_header_size_client_limits thread 'conn::max_header_size_client_limits' (10076) panicked at tests/client.rs:1763:30: max_header_size(36): expected a too-large error, got a response 204 No Content",
+   "posizione": "tests/client.rs:1763",
+   "file": "tests/client.rs",
+   "nome": "conn::max_header_size_client_limits"
+  },
+  "T4": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: max_header_size_trailers_server thread 'max_header_size_trailers_server' (10216) panicked at tests/server.rs:3139:5: trailers over max_header_size: expected a body error, got Ok(Some(1985))",
+   "posizione": "tests/server.rs:3139",
+   "file": "tests/server.rs",
+   "nome": "max_header_size_trailers_server"
+  },
+  "T5": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: conn::max_header_size_trailers_client thread 'conn::max_header_size_trailers_client' (10077) panicked at tests/client.rs:1927:9: trailers over max_header_size: expected a body error, got Ok(Some(1985))",
+   "posizione": "tests/client.rs:1927",
+   "file": "tests/client.rs",
+   "nome": "conn::max_header_size_trailers_client"
+  }
+ }
+}

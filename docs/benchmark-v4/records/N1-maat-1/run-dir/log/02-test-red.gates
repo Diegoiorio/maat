@@ -1,0 +1,3 @@
+tests-anyio: FAIL (eseguito) — 3293 tests, 180 failed, 0 errors, 123 skipped
+gates: esito=FAIL chiave=bf37c679b3dc36c43b72e57666220e2ff289a7bd634ad7fb348859a6eb45c43c evidence=/home/bench/bench4-run/home/copies/N1-maat-1/.claude/.ai-workflow/spec-portal-call-async.run/evidence/bf37c679b3dc36c43b72e57666220e2ff289a7bd634ad7fb348859a6eb45c43c
+exit=1 livello=std (test-red: the acceptance tests must be red)

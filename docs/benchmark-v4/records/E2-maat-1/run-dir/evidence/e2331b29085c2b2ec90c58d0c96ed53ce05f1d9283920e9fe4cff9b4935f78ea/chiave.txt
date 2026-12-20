@@ -1,0 +1,7 @@
+schema=gates-1
+tree=3287384314136e052cdb5a4ee29568b54ea37e52
+livello=std
+cmd.tests-git-extras=cd '<repo>' && python3 .claude/bench/bats-junit.py '<report>' && : 'tests/git-changelog.bats'
+cmd.controlli-git-extras=cd '<repo>' && bash -n 'bin/git-changelog'
+TZ=<non impostata>
+CI=<non impostata>

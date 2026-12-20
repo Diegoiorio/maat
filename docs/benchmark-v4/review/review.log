@@ -1,0 +1,89 @@
+2026-12-20T09:55:20Z codes: 26 runs coded (table private in codes.tsv)
+sandbox-check: ok (N6-baseline-R01: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T09:56:09Z R01: review started
+2026-12-20T09:58:26Z R01: review ended rc=0 (16 lines)
+sandbox-check: ok (N4-baseline-R02: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T09:58:29Z R02: review started
+2026-12-20T10:01:18Z R02: review ended rc=0 (19 lines)
+sandbox-check: ok (N5-baseline-R03: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T10:01:28Z R03: review started
+2026-12-20T10:07:19Z R03: review ended rc=0 (21 lines)
+sandbox-check: ok (N5-baseline-R04: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T10:07:28Z R04: review started
+2026-12-20T10:18:15Z R04: review ended rc=0 (16 lines)
+sandbox-check: ok (N1-baseline-R05: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T10:18:25Z R05: review started
+2026-12-20T10:22:13Z R05: review ended rc=0 (18 lines)
+sandbox-check: ok (N6-baseline-R06: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T10:22:49Z R06: review started
+2026-12-20T10:24:30Z R06: review ended rc=0 (16 lines)
+sandbox-check: ok (N4-baseline-R07: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T10:24:34Z R07: review started
+2026-12-20T10:27:02Z R07: review ended rc=0 (22 lines)
+2026-12-20T10:27:05Z ERROR: R08: final.diff does not apply
+2026-12-20T10:27:35Z R08: empty final.diff (the run changed nothing): reviewed as the starting snapshot
+sandbox-check: ok (N4-baseline-R08: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T10:27:35Z R08: review started
+2026-12-20T10:28:22Z R08: review ended rc=0 (16 lines)
+2026-12-20T10:30:36Z waiting: usage not readable (limits 60 / 75)
+sandbox-check: ok (N5-baseline-R09: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T10:40:47Z R09: review started
+2026-12-20T11:15:46Z R09: review ended rc=0 (29 lines)
+sandbox-check: ok (N6-baseline-R10: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T11:16:24Z R10: review started
+2026-12-20T11:18:42Z R10: review ended rc=0 (13 lines)
+2026-12-20T11:20:57Z waiting: usage not readable (limits 60 / 75)
+sandbox-check: ok (N1-baseline-R11: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T11:31:06Z R11: review started
+2026-12-20T11:34:27Z R11: review ended rc=0 (20 lines)
+2026-12-20T11:36:41Z waiting: usage not readable (limits 60 / 75)
+sandbox-check: ok (N1-baseline-R12: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T11:46:50Z R12: review started
+2026-12-20T11:50:00Z R12: review ended rc=0 (19 lines)
+sandbox-check: ok (N1-baseline-R13: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T11:50:09Z R13: review started
+2026-12-20T11:56:51Z R13: review ended rc=0 (22 lines)
+sandbox-check: ok (N6-baseline-R14: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T11:57:29Z R14: review started
+2026-12-20T11:59:51Z R14: review ended rc=0 (16 lines)
+sandbox-check: ok (E2-baseline-R15: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T11:59:53Z R15: review started
+2026-12-20T12:01:14Z R15: review ended rc=0 (17 lines)
+2026-12-20T12:03:29Z waiting: usage not readable (limits 60 / 75)
+sandbox-check: ok (E2-baseline-R16: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T12:13:31Z R16: review started
+2026-12-20T12:14:49Z R16: review ended rc=0 (14 lines)
+sandbox-check: ok (N1-baseline-R17: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T12:14:59Z R17: review started
+2026-12-20T12:18:54Z R17: review ended rc=0 (27 lines)
+2026-12-20T12:18:59Z R18: empty final.diff (the run changed nothing): reviewed as the starting snapshot
+sandbox-check: ok (N4-baseline-R18: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T12:18:59Z R18: review started
+2026-12-20T12:19:52Z R18: review ended rc=0 (14 lines)
+sandbox-check: ok (N5-baseline-R19: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T12:20:15Z R19: review started
+2026-12-20T12:25:40Z R19: review ended rc=0 (19 lines)
+sandbox-check: ok (N5-baseline-R20: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T12:25:53Z R20: review started
+2026-12-20T12:30:58Z R20: review ended rc=0 (22 lines)
+2026-12-20T12:31:00Z R21: empty final.diff (the run changed nothing): reviewed as the starting snapshot
+sandbox-check: ok (N4-baseline-R21: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T12:31:00Z R21: review started
+2026-12-20T12:31:54Z R21: review ended rc=0 (23 lines)
+sandbox-check: ok (N6-baseline-R22: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T12:32:44Z R22: review started
+2026-12-20T12:34:27Z R22: review ended rc=0 (18 lines)
+sandbox-check: ok (N4-baseline-R23: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T12:34:29Z R23: review started
+2026-12-20T12:37:09Z R23: review ended rc=0 (23 lines)
+sandbox-check: ok (N6-baseline-R24: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T12:38:08Z R24: review started
+2026-12-20T12:40:13Z R24: review ended rc=0 (17 lines)
+sandbox-check: ok (N5-baseline-R25: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T12:40:27Z R25: review started
+2026-12-20T12:59:04Z R25: review ended rc=0 (30 lines)
+2026-12-20T13:01:18Z waiting: usage not readable (limits 60 / 75)
+sandbox-check: ok (N1-baseline-R26: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+2026-12-20T13:11:27Z R26: review started
+2026-12-20T13:16:06Z R26: review ended rc=0 (40 lines)
+2026-12-20T13:16:06Z all: end

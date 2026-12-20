@@ -1,0 +1,7 @@
+Cost: $10.62 API-equivalent · 24.0 min · 5 phases · 5h quota 28% -> 41%
+  01-plan                        $5.03     9.2 min
+  02-test-red                    $1.76     9.8 min
+  03-implement                   $2.17     2.4 min  (2 lanes)
+  04-review                      $1.26     1.7 min
+  05-fix                         $0.41     0.8 min
+Note: API-equivalent cost as reported by Claude Code; on a subscription it is not billed, the 5h quota is the measure. A phase relaunched with the same label overwrites its log: earlier attempts are not counted.

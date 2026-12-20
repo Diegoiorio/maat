@@ -1,0 +1,1 @@
+checked 2026-12-19T16:39:02Z before the run: five-hour window 35%, weekly window 62% (QUOTA_CMD)

@@ -1,0 +1,57 @@
+{
+ "fase": "plan",
+ "esito": "OK",
+ "motivo": "plan approved in 2 iterations (3 majors in round 1: 2 fixed, 1 rejected; delta and fresh eyes clean), level std, size full",
+ "deviazioni": [],
+ "bloccato_su": "nessuno",
+ "file": [
+  ".claude/.ai-workflow/spec-header-size.md"
+ ],
+ "gate_interni": [
+  {
+   "comando": "plan-check.sh lint --baseline",
+   "esito": "PASS",
+   "dettaglio": "lint: OK"
+  },
+  {
+   "comando": "plan-check.sh lint2",
+   "esito": "PASS",
+   "dettaglio": "lint2: OK"
+  },
+  {
+   "comando": "plan-check.sh s2",
+   "esito": "PASS",
+   "dettaglio": "S2: APPROVA — delta and fresh eyes clean on fingerprint 49ad3a49b46f"
+  },
+  {
+   "comando": "plan-check.sh basis",
+   "esito": "PASS",
+   "dettaglio": "Status: FRESH"
+  },
+  {
+   "comando": "plan-check.sh gen",
+   "esito": "PASS",
+   "dettaglio": "gen: written procedura.txt and counterproof/mutations.json (2 mutations)"
+  }
+ ],
+ "finding": [
+  {
+   "severita": "major",
+   "file": "src/proto/h1/role.rs",
+   "riga": 1033,
+   "testo": "client 1xx heads summed into final head measure: fixed, check moved per head into Server::parse and Client::parse"
+  },
+  {
+   "severita": "major",
+   "file": "tests/server.rs",
+   "riga": 2735,
+   "testo": "unjoined helper thread panics do not fail tests: fixed, P7/P8 require join"
+  },
+  {
+   "severita": "major",
+   "file": ".claude/.ai-workflow/spec-header-size.md",
+   "riga": null,
+   "testo": "stubs only in new files: rejected, autore.md allows an additive stub for a new symbol on an existing type"
+  }
+ ]
+}

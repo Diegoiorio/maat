@@ -1,0 +1,44 @@
+{
+ "gate": "controlli-yq",
+ "esito": "PASS",
+ "comando": "cd '/home/bench/bench4-run/home/copies/N4-maat-1' && test -z \"$(gofmt -l 'pkg/yqlib/expression_parser_test.go')\" ; cd '/home/bench/bench4-run/home/copies/N4-maat-1' && test -z \"$(gofmt -l 'pkg/yqlib/lexer_conditional.go')\" ; cd '/home/bench/bench4-run/home/copies/N4-maat-1' && test -z \"$(gofmt -l 'pkg/yqlib/operator_if.go')\" ; cd '/home/bench/bench4-run/home/copies/N4-maat-1' && test -z \"$(gofmt -l 'pkg/yqlib/operator_if_test.go')\"",
+ "exit": 0,
+ "durata_s": 0.0,
+ "report": "controlli-yq.log",
+ "riepilogo": "4 entries run, 0 failed, 0 skipped",
+ "motivo": "",
+ "file": [
+  "pkg/yqlib/expression_parser_test.go",
+  "pkg/yqlib/lexer_conditional.go",
+  "pkg/yqlib/operator_if.go",
+  "pkg/yqlib/operator_if_test.go"
+ ],
+ "chiave": "209431d7ae13722a9ab9e567b8edfc996b7bb3d0d786432e6669503ece400948",
+ "eseguito_il": "2026-12-19T00:22:14Z",
+ "voci": [
+  {
+   "comando": "test -z \"$(gofmt -l 'pkg/yqlib/expression_parser_test.go')\"",
+   "esito": "PASS",
+   "exit": 0,
+   "motivo": ""
+  },
+  {
+   "comando": "test -z \"$(gofmt -l 'pkg/yqlib/lexer_conditional.go')\"",
+   "esito": "PASS",
+   "exit": 0,
+   "motivo": ""
+  },
+  {
+   "comando": "test -z \"$(gofmt -l 'pkg/yqlib/operator_if.go')\"",
+   "esito": "PASS",
+   "exit": 0,
+   "motivo": ""
+  },
+  {
+   "comando": "test -z \"$(gofmt -l 'pkg/yqlib/operator_if_test.go')\"",
+   "esito": "PASS",
+   "exit": 0,
+   "motivo": ""
+  }
+ ]
+}

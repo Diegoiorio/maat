@@ -1,0 +1,12 @@
+{
+ "stub_esistenti": {
+  "src/server/conn/http1.rs": {
+   "simboli": null,
+   "nota": "non misurato"
+  },
+  "src/client/conn/http1.rs": {
+   "simboli": null,
+   "nota": "non misurato"
+  }
+ }
+}

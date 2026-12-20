@@ -1,0 +1,7 @@
+schema=gates-1
+tree=74af104488c644622acdbb05edeeac72936dcb9e
+livello=std
+cmd.tests-git-extras=cd '<repo>' && python3 .claude/bench/bats-junit.py '<report>' && : 'tests/git-changelog.bats'
+cmd.controlli-git-extras=SKIPPED no touched file matches the checks of git-extras
+TZ=<non impostata>
+CI=<non impostata>

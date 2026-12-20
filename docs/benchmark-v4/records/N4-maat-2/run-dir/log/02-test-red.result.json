@@ -1,0 +1,42 @@
+{
+ "fase": "test-red",
+ "esito": "OK",
+ "motivo": "3 acceptance tests red (T1, T2, T3), no stubs; 1 test-data deviation on T3 accepted by the reviewer",
+ "deviazioni": [
+  "test-data: T3 — the test calls yqlib.InitExpressionParser() before evaluateSequence and sets forceNoColor = true (restored after), adding the import github.com/mikefarah/yq/v4/pkg/yqlib to the existing test file — run alone the cmd package never initialises the parser so evaluateSequence panics with a nil pointer instead of failing on the assertion, and forceNoColor makes the exact output comparison independent of a TTY; assertion, messages, file and test name unchanged"
+ ],
+ "bloccato_su": "nessuno",
+ "file": [
+  "pkg/yqlib/operator_conditional_test.go",
+  "pkg/yqlib/lexer_conditional_test.go",
+  "cmd/evaluate_sequence_command_test.go"
+ ],
+ "gate_interni": [
+  {
+   "comando": "go test -count=1 ./pkg/yqlib/ -run '^TestConditionalOperatorScenarios$'",
+   "esito": "FAIL",
+   "dettaglio": "expected red: lexer: invalid input text"
+  },
+  {
+   "comando": "go test -count=1 ./pkg/yqlib/ -run '^TestConditionalParseErrors$'",
+   "esito": "FAIL",
+   "dettaglio": "expected red: want FR10 error, got lexer invalid input"
+  },
+  {
+   "comando": "go test -count=1 ./cmd/ -run '^TestEvaluateSequence_IfThenElse$'",
+   "esito": "FAIL",
+   "dettaglio": "expected red: want parse error, got lexer invalid input"
+  },
+  {
+   "comando": "gofmt -l on the 3 test files",
+   "esito": "PASS",
+   "dettaglio": "no output"
+  },
+  {
+   "comando": "go vet ./pkg/yqlib/ ./cmd/",
+   "esito": "PASS",
+   "dettaglio": "VET OK"
+  }
+ ],
+ "finding": []
+}

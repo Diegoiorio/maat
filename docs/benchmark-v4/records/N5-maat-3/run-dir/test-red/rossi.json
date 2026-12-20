@@ -1,0 +1,61 @@
+{
+ "esito": "OK",
+ "riassunto": "6/6 acceptance tests red on their assertion",
+ "evidence": "/home/bench/bench4-run/home/copies/N5-maat-3/.claude/.ai-workflow/spec-decompress-backpressure.run/evidence/89042f1629488a41e487eeec15392d7919a2bec01da48df6c5691eb867f1f5a5",
+ "conflitti": [],
+ "conflitti_suite": [],
+ "instabili": [],
+ "gemelli": {},
+ "non_attribuiti": {},
+ "intero_richiesto": [],
+ "test": {
+  "T1": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: a paused consumer receives no decoded data and no end: pause in first chunk, gzip, pieces Infinity: data delivered while paused (35 times) 35 !== 0 pause in first chunk, gzip, pieces Infinity: data delivered while paused (35 times) 35 !== 0 AssertionError [ERR_ASSERTION]: pause in first chunk, gzip, pieces Infinity: data delivered while paused (35 times) 35 !== 0 at assertNoDataWhilePaused (test/interceptors/decompress-backpressure.js:293:10) at TestContext.<anonymous> (test/interceptors/decompress-backpressure.js:349:7) at async Test.run (node:internal/test_runner/test:1054:7) at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3) actual: 35 expected: 0 (test declared at test/interceptors/decompress-backpressure.js:333)",
+   "posizione": "test/interceptors/decompress-backpressure.js:293",
+   "file": "test/interceptors/decompress-backpressure.js",
+   "nome": "a paused consumer receives no decoded data and no end"
+  },
+  "T2": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: the transport is paused while the consumer or the decoder cannot take more: 256 KiB random chunk, gzip: transport not paused before onResponseData returned false !== true 256 KiB random chunk, gzip: transport not paused before onResponseData returned false !== true AssertionError [ERR_ASSERTION]: 256 KiB random chunk, gzip: transport not paused before onResponseData returned false !== true at TestContext.<anonymous> (test/interceptors/decompress-backpressure.js:575:12) at Test.runInAsyncScope (node:async_hooks:214:14) at Test.run (node:internal/test_runner/test:1047:25) at Test.processPendingSubtests (node:internal/test_runner/test:744:18) at Test.postRun (node:internal/test_runner/test:1173:19) at Test.run (node:internal/test_runner/test:1101:12) at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3) actual: false expected: true (test declared at test/interceptors/decompress-backpressure.js:567)",
+   "posizione": "test/interceptors/decompress-backpressure.js:575",
+   "file": "test/interceptors/decompress-backpressure.js",
+   "nome": "the transport is paused while the consumer or the decoder cannot take more"
+  },
+  "T3": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: one controller and one terminal callback for the consumer: abort while holding data, transport reports the abort: end delivered while paused (1 times) 1 !== 0 abort while holding data, transport reports the abort: end delivered while paused (1 times) 1 !== 0 AssertionError [ERR_ASSERTION]: abort while holding data, transport reports the abort: end delivered while paused (1 times) 1 !== 0 at assertNoEndWhilePaused (test/interceptors/decompress-backpressure.js:298:10) at TestContext.<anonymous> (test/interceptors/decompress-backpressure.js:733:5) at async Test.run (node:internal/test_runner/test:1054:7) at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) actual: 1 expected: 0 (test declared at test/interceptors/decompress-backpressure.js:720)",
+   "posizione": "test/interceptors/decompress-backpressure.js:298",
+   "file": "test/interceptors/decompress-backpressure.js",
+   "nome": "one controller and one terminal callback for the consumer"
+  },
+  "T4": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: maxSize counts each stage and is off by default: default, 64 MiB + 1: unexpected error: Decompressed response size (67108865) exceeded maxSize (67108864) 1 !== 0 default, 64 MiB + 1: unexpected error: Decompressed response size (67108865) exceeded maxSize (67108864) 1 !== 0 AssertionError [ERR_ASSERTION]: default, 64 MiB + 1: unexpected error: Decompressed response size (67108865) exceeded maxSize (67108864) 1 !== 0 at TestContext.<anonymous> (test/interceptors/decompress-backpressure.js:876:12) at async Test.run (node:internal/test_runner/test:1054:7) at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) actual: 1 expected: 0 (test declared at test/interceptors/decompress-backpressure.js:866)",
+   "posizione": "test/interceptors/decompress-backpressure.js:876",
+   "file": "test/interceptors/decompress-backpressure.js",
+   "nome": "maxSize counts each stage and is off by default"
+  },
+  "U1": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: should reject invalid maxSize values: Expected values to be strictly deep-equal: + actual - expected Comparison { code: 'UND_ERR_INVALID_ARG', + message: 'maxSize must be a positive integer', - message: 'maxSize must be a non-negative integer', name: 'InvalidArgumentError' } Expected values to be strictly deep-equal: + actual - expected Comparison { code: 'UND_ERR_INVALID_ARG', + message: 'maxSize must be a positive integer', - message: 'maxSize must be a non-negative integer', name: 'InvalidArgumentError' } AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected Comparison { code: 'UND_ERR_INVALID_ARG', + message: 'maxSize must be a positive integer', - message: 'maxSize must be a non-negative integer', name: 'InvalidArgumentError' } at res.<computed> [as throws] (node_modules/@matteo.collina/tspl/tspl.js:58:35) at TestContext.<anonymous> (test/interceptors/decompress.js:1254:7) at Test.runInAsyncScope (node:async_hooks:214:14) at Test.run (node:internal/test_runner/test:1047:25) at Test.processPendingSubtests (node:internal/test_runner/test:744:18) at Test.postRun (node:internal/test_runner/test:1173:19) at Test.run (node:internal/test_runner/test:1101:12) at process.processTicksAndRejections (node:internal/process/task_queues:103:5) at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) actual: maxSize must be a positive integer expected: {\"name\":\"InvalidArgumentError\",\"code\":\"UND_ERR_INVALID_ARG\",\"message\":\"maxSize must be a non-negative integer\"} (test declared at test/interceptors/decompress.js:1249)",
+   "posizione": "test/interceptors/decompress.js:1254",
+   "file": "test/interceptors/decompress.js",
+   "nome": "should reject invalid maxSize values"
+  },
+  "T5": {
+   "esito": "dimostrato",
+   "motivo": "red on the declared assertion",
+   "messaggio": "FAIL: controller proxy carries a consumer pause onto the connection that replaces a broken one: RetryHandler: new connection not paused at onRequestStart + actual - expected + [] - [ - 'pause' - ] RetryHandler: new connection not paused at onRequestStart + actual - expected + [] - [ - 'pause' - ] AssertionError [ERR_ASSERTION]: RetryHandler: new connection not paused at onRequestStart + actual - expected + [] - [ - 'pause' - ] at TestContext.<anonymous> (test/retry-handler-controller-proxy.js:308:14) at async Test.run (node:internal/test_runner/test:1054:7) at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) actual: [] expected: [\"pause\"] (test declared at test/retry-handler-controller-proxy.js:179)",
+   "posizione": "test/retry-handler-controller-proxy.js:308",
+   "file": "test/retry-handler-controller-proxy.js",
+   "nome": "controller proxy carries a consumer pause onto the connection that replaces a broken one"
+  }
+ }
+}

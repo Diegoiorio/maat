@@ -1,0 +1,1 @@
+03-implement	defensive: lane 1: lib/interceptor/decompress.js:605 — pass-through onResponseEnd sets #terminated before forwarding the end, so a later consumer abort() only aborts the transport and does not send an onResponseError after onResponseEnd — no case in the plan has an abort after an undecoded end, and the decoded path is unchanged

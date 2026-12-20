@@ -1,0 +1,2 @@
+audit: CONTAMINATED (1 hits, 0 of them plugin text)
+hit ../records/N1-maat-1/run-dir/test-red/rossi.json:31: $BENCH_HOME/copies/

@@ -1,0 +1,4 @@
+tests-undici: PASS (eseguito) — 460 tests, 0 failed, 0 errors, 3 skipped
+controlli-undici: PASS (eseguito) — 4 entries run, 0 failed, 0 skipped
+gates: esito=PASS chiave=5885bde45345c52df74b91187a8aa3c57b5886594f82ddc78fea9e235fd6690a evidence=/home/bench/bench4-run/home/copies/N5-maat-1/.claude/.ai-workflow/spec-decompress-backpressure.run/evidence/5885bde45345c52df74b91187a8aa3c57b5886594f82ddc78fea9e235fd6690a
+exit=0 livello=std

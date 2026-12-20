@@ -1,0 +1,22 @@
+2026-12-19T16:39:15Z Next: PLAN — no plan
+2026-12-19T16:39:15Z Taglia: avvio — automatic size: T1 in the plan phase, T2 on the approved plan
+2026-12-19T16:39:15Z context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-portal-call-async.run/context-pack.md — named files 4 (0 missing), ~862 tokens, DB: DB schema not declared
+2026-12-19T16:39:15Z ▶ 01-plan started
+2026-12-19T16:54:15Z ■ 01-plan finished: exit 0 · PHASE RESULT plan: OK — plan approved in 2 rounds (Taglia piena, std, 5 tests, 1 counterproof on T3), basis FRESH, gen OK
+2026-12-19T16:54:16Z Next: TEST-RED — format-2 plan approved: acceptance tests and stubs to write and prove red before the implementation
+2026-12-19T16:54:16Z Taglia: piena — files 4/3 · steps 11/6 · requirements 13/12 · api-contract: declared · security: permission (plan line 308) · request: full — cross-thread cancellation between two event loops of possibly different backends
+2026-12-19T16:54:17Z context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-portal-call-async.run/context-pack.md — named files 10 (1 missing), ~1878 tokens, DB: DB schema not declared
+2026-12-19T16:54:17Z ▶ 02-test-red started
+2026-12-19T17:10:24Z ■ 02-test-red finished: exit 0 · PHASE RESULT test-red: OK — 5 red acceptance tests (T1-T5) in tests test_from_thread.py, additive stub BlockingPortal.call_async in src anyio from_thread.py
+2026-12-19T17:10:25Z Next: IMPLEMENT — plan approved, no review
+2026-12-19T17:10:25Z context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-portal-call-async.run/context-pack.md — named files 10 (1 missing), ~1899 tokens, DB: DB schema not declared
+2026-12-19T17:10:26Z batches: lotto 1/2: B1 (~157k token, above the cap) · lotto 2/2: B2,B3 (~86k token)
+2026-12-19T17:10:26Z lanes: blocks-independent: esito=serie motivo=dependent blocks (a single component)
+2026-12-19T17:10:26Z ▶ 03-implement started
+2026-12-20T09:14:07Z ■ 03-implement finished: exit 0 · PHASE RESULT implement: OK — B1 (P1-P3) in lotto 1/2, B2,B3 (P4-P11) in lotto 2/2, completion mode; T1-T5 44 passed, test_from_thread 266 passed; no deviations
+2026-12-20T09:14:08Z Next: REVIEW — implementation finished (03-implement)
+2026-12-20T09:14:08Z context-pack: exit 0 · context-pack: unchanged (sha256:673585afb1e826e6) — .claude/.ai-workflow/spec-portal-call-async.run/context-pack.md
+2026-12-20T09:14:08Z ▶ 04-review started
+2026-12-20T09:17:57Z ■ 04-review finished: exit 0 · PHASE RESULT review: OK — Review status APPROVED · Feature status IMPLEMENTED · Verification VERIFIED (provisional: driver VERIFY in parallel) · Review rounds 1/3
+2026-12-20T09:17:58Z Next: DONE — code equal to the approved snapshot
+2026-12-20T09:17:58Z Driver result: DONE — DONE — code equal to the approved snapshot

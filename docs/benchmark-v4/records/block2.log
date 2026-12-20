@@ -1,0 +1,44 @@
+2026-12-19T07:35:51Z block 2: orders 11-18
+2026-12-19T07:35:52Z group 11-14
+sandbox-check: ok (N6-baseline-2: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+collected: /home/bench/bench4-run/home/records/N6-baseline-2
+N6-baseline-2 hidden: 53/53
+sandbox-check: ok (N1-baseline-2: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+collected: /home/bench/bench4-run/home/records/N1-baseline-2
+N1-baseline-2 hidden: 123/123
+sandbox-check: ok (N4-maat-2: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+collected: /home/bench/bench4-run/home/records/N4-maat-2
+N4-maat-2 hidden: 34/160
+sandbox-check: ok (N6-maat-2: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+collected: /home/bench/bench4-run/home/records/N6-maat-2
+N6-maat-2 hidden: 53/53
+2026-12-19T08:48:40Z group 15-18
+sandbox-check: ok (N1-maat-2: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+collected: /home/bench/bench4-run/home/records/N1-maat-2
+N1-maat-2 hidden: 123/123
+sandbox-check: ok (N4-baseline-2: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+collected: /home/bench/bench4-run/home/records/N4-baseline-2
+N4-baseline-2 hidden: 160/160
+sandbox-check: ok (N5-baseline-2: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+collected: /home/bench/bench4-run/home/records/N5-baseline-2
+N5-baseline-2 hidden: 87/87
+sandbox-check: ok (N5-maat-2: 18 paths not visible, own session folders, copy usable, deps read-only; go version go1.27.3 linux/amd64 | v22.22.2 | cargo 1.99.1 (5f94df478 2026-08-27) | Bats 1.14.0 | GNU parallel 20261022 | Python 3.12.3)
+collected: /home/bench/bench4-run/home/records/N5-maat-2
+N5-maat-2 hidden: 87/87
+2026-12-19T10:33:06Z block 2: end
+2026-12-19T10:33:06Z   11 N6-baseline-2 | hidden: 53/53 |  | quota: none
+2026-12-19T10:33:06Z   12 N1-baseline-2 | hidden: 123/123 |  | quota: none
+2026-12-19T10:33:06Z   13 N4-maat-2 | hidden: 34/160 | driver: Driver result: STOP — PHASE RESULT test-red: STOP — acceptance tests not proven: T1 rosso_senza_asserzione (log/02-test-red.rossi) · 3 files of the phase parked in .claude/.ai-workflow/spec-if-then-else.run/staging/ (staging.origine=stop), the tree back to the pre-tree · proof: .claude/.ai-workflow/spec-if-then-else.run/log/02-test-red.result.json | quota: none
+2026-12-19T10:33:06Z   14 N6-maat-2 | hidden: 53/53 | driver: Driver result: STOP — PHASE RESULT fix: STOP — blocked on: plan Test plan mutations T1 and T2 do not compile under deny(warnings) of the lib test build: human change to the approved plan needed · proof: .claude/.ai-workflow/spec-header-size.run/log/05-fix.esito | quota: none
+2026-12-19T10:33:06Z   15 N1-maat-2 | hidden: 123/123 | driver: Driver result: DONE — DONE — code equal to the approved snapshot | quota: none
+2026-12-19T10:33:06Z   16 N4-baseline-2 | hidden: 160/160 |  | quota: none
+2026-12-19T10:33:06Z   17 N5-baseline-2 | hidden: 87/87 |  | quota: none
+2026-12-19T10:33:06Z   18 N5-maat-2 | hidden: 87/87 | driver: Driver result: DONE — DONE — code equal to the approved snapshot | quota: none
+2026-12-19T10:33:06Z stop-check:
+task maat-1 maat-2 baseline-1 baseline-2 (hidden share; protocol v4 §3)
+N1 1.000000 1.000000 1.000000 1.000000
+N4 0.212500 0.212500 1.000000 1.000000
+N5 1.000000 1.000000 1.000000 1.000000
+N6 1.000000 1.000000 1.000000 1.000000
+clearly apart (>= 10 points): 0 in favour of maat, 1 in favour of baseline
+decision: CONTINUE: block 3 is run (26 runs)

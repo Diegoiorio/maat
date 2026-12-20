@@ -1,0 +1,7 @@
+c6e0afc90cf07695d7080059316c773f964b9ddac1699c235083ce74107063ae  tasks/N4-yq-if-then-else/adapter/go-junit.py
+7785c041611d72f9f897c6b1dbde7cf1c4826e42571eab1f8677fc50c3e94821  tasks/N4-yq-if-then-else/adapter/go-junit.skip
+0568c3c27d709eb230367ef2590fa8c98ce6d5cbde228dfca1aa326a145fdcc8  tasks/N4-yq-if-then-else/exclude.txt
+f7217fc2e4cee2ea3d54c52d62c00e1e39b459125c1187ee212154593591b456  tasks/N4-yq-if-then-else/maat.json
+59d406322c3a27d2aad3638e6282655a9c437ffd80e53bb039b697ab38c1cdf7  tasks/N4-yq-if-then-else/sandbox.env
+3d4bff21e124ca2de2ecad1a28eec412eabdfcb35ce018e0c63ca2fffc3655d0  tasks/N4-yq-if-then-else/setup-env.sh
+a0f6e4f36490758d24af5c002985ac79fa51dd20f65e721f6a3d81268fb963f9  tasks/N4-yq-if-then-else/spec-if-then-else.md

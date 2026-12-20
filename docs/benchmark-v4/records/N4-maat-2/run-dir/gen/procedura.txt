@@ -1,0 +1,11 @@
+Plan format: 2
+Impronta piano: 3766db6477db
+Test level: std
+vitest: (nessuno)
+pytest: pkg/yqlib/operator_conditional_test.go pkg/yqlib/lexer_conditional_test.go cmd/evaluate_sequence_command_test.go
+altri: (nessuno)
+cmd pytest: python3 .claude/bench/go-junit.py /home/bench/bench4-run/home/copies/N4-maat-2/.claude/.ai-workflow/spec-if-then-else.run/gen/tests-yq.junit.xml && go vet ./... && : 'pkg/yqlib/operator_conditional_test.go' 'pkg/yqlib/lexer_conditional_test.go' 'cmd/evaluate_sequence_command_test.go'
+cmd counterproof: PROJECT_ROOT=/home/bench/bench4-run/home/copies/N4-maat-2 MAAT_CONFIG=/home/bench/bench4-run/home/copies/N4-maat-2/.claude/maat.json bash /home/bench/bench-run-config/plugins/cache/maat/maat/1.9.8/scripts/counterproof.sh /home/bench/bench4-run/home/copies/N4-maat-2/.claude/.ai-workflow/spec-if-then-else.run/counterproof/mutations.json
+mutazioni: 1
+blocco B1: scrive=pkg/yqlib/lexer.go,pkg/yqlib/lexer_participle.go,pkg/yqlib/lexer_conditional.go,pkg/yqlib/operation.go,pkg/yqlib/operator_conditional.go · dopo=nessuno
+blocco B2: scrive=pkg/yqlib/lexer_conditional_test.go,pkg/yqlib/operator_conditional_test.go,cmd/evaluate_sequence_command_test.go · dopo=nessuno

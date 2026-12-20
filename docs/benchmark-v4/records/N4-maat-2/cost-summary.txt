@@ -1,0 +1,4 @@
+Cost: $7.71 API-equivalent · 26.8 min · 2 phases · 5h quota 9% -> 19%
+  01-plan                        $5.95    21.9 min
+  02-test-red                    $1.76     4.9 min
+Note: API-equivalent cost as reported by Claude Code; on a subscription it is not billed, the 5h quota is the measure. A phase relaunched with the same label overwrites its log: earlier attempts are not counted.

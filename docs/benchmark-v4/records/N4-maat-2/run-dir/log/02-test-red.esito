@@ -1,0 +1,3 @@
+PHASE RESULT test-red: STOP — acceptance tests not proven: T1 rosso_senza_asserzione (log/02-test-red.rossi) · 3 files of the phase parked in .claude/.ai-workflow/spec-if-then-else.run/staging/ (staging.origine=stop), the tree back to the pre-tree
+originale=PHASE RESULT test-red: OK — 3 acceptance tests red (T1, T2, T3), no stubs; 1 test-data deviation on T3 accepted by the reviewer
+state=9389b1ff09bf

@@ -1,0 +1,16 @@
+2026-12-18T23:59:52Z group 2-4: start
+2026-12-19T01:25:34Z group 2-4: end
+2026-12-19T01:25:34Z group 5-8: start
+2026-12-19T02:54:43Z group 5-8: end
+2026-12-19T02:54:44Z group 9-10: start
+2026-12-19T03:09:42Z group 9-10: split before order 10 (five-hour 66%, weekly 50%); resume after the reset with: run-bench.sh group 10 10
+2026-12-19T04:59:51Z group 10-10: start
+2026-12-19T05:16:11Z group 10-10: end
+2026-12-19T07:35:52Z group 11-14: start
+2026-12-19T08:48:39Z group 11-14: end
+2026-12-19T08:48:40Z group 15-18: start
+2026-12-19T10:33:06Z group 15-18: end
+2026-12-19T14:41:29Z group 19-22: start
+2026-12-19T16:39:01Z group 19-22: end
+2026-12-19T16:39:01Z group 23-26: start
+2026-12-20T09:54:18Z group 23-26: end

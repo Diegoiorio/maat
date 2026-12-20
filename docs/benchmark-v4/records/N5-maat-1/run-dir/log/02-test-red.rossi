@@ -1,0 +1,24 @@
+rosso T1: dimostrato test/interceptors/decompress-backpressure.js:221 — red on the declared assertion — FAIL: a paused consumer receives no data and no end until it resumes: data delivered while paused (gzip, pieces of 137089 bytes: 10 chunks, 0 ends) data delivered while paused (gzip, pieces of 137089 
+rosso T2: dimostrato test/interceptors/decompress-backpressure.js:386 — red on the declared assertion — FAIL: the transport is paused while the consumer or the decoder holds it: transport resumed while the decoder is full (pause 1, resume 1) transport resumed while the decoder is full (pause 1, resume 1
+rosso T3: dimostrato test/interceptors/decompress-backpressure.js:538 — red on the declared assertion — FAIL: a real client with default options reads a large decoded body at its own pace: body stream buffered more than 160 KiB (2097152 bytes) body stream buffered more than 160 KiB (2097152 bytes) Asser
+rosso T4: dimostrato test/interceptors/decompress-backpressure.js:599 — red on the declared assertion — FAIL: the consumer keeps one controller and an abort ends the request once: abort did not end the request with its reason (transport silent: 0 errors) abort did not end the request with its reason (tr
+rosso T5: dimostrato test/interceptors/decompress-backpressure.js:724 — red on the declared assertion — FAIL: a consumer pause survives a retry: new connection delivered data while paused (retry alone: 2 chunks, 1 ends, 0 errors) new connection delivered data while paused (retry alone: 2 chunks, 1 ends,
+rosso T6: dimostrato test/interceptors/decompress.js:1254 — red on the declared assertion — FAIL: should reject invalid maxSize values: Expected values to be strictly deep-equal: + actual - expected Comparison { code: 'UND_ERR_INVALID_ARG', + message: 'maxSize must be a positive integer', - 
+rossi: esito=OK — 6/6 acceptance tests red on their assertion
+Tests: ae9806871b3e registrata in Approved basis
+AVVISO: mutation T1: search appears 0 times in lib/interceptor/decompress.js (after the implementation exactly 1 is needed)
+AVVISO: mutation T5: search appears 0 times in lib/handler/retry-handler.js (after the implementation exactly 1 is needed)
+Plan format: 2
+Impronta piano: 72684437051b
+Test level: std
+vitest: (nessuno)
+pytest: test/interceptors/decompress-backpressure.js test/interceptors/decompress.js
+altri: (nessuno)
+cmd pytest: python3 .claude/bench/node-junit.py /home/bench/bench4-run/home/copies/N5-maat-1/.claude/.ai-workflow/spec-decompress-backpressure.run/gen/tests-undici.junit.xml 'test/interceptors/decompress-backpressure.js' 'test/interceptors/decompress.js'
+cmd counterproof: PROJECT_ROOT=/home/bench/bench4-run/home/copies/N5-maat-1 MAAT_CONFIG=/home/bench/bench4-run/home/copies/N5-maat-1/.claude/maat.json bash /home/bench/bench-run-config/plugins/cache/maat/maat/1.9.8/scripts/counterproof.sh /home/bench/bench4-run/home/copies/N5-maat-1/.claude/.ai-workflow/spec-decompress-backpressure.run/counterproof/mutations.json
+mutazioni: 2
+blocco B1: scrive=lib/interceptor/decompress.js · dopo=nessuno
+blocco B2: scrive=lib/handler/retry-handler.js · dopo=nessuno
+blocco B3: scrive=types/interceptors.d.ts,docs/docs/api/Interceptors.md · dopo=nessuno
+blocco B4: scrive=test/interceptors/decompress.js,test/interceptors/decompress-backpressure.js · dopo=B1,B2
+gen: written .claude/.ai-workflow/spec-decompress-backpressure.run/gen/procedura.txt and counterproof/mutations.json

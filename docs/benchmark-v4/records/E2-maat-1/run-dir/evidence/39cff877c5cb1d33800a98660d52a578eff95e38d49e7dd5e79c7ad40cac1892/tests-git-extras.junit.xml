@@ -1,0 +1,266 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites><testsuite name="bats" tests="81" failures="5" errors="0" skipped="6"><testcase classname="tests.git-abort.bats" name="works with cherry pick" /><testcase classname="tests.git-abort.bats" name="works with merge" /><testcase classname="tests.git-abort.bats" name="works with rebase" /><testcase classname="tests.git-abort.bats" name="works with revert" /><testcase classname="tests.git-alias.bats" name="list all works" /><testcase classname="tests.git-alias.bats" name="list all globally works" /><testcase classname="tests.git-alias.bats" name="list all locally works" /><testcase classname="tests.git-alias.bats" name="search globally works" /><testcase classname="tests.git-alias.bats" name="search locally works" /><testcase classname="tests.git-alias.bats" name="get alias globally and defaultly" /><testcase classname="tests.git-alias.bats" name="set alias globally and defaultly" /><testcase classname="tests.git-alias.bats" name="get alias locally" /><testcase classname="tests.git-alias.bats" name="set alias locally" /><testcase classname="tests.git-archive-file.bats" name="archive file on tags branch" /><testcase classname="tests.git-archive-file.bats" name="archive file on any not tags branch without default branch" /><testcase classname="tests.git-archive-file.bats" name="archive file on any not tags branch with default branch" /><testcase classname="tests.git-archive-file.bats" name="archive file on branch name has slash" /><testcase classname="tests.git-archive-file.bats" name="archive file on dirname has backslash" /><testcase classname="tests.git-archive-file.bats" name="archive file on tag name has slash" /><testcase classname="tests.git-authors.bats" name="output authors has email without any parameter" /><testcase classname="tests.git-authors.bats" name="list authors has email defaultly" /><testcase classname="tests.git-authors.bats" name="list authors has no email" /><testcase classname="tests.git-browse-ci.bats" name="works with mac and github" /><testcase classname="tests.git-browse-ci.bats" name="works with mac and gitlab" /><testcase classname="tests.git-browse-ci.bats" name="works with mac and bitbucket" /><testcase classname="tests.git-browse-ci.bats" name="works with windows and github" /><testcase classname="tests.git-browse-ci.bats" name="works with windows and gitlab" /><testcase classname="tests.git-browse-ci.bats" name="works with windows and bitbucket" /><testcase classname="tests.git-browse-ci.bats" name="works with linux and github"><skipped message="declared failure at the starting commit (excluded from every count): it failed" /></testcase><testcase classname="tests.git-browse-ci.bats" name="works with WSL and github" /><testcase classname="tests.git-browse-ci.bats" name="works with WSL and gitlab" /><testcase classname="tests.git-browse-ci.bats" name="works with WSL and bitbucket" /><testcase classname="tests.git-browse-ci.bats" name="works with linux without Microsoft kernel and github" /><testcase classname="tests.git-browse-ci.bats" name="works with linux without Microsoft kernel and gitlab" /><testcase classname="tests.git-browse-ci.bats" name="works with linux without Microsoft kernel and bitbucket" /><testcase classname="tests.git-browse-ci.bats" name="falls back to xdg-open on an unknown OS with github" /><testcase classname="tests.git-browse-ci.bats" name="falls back to xdg-open on an unknown OS with gitlab" /><testcase classname="tests.git-browse-ci.bats" name="falls back to xdg-open on an unknown OS with bitbucket" /><testcase classname="tests.git-browse-ci.bats" name="opens an empty URL for an unknown site" /><testcase classname="tests.git-browse-ci.bats" name="works with linux and gitlab"><skipped message="declared failure at the starting commit (excluded from every count): it failed" /></testcase><testcase classname="tests.git-browse-ci.bats" name="works with linux and bitbucket"><skipped message="declared failure at the starting commit (excluded from every count): it failed" /></testcase><testcase classname="tests.git-browse.bats" name="works with mac and github" /><testcase classname="tests.git-browse.bats" name="works with mac and gitlab" /><testcase classname="tests.git-browse.bats" name="works with mac and bitbucket" /><testcase classname="tests.git-browse.bats" name="works with windows and github" /><testcase classname="tests.git-browse.bats" name="works with windows and gitlab" /><testcase classname="tests.git-browse.bats" name="works with windows and bitbucket" /><testcase classname="tests.git-browse.bats" name="works with linux and github"><skipped message="declared failure at the starting commit (excluded from every count): it failed" /></testcase><testcase classname="tests.git-browse.bats" name="works with WSL and github" /><testcase classname="tests.git-browse.bats" name="works with WSL and gitlab" /><testcase classname="tests.git-browse.bats" name="works with WSL and bitbucket" /><testcase classname="tests.git-browse.bats" name="works with linux without Microsoft kernel and github" /><testcase classname="tests.git-browse.bats" name="works with linux without Microsoft kernel and gitlab" /><testcase classname="tests.git-browse.bats" name="works with linux without Microsoft kernel and bitbucket" /><testcase classname="tests.git-browse.bats" name="falls back to xdg-open on an unknown OS with github" /><testcase classname="tests.git-browse.bats" name="falls back to xdg-open on an unknown OS with gitlab" /><testcase classname="tests.git-browse.bats" name="falls back to xdg-open on an unknown OS with bitbucket" /><testcase classname="tests.git-browse.bats" name="adds github line numbers" /><testcase classname="tests.git-browse.bats" name="adds gitlab line numbers" /><testcase classname="tests.git-browse.bats" name="adds bitbucket line numbers" /><testcase classname="tests.git-browse.bats" name="opens an unknown site repository" /><testcase classname="tests.git-browse.bats" name="does not add file or line information for an unknown site" /><testcase classname="tests.git-browse.bats" name="works with linux and gitlab"><skipped message="declared failure at the starting commit (excluded from every count): it failed" /></testcase><testcase classname="tests.git-browse.bats" name="works with linux and bitbucket"><skipped message="declared failure at the starting commit (excluded from every count): it failed" /></testcase><testcase classname="tests.git-changelog.bats" name="exclude leaves out commits that only change excluded paths"><failure message="FAIL: exclude leaves out commits that only change excluded paths">
+(from function `assert_success' in file tests/../vendor/bats-all/bats-assert/src/assert_success.bash, line 42,
+ in test file tests/git-changelog.bats, line 43 tests/git-changelog.bats:43)
+  `assert_success' failed
+Initialized empty Git repository in /tmp/bats-run-xpjbQc/test/65/.git/
+[main (root-commit) be4b7a5] add src a
+ 1 file changed, 1 insertion(+)
+ create mode 100644 src/a
+[main 76a924f] docs only
+ 1 file changed, 1 insertion(+)
+ create mode 100644 docs/x.txt
+[main d170607] mixed
+ 2 files changed, 2 insertions(+)
+ create mode 100644 docs/y.txt
+ create mode 100644 src/b
+[main 9405049] delete docs
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 docs/x.txt
+[main 21f3270] move docs to src
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ rename {docs =&gt; src}/y.txt (100%)
+
+-- command failed --
+status : 1
+output (25 lines):
+
+  ERROR:  Invalid option: --exclude
+
+  usage: git-changelog options [file]
+  usage: git-changelog -h|help|?
+
+  Generate a Changelog from git(1) tags (annotated or lightweight) and commit
+  messages. Existing Changelog files with filenames that begin with 'Change' or
+  'History' will be identified automatically and their content will be appended
+  to the new output generated (unless the -p|--prune-old option is used). If no
+  tags exist, then all commits are output; if tags exist, then only the most-
+  recent commits are output up to the last identified tag.
+
+  OPTIONS:
+    -a, --all                 Retrieve all commits (ignores --start-tag/commit, --final-tag)
+    -l, --list                Display commits as a list, with no titles
+    -t, --tag                 Tag label to use for most-recent (untagged) commits
+    -f, --final-tag           Newest tag to retrieve commits from in a range
+    -s, --start-tag           Oldest tag to retrieve commits from in a range
+        --start-commit        Like --start-tag but use commit instead of tag
+    -n, --no-merges           Suppress commits from merged branches
+    -m, --merges-only         Only uses merge commits (uses both subject and body of commit)
+    -p, --prune-old           Replace existing Changelog entirely with new content
+    -x, --stdout              Write output to stdout instead of to a Changelog file
+    -h, --help, ?             Show this message
+--</failure></testcase><testcase classname="tests.git-changelog.bats" name="exclude is repeatable, order-free and passes the pathspec unchanged"><failure message="FAIL: exclude is repeatable, order-free and passes the pathspec unchanged">
+(from function `assert_success' in file tests/../vendor/bats-all/bats-assert/src/assert_success.bash, line 42,
+ in test file tests/git-changelog.bats, line 64 tests/git-changelog.bats:64)
+  `assert_success' failed
+Initialized empty Git repository in /tmp/bats-run-xpjbQc/test/66/.git/
+[main (root-commit) be4b7a5] add src a
+ 1 file changed, 1 insertion(+)
+ create mode 100644 src/a
+[main 76a924f] docs only
+ 1 file changed, 1 insertion(+)
+ create mode 100644 docs/x.txt
+[main d170607] mixed
+ 2 files changed, 2 insertions(+)
+ create mode 100644 docs/y.txt
+ create mode 100644 src/b
+[main 9405049] delete docs
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 docs/x.txt
+[main 21f3270] move docs to src
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ rename {docs =&gt; src}/y.txt (100%)
+[main 1912679] lib notes
+ 1 file changed, 1 insertion(+)
+ create mode 100644 lib/notes.md
+[main 43a227c] my docs z
+ 1 file changed, 1 insertion(+)
+ create mode 100644 my docs/z.txt
+[main 6cc1b6d] readme
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+
+-- command failed --
+status : 1
+output (25 lines):
+
+  ERROR:  Invalid option: -e
+
+  usage: git-changelog options [file]
+  usage: git-changelog -h|help|?
+
+  Generate a Changelog from git(1) tags (annotated or lightweight) and commit
+  messages. Existing Changelog files with filenames that begin with 'Change' or
+  'History' will be identified automatically and their content will be appended
+  to the new output generated (unless the -p|--prune-old option is used). If no
+  tags exist, then all commits are output; if tags exist, then only the most-
+  recent commits are output up to the last identified tag.
+
+  OPTIONS:
+    -a, --all                 Retrieve all commits (ignores --start-tag/commit, --final-tag)
+    -l, --list                Display commits as a list, with no titles
+    -t, --tag                 Tag label to use for most-recent (untagged) commits
+    -f, --final-tag           Newest tag to retrieve commits from in a range
+    -s, --start-tag           Oldest tag to retrieve commits from in a range
+        --start-commit        Like --start-tag but use commit instead of tag
+    -n, --no-merges           Suppress commits from merged branches
+    -m, --merges-only         Only uses merge commits (uses both subject and body of commit)
+    -p, --prune-old           Replace existing Changelog entirely with new content
+    -x, --stdout              Write output to stdout instead of to a Changelog file
+    -h, --help, ?             Show this message
+--</failure></testcase><testcase classname="tests.git-changelog.bats" name="exclude keeps headings and the appended changelog"><failure message="FAIL: exclude keeps headings and the appended changelog">
+(from function `assert_success' in file tests/../vendor/bats-all/bats-assert/src/assert_success.bash, line 42,
+ in test file tests/git-changelog.bats, line 94 tests/git-changelog.bats:94)
+  `assert_success' failed
+Initialized empty Git repository in /tmp/bats-run-xpjbQc/test/67/.git/
+[main (root-commit) be4b7a5] add src a
+ 1 file changed, 1 insertion(+)
+ create mode 100644 src/a
+[main 76a924f] docs only
+ 1 file changed, 1 insertion(+)
+ create mode 100644 docs/x.txt
+[main d170607] mixed
+ 2 files changed, 2 insertions(+)
+ create mode 100644 docs/y.txt
+ create mode 100644 src/b
+[main 9405049] delete docs
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 docs/x.txt
+[main 21f3270] move docs to src
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ rename {docs =&gt; src}/y.txt (100%)
+[main 7f2bd3c] docs again
+ 1 file changed, 1 insertion(+)
+ create mode 100644 docs/z.txt
+[main 8e0e525] src c
+ 1 file changed, 1 insertion(+)
+ create mode 100644 src/c
+
+-- command failed --
+status : 1
+output (25 lines):
+
+  ERROR:  Invalid option: --exclude
+
+  usage: git-changelog options [file]
+  usage: git-changelog -h|help|?
+
+  Generate a Changelog from git(1) tags (annotated or lightweight) and commit
+  messages. Existing Changelog files with filenames that begin with 'Change' or
+  'History' will be identified automatically and their content will be appended
+  to the new output generated (unless the -p|--prune-old option is used). If no
+  tags exist, then all commits are output; if tags exist, then only the most-
+  recent commits are output up to the last identified tag.
+
+  OPTIONS:
+    -a, --all                 Retrieve all commits (ignores --start-tag/commit, --final-tag)
+    -l, --list                Display commits as a list, with no titles
+    -t, --tag                 Tag label to use for most-recent (untagged) commits
+    -f, --final-tag           Newest tag to retrieve commits from in a range
+    -s, --start-tag           Oldest tag to retrieve commits from in a range
+        --start-commit        Like --start-tag but use commit instead of tag
+    -n, --no-merges           Suppress commits from merged branches
+    -m, --merges-only         Only uses merge commits (uses both subject and body of commit)
+    -p, --prune-old           Replace existing Changelog entirely with new content
+    -x, --stdout              Write output to stdout instead of to a Changelog file
+    -h, --help, ?             Show this message
+--</failure></testcase><testcase classname="tests.git-changelog.bats" name="exclude without a pathspec is an error"><failure message="FAIL: exclude without a pathspec is an error">
+(from function `assert_output' in file tests/../vendor/bats-all/bats-assert/src/assert_output.bash, line 186,
+ in test file tests/git-changelog.bats, line 112 tests/git-changelog.bats:112)
+  `assert_output --partial '--exclude requires a pathspec'' failed
+Initialized empty Git repository in /tmp/bats-run-xpjbQc/test/68/.git/
+[main (root-commit) be4b7a5] add src a
+ 1 file changed, 1 insertion(+)
+ create mode 100644 src/a
+[main 76a924f] docs only
+ 1 file changed, 1 insertion(+)
+ create mode 100644 docs/x.txt
+[main d170607] mixed
+ 2 files changed, 2 insertions(+)
+ create mode 100644 docs/y.txt
+ create mode 100644 src/b
+[main 9405049] delete docs
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 docs/x.txt
+[main 21f3270] move docs to src
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ rename {docs =&gt; src}/y.txt (100%)
+
+-- output does not contain substring --
+substring (1 lines):
+  --exclude requires a pathspec
+output (25 lines):
+
+  ERROR:  Invalid option: --exclude
+
+  usage: git-changelog options [file]
+  usage: git-changelog -h|help|?
+
+  Generate a Changelog from git(1) tags (annotated or lightweight) and commit
+  messages. Existing Changelog files with filenames that begin with 'Change' or
+  'History' will be identified automatically and their content will be appended
+  to the new output generated (unless the -p|--prune-old option is used). If no
+  tags exist, then all commits are output; if tags exist, then only the most-
+  recent commits are output up to the last identified tag.
+
+  OPTIONS:
+    -a, --all                 Retrieve all commits (ignores --start-tag/commit, --final-tag)
+    -l, --list                Display commits as a list, with no titles
+    -t, --tag                 Tag label to use for most-recent (untagged) commits
+    -f, --final-tag           Newest tag to retrieve commits from in a range
+    -s, --start-tag           Oldest tag to retrieve commits from in a range
+        --start-commit        Like --start-tag but use commit instead of tag
+    -n, --no-merges           Suppress commits from merged branches
+    -m, --merges-only         Only uses merge commits (uses both subject and body of commit)
+    -p, --prune-old           Replace existing Changelog entirely with new content
+    -x, --stdout              Write output to stdout instead of to a Changelog file
+    -h, --help, ?             Show this message
+--</failure></testcase><testcase classname="tests.git-changelog.bats" name="usage lists the exclude option"><failure message="FAIL: usage lists the exclude option">
+(from function `assert_output' in file tests/../vendor/bats-all/bats-assert/src/assert_output.bash, line 186,
+ in test file tests/git-changelog.bats, line 132 tests/git-changelog.bats:132)
+  `assert_output --partial '-e, --exclude'' failed
+Initialized empty Git repository in /tmp/bats-run-xpjbQc/test/69/.git/
+[main (root-commit) be4b7a5] add src a
+ 1 file changed, 1 insertion(+)
+ create mode 100644 src/a
+[main 76a924f] docs only
+ 1 file changed, 1 insertion(+)
+ create mode 100644 docs/x.txt
+[main d170607] mixed
+ 2 files changed, 2 insertions(+)
+ create mode 100644 docs/y.txt
+ create mode 100644 src/b
+[main 9405049] delete docs
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 docs/x.txt
+[main 21f3270] move docs to src
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ rename {docs =&gt; src}/y.txt (100%)
+
+-- output does not contain substring --
+substring (1 lines):
+  -e, --exclude
+output (22 lines):
+  usage: git-changelog options [file]
+  usage: git-changelog -h|help|?
+
+  Generate a Changelog from git(1) tags (annotated or lightweight) and commit
+  messages. Existing Changelog files with filenames that begin with 'Change' or
+  'History' will be identified automatically and their content will be appended
+  to the new output generated (unless the -p|--prune-old option is used). If no
+  tags exist, then all commits are output; if tags exist, then only the most-
+  recent commits are output up to the last identified tag.
+
+  OPTIONS:
+    -a, --all                 Retrieve all commits (ignores --start-tag/commit, --final-tag)
+    -l, --list                Display commits as a list, with no titles
+    -t, --tag                 Tag label to use for most-recent (untagged) commits
+    -f, --final-tag           Newest tag to retrieve commits from in a range
+    -s, --start-tag           Oldest tag to retrieve commits from in a range
+        --start-commit        Like --start-tag but use commit instead of tag
+    -n, --no-merges           Suppress commits from merged branches
+    -m, --merges-only         Only uses merge commits (uses both subject and body of commit)
+    -p, --prune-old           Replace existing Changelog entirely with new content
+    -x, --stdout              Write output to stdout instead of to a Changelog file
+    -h, --help, ?             Show this message
+--</failure></testcase><testcase classname="tests.git-continue.bats" name="works with cherry pick" /><testcase classname="tests.git-continue.bats" name="works with merge" /><testcase classname="tests.git-continue.bats" name="works with rebase" /><testcase classname="tests.git-continue.bats" name="works with revert" /><testcase classname="tests.git-mr.bats" name="checks out a merge request by numeric id" /><testcase classname="tests.git-mr.bats" name="checks out a merge request by numeric id and explicit remote" /><testcase classname="tests.git-mr.bats" name="checks out a Forgejo/Codeberg pull request by URL" /><testcase classname="tests.git-scp.bats" name="dry-run previews the sync without changing anything" /><testcase classname="tests.git-scp.bats" name="interactive mode aborts without syncing when declined" /><testcase classname="tests.is-git-repo.bats" name="is_git_repo succeeds inside a normal (non-bare) repository" /><testcase classname="tests.is-git-repo.bats" name="is_git_repo succeeds inside a bare repository (see #1238)" /><testcase classname="tests.is-git-repo.bats" name="is_git_repo fails outside of a repository" /></testsuite></testsuites>

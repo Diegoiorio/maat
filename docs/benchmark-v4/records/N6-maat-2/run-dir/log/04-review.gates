@@ -1,0 +1,3 @@
+tests-hyper: PASS (riuso) — 327 tests, 0 failed, 0 errors, 0 skipped
+gates: esito=PASS chiave=c963623218328b53f5fb469fb95d45745e4abd39be3485d480f785b61d1c4239 evidence=/home/bench/bench4-run/home/copies/N6-maat-2/.claude/.ai-workflow/spec-header-size.run/evidence/c963623218328b53f5fb469fb95d45745e4abd39be3485d480f785b61d1c4239
+exit=0 livello=std
