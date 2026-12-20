@@ -1,0 +1,3 @@
+tests/git-changelog.bats
+bin/git-changelog
+man/git-changelog.md

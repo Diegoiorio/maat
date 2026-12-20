@@ -1,0 +1,4 @@
+/maat:full-implementation-cycle --worker=review portal-call-async
+
+DEVIAZIONI DIFENSIVE (driver, run-phase.sh): .claude/.ai-workflow/spec-portal-call-async.run/log/deviazioni-difensive.txt — deviations from the plan declared «defensive: » (or «difensiva: ») by implement/fix, which did not stop the cycle (label, text). Pass them to implementation-review-cycle to judge: if one of these deviations is not purely defensive (it changes an observable behaviour, an API contract, an expected visible string, the permissions or the data written in the cases the plan foresees), it is a major finding.
+03-implement	defensive: lane 1: src/anyio/_backends/_asyncio.py run_sync_soon_from_thread except RuntimeError — RuntimeError mapped to RunFinishedError only when loop.is_closed(), otherwise re-raised — the closed-loop case the plan names is unchanged

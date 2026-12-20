@@ -1,0 +1,26 @@
+{
+ "gate": "tests-hyper",
+ "esito": "FAIL",
+ "comando": "cd '/home/bench/bench4-run/home/copies/N6-maat-2' && python3 .claude/bench/cargo-junit.py '<report>' --features full && : 'tests/client.rs' 'tests/h1_flush_before_yield.rs' 'tests/h1_server/fixture.rs' 'tests/h1_server/mod.rs' 'tests/h1_shutdown_while_buffered.rs' 'tests/integration.rs' 'tests/ready_on_poll_stream.rs' 'tests/server.rs' 'tests/support/mod.rs' 'tests/support/tokiort.rs' 'tests/support/trailers.rs' 'tests/unbuffered_stream.rs'",
+ "exit": 1,
+ "durata_s": 22.6,
+ "report": "tests-hyper.junit.xml",
+ "riepilogo": "327 tests, 5 failed, 0 errors, 0 skipped",
+ "motivo": "",
+ "file": [
+  "tests/client.rs",
+  "tests/h1_flush_before_yield.rs",
+  "tests/h1_server/fixture.rs",
+  "tests/h1_server/mod.rs",
+  "tests/h1_shutdown_while_buffered.rs",
+  "tests/integration.rs",
+  "tests/ready_on_poll_stream.rs",
+  "tests/server.rs",
+  "tests/support/mod.rs",
+  "tests/support/tokiort.rs",
+  "tests/support/trailers.rs",
+  "tests/unbuffered_stream.rs"
+ ],
+ "chiave": "07ed608ac303b1e5c1588df2cb1c221e7396c3eed0b9b09f6b487f4c97f23673",
+ "eseguito_il": "2026-12-19T08:38:08Z"
+}

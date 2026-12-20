@@ -1,0 +1,7 @@
+schema=gates-1
+tree=a3d5d9f123510f6bcad2e2237babf3e4b52fd8b8
+livello=std
+cmd.tests-undici=cd '<repo>' && python3 .claude/bench/node-junit.py '<report>' 'test/interceptors/decompress-backpressure.js' 'test/interceptors/decompress.js' 'test/retry-handler-controller-proxy.js' 'test/retry-handler.js' 'test/retry-handler2.js'
+cmd.controlli-undici=cd '<repo>' && node_modules/.bin/eslint 'lib/handler/retry-handler.js' ; cd '<repo>' && node_modules/.bin/eslint 'lib/interceptor/decompress.js' ; cd '<repo>' && node_modules/.bin/eslint 'test/interceptors/decompress-backpressure.js' ; cd '<repo>' && node_modules/.bin/eslint 'test/interceptors/decompress.js'
+TZ=<non impostata>
+CI=<non impostata>

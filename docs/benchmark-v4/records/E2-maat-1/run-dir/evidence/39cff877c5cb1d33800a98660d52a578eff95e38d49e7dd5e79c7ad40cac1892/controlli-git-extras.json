@@ -1,0 +1,15 @@
+{
+ "gate": "controlli-git-extras",
+ "esito": "SKIPPED",
+ "comando": null,
+ "exit": null,
+ "durata_s": 0.0,
+ "report": null,
+ "riepilogo": "",
+ "motivo": "no touched file matches the checks of git-extras",
+ "file": [
+  "tests/git-changelog.bats"
+ ],
+ "chiave": "39cff877c5cb1d33800a98660d52a578eff95e38d49e7dd5e79c7ad40cac1892",
+ "eseguito_il": "2026-12-19T03:03:27Z"
+}

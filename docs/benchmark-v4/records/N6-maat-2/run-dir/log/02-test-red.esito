@@ -1,0 +1,2 @@
+PHASE RESULT test-red: OK — 5 red acceptance tests (T1–T5) in tests/server.rs and tests/client.rs; additive max_header_size stubs in server/client conn/http1.rs
+state=cc27991bd3be

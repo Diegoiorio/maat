@@ -1,0 +1,4 @@
+docs/docs/api/Interceptors.md
+lib/handler/retry-handler.js
+lib/interceptor/decompress.js
+types/interceptors.d.ts

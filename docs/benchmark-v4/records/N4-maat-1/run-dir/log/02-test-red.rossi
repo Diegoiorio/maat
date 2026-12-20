@@ -1,0 +1,4 @@
+rosso T1: rosso_senza_asserzione — red without a position in the test file: not proven — FAIL: TestIfOperatorScenarios === RUN TestIfOperatorScenarios pkg/yqlib/operators_test.go:84: Error parsing expression if .a then "yes" else "no" end of if then else: 1:1: lexer: invalid input text "i
+rosso T2: rosso_senza_asserzione — red without a position in the test file: not proven — FAIL: TestIfKeywordCompatibilityScenarios === RUN TestIfKeywordCompatibilityScenarios pkg/yqlib/operators_test.go:84: Error parsing expression if .if then .then elif .elif then .else else .end end of 
+rosso T3: dimostrato pkg/yqlib/expression_parser_test.go:188 — red on the declared assertion — FAIL: TestParserIfThenElseErrors === RUN TestParserIfThenElseErrors pkg/yqlib/expression_parser_test.go:188: expression "if . then 1": expected error "bad expression, could not find matching `end`", g
+rossi: esito=STOP — not proven: T1 rosso_senza_asserzione, T2 rosso_senza_asserzione

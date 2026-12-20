@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="HEAD responses keep their encoding headers" time="0.039544" classname="test"/>
+	<testcase name="a 204 response passes through untouched" time="0.003643" classname="test"/>
+	<testcase name="error responses are not decoded by default" time="0.003030" classname="test"/>
+	<testcase name="error responses are decoded with skipErrorResponses false" time="0.010516" classname="test"/>
+	<testcase name="an unsupported encoding passes through untouched" time="0.006792" classname="test"/>
+	<testcase name="encoding names are matched without regard to case, and the encoding headers are removed" time="0.005016" classname="test"/>
+	<testcase name="more than five encodings are refused" time="0.003584" classname="test"/>
+	<testcase name="repeated Content-Encoding header lines are decoded as one list" time="0.004482" classname="test"/>
+	<testcase name="trailers of a decoded response are kept" time="0.004924" classname="test"/>
+	<testcase name="fetch and request through a composed global-style agent both decode" time="0.024903" classname="test"/>
+	<testcase name="end waits while the consumer is paused after the only chunk (gzip)" time="0.101856" classname="test"/>
+	<testcase name="end waits while the consumer is paused after the only chunk (gzip, deflate)" time="0.084796" classname="test"/>
+	<testcase name="end waits while the consumer is paused after the only chunk (br)" time="0.083181" classname="test"/>
+	<testcase name="an empty body paused before any data ends only after resume (gzip)" time="0.082156" classname="test"/>
+	<testcase name="an empty body paused before any data ends only after resume (gzip, deflate)" time="0.082009" classname="test"/>
+	<testcase name="a deferred end carries the trailers and the raw trailers of the transport" time="0.065933" classname="test"/>
+	<testcase name="the end comes once, after the last chunk" time="0.092092" classname="test"/>
+	<testcase name="pause twice and resume twice: one end, the whole body" time="0.057044" classname="test"/>
+	<testcase name="a consumer that pauses in the end callback does not lose the end" time="0.024412" classname="test"/>
+	<testcase name="one controller for the whole request: decoded response" time="0.026456" classname="test"/>
+	<testcase name="one controller for the whole request: undecoded response" time="0.000377" classname="test"/>
+	<testcase name="one controller for the whole request: decoding error" time="0.022424" classname="test"/>
+	<testcase name="pause and resume of an undecoded response reach the transport" time="0.000544" classname="test"/>
+	<testcase name="controller.paused follows the consumer on a decoded response" time="0.036235" classname="test"/>
+	<testcase name="raw headers: the consumer reads them without the encoding headers, and writes reach the transport" time="0.004700" classname="test"/>
+	<testcase name="aborted and reason of the consumer controller" time="0.028258" classname="test"/>
+	<testcase name="an abort while decoded data is held back ends the request with one error (transport does not report the abort)" time="0.114224" classname="test"/>
+	<testcase name="an abort while decoded data is held back ends the request with one error (transport reports the abort)" time="0.105102" classname="test"/>
+	<testcase name="an abort while paused, before the input ended, delivers no more data and one error" time="0.064077" classname="test"/>
+	<testcase name="a corrupt body gives one error and no end (gzip)" time="0.042065" classname="test"/>
+	<testcase name="a corrupt body gives one error and no end (br, gzip)" time="0.085414" classname="test"/>
+	<testcase name="a large compressed chunk pauses the transport before the call returns, then resumes it once (gzip)" time="0.032464" classname="test"/>
+	<testcase name="a large compressed chunk pauses the transport before the call returns, then resumes it once (br)" time="0.094546" classname="test"/>
+	<testcase name="a large compressed chunk pauses the transport before the call returns, then resumes it once (zstd)" time="0.005719" classname="test"/>
+	<testcase name="a large compressed chunk pauses the transport before the call returns, then resumes it once (gzip, deflate)" time="0.015173" classname="test"/>
+	<testcase name="a transport that waits while paused delivers the whole body, and is paused on the way" time="0.049800" classname="test"/>
+	<testcase name="an unread response body stays bounded (gzip, client)" time="0.143666" classname="test"/>
+	<testcase name="an unread response body stays bounded (br, agent)" time="0.148747" classname="test"/>
+	<testcase name="a response read slowly through a real client arrives whole" time="0.038732" classname="test"/>
+	<testcase name="a consumer resume does not resume the transport while the decoder input is still full" time="0.014599" classname="test"/>
+	<testcase name="the transport stays paused while the consumer is paused, after the decoder has taken the input" time="0.315224" classname="test"/>
+	<testcase name="a consumer resume without a pause does not undo the input backpressure" time="0.007565" classname="test"/>
+	<testcase name="the transport is paused once however many times the consumer pauses" time="0.024164" classname="test"/>
+	<testcase name="no size limit by default: a body over 64 MiB is decoded" time="0.836266" classname="test"/>
+	<testcase name="maxSize 0 is accepted and means no limit" time="0.025252" classname="test"/>
+	<testcase name="maxSize -1 is refused with InvalidArgumentError" time="0.000387" classname="test"/>
+	<testcase name="maxSize 1.5 is refused with InvalidArgumentError" time="0.000082" classname="test"/>
+	<testcase name="maxSize Infinity is refused with InvalidArgumentError" time="0.000053" classname="test"/>
+	<testcase name="maxSize NaN is refused with InvalidArgumentError" time="0.000045" classname="test"/>
+	<testcase name="maxSize &amp;quot;1024&amp;quot; is refused with InvalidArgumentError" time="0.000127" classname="test"/>
+	<testcase name="maxSize 9007199254740992 is refused with InvalidArgumentError" time="0.000217" classname="test"/>
+	<testcase name="the message for an invalid maxSize names a non-negative integer" time="0.000419" classname="test"/>
+	<testcase name="a decoded body over a positive maxSize fails with ResponseExceededMaxSizeError" time="0.005038" classname="test"/>
+	<testcase name="a decoded body exactly at maxSize is accepted" time="0.036943" classname="test"/>
+	<testcase name="maxSize applies to each stage of a chain on its own" time="0.003161" classname="test"/>
+	<testcase name="a stage of a chain over maxSize fails the request" time="0.003977" classname="test"/>
+	<testcase name="maxSize is enforced while the consumer pauses and resumes" time="0.045099" classname="test"/>
+	<testcase name="no decoded data reaches a paused consumer: gzip, input in one piece" time="0.124544" classname="test"/>
+	<testcase name="no decoded data reaches a paused consumer: deflate, input in one piece" time="0.095296" classname="test"/>
+	<testcase name="no decoded data reaches a paused consumer: br, input in one piece" time="0.141037" classname="test"/>
+	<testcase name="no decoded data reaches a paused consumer: zstd, input in one piece" time="0.105617" classname="test"/>
+	<testcase name="no decoded data reaches a paused consumer: gzip, deflate, input in one piece" time="0.106247" classname="test"/>
+	<testcase name="no decoded data reaches a paused consumer: deflate, br, input in one piece" time="0.094949" classname="test"/>
+	<testcase name="no decoded data reaches a paused consumer: gzip, input in 1 KiB pieces" time="0.098131" classname="test"/>
+	<testcase name="no decoded data reaches a paused consumer: br, input in 1 KiB pieces" time="0.138000" classname="test"/>
+	<testcase name="no decoded data reaches a paused consumer: gzip, deflate, input in 1 KiB pieces" time="0.092004" classname="test"/>
+	<testcase name="pause on every chunk, resume later: nothing arrives while paused (gzip)" time="0.006203" classname="test"/>
+	<testcase name="pause on every chunk, resume later: nothing arrives while paused (br)" time="0.050707" classname="test"/>
+	<testcase name="pause on every chunk, resume later: nothing arrives while paused (zstd)" time="0.005694" classname="test"/>
+	<testcase name="pause on every chunk, resume later: nothing arrives while paused (gzip, br)" time="0.007134" classname="test"/>
+	<testcase name="pause and immediate resume inside the data callback keep the body whole (gzip)" time="0.007649" classname="test"/>
+	<testcase name="pause and immediate resume inside the data callback keep the body whole (deflate, gzip)" time="0.007883" classname="test"/>
+	<testcase name="every decoded byte arrives once and in order: gzip, patterned, pieces of 1" time="0.129367" classname="test"/>
+	<testcase name="every decoded byte arrives once and in order: br, patterned, pieces of 7" time="0.051047" classname="test"/>
+	<testcase name="every decoded byte arrives once and in order: zstd, patterned, pieces of 4096" time="0.005143" classname="test"/>
+	<testcase name="every decoded byte arrives once and in order: gzip, deflate, gzip, br, zstd, patterned, pieces of 333" time="0.006135" classname="test"/>
+	<testcase name="every decoded byte arrives once and in order: x-gzip, random, pieces of 65536" time="0.009247" classname="test"/>
+	<testcase name="every decoded byte arrives once and in order: deflate, random, pieces of 65536" time="0.012310" classname="test"/>
+	<testcase name="retry below decompress: the new connection starts paused when the consumer is paused" time="0.058140" classname="test"/>
+	<testcase name="retry below decompress: the consumer resume resumes the new connection" time="0.034299" classname="test"/>
+	<testcase name="retry below decompress: the body is whole, with no byte lost or repeated" time="0.033070" classname="test"/>
+	<testcase name="retry below decompress: data of the new connection waits for a paused consumer" time="0.066050" classname="test"/>
+	<testcase name="retry alone: a pause carries over to the new connection" time="0.000617" classname="test"/>
+	<testcase name="retry alone: resume after the retry resumes the new connection and the body is whole" time="0.000315" classname="test"/>
+	<testcase name="retry alone: without a pause the new connection is not paused" time="0.000248" classname="test"/>
+	<!-- tests 85 -->
+	<!-- suites 0 -->
+	<!-- pass 85 -->
+	<!-- fail 0 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 1509.985589 -->
+</testsuites>

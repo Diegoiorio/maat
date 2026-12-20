@@ -1,0 +1,577 @@
+✔ onBodySent/onRequestSent fire on a bare Client (109.47039ms)
+✔ onBodySent/onRequestSent survive DecoratorHandler (17.392471ms)
+✔ onBodySent/onRequestSent survive interceptors.retry() (16.555437ms)
+✔ onBodySent/onRequestSent survive interceptors.cache() (19.131359ms)
+✔ onBodySent/onRequestSent survive interceptors.redirect() (29.756049ms)
+▶ cache interceptor with async store
+  ✔ stale-while-revalidate 304 refreshes cache with async store (269.599315ms)
+  ✔ synchronous 304 revalidation refetches when Vary adds a request header (57.053701ms)
+  ✔ stale-while-revalidate 200 refreshes cache with async store (167.858301ms)
+  ✔ null vary values are not sent in revalidation headers (120.799943ms)
+✔ cache interceptor with async store (618.42103ms)
+✔ query parameters create separate cache entries (144.862045ms)
+✔ complex query parameters are handled correctly (28.96623ms)
+✔ query parameters vs path equivalence (7.334298ms)
+✔ empty and undefined query parameters (28.977388ms)
+✔ revalidates the request when the response is stale (12126.846479ms)
+(node:6558) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ Cache Interceptor
+  ✔ caches request (139.293055ms)
+  ✔ successful cached response is not aborted (17.335679ms)
+  ✔ aborting a cached response reports aborted (6.648578ms)
+  ✔ shared cache does not store responses with Set-Cookie (33.014143ms)
+  ✔ shared cache does not serve existing entries with Set-Cookie (19.343428ms)
+  ✔ vary directives used to decide which response to use (32.788286ms)
+  ✔ stale-while-revalidate 304 preserves cached Vary metadata (140.125771ms)
+  ✔ Vary array-valued request headers are matched by value, not mutable reference (31.202903ms)
+  ✔ comma-separated Vary values inside repeated header fields are honored (31.377714ms)
+  ✔ does not cache responses with wildcard Vary in repeated header fields (17.289806ms)
+  ✔ does not cache responses with malformed Vary field names (16.173506ms)
+  ✔ revalidates reponses with no-cache directive, regardless of cacheByDefault (17.130963ms)
+  ✔ stores response with no-cache directive and etag, revalidates it on reuse (19.306872ms)
+  ✔ stores response with max-age=0 and etag, revalidates it on reuse (16.142592ms)
+  ✔ stores response with no-cache directive, etag and last-modified, revalidates it on reuse (4.637053ms)
+  ✔ expires caching (6.246617ms)
+  ✔ expires caching with Etag (7.50642ms)
+  ✔ max-age caching (5.503049ms)
+  ✔ vary headers are present in revalidation request (4.183201ms)
+  ✔ unsafe methods cause resource to be purged from cache (5.304177ms)
+  ✔ unsafe methods purge same-origin Location and Content-Location targets from cache (7.71594ms)
+  ✔ unsafe methods do not purge cross-origin Location and Content-Location targets from cache (4.3246ms)
+  ✔ unsafe methods aren't cached (3.515187ms)
+  ✔ unsafe methods are not served from cache (5.994206ms)
+  ✔ successful unsafe methods still invalidate cached entries (3.934989ms)
+  ✔ necessary headers are stripped (3.104499ms)
+  ✔ qualified no-cache/private with OWS around = strip named headers from cached responses (19.077104ms)
+  ✔ connection-nominated headers are stripped case-insensitively (2.55276ms)
+  ✔ malformed quoted no-cache does not swallow a following no-store directive (12.835642ms)
+  ✔ cacheByDefault (1.754834ms)
+  ✔ malformed Last-Modified does not enable heuristic caching (4.105931ms)
+  ✔ cacheByDefault does not make explicitly stale responses fresh (31.296008ms)
+  ✔ 304 revalidation metadata that forbids reuse is not reused from cache (18.939039ms)
+  ✔ 304 synchronous revalidation refetches when Vary adds a request header (3.28236ms)
+  ✔ 304 synchronous revalidation Cache-Control metadata evicts stale-while-revalidate entry (2.505371ms)
+  ✔ 304 stale-while-revalidate metadata that forbids reuse evicts the cached response (818.437557ms)
+  ✔ stale-while-revalidate evicts a shared entry when its replacement has Set-Cookie (102.250518ms)
+  ✔ stale-if-error (response) (2.849051ms)
+  ▶ Client-side directives
+    ✔ max-age (2.349539ms)
+    ✔ max-age=0 revalidates cached response conditionally (1.671491ms)
+    ✔ no-cache revalidation uses stored Last-Modified as If-Modified-Since (2.134088ms)
+    ✔ max-age accounts for apparent response age from Date (2.079224ms)
+    ✔ max-stale (102.68521ms)
+    ✔ max-stale does not override response revalidation requirements (4.92165ms)
+    ✔ stale-while-revalidate does not override response revalidation requirements (4.092545ms)
+    ✔ stale-if-error does not override response revalidation requirements (8.035222ms)
+    ✔ min-fresh (1.571704ms)
+    ✔ no-cache (1.703684ms)
+    ✔ Pragma no-cache revalidates when Cache-Control is absent (1.381967ms)
+    ✔ no-store (0.966835ms)
+    ✔ no-store in repeated request Cache-Control fields prevents storing (2.617742ms)
+    ✔ only-if-cached (3.12146ms)
+    ✔ stale-if-error (202.78996ms)
+  ✔ Client-side directives (342.749166ms)
+  ✔ caches 204 response with cache headers (1.755779ms)
+  ✔ caches 302 response with cache headers (1.217844ms)
+  ✔ caches 307 response with cache headers (1.168488ms)
+  ✔ caches 404 response with cache headers (1.175545ms)
+  ✔ caches 410 response with cache headers (1.407734ms)
+  ✔ does not cache non-heuristically cacheable status 201 without explicit directive (1.37734ms)
+  ✔ does not cache non-heuristically cacheable status 307 without explicit directive (2.962582ms)
+  ✔ does not cache non-heuristically cacheable status 418 without explicit directive (1.717975ms)
+  ✔ discriminates caching of range requests, or does not cache them (2.494296ms)
+  ✔ discriminates caching of conditional requests (if-none-match), or does not cache them (1.843372ms)
+  ✔ discriminates caching of conditional requests (if-modified-since), or does not cache them (1.463366ms)
+  ✔ stale-while-revalidate returns stale immediately and revalidates in background (RFC 5861) (1611.195286ms)
+  ✔ stale-while-revalidate updates cache after background revalidation (receiving new data) (1156.769407ms)
+  ▶ origins option
+    ✔ caches request when origin matches string in whitelist (1.693596ms)
+    ✔ skips caching when origin does not match string in whitelist (1.464336ms)
+    ✔ caches request when origin matches RegExp in whitelist (1.174372ms)
+    ✔ skips caching when origin does not match RegExp in whitelist (1.206311ms)
+    ✔ caches request when origin matches any entry in mixed array (1.140884ms)
+    ✔ caches all origins when origins option is undefined (default behavior) (1.129725ms)
+    ✔ caches nothing when origins is empty array (1.279344ms)
+    ✔ throws TypeError when origins is not an array (0.54975ms)
+    ✔ throws TypeError when origins array contains invalid type (0.142746ms)
+    ✔ string matching is case insensitive (1.329609ms)
+    ✔ different hosts are treated as different origins (1.549377ms)
+  ✔ origins option (12.957323ms)
+  ▶ determineDeleteAt
+    ✔ max-age response has deleteAt proportional to freshness lifetime, not 1 year (2.26199ms)
+    ✔ sqlite store keeps short-lived entries past Date header precision loss so they can revalidate (19.570391ms)
+    ✔ future Date header does not extend max-age freshness (1.540654ms)
+    ✔ future Date header does not extend Expires freshness (1.209227ms)
+    ✔ Age header reduces remaining max-age freshness (1.263521ms)
+    ✔ immutable response has deleteAt of ~1 year (1.304188ms)
+    ✔ stale-while-revalidate extends deleteAt beyond staleAt (1.221407ms)
+  ✔ determineDeleteAt (28.609705ms)
+  ▶ RFC 9111 §3.5 - Storing Responses to Authenticated Requests
+    ✔ caches response when request has Authorization and response has public directive (1.673354ms)
+    ✔ caches response when request has Authorization and response has s-maxage directive (1.679237ms)
+    ✔ caches response when request has Authorization and response has must-revalidate directive (1.280397ms)
+    ✔ does not cache response when request has Authorization and qualified no-cache/private names Authorization with OWS (20.764394ms)
+    ✔ does not cache response when request has Authorization and only invalid permissive directives (27.030543ms)
+    ✔ does not cache Authorization response with malformed s-maxage in shared cache (1.617255ms)
+    ✔ does not cache shared response with empty qualified private directive (3.40334ms)
+    ✔ does not crash on mixed unqualified and qualified private directives (2.677916ms)
+    ✔ does not cache response when request has Authorization and response only has max-age (1.728332ms)
+    ✔ does not cache response when request has empty Authorization and response only has max-age (2.063764ms)
+    ✔ does not cache response when request has Authorization and no cache directives (2.004496ms)
+  ✔ RFC 9111 §3.5 - Storing Responses to Authenticated Requests (66.335146ms)
+✔ Cache Interceptor (4863.959805ms)
+(node:6565) ExperimentalWarning: DecompressInterceptor is experimental and subject to change
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ a paused consumer receives no decoded data and no end (354.418977ms)
+✖ the transport is paused while the consumer or the decoder cannot take more (54.117558ms)
+✖ one controller and one terminal callback for the consumer (77.260687ms)
+✖ maxSize counts each stage and is off by default (509.270132ms)
+(node:6571) ExperimentalWarning: DecompressInterceptor is experimental and subject to change
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ should decompress gzip response (133.456571ms)
+✔ retry composed before decompress can rewrite rawHeaders (38.494039ms)
+✔ should preserve trailers when decompressing response (20.850457ms)
+✔ should preserve representation headers and empty body for HEAD responses (37.91313ms)
+✔ should decompress deflate response (33.043941ms)
+✔ should decompress brotli response (57.905835ms)
+✔ should decompress zstd response (83.099235ms)
+✔ should pass through uncompressed response (16.465916ms)
+✔ should pass through unsupported encoding (28.042847ms)
+✔ should pass through an Object.prototype name as an encoding: constructor (17.725821ms)
+✔ should pass through an Object.prototype name as an encoding: __proto__ (13.949197ms)
+✔ should pass through an Object.prototype name as an encoding: gzip, constructor (3.327745ms)
+✔ should pass through error responses (4xx, 5xx) (15.806178ms)
+✔ should pass through 204 No Content responses (6.152487ms)
+✔ should pass through 304 Not Modified responses (13.397218ms)
+✔ should handle large compressed responses (15.794728ms)
+✔ should handle case-insensitive content-encoding (8.305983ms)
+✔ should remove content-length header when decompressing (5.795313ms)
+✔ should allow decompressing 5xx responses when skipErrorResponses is false (7.004849ms)
+✔ should allow custom skipStatusCodes (3.816864ms)
+✔ should decompress multiple encodings in correct order (8.483845ms)
+✔ should handle legacy encoding names (x-gzip) (4.496641ms)
+✔ should pass through responses with unsupported encoding in chain (3.34398ms)
+✔ should handle empty encoding values (2.884127ms)
+✔ should handle multiple pause/resume cycles during decompression (3.813914ms)
+✔ should handle controller pause with chained decompression (4.650912ms)
+✔ should reject a response that exceeds maxSize after decompression (8.206389ms)
+✔ should enforce maxSize on intermediate output of a decompression chain (3.750241ms)
+✔ should enforce maxSize on the final output of a decompression chain (3.720972ms)
+✔ should work when composed after the retry interceptor (2.977768ms)
+✔ should allow a decompressed response exactly equal to maxSize (2.325776ms)
+✖ should reject invalid maxSize values (2.618523ms)
+✔ should behave like fetch() for compressed responses (21.716861ms)
+✔ should allow exactly 5 content-encodings (8.032794ms)
+✔ should reject more than 5 content-encodings (7.328127ms)
+✔ should reject excessive content-encoding chains (5.63621ms)
+✔ should work with global dispatcher for both fetch() and request() (8.515617ms)
+✔ should decompress a response whose content-encoding arrives as repeated header lines (3.869448ms)
+✔ a waiting request can retry when the primary accepts the response (154.615211ms)
+✔ deduplicate/retry: deduplicateFirst=true, throwOnError=true, synchronous=true, succeeds=true (22.295417ms)
+✔ deduplicate/retry: deduplicateFirst=true, throwOnError=true, synchronous=true, succeeds=false (47.403691ms)
+✔ deduplicate/retry: deduplicateFirst=true, throwOnError=true, synchronous=false, succeeds=true (23.512231ms)
+✔ deduplicate/retry: deduplicateFirst=true, throwOnError=true, synchronous=false, succeeds=false (33.025338ms)
+✔ deduplicate/retry: deduplicateFirst=true, throwOnError=false, synchronous=true, succeeds=true (30.854527ms)
+✔ deduplicate/retry: deduplicateFirst=true, throwOnError=false, synchronous=true, succeeds=false (37.694731ms)
+✔ deduplicate/retry: deduplicateFirst=true, throwOnError=false, synchronous=false, succeeds=true (55.772438ms)
+✔ deduplicate/retry: deduplicateFirst=true, throwOnError=false, synchronous=false, succeeds=false (31.195711ms)
+✔ deduplicate/retry: deduplicateFirst=false, throwOnError=true, synchronous=true, succeeds=true (15.686943ms)
+✔ deduplicate/retry: deduplicateFirst=false, throwOnError=true, synchronous=true, succeeds=false (15.448029ms)
+✔ deduplicate/retry: deduplicateFirst=false, throwOnError=true, synchronous=false, succeeds=true (29.734021ms)
+✔ deduplicate/retry: deduplicateFirst=false, throwOnError=true, synchronous=false, succeeds=false (8.025466ms)
+✔ deduplicate/retry: deduplicateFirst=false, throwOnError=false, synchronous=true, succeeds=true (15.80686ms)
+✔ deduplicate/retry: deduplicateFirst=false, throwOnError=false, synchronous=true, succeeds=false (16.028062ms)
+✔ deduplicate/retry: deduplicateFirst=false, throwOnError=false, synchronous=false, succeeds=true (15.139836ms)
+✔ deduplicate/retry: deduplicateFirst=false, throwOnError=false, synchronous=false, succeeds=false (10.937697ms)
+▶ Deduplicate Interceptor
+  ✔ deduplicates concurrent requests for the same resource (237.857357ms)
+  ✔ deduplicates concurrent requests with same headers (132.480915ms)
+  ✔ does not deduplicate requests with different header values (241.852556ms)
+  ✔ does not deduplicate requests with different paths (204.391578ms)
+  ✔ propagates errors to all waiting handlers (53.238122ms)
+  ✔ works with cache interceptor for cacheable responses (110.290098ms)
+  ✔ deduplication works with non-cacheable responses (204.854425ms)
+  ✔ deduplication cleans up pending requests after completion (104.928726ms)
+  ✔ deduplication works with chunked response bodies (52.404992ms)
+  ✔ all response properties are available to deduplicated handlers (103.118128ms)
+  ✔ diagnostic channel tracks pending requests correctly (102.908137ms)
+  ✔ diagnostic channel shows cleanup after error (52.432251ms)
+  ✔ diagnostic channel tracks multiple pending requests separately (203.575274ms)
+  ✔ does not deduplicate requests with different Authorization headers (203.087559ms)
+  ✔ does not deduplicate requests with different Cookie headers (203.025661ms)
+  ✔ deduplicates requests with same Authorization header (102.38859ms)
+  ✔ skipHeaderNames skips deduplication for requests with specified headers (203.92722ms)
+  ✔ skipHeaderNames is case-insensitive (203.953914ms)
+  ✔ skipHeaderNames allows deduplication for requests without specified headers (102.667264ms)
+  ✔ skipHeaderNames with multiple headers (303.123752ms)
+  ✔ throws TypeError if skipHeaderNames is not an array (0.679482ms)
+  ✔ excludeHeaderNames deduplicates requests with different excluded header values (103.038446ms)
+  ✔ excludeHeaderNames is case-insensitive (103.505703ms)
+  ✔ excludeHeaderNames does not affect other headers in deduplication key (203.499722ms)
+  ✔ excludeHeaderNames with multiple headers (102.532306ms)
+  ✔ does not deduplicate non-safe methods when methods option uses defaults (202.783281ms)
+  ✔ does not deduplicate upgrade requests (0.254319ms)
+  ✔ does not deduplicate requests that arrive after body streaming starts (201.547293ms)
+  ✔ errors paused waiting handlers when buffered data exceeds maxBufferSize (63.376973ms)
+  ✔ throws TypeError if maxBufferSize is not a positive finite number (0.167175ms)
+  ✔ throws TypeError if excludeHeaderNames is not an array (0.085574ms)
+  ✔ makeDeduplicationKey does not collide when header values contain delimiters (0.097014ms)
+  ✔ makeDeduplicationKey produces same key for identical headers (0.04632ms)
+  ✔ makeDeduplicationKey respects excludeHeaders (0.051073ms)
+  ✔ aborting a deduplicated request settles it with an AbortError (103.102617ms)
+  ✔ a deduplicated request with an already aborted signal rejects with an AbortError (102.401244ms)
+✔ Deduplicate Interceptor (4318.291254ms)
+✔ Should validate options (13.738953ms)
+✔ Should automatically resolve IPs (dual stack) (144.787754ms)
+✔ Should respect DNS origin hostname for SNI on TLS (56.521619ms)
+✔ #5573 - Should preserve DNS origin hostname on HTTP sockets (34.287548ms)
+✔ Should recover on network errors (dual stack - 4) (34.762605ms)
+✔ Should recover on network errors (dual stack - 6) (44.33884ms)
+✔ Should throw when on dual-stack disabled (4) (14.393555ms)
+﹣ Should throw when on dual-stack disabled (6) (0.309605ms) # SKIP
+✔ Should automatically resolve IPs (dual stack disabled - 4) (19.390189ms)
+﹣ Should automatically resolve IPs (dual stack disabled - 6) (0.346943ms) # SKIP
+✔ Should we handle TTL (4) (12046.813793ms)
+﹣ Should we handle TTL (6) (0.091076ms) # SKIP
+✔ Should set lowest TTL between resolved and option maxTTL (18014.006232ms)
+✔ Should use all dns entries (dual stack) (3.956259ms)
+✔ Should use all dns entries (dual stack disabled - 4) (3.133443ms)
+✔ Should use all dns entries (dual stack disabled - 6) (2.615066ms)
+✔ Should handle single family resolved (dual stack) (4.537258ms)
+✔ Should prefer affinity (dual stack - 4) (6004.525874ms)
+✔ Should prefer affinity (dual stack - 6) (6004.615737ms)
+✔ Should use resolved ports (4) (2.222556ms)
+✔ Should use resolved ports (6) (2.901264ms)
+✔ Should handle max cached items (2.946004ms)
+✔ Should support external storage (3.143615ms)
+✔ retry once with dual-stack (1.025038ms)
+✔ Should handle ENOTFOUND response error (0.366446ms)
+✔ #3937 - Handle host correctly (2.883328ms)
+✔ #4444 - Should preserve tuple-style headers (1.856121ms)
+✔ #4444 - Should preserve iterable headers (1.232798ms)
+✔ #5522 - Should not throw when dns re-dispatches into a composed cache interceptor (2.983203ms)
+✔ #5522 - Should not throw when dns re-dispatches into a composed deduplicate interceptor (1.961522ms)
+✔ #3951 - Should handle lookup errors correctly (0.240489ms)
+✔ #4234 - Should pass Client requests without origin through (1.712804ms)
+✔ #4234 - Should pass Pool requests without origin through (2.100924ms)
+✔ Should handle preemptive network error (4846.067617ms)
+✔ Should dump on abort (9.283024ms)
+✔ Should dump on already aborted request (5.50543ms)
+✔ Should reject aborted request when response is smaller than maxSize (1.989389ms)
+✔ Should dump response body up to limit (default) (4.57164ms)
+✔ Should dump response body up to limit and ignore trailers (6.128569ms)
+✔ Should abort if chunked response is larger than max size (3.405371ms)
+✔ Should forward common error (1.881577ms)
+✔ Should throw on bad opts (0.539205ms)
+✔ Should dump response body up to limit (opts) (2.299212ms)
+✔ Should abort if content length grater than max size (2.358553ms)
+✔ Should dump response body up to limit (dispatch opts) (2.101152ms)
+✔ Should abort if content length grater than max size (dispatch opts) (1.833898ms)
+✔ cache() interceptor caches responses when composed onto a Client (143.433868ms)
+✔ cache() interceptor caches responses when composed onto a Pool (23.845915ms)
+✔ deduplicate() interceptor collapses concurrent requests when composed onto a Client (73.03962ms)
+✔ compose() does not overwrite an explicitly provided opts.origin (30.313518ms)
+▶ cache isolates origins with separate interceptors sharing a store
+  ✔ Client (145.632718ms)
+  ✔ Pool (39.654229ms)
+  ✔ BalancedPool (53.375523ms)
+  ✔ RetryAgent(BalancedPool) (43.495994ms)
+  ✔ Dispatcher1Wrapper(BalancedPool) (61.883685ms)
+✔ cache isolates origins with separate interceptors sharing a store (349.173158ms)
+▶ cache isolates origins with one reused interceptor
+  ✔ Client (44.496514ms)
+  ✔ Pool (28.277791ms)
+  ✔ BalancedPool (48.469604ms)
+  ✔ RetryAgent(BalancedPool) (18.47735ms)
+  ✔ Dispatcher1Wrapper(BalancedPool) (22.436033ms)
+✔ cache isolates origins with one reused interceptor (168.41891ms)
+▶ deduplicate isolates origins with one reused interceptor
+  ✔ Client (16.610349ms)
+  ✔ Pool (5.326311ms)
+  ✔ BalancedPool (5.812066ms)
+  ✔ RetryAgent(BalancedPool) (8.225479ms)
+  ✔ Dispatcher1Wrapper(BalancedPool) (4.924285ms)
+✔ deduplicate isolates origins with one reused interceptor (41.999286ms)
+✔ DNS resolution does not replace the cache origin (6.724633ms)
+✔ DNS fallback preserves the cache origin (6.366395ms)
+▶ bound dispatchers bypass origin-dependent interceptors for DNS virtual hosts
+  ✔ Client: cache, dns-first (6.199618ms)
+  ✔ Client: cache, dns-last (5.002347ms)
+  ✔ Client: deduplicate, dns-first (3.75141ms)
+  ✔ Client: deduplicate, dns-last (3.647438ms)
+  ✔ Pool: cache, dns-first (4.766439ms)
+  ✔ Pool: cache, dns-last (5.898852ms)
+  ✔ Pool: deduplicate, dns-first (3.161525ms)
+  ✔ Pool: deduplicate, dns-last (2.902521ms)
+✔ bound dispatchers bypass origin-dependent interceptors for DNS virtual hosts (36.701408ms)
+✔ redirects update the cache origin (4.62746ms)
+▶ bound dispatchers ignore a caller-provided cache origin
+  ✔ Client (2.634794ms)
+  ✔ Pool (6.074004ms)
+  ✔ RetryAgent(Client) (7.084581ms)
+  ✔ Dispatcher1Wrapper(Client) (3.488257ms)
+✔ bound dispatchers ignore a caller-provided cache origin (19.952775ms)
+✔ cache keys require a valid origin (0.522996ms)
+✔ Client should throw redirect loop error for cross-origin redirect (140.859014ms)
+✔ Pool should throw redirect loop error for cross-origin redirect (23.353003ms)
+✔ Agent should successfully follow cross-origin redirect (36.867726ms)
+✔ redirecting works with a FormData body (130.319604ms)
+✔ should always have a history with the final URL even if no redirections were followed (158.741005ms)
+✔ should not follow redirection by default if not using RedirectAgent (20.526433ms)
+✔ should follow redirection after a HTTP 300 (104.08733ms)
+✔ should follow redirection after a HTTP 300 default (86.852329ms)
+✔ should follow redirection after a HTTP 301 changing method to GET (44.264885ms)
+✔ should follow redirection after a HTTP 302 (32.461899ms)
+✔ should follow redirection after a HTTP 303 changing method to GET (30.769301ms)
+✔ should remove Host and request body related headers when following HTTP 303 (array) (17.822136ms)
+✔ should remove Host and request body related headers when following HTTP 303 (object) (12.298383ms)
+✔ should follow redirection after a HTTP 307 (9.301294ms)
+✔ should follow redirection after a HTTP 308 (8.616164ms)
+✔ should ignore HTTP 3xx response bodies (3.643793ms)
+✔ should ignore query after redirection (3.881126ms)
+✔ should follow a redirect chain up to the allowed number of times (5.35912ms)
+✔ should throw when max redirections is reached and throwOnMaxRedirect is enabled (8.529256ms)
+✔ should throw when max redirections is reached and throwOnMaxRedirect is set as interceptor default (6.384307ms)
+✔ should not allow invalid throwOnMaxRedirect arguments (0.456199ms)
+✔ when a Location response header is NOT present (7.869845ms)
+✔ should not allow invalid maxRedirections arguments (0.341837ms)
+✔ should not allow invalid maxRedirections arguments default (0.266565ms)
+✔ should not follow redirects when using ReadableStream request bodies (9.940414ms)
+✔ should stop following redirects once async iterable request bodies are disturbed (4.109774ms)
+✔ should not follow redirects when using Readable request bodies (3.792069ms)
+✔ should follow redirects when using Readable request bodies w/ POST 101 (8.270089ms)
+✔ should always have a history with the final URL even if no redirections were followed (5.310335ms)
+✔ should not follow redirection by default if not using RedirectAgent (2.715733ms)
+✔ should follow redirection after a HTTP 300 (8.435602ms)
+✔ should follow redirection after a HTTP 300 default (6.266813ms)
+✔ should follow redirection after a HTTP 301 changing method to GET (9.18875ms)
+✔ should follow redirection after a HTTP 302 (6.705098ms)
+✔ should follow redirection after a HTTP 303 changing method to GET (4.717168ms)
+✔ should remove Host and request body related headers when following HTTP 303 (array) (5.130627ms)
+✔ should remove Host and request body related headers when following HTTP 303 (object) (4.986928ms)
+✔ should follow redirection after a HTTP 307 (4.783143ms)
+✔ should follow redirection after a HTTP 308 (5.343496ms)
+✔ should ignore HTTP 3xx response bodies (2.189432ms)
+✔ should ignore query after redirection (1.920365ms)
+✔ should follow a redirect chain up to the allowed number of times (2.478761ms)
+✔ should throw when max redirections is reached and throwOnMaxRedirect is enabled (2.752991ms)
+✔ should throw when max redirections is reached and throwOnMaxRedirect is set as interceptor default (9.474919ms)
+✔ should not allow invalid throwOnMaxRedirect arguments (0.42135ms)
+✔ when a Location response header is NOT present (6.209321ms)
+✔ should not allow invalid maxRedirections arguments (0.28879ms)
+✔ should not allow invalid maxRedirections arguments default (0.389468ms)
+✔ should not follow redirects when using ReadableStream request bodies (2.900347ms)
+✔ should stop following redirects once async iterable request bodies are disturbed (2.388402ms)
+✔ should not follow redirects when using Readable request bodies (1.872486ms)
+✔ should follow redirects when using Readable request bodies w/ POST 101 (5.784553ms)
+✔ should always have a history with the final URL even if no redirections were followed (3.623649ms)
+✔ should not follow redirection by default if not using RedirectAgent (1.255164ms)
+✔ should follow redirection after a HTTP 300 (5.11954ms)
+✔ should follow redirection after a HTTP 300 default (4.868482ms)
+✔ should follow redirection after a HTTP 301 changing method to GET (6.516088ms)
+✔ should follow redirection after a HTTP 302 (5.544324ms)
+✔ should follow redirection after a HTTP 303 changing method to GET (5.08258ms)
+✔ should remove Host and request body related headers when following HTTP 303 (array) (5.083526ms)
+✔ should remove Host and request body related headers when following HTTP 303 (object) (5.365059ms)
+✔ should follow redirection after a HTTP 307 (4.974167ms)
+✔ should follow redirection after a HTTP 308 (5.217646ms)
+✔ should ignore HTTP 3xx response bodies (2.210863ms)
+✔ should ignore query after redirection (3.669281ms)
+✔ should follow a redirect chain up to the allowed number of times (2.868236ms)
+✔ should throw when max redirections is reached and throwOnMaxRedirect is enabled (3.265783ms)
+✔ should throw when max redirections is reached and throwOnMaxRedirect is set as interceptor default (3.40002ms)
+✔ should not allow invalid throwOnMaxRedirect arguments (0.294006ms)
+✔ when a Location response header is NOT present (6.284947ms)
+✔ should not allow invalid maxRedirections arguments (0.323498ms)
+✔ should not allow invalid maxRedirections arguments default (0.251987ms)
+✔ should not follow redirects when using ReadableStream request bodies (5.370138ms)
+✔ should stop following redirects once async iterable request bodies are disturbed (2.279462ms)
+✔ should not follow redirects when using Readable request bodies (1.24787ms)
+✔ should follow redirects when using Readable request bodies w/ POST 101 (4.526741ms)
+✔ should follow redirections when going cross origin (5.591188ms)
+✔ should handle errors (callback) (0.923609ms)
+✔ should handle errors (promise) (0.702919ms)
+✔ removes authorization header on third party origin (4.113734ms)
+✔ removes cookie header on third party origin (2.939539ms)
+✔ should upgrade the connection when no redirects are present (2.489631ms)
+✔ should redirect to relative URL according to RFC 7231 (2.838952ms)
+✔ same-origin redirect preserves plain object headers with polluted Object.prototype[Symbol.iterator] (2.935736ms)
+✔ same-origin redirects strip configured headers (5.085523ms)
+✔ cross-origin redirects strip configured headers only across origins (4.071484ms)
+✔ Cross-origin redirects clear forbidden headers (2.667436ms)
+✔ should throw error for error response (117.518248ms)
+✔ should not throw error for ok response (39.352116ms)
+✔ should throw error for error response, parsing JSON (10.965199ms)
+✔ should throw error for error response, parsing JSON without charset (15.936449ms)
+✔ should throw error for networking errors response (4.908712ms)
+✔ should throw error for error response without content type (14.939789ms)
+✔ Should handle informational responses (120.689792ms)
+✔ Should retry status code (1024.479305ms)
+✔ Should retry on error code (2505.694843ms)
+✔ Should use retry-after header for retries (1004.964658ms)
+✔ Should use retry-after header for retries (date) (1076.046002ms)
+✔ Should retry with defaults (1507.450014ms)
+✔ Should pass context from other interceptors (2.772826ms)
+✔ Should handle 206 partial content (906.492038ms)
+✔ Should reject initial 206 partial content with mismatched content-length (4.610317ms)
+✔ Should forward a multipart/byteranges 206 without content-range (1.852006ms)
+✔ Should handle 206 partial content - bad-etag (205.715818ms)
+✔ #4970 - Should reject resumed partial content when body exceeds Content-Range (203.407855ms)
+✔ #3900615 - Should reject a resumed response that exceeds an error response content-length (6004.392058ms)
+✔ #3900104 - Should not resume a 206 response without a usable content-range (3.725398ms)
+✔ Should not reject a HEAD response with content-length (2.065833ms)
+✔ retrying a request with a body (1006.742939ms)
+✔ should not error if request is not meant to be retried (2.631147ms)
+✔ should reject the original response body when a retry returns a non-retryable status (13.402706ms)
+✔ #3975 - keep event loop ticking (2596.907861ms)
+✔ controller proxy returns safe defaults and is a no-op before a connection is active (13.647296ms)
+✔ controller proxy forwards reads/writes to the active connection and stays stable across callbacks (1.869631ms)
+✔ controller proxy is forwarded downstream on a 206 whose content-range is unparseable (1.135187ms)
+✔ controller proxy carries a synchronous dispatch failure to the downstream handler (0.63461ms)
+✖ controller proxy carries a consumer pause onto the connection that replaces a broken one (45.854148ms)
+ℹ tests 407
+ℹ suites 7
+ℹ pass 398
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 3
+ℹ todo 0
+ℹ duration_ms 42992.659373
+
+✖ failing tests:
+
+test at test/interceptors/decompress-backpressure.js:333:1
+✖ a paused consumer receives no decoded data and no end (354.418977ms)
+  AssertionError [ERR_ASSERTION]: pause in first chunk, gzip, pieces Infinity: data delivered while paused (35 times)
+  
+  35 !== 0
+  
+      at assertNoDataWhilePaused (/home/bench/bench4-run/home/copies/N5-maat-3/test/interceptors/decompress-backpressure.js:293:10)
+      at TestContext.<anonymous> (/home/bench/bench4-run/home/copies/N5-maat-3/test/interceptors/decompress-backpressure.js:349:7)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 35,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/interceptors/decompress-backpressure.js:567:1
+✖ the transport is paused while the consumer or the decoder cannot take more (54.117558ms)
+  AssertionError [ERR_ASSERTION]: 256 KiB random chunk, gzip: transport not paused before onResponseData returned
+  
+  false !== true
+  
+      at TestContext.<anonymous> (/home/bench/bench4-run/home/copies/N5-maat-3/test/interceptors/decompress-backpressure.js:575:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+      at Test.postRun (node:internal/test_runner/test:1173:19)
+      at Test.run (node:internal/test_runner/test:1101:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/interceptors/decompress-backpressure.js:720:1
+✖ one controller and one terminal callback for the consumer (77.260687ms)
+  AssertionError [ERR_ASSERTION]: abort while holding data, transport reports the abort: end delivered while paused (1 times)
+  
+  1 !== 0
+  
+      at assertNoEndWhilePaused (/home/bench/bench4-run/home/copies/N5-maat-3/test/interceptors/decompress-backpressure.js:298:10)
+      at TestContext.<anonymous> (/home/bench/bench4-run/home/copies/N5-maat-3/test/interceptors/decompress-backpressure.js:733:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/interceptors/decompress-backpressure.js:866:1
+✖ maxSize counts each stage and is off by default (509.270132ms)
+  AssertionError [ERR_ASSERTION]: default, 64 MiB + 1: unexpected error: Decompressed response size (67108865) exceeded maxSize (67108864)
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (/home/bench/bench4-run/home/copies/N5-maat-3/test/interceptors/decompress-backpressure.js:876:12)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/interceptors/decompress.js:1249:1
+✖ should reject invalid maxSize values (2.618523ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    Comparison {
+      code: 'UND_ERR_INVALID_ARG',
+  +   message: 'maxSize must be a positive integer',
+  -   message: 'maxSize must be a non-negative integer',
+      name: 'InvalidArgumentError'
+    }
+  
+      at res.<computed> [as throws] (/home/bench/bench4-run/home/copies/N5-maat-3/node_modules/@matteo.collina/tspl/tspl.js:58:35)
+      at TestContext.<anonymous> (/home/bench/bench4-run/home/copies/N5-maat-3/test/interceptors/decompress.js:1254:7)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+      at Test.postRun (node:internal/test_runner/test:1173:19)
+      at Test.run (node:internal/test_runner/test:1101:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: InvalidArgumentError: maxSize must be a positive integer
+        at new DecompressHandler (/home/bench/bench4-run/home/copies/N5-maat-3/lib/interceptor/decompress.js:80:13)
+        at /home/bench/bench4-run/home/copies/N5-maat-3/lib/interceptor/decompress.js:395:33
+        at t.throws.name (/home/bench/bench4-run/home/copies/N5-maat-3/test/interceptors/decompress.js:1254:20)
+        at getActual (node:assert:609:5)
+        at Function.throws (node:assert:757:24)
+        at res.<computed> [as throws] (/home/bench/bench4-run/home/copies/N5-maat-3/node_modules/@matteo.collina/tspl/tspl.js:58:35)
+        at TestContext.<anonymous> (/home/bench/bench4-run/home/copies/N5-maat-3/test/interceptors/decompress.js:1254:7)
+        at Test.runInAsyncScope (node:async_hooks:214:14)
+        at Test.run (node:internal/test_runner/test:1047:25)
+        at Test.processPendingSubtests (node:internal/test_runner/test:744:18),
+    expected: { name: 'InvalidArgumentError', code: 'UND_ERR_INVALID_ARG', message: 'maxSize must be a non-negative integer' },
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at test/retry-handler-controller-proxy.js:179:1
+✖ controller proxy carries a consumer pause onto the connection that replaces a broken one (45.854148ms)
+  AssertionError [ERR_ASSERTION]: RetryHandler: new connection not paused at onRequestStart
+  + actual - expected
+  
+  + []
+  - [
+  -   'pause'
+  - ]
+  
+      at TestContext.<anonymous> (/home/bench/bench4-run/home/copies/N5-maat-3/test/retry-handler-controller-proxy.js:308:14)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [],
+    expected: [ 'pause' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+node-junit: 19 files, 414 cases, 6 failed, 3 skipped, node exit 1 -> /home/bench/bench4-run/home/copies/N5-maat-3/.claude/.ai-workflow/spec-decompress-backpressure.run/evidence/89042f1629488a41e487eeec15392d7919a2bec01da48df6c5691eb867f1f5a5/tests-undici.junit.xml

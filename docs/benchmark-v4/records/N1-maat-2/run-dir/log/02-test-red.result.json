@@ -1,0 +1,21 @@
+{
+ "fase": "test-red",
+ "esito": "OK",
+ "motivo": "5 tests (T1-T5) red on their assertions, 1 stub (call_async); T1 test-data deviation accepted by the judge",
+ "deviazioni": [
+  "test-data: T1 — the first assertion calls a local helper _portal_add(a, b) (checkpoint, then a + b) instead of the module's async_add — async_add asserts it runs in the main thread, so it would fail in the portal's thread once call_async works; the assertion assert await portal.call_async(<add>, 1, 2) == 3 and its red text \"assert None == 3\" are unchanged"
+ ],
+ "bloccato_su": "nessuno",
+ "file": [
+  "tests/test_from_thread.py",
+  "src/anyio/from_thread.py"
+ ],
+ "gate_interni": [
+  {
+   "comando": ".venv/bin/python -m pytest -q -p no:cacheprovider -o timeout=120 tests/test_from_thread.py",
+   "esito": "FAIL",
+   "dettaglio": "36 failed, 222 passed, 4 skipped, 1 xfailed in 93.77s (expected: only the new T1-T5 cases fail)"
+  }
+ ],
+ "finding": []
+}

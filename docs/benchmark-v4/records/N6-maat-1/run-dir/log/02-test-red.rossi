@@ -1,0 +1,23 @@
+rosso T1: dimostrato tests/server.rs:2995 — red on the declared assertion — FAIL: max_header_size_exact_limit_server thread 'max_header_size_exact_limit_server' (12006) panicked at tests/server.rs:2995:9: over limit: expected 431 (limit 37), got HeadSizeOutcome { response: "H
+rosso T2: dimostrato tests/server.rs:3097 — red on the declared assertion — FAIL: max_header_size_unbounded_head_server thread 'max_header_size_unbounded_head_server' (12008) panicked at tests/server.rs:3097:5: never-ending head: expected 431 within 5 s, got HeadSizeOutcome {
+rosso T3: dimostrato tests/client.rs:3627 — red on the declared assertion — FAIL: max_header_size_client thread 'max_header_size_client' (11874) panicked at tests/client.rs:3627:5: over limit 64: expected is_parse_too_large, got Some(Response(200, Ok((b"", None))))
+rosso T4: dimostrato tests/server.rs:3230 — red on the declared assertion — FAIL: max_header_size_trailers_server thread 'max_header_size_trailers_server' (12007) panicked at tests/server.rs:3230:9: trailers over limit: expected body error, got [Ok((5, Some({"x-trailer-0": "t
+rosso T5: dimostrato tests/client.rs:3743 — red on the declared assertion — FAIL: max_header_size_trailers_client thread 'max_header_size_trailers_client' (11875) panicked at tests/client.rs:3743:9: trailers over limit: expected body error, got [Response(200, Ok((b"hello", So
+rossi: esito=OK — 5/5 acceptance tests red on their assertion
+stub src/server/conn/http1.rs: (not measured)
+stub src/client/conn/http1.rs: (not measured)
+Tests: 6b88ff221b68 registrata in Approved basis
+AVVISO: mutation T1: search appears 0 times in src/proto/h1/role.rs (after the implementation exactly 1 is needed)
+Plan format: 2
+Impronta piano: 39924fd12126
+Test level: std
+vitest: (nessuno)
+pytest: tests/server.rs tests/client.rs
+altri: (nessuno)
+cmd pytest: python3 .claude/bench/cargo-junit.py /home/bench/bench4-run/home/copies/N6-maat-1/.claude/.ai-workflow/spec-header-size.run/gen/tests-hyper.junit.xml --features full && : 'tests/server.rs' 'tests/client.rs'
+cmd counterproof: PROJECT_ROOT=/home/bench/bench4-run/home/copies/N6-maat-1 MAAT_CONFIG=/home/bench/bench4-run/home/copies/N6-maat-1/.claude/maat.json bash /home/bench/bench-run-config/plugins/cache/maat/maat/1.9.8/scripts/counterproof.sh /home/bench/bench4-run/home/copies/N6-maat-1/.claude/.ai-workflow/spec-header-size.run/counterproof/mutations.json
+mutazioni: 1
+blocco B1: scrive=src/proto/h1/mod.rs,src/proto/h1/role.rs,src/proto/h1/io.rs,src/proto/h1/conn.rs,src/proto/h1/decode.rs · dopo=nessuno
+blocco B2: scrive=src/server/conn/http1.rs,src/client/conn/http1.rs · dopo=B1
+blocco B3: scrive=tests/server.rs,tests/client.rs · dopo=nessuno
+gen: written .claude/.ai-workflow/spec-header-size.run/gen/procedura.txt and counterproof/mutations.json

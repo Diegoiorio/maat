@@ -1,0 +1,814 @@
+diff --git a/pkg/yqlib/doc/operators/headers/conditional.md b/pkg/yqlib/doc/operators/headers/conditional.md
+new file mode 100644
+index 0000000..7ddeea5
+--- /dev/null
++++ b/pkg/yqlib/doc/operators/headers/conditional.md
+@@ -0,0 +1,7 @@
++# If-then-else
++
++Use `if C then A elif C2 then A2 else B end` to choose a result depending on a condition, as in jq. The `elif` parts and the `else` part are optional.
++
++The condition is evaluated against each input separately, and its truthiness is the same as `select`, `and` and `or`: `null` and `false` are falsy, everything else (including `0`, `""`, `[]` and `{}`) is truthy. A condition with no result (e.g. a missing key) counts as `null`. When no condition is truthy and there is no `else`, the input is returned unchanged.
++
++The keywords `if`, `then`, `elif`, `else` and `end` can still be used as keys, e.g. `.if` or `.["end"]`.
+diff --git a/pkg/yqlib/expression_postfix.go b/pkg/yqlib/expression_postfix.go
+index c510154..62ef67e 100644
+--- a/pkg/yqlib/expression_postfix.go
++++ b/pkg/yqlib/expression_postfix.go
+@@ -32,6 +32,8 @@ func validateNoOpenTokens(token *token) error {
+ 		return fmt.Errorf(("bad expression, could not find matching `}`"))
+ 	case openBracket:
+ 		return fmt.Errorf(("bad expression, could not find matching `)`"))
++	case ifKeyword:
++		return errors.New("bad expression, could not find matching `end`")
+ 	}
+ 	return nil
+ }
+@@ -45,6 +47,16 @@ func (p *expressionPostFixerImpl) ConvertToPostfix(infixTokens []*token) ([]*Ope
+ 	for _, currentToken := range tokens {
+ 		log.Debugf("postfix processing currentToken %v", currentToken.toString(true))
+ 		switch currentToken.TokenType {
++		case ifKeyword:
++			currentToken.conditional = &conditionalParseState{lastKeyword: ifKeyword, partStart: len(result)}
++			opStack = append(opStack, currentToken)
++			log.Debugf("put %v onto the opstack", currentToken.toString(true))
++		case thenKeyword, elifKeyword, elseKeyword, endKeyword:
++			var err error
++			opStack, result, err = handleConditionalKeyword(currentToken.TokenType, opStack, result)
++			if err != nil {
++				return nil, err
++			}
+ 		case openBracket, openCollect, openCollectObject:
+ 			opStack = append(opStack, currentToken)
+ 			log.Debugf("put %v onto the opstack", currentToken.toString(true))
+diff --git a/pkg/yqlib/expression_postfix_conditional.go b/pkg/yqlib/expression_postfix_conditional.go
+new file mode 100644
+index 0000000..956bee9
+--- /dev/null
++++ b/pkg/yqlib/expression_postfix_conditional.go
+@@ -0,0 +1,79 @@
++package yqlib
++
++import (
++	"errors"
++	"fmt"
++)
++
++// conditionalParseState tracks an `if ... end` while its `if` token sits on the postfix opStack.
++type conditionalParseState struct {
++	lastKeyword tokenType
++	partStart   int // length of the postfix result when the current part began
++	branches    int // number of completed `cond then branch` pairs
++	hasElse     bool
++}
++
++func keywordName(keyword tokenType) string {
++	return (&token{TokenType: keyword}).toString(false)
++}
++
++// handleConditionalKeyword closes the current part of the innermost `if` (as a closing bracket would) and
++// checks that the keyword is allowed there. On `end`, the conditional is emitted as a right-nested chain of
++// IF(condition, THEN_ELSE(branch, rest)) operations, with `.` standing in for a missing `else`.
++func handleConditionalKeyword(keyword tokenType, opStack []*token, result []*Operation) ([]*token, []*Operation, error) {
++	for len(opStack) > 0 && opStack[len(opStack)-1].TokenType == operationToken {
++		opStack, result = popOpToResult(opStack, result)
++	}
++	if len(opStack) == 0 || opStack[len(opStack)-1].TokenType != ifKeyword {
++		if keyword == endKeyword {
++			return nil, nil, errors.New("bad expression, got `end` without matching `if`")
++		}
++		return nil, nil, fmt.Errorf("bad expression, `%v` without matching `if`", keywordName(keyword))
++	}
++
++	state := opStack[len(opStack)-1].conditional
++	last := state.lastKeyword
++
++	switch keyword {
++	case thenKeyword:
++		if last != ifKeyword && last != elifKeyword {
++			return nil, nil, errors.New("bad expression, `then` must follow `if` or `elif`")
++		}
++	case elifKeyword, elseKeyword:
++		if last != thenKeyword {
++			return nil, nil, fmt.Errorf("bad expression, `%v` must follow `then`", keywordName(keyword))
++		}
++	case endKeyword:
++		if last == ifKeyword || last == elifKeyword {
++			return nil, nil, fmt.Errorf("bad expression, `%v` must be followed by `then`", keywordName(last))
++		}
++	}
++
++	if len(result) == state.partStart {
++		return nil, nil, fmt.Errorf("bad expression, missing expression between `%v` and `%v`", keywordName(last), keywordName(keyword))
++	}
++
++	if last == thenKeyword {
++		state.branches++
++	}
++	if keyword == elseKeyword {
++		state.hasElse = true
++	}
++	state.lastKeyword = keyword
++	state.partStart = len(result)
++
++	if keyword != endKeyword {
++		return opStack, result, nil
++	}
++
++	opStack = opStack[0 : len(opStack)-1]
++	if !state.hasElse {
++		result = append(result, &Operation{OperationType: selfReferenceOpType, StringValue: "SELF"})
++	}
++	for i := 0; i < state.branches; i++ {
++		result = append(result,
++			&Operation{OperationType: conditionalBranchesOpType, StringValue: "THEN_ELSE"},
++			&Operation{OperationType: conditionalOpType, StringValue: "IF"})
++	}
++	return opStack, result, nil
++}
+diff --git a/pkg/yqlib/lexer.go b/pkg/yqlib/lexer.go
+index 12e63e3..2892dbb 100644
+--- a/pkg/yqlib/lexer.go
++++ b/pkg/yqlib/lexer.go
+@@ -20,6 +20,11 @@ const (
+ 	openCollectObject
+ 	closeCollectObject
+ 	traverseArrayCollect
++	ifKeyword
++	thenKeyword
++	elifKeyword
++	elseKeyword
++	endKeyword
+ )
+ 
+ type token struct {
+@@ -28,6 +33,7 @@ type token struct {
+ 	AssignOperation      *Operation // e.g. tag (GetTag) op becomes AssignTag if '=' follows it
+ 	CheckForPostTraverse bool       // e.g. [1]cat should really be [1].cat
+ 	Match                string
++	conditional          *conditionalParseState // only set on an `if` token while it is on the postfix opStack
+ }
+ 
+ func (t *token) toString(detail bool) string {
+@@ -51,6 +57,16 @@ func (t *token) toString(detail bool) string {
+ 		return "}"
+ 	case traverseArrayCollect:
+ 		return ".["
++	case ifKeyword:
++		return "if"
++	case thenKeyword:
++		return "then"
++	case elifKeyword:
++		return "elif"
++	case elseKeyword:
++		return "else"
++	case endKeyword:
++		return "end"
+ 
+ 	}
+ 	return "NFI"
+diff --git a/pkg/yqlib/lexer_participle.go b/pkg/yqlib/lexer_participle.go
+index c0be591..d0d27f4 100644
+--- a/pkg/yqlib/lexer_participle.go
++++ b/pkg/yqlib/lexer_participle.go
+@@ -12,6 +12,12 @@ var participleYqRules = []*participleYqRule{
+ 	{"HEAD_COMMENT", `head_?comment|headComment`, opTokenWithPrefs(getCommentOpType, assignCommentOpType, commentOpPreferences{HeadComment: true}), 0},
+ 	{"FOOT_COMMENT", `foot_?comment|footComment`, opTokenWithPrefs(getCommentOpType, assignCommentOpType, commentOpPreferences{FootComment: true}), 0},
+ 
++	{"IfKeyword", `if\b`, literalToken(ifKeyword, false), 0},
++	{"ThenKeyword", `then\b`, literalToken(thenKeyword, false), 0},
++	{"ElifKeyword", `elif\b`, literalToken(elifKeyword, false), 0},
++	{"ElseKeyword", `else\b`, literalToken(elseKeyword, false), 0},
++	{"EndKeyword", `end\b`, literalToken(endKeyword, true), 0},
++
+ 	{"OpenBracket", `\(`, literalToken(openBracket, false), 0},
+ 	{"CloseBracket", `\)`, literalToken(closeBracket, true), 0},
+ 	{"OpenTraverseArrayCollect", `\.\[`, literalToken(traverseArrayCollect, false), 0},
+diff --git a/pkg/yqlib/operation.go b/pkg/yqlib/operation.go
+index cbea1d7..c3ece6e 100644
+--- a/pkg/yqlib/operation.go
++++ b/pkg/yqlib/operation.go
+@@ -209,3 +209,6 @@ func (p *Operation) toString() string {
+ 	}
+ 	return fmt.Sprintf("%v", p.OperationType.Type)
+ }
++
++var conditionalOpType = &operationType{Type: "IF", NumArgs: 2, Precedence: 50, Handler: conditionalOperator}
++var conditionalBranchesOpType = &operationType{Type: "THEN_ELSE", NumArgs: 2, Precedence: 50, Handler: conditionalBranchesOperator}
+diff --git a/pkg/yqlib/operator_conditional.go b/pkg/yqlib/operator_conditional.go
+new file mode 100644
+index 0000000..1d1a4a7
+--- /dev/null
++++ b/pkg/yqlib/operator_conditional.go
+@@ -0,0 +1,55 @@
++package yqlib
++
++import (
++	"container/list"
++	"fmt"
++)
++
++// conditionalOperator evaluates `if C then A else B end`. The expression node has the condition as LHS and a
++// THEN_ELSE node as RHS, whose LHS is the then-branch and whose RHS is the else part (a nested IF for `elif`,
++// or `.` when there is no `else`).
++func conditionalOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
++	log.Debugf("conditionalOperator")
++	branches := expressionNode.RHS
++	if branches == nil || branches.Operation.OperationType != conditionalBranchesOpType {
++		return Context{}, fmt.Errorf("bad expression, malformed conditional")
++	}
++
++	results := list.New()
++
++	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
++		candidate := el.Value.(*CandidateNode)
++
++		conditionResults, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(candidate), expressionNode.LHS)
++		if err != nil {
++			return Context{}, err
++		}
++
++		truthiness := make([]bool, 0, conditionResults.MatchingNodes.Len())
++		for condEl := conditionResults.MatchingNodes.Front(); condEl != nil; condEl = condEl.Next() {
++			truthiness = append(truthiness, isTruthyNode(condEl.Value.(*CandidateNode)))
++		}
++		if len(truthiness) == 0 {
++			// no result is treated as null, like `and`, `or` and `//`
++			truthiness = append(truthiness, false)
++		}
++
++		for _, truthy := range truthiness {
++			branch := branches.RHS
++			if truthy {
++				branch = branches.LHS
++			}
++			branchResults, err := d.GetMatchingNodes(context.SingleChildContext(candidate), branch)
++			if err != nil {
++				return Context{}, err
++			}
++			results.PushBackList(branchResults.MatchingNodes)
++		}
++	}
++
++	return context.ChildContext(results), nil
++}
++
++func conditionalBranchesOperator(_ *dataTreeNavigator, _ Context, _ *ExpressionNode) (Context, error) {
++	return Context{}, fmt.Errorf("bad expression, `then` branches can only be used inside `if`")
++}
+diff --git a/pkg/yqlib/operator_conditional_test.go b/pkg/yqlib/operator_conditional_test.go
+new file mode 100644
+index 0000000..f892478
+--- /dev/null
++++ b/pkg/yqlib/operator_conditional_test.go
+@@ -0,0 +1,550 @@
++package yqlib
++
++import (
++	"testing"
++
++	"github.com/mikefarah/yq/v4/test"
++)
++
++var conditionalOperatorScenarios = []expressionScenario{
++	{
++		description: "Update with if-then-else",
++		document:    "[1, 2, 3]",
++		expression:  `.[] |= if . > 1 then "big" else "small" end`,
++		expected: []string{
++			"D0, P[], (!!seq)::[small, big, big]\n",
++		},
++	},
++	{
++		description: "Using elif",
++		document:    "[1, 2, 3]",
++		expression:  `.[] | if . == 1 then "one" elif . == 2 then "two" else "many" end`,
++		expected: []string{
++			"D0, P[], (!!str)::one\n",
++			"D0, P[], (!!str)::two\n",
++			"D0, P[], (!!str)::many\n",
++		},
++	},
++	{
++		description:    "Without else",
++		subdescription: "When no condition is truthy and there is no `else`, the input is returned unchanged.",
++		document:       "[1, 2, 3]",
++		expression:     `.[] |= if . == 2 then "two" end`,
++		expected: []string{
++			"D0, P[], (!!seq)::[1, two, 3]\n",
++		},
++	},
++	{
++		description:    "A missing condition is falsy",
++		subdescription: "A condition with no result counts as `null`.",
++		document:       "a: 1",
++		expression:     `if .b then "has b" else "no b" end`,
++		expected: []string{
++			"D0, P[], (!!str)::no b\n",
++		},
++	},
++	{
++		description:    "Conditional assignment target",
++		subdescription: "Branch results keep their paths, so a conditional can be updated.",
++		document:       "{enabled: false, a: 1, b: 2}",
++		expression:     `(if .enabled then .a else .b end) = 10`,
++		expected: []string{
++			"D0, P[], (!!map)::{enabled: false, a: 1, b: 10}\n",
++		},
++	},
++	{
++		description:    "Condition with several results",
++		subdescription: "Each result of the condition gives the results of the branch it selects.",
++		expression:     `if (true, false) then "yes" else "no" end`,
++		expected: []string{
++			"D0, P[], (!!str)::yes\n",
++			"D0, P[], (!!str)::no\n",
++		},
++	},
++	{
++		description: "first truthy wins",
++		skipDoc:     true,
++		expression:  `if true then "a" elif true then "b" else "c" end`,
++		expected:    []string{"D0, P[], (!!str)::a\n"},
++	},
++	{
++		description: "first truthy elif wins",
++		skipDoc:     true,
++		expression:  `if false then "a" elif true then "b" elif true then "c" else "d" end`,
++		expected:    []string{"D0, P[], (!!str)::b\n"},
++	},
++	{
++		description: "newlines between parts",
++		skipDoc:     true,
++		document:    "a: 1",
++		expression:  "if\n  .a\nthen\n  \"x\"\nelse\n  \"y\"\nend",
++		expected:    []string{"D0, P[], (!!str)::x\n"},
++	},
++	{
++		description: "keywords next to brackets",
++		skipDoc:     true,
++		document:    "a: 1",
++		expression:  `if(.a)then(1)else(2)end`,
++		expected:    []string{"D0, P[], (!!int)::1\n"},
++	},
++	{
++		description: "branch value returned as is",
++		skipDoc:     true,
++		document:    "b: [1, 2]",
++		expression:  `if true then .b else .c end`,
++		expected:    []string{"D0, P[b], (!!seq)::[1, 2]\n"},
++	},
++	{
++		description: "truthiness",
++		skipDoc:     true,
++		document:    "- 0\n- 0.0\n- -1\n- \"\"\n- \"false\"\n- \"null\"\n- no\n- []\n- {}\n- true\n- !!bool yes\n- !!bool on\n- null\n- Null\n- NULL\n- ~\n-\n- !!null \"\"\n- false\n- !!bool no\n- !!bool off",
++		expression:  `[.[] | if . then 1 else 0 end]`,
++		expected: []string{
++			"D0, P[], (!!seq)::- 1\n- 1\n- 1\n- 1\n- 1\n- 1\n- 1\n- 1\n- 1\n- 1\n- 1\n- 1\n- 0\n- 0\n- 0\n- 0\n- 0\n- 0\n- 0\n- 0\n- 0\n",
++		},
++	},
++	{
++		description: "each input separately",
++		skipDoc:     true,
++		document:    "[{x: 1, y: 2}, {y: 3}]",
++		expression:  `.[] | if .x then .x else .y end`,
++		expected: []string{
++			"D0, P[0 x], (!!int)::1\n",
++			"D0, P[1 y], (!!int)::3\n",
++		},
++	},
++	{
++		description: "each input of a union",
++		skipDoc:     true,
++		document:    "{a: 1, b: 2}",
++		expression:  `(.a, .b) | if . > 1 then "big" else "small" end`,
++		expected: []string{
++			"D0, P[], (!!str)::small\n",
++			"D0, P[], (!!str)::big\n",
++		},
++	},
++	{
++		description: "inside map",
++		skipDoc:     true,
++		document:    "[1, 2, 3]",
++		expression:  `map(if . > 1 then . * 10 end)`,
++		expected:    []string{"D0, P[], (!!seq)::[1, 20, 30]\n"},
++	},
++	{
++		description: "each document",
++		skipDoc:     true,
++		document:    "a: 1",
++		document2:   "a: false",
++		expression:  `if .a then "yes" else "no" end`,
++		expected: []string{
++			"D0, P[], (!!str)::yes\n",
++			"D0, P[], (!!str)::no\n",
++		},
++	},
++	{
++		description: "input first, then condition result",
++		skipDoc:     true,
++		document:    "[1, 3]",
++		expression:  `.[] | if (. > 1, . > 2) then "y" else "n" end`,
++		expected: []string{
++			"D0, P[], (!!str)::n\n",
++			"D0, P[], (!!str)::n\n",
++			"D0, P[], (!!str)::y\n",
++			"D0, P[], (!!str)::y\n",
++		},
++	},
++	{
++		description: "splat condition",
++		skipDoc:     true,
++		document:    "[1, null, false, 0]",
++		expression:  `if .[] then "t" else "f" end`,
++		expected: []string{
++			"D0, P[], (!!str)::t\n",
++			"D0, P[], (!!str)::f\n",
++			"D0, P[], (!!str)::f\n",
++			"D0, P[], (!!str)::t\n",
++		},
++	},
++	{
++		description: "multiple condition results without else",
++		skipDoc:     true,
++		document:    "5",
++		expression:  `if (true, false) then "yes" end`,
++		expected: []string{
++			"D0, P[], (!!str)::yes\n",
++			"D0, P[], (!!int)::5\n",
++		},
++	},
++	{
++		description: "missing key without else",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `if .b then "has b" end`,
++		expected:    []string{"D0, P[], (!!map)::{a: 1}\n"},
++	},
++	{
++		description: "missing nested key",
++		skipDoc:     true,
++		document:    "{a: {}}",
++		expression:  `if .a.b.c then 1 else 2 end`,
++		expected:    []string{"D0, P[], (!!int)::2\n"},
++	},
++	{
++		description: "missing key in elif",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `if .x then 1 elif .y then 2 else 3 end`,
++		expected:    []string{"D0, P[], (!!int)::3\n"},
++	},
++	{
++		description: "empty splat condition",
++		skipDoc:     true,
++		document:    "[]",
++		expression:  `if .[] then "t" else "f" end`,
++		expected:    []string{"D0, P[], (!!str)::f\n"},
++	},
++	{
++		description: "select with no result as condition",
++		skipDoc:     true,
++		document:    "3",
++		expression:  `if select(. > 5) then "big" else "small" end`,
++		expected:    []string{"D0, P[], (!!str)::small\n"},
++	},
++	{
++		description: "false condition without else",
++		skipDoc:     true,
++		document:    "{a: false, b: 2}",
++		expression:  `if .a then "yes" end`,
++		expected:    []string{"D0, P[], (!!map)::{a: false, b: 2}\n"},
++	},
++	{
++		description: "elif chain without else",
++		skipDoc:     true,
++		document:    "[1, 2, 3]",
++		expression:  `.[] | if . == 1 then "one" elif . == 2 then "two" end`,
++		expected: []string{
++			"D0, P[], (!!str)::one\n",
++			"D0, P[], (!!str)::two\n",
++			"D0, P[2], (!!int)::3\n",
++		},
++	},
++	{
++		description: "branch with several results",
++		skipDoc:     true,
++		document:    "{a: 1, x: 5, y: 6, z: 7}",
++		expression:  `if .a then .x, .y else .z end`,
++		expected: []string{
++			"D0, P[x], (!!int)::5\n",
++			"D0, P[y], (!!int)::6\n",
++		},
++	},
++	{
++		description: "assign to conditional, true",
++		skipDoc:     true,
++		document:    "{enabled: true, a: 1, b: 2}",
++		expression:  `(if .enabled then .a else .b end) = 10`,
++		expected:    []string{"D0, P[], (!!map)::{enabled: true, a: 10, b: 2}\n"},
++	},
++	{
++		description: "path of conditional",
++		skipDoc:     true,
++		document:    "{a: 1, x: {y: 2}}",
++		expression:  `(if .a then .x.y else .z end) | path`,
++		expected:    []string{"D0, P[x y], (!!seq)::- x\n- y\n"},
++	},
++	{
++		description: "delete conditional",
++		skipDoc:     true,
++		document:    "{a: 1, x: 2, z: 3}",
++		expression:  `del(if .a then .x else .z end)`,
++		expected:    []string{"D0, P[], (!!map)::{a: 1, z: 3}\n"},
++	},
++	{
++		description: "condition does not create keys in assignment",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `(if .b then .x else .y end) = 1`,
++		expected:    []string{"D0, P[], (!!map)::{a: 1, y: 1}\n"},
++	},
++	{
++		description: "nested condition does not create keys in assignment",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `(if .c.d then .x else .y end) = 1`,
++		expected:    []string{"D0, P[], (!!map)::{a: 1, y: 1}\n"},
++	},
++	{
++		description: "condition does not create keys in assignment value",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `.c = (if .b then "yes" else "no" end)`,
++		expected:    []string{"D0, P[], (!!map)::{a: 1, c: no}\n"},
++	},
++	{
++		description: "branch autocreates inside nested read-only operand",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `({} | (if .b then .x else .y end) = 1) * .`,
++		expected:    []string{"D0, P[], (!!map)::{y: 1, a: 1}\n"},
++	},
++	{
++		description: "outer variable",
++		skipDoc:     true,
++		document:    "{a: 5}",
++		expression:  `.a as $x | if $x == 5 then "five" else "other" end`,
++		expected:    []string{"D0, P[], (!!str)::five\n"},
++	},
++	{
++		description: "variable bound in a branch",
++		skipDoc:     true,
++		document:    "{a: 5}",
++		expression:  `if .a then .a as $v | $v + 1 else 0 end`,
++		expected:    []string{"D0, P[a], (!!int)::6\n"},
++	},
++	{
++		description: "traverse after end",
++		skipDoc:     true,
++		document:    "{a: 1, b: 7}",
++		expression:  `if .a then . end.b`,
++		expected:    []string{"D0, P[b], (!!int)::7\n"},
++	},
++	{
++		description: "index after end",
++		skipDoc:     true,
++		document:    "{a: 1, b: [7, 8]}",
++		expression:  `if .a then .b end[0]`,
++		expected:    []string{"D0, P[b 0], (!!int)::7\n"},
++	},
++	{
++		description: "as variable after end",
++		skipDoc:     true,
++		document:    "{a: 1, b: 7}",
++		expression:  `if .a then .b end as $v | $v + 1`,
++		expected:    []string{"D0, P[b], (!!int)::8\n"},
++	},
++	{
++		description: "conditional after pipe of conditional",
++		skipDoc:     true,
++		document:    "{a: 1, b: 7}",
++		expression:  `if .a then .b end | if . > 5 then "hi" end`,
++		expected:    []string{"D0, P[], (!!str)::hi\n"},
++	},
++	{
++		description: "arithmetic after",
++		skipDoc:     true,
++		expression:  `if 1 then 2 else 3 end * 2`,
++		expected:    []string{"D0, P[], (!!int)::4\n"},
++	},
++	{
++		description: "arithmetic before",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `10 - if .a then 1 else 2 end`,
++		expected:    []string{"D0, P[], (!!int)::9\n"},
++	},
++	{
++		description: "union after",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `if .a then 1 end, 5`,
++		expected: []string{
++			"D0, P[], (!!int)::1\n",
++			"D0, P[], (!!int)::5\n",
++		},
++	},
++	{
++		description: "union before",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `1, if .a then 2 end`,
++		expected: []string{
++			"D0, P[], (!!int)::1\n",
++			"D0, P[], (!!int)::2\n",
++		},
++	},
++	{
++		description: "in collection and object",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `[if .a then "x" else "y" end + "!", {"k": if .b then 1 else 2 end}]`,
++		expected:    []string{"D0, P[], (!!seq)::- x!\n- k: 2\n"},
++	},
++	{
++		description: "in select",
++		skipDoc:     true,
++		document:    "[1, -1]",
++		expression:  `[.[] | select(if . > 0 then true else false end)]`,
++		expected:    []string{"D0, P[], (!!seq)::- 1\n"},
++	},
++	{
++		description: "in with",
++		skipDoc:     true,
++		document:    "{a: 3}",
++		expression:  `with(.a; . = if . > 0 then "pos" else "neg" end)`,
++		expected:    []string{"D0, P[], (!!map)::{a: pos}\n"},
++	},
++	{
++		description: "nested in then",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `if .a then if .b then 1 else 2 end else 3 end`,
++		expected:    []string{"D0, P[], (!!int)::2\n"},
++	},
++	{
++		description: "nested in condition, elif and else",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `if if .a then .b end then 1 elif (if .a then true end) then 7 else if .a then 4 end end`,
++		expected:    []string{"D0, P[], (!!int)::7\n"},
++	},
++	{
++		description: "nested in else",
++		skipDoc:     true,
++		document:    "{a: 1}",
++		expression:  `if .b then 1 else if .a then 4 end end`,
++		expected:    []string{"D0, P[], (!!int)::4\n"},
++	},
++	{
++		description: "boolean and alternative condition",
++		skipDoc:     true,
++		document:    "{a: 1, b: null}",
++		expression:  `if .a and (.b // true) or false then 1 else 2 end`,
++		expected:    []string{"D0, P[], (!!int)::1\n"},
++	},
++	{
++		description: "keywords as keys inside a conditional",
++		skipDoc:     true,
++		document:    "{if: false, then: 1, elif: true, else: 2, end: 3}",
++		expression:  `if .if then .then elif .elif then .else else .end end`,
++		expected:    []string{"D0, P[else], (!!int)::2\n"},
++	},
++	{
++		description: "keywords as paths",
++		skipDoc:     true,
++		document:    "{if: {then: {else: {end: 4}}}, a: {end: 5}, then: 1, elif: 2, else: 3, end: 6}",
++		expression:  `.if.then.else.end, .a.end, .["if"].then.else.end, .then, .elif, .else, .end`,
++		expected: []string{
++			"D0, P[if then else end], (!!int)::4\n",
++			"D0, P[a end], (!!int)::5\n",
++			"D0, P[if then else end], (!!int)::4\n",
++			"D0, P[then], (!!int)::1\n",
++			"D0, P[elif], (!!int)::2\n",
++			"D0, P[else], (!!int)::3\n",
++			"D0, P[end], (!!int)::6\n",
++		},
++	},
++	{
++		description: "keywords as keys",
++		skipDoc:     true,
++		document:    "{if: [9], then: 1, end: 2, else: 3}",
++		expression:  `.if[0], {"if": .then, "end": .end}, has("then"), (.then = 9 | .then), (.end |= . + 1 | .end), (del(.else) | keys)`,
++		expected: []string{
++			"D0, P[if 0], (!!int)::9\n",
++			"D0, P[], (!!map)::if: 1\nend: 2\n",
++			"D0, P[], (!!bool)::true\n",
++			"D0, P[then], (!!int)::9\n",
++			"D0, P[end], (!!int)::3\n",
++			"D0, P[], (!!seq)::- if\n- then\n- end\n",
++		},
++	},
++	{
++		description: "keywords in entries",
++		skipDoc:     true,
++		document:    "{if: 1, end: 2}",
++		expression:  `keys, with_entries(.value |= . + 1)`,
++		expected: []string{
++			"D0, P[], (!!seq)::- if\n- end\n",
++			"D0, P[], (!!map)::if: 2\nend: 3\n",
++		},
++	},
++	{
++		description: "keywords as variables and strings",
++		skipDoc:     true,
++		document:    "[a, end]",
++		expression:  `1 as $if | 2 as $end | $if + $end, "if . then 1 end", (.[] | select(. == "end"))`,
++		expected: []string{
++			"D0, P[], (!!int)::3\n",
++			"D0, P[], (!!str)::if . then 1 end\n",
++			"D0, P[1], (!!str)::end\n",
++		},
++	},
++	{
++		description: "words beginning with keywords",
++		skipDoc:     true,
++		document:    "{endpoint: 1, ifs: 2, elsewhere: 3, thenx: 4, elifs: 5}",
++		expression:  `.endpoint, .ifs, .elsewhere, .thenx, .elifs`,
++		expected: []string{
++			"D0, P[endpoint], (!!int)::1\n",
++			"D0, P[ifs], (!!int)::2\n",
++			"D0, P[elsewhere], (!!int)::3\n",
++			"D0, P[thenx], (!!int)::4\n",
++			"D0, P[elifs], (!!int)::5\n",
++		},
++	},
++}
++
++func TestConditionalOperatorScenarios(t *testing.T) {
++	for _, tt := range conditionalOperatorScenarios {
++		testScenario(t, &tt)
++	}
++	documentOperatorScenarios(t, "conditional", conditionalOperatorScenarios)
++}
++
++var conditionalParseErrorScenarios = []struct {
++	expression    string
++	expectedError string
++}{
++	{`if . then 1`, "bad expression, could not find matching `end`"},
++	{`if . then 1 else 2`, "bad expression, could not find matching `end`"},
++	{`if`, "bad expression, could not find matching `end`"},
++	{`.a | if`, "bad expression, could not find matching `end`"},
++	{`(if . then 1)`, "bad expression, could not find matching `end`"},
++	{`[if . then 1]`, "bad expression, could not find matching `end`"},
++	{`{"a": if . then 1}`, "bad expression, could not find matching `end`"},
++	{`if . then if . then 1 end`, "bad expression, could not find matching `end`"},
++	{`end`, "bad expression, got `end` without matching `if`"},
++	{`1 end`, "bad expression, got `end` without matching `if`"},
++	{`if . then 1 end end`, "bad expression, got `end` without matching `if`"},
++	{`(. + 1 end`, "bad expression, got `end` without matching `if`"},
++	{`if . then (1 end)`, "bad expression, got `end` without matching `if`"},
++	{`. then 1`, "bad expression, `then` without matching `if`"},
++	{`. else 1`, "bad expression, `else` without matching `if`"},
++	{`. elif 1 then 2`, "bad expression, `elif` without matching `if`"},
++	{`if (. then 1) end`, "bad expression, `then` without matching `if`"},
++	{`[1, then 2]`, "bad expression, `then` without matching `if`"},
++	{`select(. then 1)`, "bad expression, `then` without matching `if`"},
++	{`if . then 1 then 2 end`, "bad expression, `then` must follow `if` or `elif`"},
++	{`if . then 1 else 2 then 3 end`, "bad expression, `then` must follow `if` or `elif`"},
++	{`if . else 1 end`, "bad expression, `else` must follow `then`"},
++	{`if . elif 1 then 2 end`, "bad expression, `elif` must follow `then`"},
++	{`if . then 1 else 2 elif 3 then 4 end`, "bad expression, `elif` must follow `then`"},
++	{`if . then 1 else 2 else 3 end`, "bad expression, `else` must follow `then`"},
++	{`if . end`, "bad expression, `if` must be followed by `then`"},
++	{`if . then 1 elif 2 end`, "bad expression, `elif` must be followed by `then`"},
++	{`if . then 1 elif . then 2 elif . end`, "bad expression, `elif` must be followed by `then`"},
++	{`if .a then (if . end) else 1 end`, "bad expression, `if` must be followed by `then`"},
++	{`if then 1 end`, ""},
++	{`if . then end`, ""},
++	{`if . then 1 else end`, ""},
++	{`if . then 1 elif then 2 end`, ""},
++	{`if end`, ""},
++	{`if . then [1 end]`, ""},
++	{`(1]`, "bad expression, could not find matching `)`"},
++	{`[1`, "bad expression, could not find matching `]`"},
++	{`{"a": 1`, "bad expression, could not find matching `}`"},
++	{`1)`, "bad expression, got close brackets without matching opening bracket"},
++	{`(1`, "bad expression - probably missing close bracket on ("},
++}
++
++func TestConditionalParseErrors(t *testing.T) {
++	for _, s := range conditionalParseErrorScenarios {
++		_, err := getExpressionParser().ParseExpression(s.expression)
++		if err == nil {
++			t.Errorf("expected a parse error for %v", s.expression)
++			continue
++		}
++		if s.expectedError != "" {
++			test.AssertResultComplexWithContext(t, s.expectedError, err.Error(), s.expression)
++		}
++	}
++}

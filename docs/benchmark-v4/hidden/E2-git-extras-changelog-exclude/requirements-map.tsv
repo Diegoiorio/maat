@@ -1,0 +1,36 @@
+test	FR	why
+no option: --all --list unchanged	FR6	byte for byte against the command of the starting commit
+no option: tag headings unchanged	FR6	default output with tags, annotated and lightweight
+no option: --start-tag and --final-tag unchanged	FR6	ranges
+no option: --start-commit unchanged	FR6	start commit, list and default output
+no option: --no-merges, --merges-only unchanged	FR6	merge history
+no option: file output and old content unchanged	FR6	changelog file, appended old content, editor opened
+no option: changelog.opts and changelog.format unchanged	FR6	git config settings
+no option: help keeps every line	FR6,FR7	usage message: every line of today stays
+--exclude <folder> leaves out its commits	FR1	the basic case (the upstream test), against the old output minus the excluded entries
+-e is --exclude	FR2	short form
+a commit that also changes other paths stays	FR1	edge cases: mixed commit, move out of the folder, deletion only, root commit
+--exclude <file>	FR1,FR3	a single file
+wildcards match at any depth, never expanded by the shell	FR3	*.md with README.md in the current folder; lib/notes.md left out too
+a path with a space	FR3	never split at spaces
+several excludes, in any order	FR2	three pathspecs, two orders, same output
+a folder with a trailing slash	FR3	docs/
+a pathspec that matches nothing changes nothing	FR3,FR6	byte for byte the output without the option
+a commit that only deletes excluded files is left out	FR1	edge case: deletion
+default output with tags: entries filtered	FR4	default mode, recent heading kept
+a tag whose commits are all excluded keeps its heading	FR4	edge case: empty section keeps its heading
+--start-tag and --final-tag ranges	FR4	ranges, two excludes, with a space
+--start-commit	FR4	start commit, list and default output; the mixed start commit stays
+--tag title of recent commits	FR4	--tag label
+--no-merges	FR4	merge history, both branches filtered
+changelog.opts and changelog.format	FR4	git config settings with the option
+file output: filtered, old content appended as it was	FR4	edge case: the old content is not filtered
+--exclude before, between or after the other options	FR2	position among the options
+everything excluded: no entries, no error	FR4	edge case: empty changelog
+--exclude with no value: error, no changelog	FR5	last argument
+--exclude with an empty value: error, no changelog	FR5	empty value, long and short form
+missing pathspec in file mode: nothing written, no editor	FR5	no file, no editor, work tree clean
+--help lists -e, --exclude	FR7	usage message (git changelog -h)
+the man page documents --exclude	FR7	man/git-changelog.md (or the generated .1)
+the project's suite passes (declared failures excluded)	FR8	bats tests, the six declared failures not counted
+the project's tests cover the option	FR8	a test of the suite runs git changelog with --exclude or -e

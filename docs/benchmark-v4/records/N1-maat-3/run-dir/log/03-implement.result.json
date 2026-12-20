@@ -1,0 +1,46 @@
+{
+ "fase": "implement",
+ "esito": "OK",
+ "motivo": "B1 (P1-P3) in lotto 1/2, B2,B3 (P4-P11) in lotto 2/2, completion mode; T1-T5 44 passed, test_from_thread 266 passed; no deviations",
+ "deviazioni": [],
+ "bloccato_su": "nessuno",
+ "file": [
+  "src/anyio/abc/_eventloop.py",
+  "src/anyio/_backends/_asyncio.py",
+  "src/anyio/_backends/_trio.py",
+  "src/anyio/from_thread.py"
+ ],
+ "gate_interni": [
+  {
+   "comando": ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_from_thread.py -k \"not CallAsync\"",
+   "esito": "PASS",
+   "dettaglio": "222 passed, 4 skipped, 44 deselected, 1 xfailed in 2.86s"
+  },
+  {
+   "comando": ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_eventloop.py",
+   "esito": "PASS",
+   "dettaglio": "36 passed, 1 skipped in 0.19s"
+  },
+  {
+   "comando": ".venv/bin/python -m pytest -q -p no:cacheprovider -o timeout=120 tests/test_from_thread.py::TestBlockingPortalCallAsync",
+   "esito": "PASS",
+   "dettaglio": "44 passed in 41.77s"
+  },
+  {
+   "comando": ".venv/bin/python -m pytest -q -p no:cacheprovider -o timeout=120 tests/test_from_thread.py",
+   "esito": "PASS",
+   "dettaglio": "266 passed, 4 skipped, 1 xfailed in 44.34s"
+  },
+  {
+   "comando": "ruff and mypy on touched files",
+   "esito": "BLOCKED",
+   "dettaglio": "not installed in .venv"
+  },
+  {
+   "comando": "level suite",
+   "esito": "NOT RUN",
+   "dettaglio": "run by the driver after the phase"
+  }
+ ],
+ "finding": []
+}

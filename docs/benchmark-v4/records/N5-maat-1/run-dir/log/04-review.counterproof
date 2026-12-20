@@ -1,0 +1,6 @@
+counterproof: 2 mutations, 2 to run (exact duplicates once only), luogo=mirror
+counterproof: node_modules of . linked read-only from the source (one link for each entry, caches in the copy)
+counterproof: T1 -> rosso_asserzione (PASS, 8 s) red on the named test and on the expected assertion
+counterproof: T5 -> rosso_asserzione (PASS, 9 s) red on the named test and on the expected assertion
+counterproof: esito=PASS prove=2/2 fail=0 bloccate=0 tempo=18s luogo=mirror
+exit=0

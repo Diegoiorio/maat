@@ -1,0 +1,4 @@
+rosso T1: rosso_senza_asserzione — red without a position in the test file: not proven — FAIL: TestConditionalOperatorScenarios === RUN TestConditionalOperatorScenarios pkg/yqlib/operators_test.go:84: Error parsing expression if true then "a" elif true then "b" else "c" end of FR1 first t
+rosso T2: dimostrato pkg/yqlib/lexer_conditional_test.go:82 — red on the declared assertion — FAIL: TestConditionalParseErrors === RUN TestConditionalParseErrors pkg/yqlib/lexer_conditional_test.go:82: "if . then 1": want error "bad expression, could not find matching `end`", got "1:1: lexer: 
+rosso T3: dimostrato cmd/evaluate_sequence_command_test.go:301 — red on the declared assertion — FAIL: TestEvaluateSequence_IfThenElse === RUN TestEvaluateSequence_IfThenElse cmd/evaluate_sequence_command_test.go:301: conditional on the command line: unexpected error: 1:8: lexer: invalid input te
+rossi: esito=STOP — not proven: T1 rosso_senza_asserzione

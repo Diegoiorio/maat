@@ -1,0 +1,30 @@
+2026-12-19T15:04:18Z Next: PLAN — no plan
+2026-12-19T15:04:18Z Taglia: avvio — automatic size: T1 in the plan phase, T2 on the approved plan
+2026-12-19T15:04:19Z context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-header-size.run/context-pack.md — named files 1 (0 missing), ~271 tokens, DB: DB schema not declared
+2026-12-19T15:04:19Z ▶ 01-plan started
+2026-12-19T15:16:06Z ■ 01-plan finished: exit 0 · PHASE RESULT plan: OK — plan approved in 2 iterations (3 majors in round 1: 2 fixed, 1 rejected; delta and fresh eyes clean), level std, size full
+2026-12-19T15:16:06Z Next: TEST-RED — format-2 plan approved: acceptance tests and stubs to write and prove red before the implementation
+2026-12-19T15:16:07Z Taglia: piena — files 8/3 · steps 8/6 · api-contract: declared
+2026-12-19T15:16:07Z context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-header-size.run/context-pack.md — named files 2 (1 missing), ~463 tokens, DB: DB schema not declared
+2026-12-19T15:16:07Z ▶ 02-test-red started
+2026-12-19T15:21:34Z ■ 02-test-red finished: exit 0 · PHASE RESULT test-red: OK — 5 red acceptance tests (T1–T5 in tests/server.rs and tests/client.rs), additive max_header_size stubs in server/client conn/http1.rs
+2026-12-19T15:21:35Z Next: IMPLEMENT — plan approved, no review
+2026-12-19T15:21:35Z context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-header-size.run/context-pack.md — named files 2 (1 missing), ~463 tokens, DB: DB schema not declared
+2026-12-19T15:21:35Z batches: lotto 1/3: B1 (~170k token, above the cap) · lotto 2/3: B2 (~62k token) · lotto 3/3: B3 (~233k token, above the cap)
+2026-12-19T15:21:35Z lanes: blocks-independent: esito=serie motivo=dependent blocks (a single component)
+2026-12-19T15:21:35Z ▶ 03-implement started
+2026-12-19T15:27:02Z ■ 03-implement finished: exit 0 · PHASE RESULT implement: OK — B1, B2 and B3 implemented in 3 batches (P1–P8); T1–T5 green; no deviations
+2026-12-19T15:27:03Z Next: REVIEW — implementation finished (03-implement)
+2026-12-19T15:27:03Z context-pack: exit 0 · context-pack: unchanged (sha256:7933e435b27e66f7) — .claude/.ai-workflow/spec-header-size.run/context-pack.md
+2026-12-19T15:27:03Z ▶ 04-review started
+2026-12-19T15:30:20Z ■ 04-review finished: exit 0 · PHASE RESULT review: OK — Review status APPROVED · Feature status IMPLEMENTED · Verification VERIFIED (provisional: driver VERIFY in parallel) · Review rounds 1/3
+2026-12-19T15:30:21Z Next: FIX — Review status: NEEDS_CHANGES
+2026-12-19T15:30:21Z context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-header-size.run/context-pack.md — named files 4 (3 missing), ~502 tokens, DB: DB schema not declared
+2026-12-19T15:30:22Z ▶ 05-fix started
+2026-12-19T15:32:41Z ■ 05-fix finished: exit 0 · PHASE RESULT fix: OK — T2 mutation now compiles and goes red on the expected message; Deviazioni difensive: 1
+2026-12-19T15:32:42Z Next: REVIEW — fix finished (05-fix)
+2026-12-19T15:32:43Z context-pack: exit 0 · context-pack: .claude/.ai-workflow/spec-header-size.run/context-pack.md — named files 4 (3 missing), ~502 tokens, DB: DB schema not declared
+2026-12-19T15:32:43Z ▶ 06-review started
+2026-12-19T15:34:44Z ■ 06-review finished: exit 0 · PHASE RESULT review: OK — Review status APPROVED · Feature status IMPLEMENTED · Verification VERIFIED (provisional: driver VERIFY in parallel) · Review rounds 2/3
+2026-12-19T15:34:44Z Next: DONE — code equal to the approved snapshot
+2026-12-19T15:34:44Z Driver result: DONE — DONE — code equal to the approved snapshot

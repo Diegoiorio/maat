@@ -1,0 +1,7 @@
+blocks-independent: esito=parallelo corsie=2
+corsia 1: B1,B2,B4
+corsia 2: B3
+scope 1: lib/interceptor/decompress.js,lib/handler/retry-handler.js,test/interceptors/decompress.js,test/interceptors/decompress-backpressure.js
+scope 2: types/interceptors.d.ts,docs/docs/api/Interceptors.md
+dependency: B1~B4 — dopo: declared
+dependency: B2~B4 — dopo: declared

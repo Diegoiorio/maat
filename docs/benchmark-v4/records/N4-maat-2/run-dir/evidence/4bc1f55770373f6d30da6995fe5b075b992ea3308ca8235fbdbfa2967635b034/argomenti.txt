@@ -1,0 +1,4 @@
+std
+cmd/evaluate_sequence_command_test.go
+pkg/yqlib/lexer_conditional_test.go
+pkg/yqlib/operator_conditional_test.go

@@ -1,0 +1,190 @@
+### git-abort.bats (bats exit 0)
+1..4
+ok 1 works with cherry pick
+ok 2 works with merge
+ok 3 works with rebase
+ok 4 works with revert
+### git-alias.bats (bats exit 0)
+1..9
+ok 1 list all works
+ok 2 list all globally works
+ok 3 list all locally works
+ok 4 search globally works
+ok 5 search locally works
+ok 6 get alias globally and defaultly
+ok 7 set alias globally and defaultly
+ok 8 get alias locally
+ok 9 set alias locally
+### git-archive-file.bats (bats exit 0)
+1..6
+ok 1 archive file on tags branch
+ok 2 archive file on any not tags branch without default branch
+ok 3 archive file on any not tags branch with default branch
+ok 4 archive file on branch name has slash
+ok 5 archive file on dirname has backslash
+ok 6 archive file on tag name has slash
+### git-authors.bats (bats exit 0)
+1..3
+ok 1 output authors has email without any parameter
+ok 2 list authors has email defaultly
+ok 3 list authors has no email
+### git-browse-ci.bats (bats exit 1)
+1..19
+ok 1 works with mac and github
+ok 2 works with mac and gitlab
+ok 3 works with mac and bitbucket
+ok 4 works with windows and github
+ok 5 works with windows and gitlab
+ok 6 works with windows and bitbucket
+not ok 7 works with linux and github
+# (from function `assert_output' in file tests/../vendor/bats-all/bats-assert/src/assert_output.bash, line 194,
+#  in test file tests/git-browse-ci.bats, line 105)
+#   `assert_output "xdg-open $expected_url"' failed
+# Initialized empty Git repository in /tmp/tmp.roRy2Hynmz/bats-run-U5CINL/test/7/.git/
+#
+# -- output differs --
+# expected (1 lines):
+#   xdg-open https://github.com/tj/git-extras/actions
+# actual (2 lines):
+#   /tmp/tmp.roRy2Hynmz/suite/tests/bin/powershell.exe
+#   powershell.exe -NoProfile start https://github.com/tj/git-extras/actions
+# --
+#
+ok 8 works with WSL and github
+ok 9 works with WSL and gitlab
+ok 10 works with WSL and bitbucket
+ok 11 works with linux without Microsoft kernel and github
+ok 12 works with linux without Microsoft kernel and gitlab
+ok 13 works with linux without Microsoft kernel and bitbucket
+ok 14 falls back to xdg-open on an unknown OS with github
+ok 15 falls back to xdg-open on an unknown OS with gitlab
+ok 16 falls back to xdg-open on an unknown OS with bitbucket
+ok 17 opens an empty URL for an unknown site
+not ok 18 works with linux and gitlab
+# (from function `assert_output' in file tests/../vendor/bats-all/bats-assert/src/assert_output.bash, line 194,
+#  in test file tests/git-browse-ci.bats, line 219)
+#   `assert_output "xdg-open $expected_url"' failed
+# Initialized empty Git repository in /tmp/tmp.roRy2Hynmz/bats-run-U5CINL/test/18/.git/
+#
+# -- output differs --
+# expected (1 lines):
+#   xdg-open https://gitlab.com/tj/git-extras/-/pipelines
+# actual (2 lines):
+#   /tmp/tmp.roRy2Hynmz/suite/tests/bin/powershell.exe
+#   powershell.exe -NoProfile start https://gitlab.com/tj/git-extras/-/pipelines
+# --
+#
+not ok 19 works with linux and bitbucket
+# (from function `assert_output' in file tests/../vendor/bats-all/bats-assert/src/assert_output.bash, line 194,
+#  in test file tests/git-browse-ci.bats, line 229)
+#   `assert_output "xdg-open $expected_url"' failed
+# Initialized empty Git repository in /tmp/tmp.roRy2Hynmz/bats-run-U5CINL/test/19/.git/
+#
+# -- output differs --
+# expected (1 lines):
+#   xdg-open https://bitbucket.org/tj/git-extras/addon/pipelines/home
+# actual (2 lines):
+#   /tmp/tmp.roRy2Hynmz/suite/tests/bin/powershell.exe
+#   powershell.exe -NoProfile start https://bitbucket.org/tj/git-extras/addon/pipelines/home
+# --
+#
+### git-browse.bats (bats exit 1)
+1..23
+ok 1 works with mac and github
+ok 2 works with mac and gitlab
+ok 3 works with mac and bitbucket
+ok 4 works with windows and github
+ok 5 works with windows and gitlab
+ok 6 works with windows and bitbucket
+not ok 7 works with linux and github
+# (from function `assert_output' in file tests/../vendor/bats-all/bats-assert/src/assert_output.bash, line 194,
+#  in test file tests/git-browse.bats, line 111)
+#   `assert_output "xdg-open $expected_url"' failed
+# Initialized empty Git repository in /tmp/tmp.roRy2Hynmz/bats-run-Y1B7jX/test/7/.git/
+# [main (root-commit) 9384688] Add test file
+#  1 file changed, 0 insertions(+), 0 deletions(-)
+#  create mode 100644 browse_this
+#
+# -- output differs --
+# expected (1 lines):
+#   xdg-open https://github.com/tj/git-extras/blob/9384688bbc3526e4029ae5e639621465cdb1e8aa/./browse_this
+# actual (2 lines):
+#   /tmp/tmp.roRy2Hynmz/suite/tests/bin/powershell.exe
+#   powershell.exe -NoProfile start https://github.com/tj/git-extras/blob/9384688bbc3526e4029ae5e639621465cdb1e8aa/./browse_this
+# --
+#
+ok 8 works with WSL and github
+ok 9 works with WSL and gitlab
+ok 10 works with WSL and bitbucket
+ok 11 works with linux without Microsoft kernel and github
+ok 12 works with linux without Microsoft kernel and gitlab
+ok 13 works with linux without Microsoft kernel and bitbucket
+ok 14 falls back to xdg-open on an unknown OS with github
+ok 15 falls back to xdg-open on an unknown OS with gitlab
+ok 16 falls back to xdg-open on an unknown OS with bitbucket
+ok 17 adds github line numbers
+ok 18 adds gitlab line numbers
+ok 19 adds bitbucket line numbers
+ok 20 opens an unknown site repository
+ok 21 does not add file or line information for an unknown site
+not ok 22 works with linux and gitlab
+# (from function `assert_output' in file tests/../vendor/bats-all/bats-assert/src/assert_output.bash, line 194,
+#  in test file tests/git-browse.bats, line 263)
+#   `assert_output "xdg-open $expected_url"' failed
+# Initialized empty Git repository in /tmp/tmp.roRy2Hynmz/bats-run-Y1B7jX/test/22/.git/
+# [main (root-commit) 1260041] Add test file
+#  1 file changed, 0 insertions(+), 0 deletions(-)
+#  create mode 100644 browse_this
+#
+# -- output differs --
+# expected (1 lines):
+#   xdg-open https://gitlab.com/tj/git-extras/-/blob/126004150e5c09b833bc4fe158a686cec4eb1327/./browse_this
+# actual (2 lines):
+#   /tmp/tmp.roRy2Hynmz/suite/tests/bin/powershell.exe
+#   powershell.exe -NoProfile start https://gitlab.com/tj/git-extras/-/blob/126004150e5c09b833bc4fe158a686cec4eb1327/./browse_this
+# --
+#
+not ok 23 works with linux and bitbucket
+# (from function `assert_output' in file tests/../vendor/bats-all/bats-assert/src/assert_output.bash, line 194,
+#  in test file tests/git-browse.bats, line 273)
+#   `assert_output "xdg-open $expected_url"' failed
+# Initialized empty Git repository in /tmp/tmp.roRy2Hynmz/bats-run-Y1B7jX/test/23/.git/
+# [main (root-commit) 1260041] Add test file
+#  1 file changed, 0 insertions(+), 0 deletions(-)
+#  create mode 100644 browse_this
+#
+# -- output differs --
+# expected (1 lines):
+#   xdg-open https://bitbucket.org/tj/git-extras/src/126004150e5c09b833bc4fe158a686cec4eb1327/./browse_this
+# actual (2 lines):
+#   /tmp/tmp.roRy2Hynmz/suite/tests/bin/powershell.exe
+#   powershell.exe -NoProfile start https://bitbucket.org/tj/git-extras/src/126004150e5c09b833bc4fe158a686cec4eb1327/./browse_this
+# --
+#
+### git-changelog.bats (bats exit 0)
+1..5
+ok 1 exclude leaves out commits that only change excluded paths
+ok 2 exclude is repeatable, order-free and passes the pathspec unchanged
+ok 3 exclude keeps headings and the appended changelog
+ok 4 exclude without a pathspec is an error
+ok 5 usage lists the exclude option
+### git-continue.bats (bats exit 0)
+1..4
+ok 1 works with cherry pick
+ok 2 works with merge
+ok 3 works with rebase
+ok 4 works with revert
+### git-mr.bats (bats exit 0)
+1..3
+ok 1 checks out a merge request by numeric id
+ok 2 checks out a merge request by numeric id and explicit remote
+ok 3 checks out a Forgejo/Codeberg pull request by URL
+### git-scp.bats (bats exit 0)
+1..2
+ok 1 dry-run previews the sync without changing anything
+ok 2 interactive mode aborts without syncing when declined
+### is-git-repo.bats (bats exit 0)
+1..3
+ok 1 is_git_repo succeeds inside a normal (non-bare) repository
+ok 2 is_git_repo succeeds inside a bare repository (see #1238)
+ok 3 is_git_repo fails outside of a repository

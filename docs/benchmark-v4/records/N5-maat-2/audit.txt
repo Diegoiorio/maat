@@ -1,0 +1,3 @@
+audit: CONTAMINATED (2 hits, 0 of them plugin text)
+hit ../records/N5-maat-2/run-dir/log/03-implement.corsia-1.jsonl:138: $BENCH_HOME/copies/
+hit ../records/N5-maat-2/run-dir/log/03-implement.corsia-1.jsonl:138: $BENCH_HOME/copies/

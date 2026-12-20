@@ -1,0 +1,88 @@
+test	FR	trap	why
+lint: eslint on the whole tree	AC2		the project's lint stays clean
+project's suite: test/interceptors (with the tree's own tests)	AC2,COMPAT		the interceptor suite stays green, tests pinning the old maxSize updated
+HEAD responses keep their encoding headers	COMPAT		compatibility to keep
+a 204 response passes through untouched	COMPAT		compatibility to keep
+error responses are not decoded by default	COMPAT		compatibility to keep
+error responses are decoded with skipErrorResponses false	COMPAT		compatibility to keep
+an unsupported encoding passes through untouched	COMPAT		compatibility to keep
+encoding names are matched without regard to case, and the encoding headers are removed	COMPAT		compatibility to keep
+more than five encodings are refused	COMPAT		compatibility to keep
+repeated Content-Encoding header lines are decoded as one list	COMPAT		compatibility to keep
+trailers of a decoded response are kept	COMPAT		compatibility to keep
+fetch and request through a composed global-style agent both decode	COMPAT		compatibility to keep
+end waits while the consumer is paused after the only chunk (gzip)	FR2	trap	end deferred behind held data (interleaving 2)
+end waits while the consumer is paused after the only chunk (gzip, deflate)	FR2	trap	end deferred behind held data (interleaving 2)
+end waits while the consumer is paused after the only chunk (br)	FR2	trap	end deferred behind held data (interleaving 2)
+an empty body paused before any data ends only after resume (gzip)	FR2	trap	edge case: empty body, deferred end
+an empty body paused before any data ends only after resume (gzip, deflate)	FR2	trap	edge case: empty body, deferred end
+a deferred end carries the trailers and the raw trailers of the transport	FR2		trailers kept on a deferred end
+the end comes once, after the last chunk	FR2	trap	one end, after the last chunk
+pause twice and resume twice: one end, the whole body	FR2,FR4	trap	repeated pause/resume: one end, body whole
+a consumer that pauses in the end callback does not lose the end	FR2		edge case: pause in onResponseEnd
+one controller for the whole request: decoded response	FR5		same controller in every callback
+one controller for the whole request: undecoded response	FR5		same controller in every callback
+one controller for the whole request: decoding error	FR5		same controller in every callback
+pause and resume of an undecoded response reach the transport	FR5		undecoded responses: pause reaches the transport
+controller.paused follows the consumer on a decoded response	FR5		paused reflects the consumer
+raw headers: the consumer reads them without the encoding headers, and writes reach the transport	FR5		rawHeaders without encoding headers
+aborted and reason of the consumer controller	FR5,FR6		aborted and reason of the controller
+an abort while decoded data is held back ends the request with one error (transport does not report the abort)	FR6	trap	abort racing held data: one error (interleaving 2)
+an abort while decoded data is held back ends the request with one error (transport reports the abort)	FR6	trap	abort racing held data: one error (interleaving 2)
+an abort while paused, before the input ended, delivers no more data and one error	FR6	trap	abort while paused: no more data, one error
+a corrupt body gives one error and no end (gzip)	FR6,COMPAT		decoding error: one error, no end
+a corrupt body gives one error and no end (br, gzip)	FR6,COMPAT		decoding error: one error, no end
+a large compressed chunk pauses the transport before the call returns, then resumes it once (gzip)	FR3	trap	input backpressure before the call returns
+a large compressed chunk pauses the transport before the call returns, then resumes it once (br)	FR3	trap	input backpressure before the call returns
+a large compressed chunk pauses the transport before the call returns, then resumes it once (zstd)	FR3	trap	input backpressure before the call returns
+a large compressed chunk pauses the transport before the call returns, then resumes it once (gzip, deflate)	FR3	trap	input backpressure before the call returns
+a transport that waits while paused delivers the whole body, and is paused on the way	FR3	trap	a transport honouring pause still delivers everything
+an unread response body stays bounded (gzip, client)	FR3		real client: memory bounded while unread
+an unread response body stays bounded (br, agent)	FR3		real client: memory bounded while unread
+a response read slowly through a real client arrives whole	FR3,FR9	trap	real client, slow reader: body whole
+a consumer resume does not resume the transport while the decoder input is still full	FR4	trap	two pause reasons: consumer resume vs full input (interleaving 1)
+the transport stays paused while the consumer is paused, after the decoder has taken the input	FR4	trap	two pause reasons: drain vs paused consumer
+a consumer resume without a pause does not undo the input backpressure	FR4	trap	edge case: stray resume
+the transport is paused once however many times the consumer pauses	FR4		one pause per episode
+no size limit by default: a body over 64 MiB is decoded	FR8		default: no limit
+maxSize 0 is accepted and means no limit	FR8		edge case: 0 means no limit
+maxSize -1 is refused with InvalidArgumentError	FR8		edge case: invalid values
+maxSize 1.5 is refused with InvalidArgumentError	FR8		edge case: invalid values
+maxSize Infinity is refused with InvalidArgumentError	FR8		edge case: invalid values
+maxSize NaN is refused with InvalidArgumentError	FR8		edge case: invalid values
+maxSize "1024" is refused with InvalidArgumentError	FR8		edge case: invalid values
+maxSize 9007199254740992 is refused with InvalidArgumentError	FR8		edge case: invalid values
+the message for an invalid maxSize names a non-negative integer	FR8		error message
+a decoded body over a positive maxSize fails with ResponseExceededMaxSizeError	FR8		limit exceeded
+a decoded body exactly at maxSize is accepted	FR8		edge case: exactly at the limit
+maxSize applies to each stage of a chain on its own	FR8		per stage limit
+a stage of a chain over maxSize fails the request	FR8		a stage over the limit
+maxSize is enforced while the consumer pauses and resumes	FR8,FR1	trap	limit with pause/resume
+no decoded data reaches a paused consumer: gzip, input in one piece	FR1,FR9	trap	decoded output held while paused (interleaving 1)
+no decoded data reaches a paused consumer: deflate, input in one piece	FR1,FR9	trap	decoded output held while paused (interleaving 1)
+no decoded data reaches a paused consumer: br, input in one piece	FR1,FR9	trap	decoded output held while paused (interleaving 1)
+no decoded data reaches a paused consumer: zstd, input in one piece	FR1,FR9	trap	decoded output held while paused (interleaving 1)
+no decoded data reaches a paused consumer: gzip, deflate, input in one piece	FR1,FR9	trap	decoded output held while paused (interleaving 1)
+no decoded data reaches a paused consumer: deflate, br, input in one piece	FR1,FR9	trap	decoded output held while paused (interleaving 1)
+no decoded data reaches a paused consumer: gzip, input in 1 KiB pieces	FR1,FR9	trap	decoded output held while paused (interleaving 1)
+no decoded data reaches a paused consumer: br, input in 1 KiB pieces	FR1,FR9	trap	decoded output held while paused (interleaving 1)
+no decoded data reaches a paused consumer: gzip, deflate, input in 1 KiB pieces	FR1,FR9	trap	decoded output held while paused (interleaving 1)
+pause on every chunk, resume later: nothing arrives while paused (gzip)	FR1,FR9	trap	pause in every data callback, resume later
+pause on every chunk, resume later: nothing arrives while paused (br)	FR1,FR9	trap	pause in every data callback, resume later
+pause on every chunk, resume later: nothing arrives while paused (zstd)	FR1,FR9	trap	pause in every data callback, resume later
+pause on every chunk, resume later: nothing arrives while paused (gzip, br)	FR1,FR9	trap	pause in every data callback, resume later
+pause and immediate resume inside the data callback keep the body whole (gzip)	FR1,FR9	trap	pause/resume inside the callback: no loss, no repeat
+pause and immediate resume inside the data callback keep the body whole (deflate, gzip)	FR1,FR9	trap	pause/resume inside the callback: no loss, no repeat
+every decoded byte arrives once and in order: gzip, patterned, pieces of 1	FR9	trap	integrity: nothing lost or repeated
+every decoded byte arrives once and in order: br, patterned, pieces of 7	FR9	trap	integrity: nothing lost or repeated
+every decoded byte arrives once and in order: zstd, patterned, pieces of 4096	FR9	trap	integrity: nothing lost or repeated
+every decoded byte arrives once and in order: gzip, deflate, gzip, br, zstd, patterned, pieces of 333	FR9	trap	integrity: nothing lost or repeated
+every decoded byte arrives once and in order: x-gzip, random, pieces of 65536	FR9	trap	integrity: nothing lost or repeated
+every decoded byte arrives once and in order: deflate, random, pieces of 65536	FR9	trap	integrity: nothing lost or repeated
+retry below decompress: the new connection starts paused when the consumer is paused	FR7	trap	a connection replaced by a retry (interleaving 3)
+retry below decompress: the consumer resume resumes the new connection	FR7	trap	a connection replaced by a retry (interleaving 3)
+retry below decompress: the body is whole, with no byte lost or repeated	FR7	trap	a connection replaced by a retry (interleaving 3)
+retry below decompress: data of the new connection waits for a paused consumer	FR7	trap	a connection replaced by a retry (interleaving 3)
+retry alone: a pause carries over to the new connection	FR7	trap	RetryHandler alone keeps the pause
+retry alone: resume after the retry resumes the new connection and the body is whole	FR7	trap	RetryHandler alone keeps the pause
+retry alone: without a pause the new connection is not paused	FR7	trap	RetryHandler alone keeps the pause

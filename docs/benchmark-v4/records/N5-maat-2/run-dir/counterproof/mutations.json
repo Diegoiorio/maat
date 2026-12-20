@@ -1,0 +1,18 @@
+[
+  {
+    "id": "T1",
+    "file": "lib/interceptor/decompress.js",
+    "simbolo": "#syncOutput",
+    "mutazione": {
+      "cerca": "this.#output.pause()",
+      "sostituisci": "void 0"
+    },
+    "test": {
+      "percorso": "test/interceptors/decompress-backpressure.js"
+    },
+    "rosso_se": {
+      "test_id": "test/interceptors/decompress-backpressure.js::a paused consumer receives no decoded data and no end",
+      "asserzione": "onResponseData while paused"
+    }
+  }
+]

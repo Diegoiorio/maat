@@ -1,0 +1,5 @@
+counterproof: 2 mutations, 2 to run (exact duplicates once only), luogo=mirror
+counterproof: T1 -> rosso_asserzione (PASS, 14 s) red on the named test and on the expected assertion
+counterproof: T2 -> rosso_raccolta (FAIL, 1 s) the test file fails at collection: no test run
+counterproof: esito=FAIL prove=1/2 fail=1 bloccate=0 tempo=15s luogo=mirror
+exit=1

@@ -1,0 +1,235 @@
+diff --git a/pkg/yqlib/expression_postfix.go b/pkg/yqlib/expression_postfix.go
+index c510154..b20a621 100644
+--- a/pkg/yqlib/expression_postfix.go
++++ b/pkg/yqlib/expression_postfix.go
+@@ -31,7 +31,11 @@ func validateNoOpenTokens(token *token) error {
+ 	case openCollectObject:
+ 		return fmt.Errorf(("bad expression, could not find matching `}`"))
+ 	case openBracket:
+-		return fmt.Errorf(("bad expression, could not find matching `)`"))
++		closer := ")"
++		if token.ExpectedCloser != "" {
++			closer = token.ExpectedCloser
++		}
++		return fmt.Errorf("bad expression, could not find matching `%v`", closer)
+ 	}
+ 	return nil
+ }
+@@ -41,11 +45,13 @@ func (p *expressionPostFixerImpl) ConvertToPostfix(infixTokens []*token) ([]*Ope
+ 	// surround the whole thing with brackets
+ 	var opStack = []*token{{TokenType: openBracket}}
+ 	var tokens = append(infixTokens, &token{TokenType: closeBracket})
++	ifValidator := newIfBlockValidator()
+ 
+ 	for _, currentToken := range tokens {
+ 		log.Debugf("postfix processing currentToken %v", currentToken.toString(true))
+ 		switch currentToken.TokenType {
+ 		case openBracket, openCollect, openCollectObject:
++			ifValidator.onOpen(currentToken)
+ 			opStack = append(opStack, currentToken)
+ 			log.Debugf("put %v onto the opstack", currentToken.toString(true))
+ 		case closeCollect, closeCollectObject:
+@@ -106,10 +112,16 @@ func (p *expressionPostFixerImpl) ConvertToPostfix(infixTokens []*token) ([]*Ope
+ 			if len(opStack) == 0 {
+ 				return nil, errors.New("bad expression, got close brackets without matching opening bracket")
+ 			}
++			if err := ifValidator.onClose(opStack[len(opStack)-1], currentToken); err != nil {
++				return nil, err
++			}
+ 			// now we should have ( as the last element on the opStack, get rid of it
+ 			opStack = opStack[0 : len(opStack)-1]
+ 
+ 		default:
++			if err := ifValidator.onKeyword(opStack, currentToken); err != nil {
++				return nil, err
++			}
+ 			var currentPrecedence = currentToken.Operation.OperationType.Precedence
+ 			// pop off higher precedent operators onto the result
+ 			for len(opStack) > 0 &&
+diff --git a/pkg/yqlib/expression_postfix_if_validator.go b/pkg/yqlib/expression_postfix_if_validator.go
+new file mode 100644
+index 0000000..f594ed4
+--- /dev/null
++++ b/pkg/yqlib/expression_postfix_if_validator.go
+@@ -0,0 +1,68 @@
++package yqlib
++
++import (
++	"errors"
++	"fmt"
++)
++
++// ifBlockValidator tracks then/elif/else/end ordering for each open `if` block
++// encountered while converting to postfix, keyed by that block's opening token.
++type ifBlockValidator struct {
++	lastKeyword map[*token]string
++}
++
++func newIfBlockValidator() *ifBlockValidator {
++	return &ifBlockValidator{lastKeyword: map[*token]string{}}
++}
++
++func findEnclosingBracket(opStack []*token) *token {
++	for i := len(opStack) - 1; i >= 0; i-- {
++		if opStack[i].TokenType != operationToken {
++			return opStack[i]
++		}
++	}
++	return nil
++}
++
++// onOpen records the start of a new if block, if currentToken opens one.
++func (v *ifBlockValidator) onOpen(currentToken *token) {
++	if currentToken.Match == "if" {
++		v.lastKeyword[currentToken] = "if"
++	}
++}
++
++// onKeyword validates a then/elif/else token; it is a no-op for anything else.
++func (v *ifBlockValidator) onKeyword(opStack []*token, currentToken *token) error {
++	if !tokenIsOpType(currentToken, ifThenOpType) && !tokenIsOpType(currentToken, ifElseOpType) {
++		return nil
++	}
++	keyword := currentToken.Operation.StringValue
++	ifToken := findEnclosingBracket(opStack)
++	if ifToken == nil || ifToken.TokenType != openBracket || ifToken.Match != "if" {
++		return fmt.Errorf("bad expression, `%v` without matching `if`", keyword)
++	}
++	previous := v.lastKeyword[ifToken]
++	if keyword == "then" && previous != "if" && previous != "elif" {
++		return fmt.Errorf("bad expression, `then` must follow `if` or `elif`")
++	} else if keyword != "then" && previous != "then" {
++		return fmt.Errorf("bad expression, `%v` must follow `then`", keyword)
++	}
++	v.lastKeyword[ifToken] = keyword
++	return nil
++}
++
++// onClose validates a closing bracket against its opener, in case either side is part of an if block.
++func (v *ifBlockValidator) onClose(opener *token, closer *token) error {
++	if opener.Match != "if" && closer.Match != "end" {
++		return nil
++	} else if opener.Match != "if" {
++		return errors.New("bad expression, got `end` without matching `if`")
++	} else if closer.Match != "end" {
++		return errors.New("bad expression, could not find matching `end`")
++	}
++	previous := v.lastKeyword[opener]
++	if previous != "then" && previous != "else" {
++		return fmt.Errorf("bad expression, `%v` must be followed by `then`", previous)
++	}
++	return nil
++}
+diff --git a/pkg/yqlib/lexer.go b/pkg/yqlib/lexer.go
+index 12e63e3..66daf6d 100644
+--- a/pkg/yqlib/lexer.go
++++ b/pkg/yqlib/lexer.go
+@@ -28,6 +28,7 @@ type token struct {
+ 	AssignOperation      *Operation // e.g. tag (GetTag) op becomes AssignTag if '=' follows it
+ 	CheckForPostTraverse bool       // e.g. [1]cat should really be [1].cat
+ 	Match                string
++	ExpectedCloser       string // e.g. "end" for an `if` open bracket, defaults to ")"
+ }
+ 
+ func (t *token) toString(detail bool) string {
+diff --git a/pkg/yqlib/lexer_participle.go b/pkg/yqlib/lexer_participle.go
+index c0be591..0d28c7e 100644
+--- a/pkg/yqlib/lexer_participle.go
++++ b/pkg/yqlib/lexer_participle.go
+@@ -168,6 +168,12 @@ var participleYqRules = []*participleYqRule{
+ 	{"ALL_COMMENTS", `comments\s*=`, assignAllCommentsOp(false), 0},
+ 	{"ALL_COMMENTS_ASSIGN_RELATIVE", `comments\s*\|=`, assignAllCommentsOp(true), 0},
+ 
++	{"If", `if`, literalTokenWithCloser(openBracket, false, "end"), 0},
++	{"Then", `then`, opToken(ifThenOpType), 0},
++	{"Elif", `elif`, opToken(ifElseOpType), 0},
++	{"Else", `else`, opToken(ifElseOpType), 0},
++	{"End", `end`, literalToken(closeBracket, true), 0},
++
+ 	{"Block", `;`, opToken(blockOpType), 0},
+ 	{"Alternative", `\/\/`, opToken(alternativeOpType), 0},
+ 
+@@ -574,6 +580,12 @@ func literalToken(tt tokenType, checkForPost bool) yqAction {
+ 	}
+ }
+ 
++func literalTokenWithCloser(tt tokenType, checkForPost bool, expectedCloser string) yqAction {
++	return func(rawToken lexer.Token) (*token, error) {
++		return &token{TokenType: tt, CheckForPostTraverse: checkForPost, Match: rawToken.Value, ExpectedCloser: expectedCloser}, nil
++	}
++}
++
+ func (p *participleLexer) getYqDefinition(rawToken lexer.Token) *participleYqRule {
+ 	for _, yqRule := range participleYqRules {
+ 		if yqRule.ParticipleTokenType == rawToken.Type {
+diff --git a/pkg/yqlib/operation.go b/pkg/yqlib/operation.go
+index cbea1d7..28728ed 100644
+--- a/pkg/yqlib/operation.go
++++ b/pkg/yqlib/operation.go
+@@ -40,6 +40,11 @@ var orOpType = &operationType{Type: "OR", NumArgs: 2, Precedence: 20, Handler: o
+ var andOpType = &operationType{Type: "AND", NumArgs: 2, Precedence: 20, Handler: andOperator}
+ var reduceOpType = &operationType{Type: "REDUCE", NumArgs: 2, Precedence: 35, Handler: reduceOperator}
+ 
++// if-then-else: lower precedence than everything else, as the keywords separate whole expressions.
++// then binds tighter than elif / else so `if a then b elif c then d else e end` parses as (a then b) elif ((c then d) else e)
++var ifThenOpType = &operationType{Type: "IF_THEN", NumArgs: 2, Precedence: 5, Handler: ifThenOperator}
++var ifElseOpType = &operationType{Type: "IF_ELSE", NumArgs: 2, Precedence: 4, Handler: ifElseOperator}
++
+ var blockOpType = &operationType{Type: "BLOCK", Precedence: 10, NumArgs: 2, Handler: emptyOperator}
+ 
+ var unionOpType = &operationType{Type: "UNION", NumArgs: 2, Precedence: 10, Handler: unionOperator}
+diff --git a/pkg/yqlib/operator_if.go b/pkg/yqlib/operator_if.go
+new file mode 100644
+index 0000000..e6aebf7
+--- /dev/null
++++ b/pkg/yqlib/operator_if.go
+@@ -0,0 +1,49 @@
++package yqlib
++
++import (
++	"container/list"
++)
++
++// if C then A end - there is no else, so falsy conditions return the input unchanged (like jq 1.7)
++func ifThenOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
++	log.Debugf("ifThenOperator")
++	return ifThenElse(d, context, expressionNode.LHS, expressionNode.RHS, nil)
++}
++
++// if C then A else B end, and elif chains: the LHS is always the `then` node, the RHS is the else branch.
++func ifElseOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
++	log.Debugf("ifElseOperator")
++	thenNode := expressionNode.LHS
++	return ifThenElse(d, context, thenNode.LHS, thenNode.RHS, expressionNode.RHS)
++}
++
++func ifThenElse(d *dataTreeNavigator, context Context, conditionExp *ExpressionNode, thenExp *ExpressionNode, elseExp *ExpressionNode) (Context, error) {
++	var results = list.New()
++
++	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
++		candidate := el.Value.(*CandidateNode)
++		conditions, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(candidate), conditionExp)
++		if err != nil {
++			return Context{}, err
++		}
++
++		// a condition with no results (e.g. a missing key) is treated as null, like `and`, `or` and `//`
++		if conditions.MatchingNodes.Len() == 0 {
++			conditions.MatchingNodes.PushBack((*CandidateNode)(nil))
++		}
++
++		// like jq, each result of the condition produces a result
++		for conditionEl := conditions.MatchingNodes.Front(); conditionEl != nil; conditionEl = conditionEl.Next() {
++			branchExp := elseExp
++			if isTruthyNode(conditionEl.Value.(*CandidateNode)) {
++				branchExp = thenExp
++			}
++			branch, err := d.GetMatchingNodes(context.SingleChildContext(candidate), branchExp)
++			if err != nil {
++				return Context{}, err
++			}
++			results.PushBackList(branch.MatchingNodes)
++		}
++	}
++	return context.ChildContext(results), nil
++}

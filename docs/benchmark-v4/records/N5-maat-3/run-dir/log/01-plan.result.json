@@ -1,0 +1,57 @@
+{
+ "fase": "plan",
+ "esito": "OK",
+ "motivo": "plan APPROVED in 3 iterations (std, api-contract, size piena), basis FRESH, gen OK",
+ "deviazioni": [],
+ "bloccato_su": "nessuno",
+ "file": [
+  ".claude/.ai-workflow/spec-decompress-backpressure.md"
+ ],
+ "gate_interni": [
+  {
+   "comando": "plan-check.sh lint --baseline",
+   "esito": "PASS",
+   "dettaglio": "lint: OK"
+  },
+  {
+   "comando": "plan-check.sh lint2",
+   "esito": "PASS",
+   "dettaglio": "lint2: OK"
+  },
+  {
+   "comando": "plan-check.sh s2",
+   "esito": "PASS",
+   "dettaglio": "S2: APPROVA — delta and fresh eyes clean on fingerprint e468fb1c7a5c"
+  },
+  {
+   "comando": "plan-check.sh basis",
+   "esito": "PASS",
+   "dettaglio": "Status: FRESH"
+  },
+  {
+   "comando": "plan-check.sh gen",
+   "esito": "PASS",
+   "dettaglio": "gen: written procedura.txt and counterproof mutations.json"
+  }
+ ],
+ "finding": [
+  {
+   "severita": "major",
+   "file": ".claude/.ai-workflow/spec-decompress-backpressure.md",
+   "riga": 434,
+   "testo": "L3: T1 mutation inert behind decoder pause — resolved: counterproof moved to T2 #updateTransport"
+  },
+  {
+   "severita": "major",
+   "file": ".claude/.ai-workflow/spec-decompress-backpressure.md",
+   "riga": 439,
+   "testo": "L3: two counterproofs above std — resolved: T5 mutation removed"
+  },
+  {
+   "severita": "major",
+   "file": ".claude/.ai-workflow/spec-decompress-backpressure.md",
+   "riga": 268,
+   "testo": "fresh eyes: chain end before held data (pipeline callback on finish) — resolved: end from last decoder end event, chain case in T1"
+  }
+ ]
+}

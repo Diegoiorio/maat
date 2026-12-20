@@ -1,0 +1,12 @@
+Plan format: 2
+Impronta piano: c4a2ecbf64f4
+Test level: std
+vitest: (nessuno)
+pytest: tests/test_from_thread.py
+altri: (nessuno)
+cmd pytest: /home/bench/bench4-run/home/copies/N1-maat-1/.venv/bin/python -m pytest -q -p no:cacheprovider -o timeout=120 --ignore=tests/test_sockets.py --deselect=tests/test_lazyimport.py::test_sourceless_install --deselect=tests/test_pytest_plugin.py::test_keyboardinterrupt_during_test --deselect=tests/test_pytest_plugin.py::test_dynamic_async_fixture_access_does_not_hang --junitxml=/home/bench/bench4-run/home/copies/N1-maat-1/.claude/.ai-workflow/spec-portal-call-async.run/gen/tests-anyio.junit.xml tests && : 'tests/test_from_thread.py'
+cmd counterproof: PROJECT_ROOT=/home/bench/bench4-run/home/copies/N1-maat-1 MAAT_CONFIG=/home/bench/bench4-run/home/copies/N1-maat-1/.claude/maat.json bash /home/bench/bench-run-config/plugins/cache/maat/maat/1.9.8/scripts/counterproof.sh /home/bench/bench4-run/home/copies/N1-maat-1/.claude/.ai-workflow/spec-portal-call-async.run/counterproof/mutations.json
+mutazioni: 1
+blocco B1: scrive=src/anyio/abc/_eventloop.py,src/anyio/_backends/_asyncio.py,src/anyio/_backends/_trio.py · dopo=nessuno
+blocco B2: scrive=src/anyio/from_thread.py,changelog.d/+portal-call-async.added.rst,changelog.d/+portal-future-cancel.fixed.rst · dopo=B1
+blocco B3: scrive=tests/test_from_thread.py · dopo=nessuno

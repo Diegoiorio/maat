@@ -1,0 +1,5 @@
+bfdb1145976805e9a72b3d3d49157a3b7b9ca870ee15180d663a0350d1812d84  tasks/E2-git-extras-changelog-exclude/adapter/bats-junit.py
+cf6add6b2d33f2835f2106a6f7721da55a2b37c74f98151184b5a1baf4495947  tasks/E2-git-extras-changelog-exclude/exclude.txt
+c5082b7e63e8ad4ab118884620b811b2ec133c3465b0ccb084c0299901e34099  tasks/E2-git-extras-changelog-exclude/maat.json
+a8a5d68f82dca626873a85f6890eba81607600b46051b304ed3cc58f1ce218ab  tasks/E2-git-extras-changelog-exclude/setup-env.sh
+dc22317dd624847248ee8f9599cf808a45b6f369fc426b521175e1e747adcaa0  tasks/E2-git-extras-changelog-exclude/spec-changelog-exclude.md

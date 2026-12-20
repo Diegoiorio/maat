@@ -1,0 +1,75 @@
+........................................................................ [  2%]
+........................................................................ [  4%]
+........................................................................ [  6%]
+........................................................................ [  9%]
+........................................................................ [ 11%]
+........................................................................ [ 13%]
+........................................................................ [ 16%]
+..s..........................................s.......................... [ 18%]
+........................................................s............... [ 20%]
+...............s.ssssssss..........................ssss................. [ 22%]
+...ssssssssssss...................ssssssssssssssssssssssssssssssss...... [ 25%]
+..........ssssssss................ssssssss................s.........ssss [ 27%]
+........ssss................ssss........................................ [ 29%]
+........................................................................ [ 32%]
+........................................................................ [ 34%]
+........................................................................ [ 36%]
+...............................................................ssss..... [ 38%]
+..x..................................................................... [ 41%]
+........................................................................ [ 43%]
+........................................................................ [ 45%]
+........................................................................ [ 48%]
+........................................................................ [ 50%]
+........................................................................ [ 52%]
+........................................................................ [ 54%]
+........................................................................ [ 57%]
+........................................................................ [ 59%]
+........................................................................ [ 61%]
+........................................................................ [ 64%]
+..........................sss........................................... [ 66%]
+........................................................................ [ 68%]
+........................................................................ [ 70%]
+........................................................................ [ 73%]
+........................................................................ [ 75%]
+........................................................................ [ 77%]
+........................................................................ [ 80%]
+....xxxx................................................................ [ 82%]
+........................................................................ [ 84%]
+..............................ssss...................................... [ 86%]
+........................................................................ [ 89%]
+................................ssssss.................................. [ 91%]
+........................................................................ [ 93%]
+..................................................................ssssss [ 96%]
+ssssss.................................................................. [ 98%]
+.....................................................                    [100%]
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_debugging.py:104: Generator based coroutines have been removed in Python 3.11
+SKIPPED [1] tests/test_eventloop.py:148: winloop not installed
+SKIPPED [1] tests/test_fileio.py:217: Drive only makes sense on Windows
+SKIPPED [1] tests/test_fileio.py:262: Only makes sense on Windows
+SKIPPED [8] tests/test_fileio.py:274: Path.from_uri() is only available on Python 3.13+
+SKIPPED [4] tests/test_fileio.py:332: Could not find a suitable block device
+SKIPPED [4] tests/test_fileio.py:373: Path.is_file(follow_symlinks=...) is only available on Python 3.13+
+SKIPPED [4] tests/test_fileio.py:385: Path.is_dir(follow_symlinks=...) is only available on Python 3.13+
+SKIPPED [4] tests/test_fileio.py:397: Path.read_text(newline=...) is only available on Python 3.13+
+SKIPPED [8] tests/test_fileio.py:452: Path.copy() is only available on Python 3.14+
+SKIPPED [8] tests/test_fileio.py:466: Path.copy() is only available on Python 3.14+
+SKIPPED [8] tests/test_fileio.py:481: Path.copy() is only available on Python 3.14+
+SKIPPED [8] tests/test_fileio.py:496: Path.copy() is only available on Python 3.14+
+SKIPPED [8] tests/test_fileio.py:561: Path.glob() recurse_symlinks parameter is only available on Python 3.13+
+SKIPPED [8] tests/test_fileio.py:630: Path.rglob() recurse_symlinks parameter is only available on Python 3.13+
+SKIPPED [1] tests/test_fileio.py:667: Path.full_match() is only available on Python 3.13+
+SKIPPED [4] tests/test_fileio.py:699: os.lchmod() is not available
+SKIPPED [4] tests/test_fileio.py:731: Path.group(follow_symlinks=...) is only available on Python 3.13+
+SKIPPED [4] tests/test_fileio.py:775: Path.owner(follow_symlinks=...) is only available on Python 3.13+
+SKIPPED [4] tests/test_from_thread.py:832: This test is known to hang often on CI
+SKIPPED [1] tests/test_subprocesses.py:377: the 'user' argument is not supported by uvloop yet
+SKIPPED [1] tests/test_subprocesses.py:377: the 'group' argument is not supported by uvloop yet
+SKIPPED [1] tests/test_subprocesses.py:377: the 'umask' argument is not supported by uvloop yet
+SKIPPED [1] tests/test_taskgroups.py:1438: Generator based coroutines have been removed in Python 3.11
+SKIPPED [3] tests/test_taskgroups.py:1459: Generator based coroutines have been removed in Python 3.11
+SKIPPED [6] tests/test_taskgroups.py:2286: Requires Python 3.14
+SKIPPED [4] tests/test_to_interpreter.py:27: requires Python 3.13+
+SKIPPED [4] tests/test_to_interpreter.py:42: requires Python 3.13+
+SKIPPED [4] tests/test_to_interpreter.py:48: requires Python 3.13+
+3026 passed, 118 skipped, 4 deselected, 5 xfailed in 138.58s (0:02:18)

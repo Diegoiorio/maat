@@ -1,0 +1,47 @@
+{
+ "fase": "implement",
+ "esito": "OK",
+ "motivo": "3 blocks (B1 core P1–P3, B2 builders P4–P5, B3 tests P6–P7 already there and unchanged); T1–T5 pass; no deviations; Rigenerati: none",
+ "deviazioni": [],
+ "bloccato_su": "nessuno",
+ "file": [
+  "src/proto/h1/io.rs",
+  "src/proto/h1/conn.rs",
+  "src/proto/h1/decode.rs",
+  "src/server/conn/http1.rs",
+  "src/client/conn/http1.rs"
+ ],
+ "gate_interni": [
+  {
+   "comando": "cargo build --features full --offline",
+   "esito": "PASS",
+   "dettaglio": "Finished `dev` profile (B1, 2 dead_code warnings cleared by B2)"
+  },
+  {
+   "comando": "cargo test --features full --offline --lib proto::h1",
+   "esito": "PASS",
+   "dettaglio": "test result: ok. 77 passed; 0 failed; 1 ignored; 0 measured; 45 filtered out"
+  },
+  {
+   "comando": "cargo test --features full --offline --test server max_header_size",
+   "esito": "PASS",
+   "dettaglio": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 96 filtered out"
+  },
+  {
+   "comando": "cargo test --features full --offline --test client max_header_size",
+   "esito": "PASS",
+   "dettaglio": "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 68 filtered out"
+  },
+  {
+   "comando": "cargo test --features full --offline --test server max_buf_size",
+   "esito": "PASS",
+   "dettaglio": "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 95 filtered out"
+  },
+  {
+   "comando": "suite del livello",
+   "esito": "NOT RUN",
+   "dettaglio": "run by the driver after the phase"
+  }
+ ],
+ "finding": []
+}

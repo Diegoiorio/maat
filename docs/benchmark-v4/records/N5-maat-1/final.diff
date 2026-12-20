@@ -1,0 +1,1461 @@
+diff --git a/docs/docs/api/Interceptors.md b/docs/docs/api/Interceptors.md
+index 856877c..c7cae88 100644
+--- a/docs/docs/api/Interceptors.md
++++ b/docs/docs/api/Interceptors.md
+@@ -210,9 +210,13 @@ Automatically decompresses response bodies encoded with `gzip`, `x-gzip`,
+     skipped. **Default:** `[204, 304]`.
+   * `skipErrorResponses` {boolean} When `true`, responses with a status code
+     >= 400 are not decompressed. **Default:** `true`.
+-  * `maxSize` {number} Maximum decompressed response size in bytes. The request
+-    fails with a `ResponseExceededMaxSizeError` if the decoded body exceeds
+-    this limit. **Default:** `67108864` (64 MiB).
++  * `maxSize` {number} Maximum number of decoded bytes for each decoding stage
++    (each coding of `Content-Encoding` is checked separately). The request
++    fails with a `ResponseExceededMaxSizeError` if a stage exceeds this limit.
++    `0` disables the limit. **Default:** `0` (no limit).
++
++The interceptor honours `pause()`/`resume()` and pauses the connection while
++the decoder is behind.
+ 
+ **Returns:** {Dispatcher.DispatcherComposeInterceptor}
+ 
+diff --git a/lib/handler/retry-handler.js b/lib/handler/retry-handler.js
+index 5703f14..4139408 100644
+--- a/lib/handler/retry-handler.js
++++ b/lib/handler/retry-handler.js
+@@ -47,21 +47,36 @@ function validatePartialResponseContentLength (headers, range, statusCode, retry
+ // so nothing outside the handler can trigger it.
+ class RetryController {
+   #onAbort
++  #paused = false
+ 
+   constructor (onAbort) {
+     this.#onAbort = onAbort
+     this.target = null
+   }
+ 
+-  pause () { this.target?.pause() }
+-  resume () { this.target?.resume() }
++  // Points the proxy at the controller of a new connection. A pause the
++  // consumer requested on a previous connection applies to the new one too.
++  attach (controller) {
++    this.target = controller
++    if (this.#paused) controller.pause()
++  }
++
++  pause () {
++    this.#paused = true
++    this.target?.pause()
++  }
++
++  resume () {
++    this.#paused = false
++    this.target?.resume()
++  }
+ 
+   abort (reason) {
+     this.target?.abort(reason)
+     this.#onAbort(reason)
+   }
+ 
+-  get paused () { return this.target?.paused ?? false }
++  get paused () { return this.#paused || (this.target?.paused ?? false) }
+   get aborted () { return this.target?.aborted ?? false }
+   get reason () { return this.target?.reason ?? null }
+   get rawHeaders () { return this.target?.rawHeaders ?? null }
+@@ -243,7 +258,7 @@ class RetryHandler {
+     // the first callback (it is where the controller is created), so re-pointing
+     // the proxy here is enough to keep it on the active connection across every
+     // transparent retry/resume.
+-    this.controllerProxy.target = controller
++    this.controllerProxy.attach(controller)
+     if (!this.headersSent) {
+       this.handler.onRequestStart?.(this.controllerProxy, context)
+     }
+diff --git a/lib/interceptor/decompress.js b/lib/interceptor/decompress.js
+index 73b114c..9a84ff4 100644
+--- a/lib/interceptor/decompress.js
++++ b/lib/interceptor/decompress.js
+@@ -2,7 +2,7 @@
+ 
+ const { createInflate, createGunzip, createBrotliDecompress, createZstdDecompress } = require('node:zlib')
+ const { pipeline, Transform: TransformStream } = require('node:stream')
+-const { InvalidArgumentError, ResponseExceededMaxSizeError } = require('../core/errors')
++const { InvalidArgumentError, ResponseExceededMaxSizeError, RequestAbortedError } = require('../core/errors')
+ const DecoratorHandler = require('../handler/decorator-handler')
+ 
+ /** @typedef {import('node:stream').Transform} Transform */
+@@ -22,7 +22,7 @@ const supportedEncodings = {
+ }
+ 
+ const defaultSkipStatusCodes = /** @type {const} */ ([204, 304])
+-const defaultMaxSize = 64 * 1024 * 1024
++const defaultMaxSize = 0
+ 
+ /**
+  * Limits the output of one stage in a decompression chain.
+@@ -50,11 +50,97 @@ function createMaxSizeLimiter (maxSize) {
+ 
+ let warningEmitted = /** @type {boolean} */ (false)
+ 
++/**
++ * The controller handed to the consumer for the whole request. It keeps the
++ * consumer's own pause and abort state, so that a pause of the consumer and a
++ * pause caused by the decoder do not overwrite each other on the transport.
++ */
++class DecompressController {
++  #getTransport
++  #onPause
++  #onResume
++  #onAbort
++  #paused = false
++  #aborted = false
++  #reason = null
++
++  /**
++   * @param {{ getTransport: () => any, onPause: () => void, onResume: () => void, onAbort: (reason: any) => void }} callbacks
++   */
++  constructor ({ getTransport, onPause, onResume, onAbort }) {
++    this.#getTransport = getTransport
++    this.#onPause = onPause
++    this.#onResume = onResume
++    this.#onAbort = onAbort
++  }
++
++  pause () {
++    if (this.#paused) {
++      return
++    }
++    this.#paused = true
++    this.#onPause()
++  }
++
++  resume () {
++    if (!this.#paused) {
++      return
++    }
++    this.#paused = false
++    this.#onResume()
++  }
++
++  abort (reason) {
++    if (!this.#aborted) {
++      this.#aborted = true
++      this.#reason = reason
++    }
++    this.#onAbort(reason)
++  }
++
++  get paused () {
++    return this.#paused
++  }
++
++  get aborted () {
++    return this.#aborted || this.#getTransport()?.aborted === true
++  }
++
++  get reason () {
++    if (this.#aborted) {
++      return this.#reason
++    }
++    return this.#getTransport()?.reason ?? null
++  }
++
++  get rawHeaders () {
++    return this.#getTransport()?.rawHeaders
++  }
++
++  set rawHeaders (value) {
++    const transport = this.#getTransport()
++    if (transport) {
++      transport.rawHeaders = value
++    }
++  }
++
++  get rawTrailers () {
++    return this.#getTransport()?.rawTrailers
++  }
++
++  set rawTrailers (value) {
++    const transport = this.#getTransport()
++    if (transport) {
++      transport.rawTrailers = value
++    }
++  }
++}
++
+ /**
+  * @typedef {Object} DecompressHandlerOptions
+  * @property {number[]|Readonly<number[]>} [skipStatusCodes=[204, 304]] - List of status codes to skip decompression for
+  * @property {boolean} [skipErrorResponses] - Whether to skip decompression for error responses (status codes >= 400)
+- * @property {number} [maxSize=67108864] - Maximum decompressed response size in bytes
++ * @property {number} [maxSize=0] - Maximum decompressed size in bytes for each decoding stage; 0 disables the limit
+  */
+ 
+ class DecompressHandler extends DecoratorHandler {
+@@ -74,10 +160,26 @@ class DecompressHandler extends DecoratorHandler {
+   #terminated = false
+   /** @type {boolean} */
+   #inputEnded = false
++  /** @type {DecompressController | null} */
++  #controller = null
++  /** @type {any} */
++  #transport = null
++  /** @type {boolean} */
++  #decoderFull = false
++  /** @type {boolean} */
++  #transportPaused = false
++  /** @type {Buffer[]} */
++  #pending = []
++  /** @type {boolean} */
++  #flushing = false
++  /** @type {boolean} */
++  #decoderEnded = false
++  /** @type {Transform | null} */
++  #lastStream = null
+ 
+   constructor (handler, { skipStatusCodes = defaultSkipStatusCodes, skipErrorResponses = true, maxSize = defaultMaxSize } = {}) {
+-    if (!Number.isSafeInteger(maxSize) || maxSize < 1) {
+-      throw new InvalidArgumentError('maxSize must be a positive integer')
++    if (!Number.isSafeInteger(maxSize) || maxSize < 0) {
++      throw new InvalidArgumentError('maxSize must be a non-negative integer')
+     }
+ 
+     super(handler)
+@@ -86,6 +188,133 @@ class DecompressHandler extends DecoratorHandler {
+     this.#maxSize = maxSize
+   }
+ 
++  /**
++   * Returns the consumer's controller, creating it around the transport's
++   * controller when no onRequestStart came first.
++   * @param {any} transport
++   * @returns {DecompressController}
++   */
++  #ensureController (transport) {
++    if (this.#controller === null) {
++      this.#transport = transport
++      this.#controller = new DecompressController({
++        getTransport: () => this.#transport,
++        onPause: () => this.#updateTransport(),
++        onResume: () => {
++          this.#updateTransport()
++          this.#flush()
++        },
++        onAbort: (reason) => this.#abort(reason)
++      })
++    }
++    return this.#controller
++  }
++
++  /**
++   * Pauses the transport while the consumer or the decoder holds it back, and
++   * resumes it once neither does.
++   * @returns {void}
++   */
++  #updateTransport () {
++    const wanted = this.#controller.paused || this.#decoderFull
++    if (wanted && !this.#transportPaused) {
++      this.#transportPaused = true
++      this.#transport.pause()
++    } else if (!wanted && this.#transportPaused) {
++      this.#transportPaused = false
++      if (!this.#inputEnded) {
++        this.#transport.resume()
++      }
++    }
++  }
++
++  /**
++   * @returns {boolean} - True if decoded data may be delivered to the consumer now
++   */
++  #canDeliver () {
++    return !this.#controller.paused && !this.#terminated
++  }
++
++  /**
++   * Delivers the decoded chunks held back while the consumer was paused, then
++   * the end once the decoder has finished.
++   * @returns {void}
++   */
++  #flush () {
++    if (this.#flushing) {
++      return
++    }
++
++    this.#flushing = true
++    try {
++      while (this.#pending.length > 0 && this.#canDeliver()) {
++        super.onResponseData(this.#controller, this.#pending.shift())
++      }
++    } finally {
++      this.#flushing = false
++    }
++
++    if (this.#terminated) {
++      return
++    }
++
++    if (!this.#canDeliver()) {
++      this.#lastStream?.pause()
++      return
++    }
++
++    if (this.#pending.length === 0 && this.#decoderEnded) {
++      this.#terminated = true
++      this.#cleanupDecompressors()
++      super.onResponseEnd(this.#controller, this.#trailers)
++      return
++    }
++
++    this.#lastStream?.resume()
++  }
++
++  /**
++   * Handles a chunk produced by the last stage of the decoder.
++   * @param {Buffer} chunk
++   * @returns {void}
++   */
++  #onDecoded (chunk) {
++    if (this.#terminated) {
++      return
++    }
++
++    if (this.#maxSize > 0) {
++      const decompressedSize = this.#decompressedSize + chunk.length
++      if (decompressedSize > this.#maxSize) {
++        this.#fail(new ResponseExceededMaxSizeError(
++          `Decompressed response size (${decompressedSize}) exceeded maxSize (${this.#maxSize})`
++        ))
++        return
++      }
++      this.#decompressedSize = decompressedSize
++    }
++
++    this.#pending.push(chunk)
++    this.#flush()
++  }
++
++  /**
++   * Ends the request on behalf of the consumer's abort.
++   * @param {any} reason
++   * @returns {void}
++   */
++  #abort (reason) {
++    if (this.#terminated) {
++      this.#transport.abort(reason)
++      return
++    }
++
++    this.#terminated = true
++    this.#destroyDecompressors()
++    this.#transport.abort(reason)
++    super.onResponseError(this.#controller, reason ?? new RequestAbortedError())
++  }
++
+   /**
+    * Determines if decompression should be skipped based on encoding and status code
+    * @param {string} contentEncoding - Content-Encoding header value
+@@ -139,7 +368,7 @@ class DecompressHandler extends DecoratorHandler {
+     const streams = []
+     for (let i = 0; i < decompressors.length; i++) {
+       streams.push(decompressors[i])
+-      if (i < decompressors.length - 1) {
++      if (i < decompressors.length - 1 && this.#maxSize > 0) {
+         streams.push(createMaxSizeLimiter(this.#maxSize))
+       }
+     }
+@@ -148,88 +377,70 @@ class DecompressHandler extends DecoratorHandler {
+   }
+ 
+   /**
+-   * Stops decompression and reports an error.
+-   * @param {Controller} controller - The controller to coordinate with
++   * Stops decompression and reports an error to the consumer.
+    * @param {Error} error - The decompression error
+    * @returns {void}
+    */
+-  #fail (controller, error) {
++  #fail (error) {
+     if (this.#terminated) {
+       return
+     }
+ 
+-    if (this.#inputEnded) {
+-      // The request is already marked complete once the compressed input ends,
+-      // so controller.abort() can no longer propagate decoder flush errors.
+-      this.onResponseError(controller, error)
+-    } else {
+-      controller.abort(error)
++    this.#terminated = true
++    this.#destroyDecompressors()
++    if (!this.#inputEnded) {
++      this.#transport.abort(error)
+     }
++    super.onResponseError(this.#controller, error)
+   }
+ 
+   /**
+-   * Sets up event handlers for a decompressor stream using readable events
+-   * @param {DecompressorStream} decompressor - The decompressor stream
+-   * @param {Controller} controller - The controller to coordinate with
++   * Reads the decoded output from the last stream of the chain and wires the
++   * end and the errors of the chain.
+    * @returns {void}
+    */
+-  #setupDecompressorEvents (decompressor, controller) {
+-    decompressor.on('readable', () => {
+-      if (this.#terminated) {
+-        return
+-      }
+-
+-      let chunk
+-      while ((chunk = decompressor.read()) !== null) {
+-        const decompressedSize = this.#decompressedSize + chunk.length
+-        if (decompressedSize > this.#maxSize) {
+-          this.#fail(controller, new ResponseExceededMaxSizeError(
+-            `Decompressed response size (${decompressedSize}) exceeded maxSize (${this.#maxSize})`
+-          ))
+-          return
+-        }
++  #setupDecompressors () {
++    const lastDecompressor = this.#decompressors[this.#decompressors.length - 1]
++    this.#lastStream = lastDecompressor
+ 
+-        this.#decompressedSize = decompressedSize
+-        const result = super.onResponseData(controller, chunk)
+-        if (result === false) {
+-          break
+-        }
+-      }
++    lastDecompressor.on('data', (chunk) => {
++      this.#onDecoded(chunk)
+     })
+ 
+-    decompressor.on('error', (error) => {
+-      this.#fail(controller, error)
++    lastDecompressor.on('error', (error) => {
++      this.#fail(error)
+     })
+-  }
+ 
+-  /**
+-   * Sets up event handling for a single decompressor
+-   * @param {Controller} controller - The controller to handle events
+-   * @returns {void}
+-   */
+-  #setupSingleDecompressor (controller) {
+-    const decompressor = this.#decompressors[0]
+-    this.#setupDecompressorEvents(decompressor, controller)
++    if (this.#decompressors.length === 1) {
++      lastDecompressor.on('end', () => {
++        if (this.#terminated) {
++          return
++        }
+ 
+-    decompressor.on('end', () => {
+-      if (this.#terminated) {
++        this.#decoderEnded = true
++        this.#flush()
++      })
++      return
++    }
++
++    // The pipeline calls back once the last stream has finished writing, which
++    // may come before its decoded output has been read: the decoder is ended
++    // only when both the pipeline succeeded and the last stream emitted 'end'.
++    let chainDone = false
++    let lastEnded = false
++    const onChainEnd = () => {
++      if (this.#terminated || !chainDone || !lastEnded) {
+         return
+       }
+ 
+-      this.#terminated = true
+-      this.#cleanupDecompressors()
+-      super.onResponseEnd(controller, this.#trailers)
+-    })
+-  }
++      this.#decoderEnded = true
++      this.#flush()
++    }
+ 
+-  /**
+-   * Sets up event handling for multiple chained decompressors using pipeline
+-   * @param {Controller} controller - The controller to handle events
+-   * @returns {void}
+-   */
+-  #setupMultipleDecompressors (controller) {
+-    const lastDecompressor = this.#decompressors[this.#decompressors.length - 1]
+-    this.#setupDecompressorEvents(lastDecompressor, controller)
++    lastDecompressor.on('end', () => {
++      lastEnded = true
++      onChainEnd()
++    })
+ 
+     pipeline(this.#decompressors, (err) => {
+       if (this.#terminated) {
+@@ -237,16 +448,27 @@ class DecompressHandler extends DecoratorHandler {
+       }
+ 
+       if (err) {
+-        this.#fail(controller, err)
++        this.#fail(err)
+         return
+       }
+ 
+-      this.#terminated = true
+-      this.#cleanupDecompressors()
+-      super.onResponseEnd(controller, this.#trailers)
++      chainDone = true
++      onChainEnd()
+     })
+   }
+ 
++  /**
++   * Destroys the decoders and drops the output held back for the consumer
++   * @returns {void}
++   */
++  #destroyDecompressors () {
++    for (const decompressor of this.#decompressors) {
++      decompressor.destroy()
++    }
++    this.#cleanupDecompressors()
++    this.#pending.length = 0
++  }
++
+   /**
+    * Cleans up decompressor references to prevent memory leaks
+    * @returns {void}
+@@ -255,6 +477,20 @@ class DecompressHandler extends DecoratorHandler {
+     this.#decompressors.length = 0
+   }
+ 
++  /**
++   * @param {Controller} controller
++   * @param {any} context
++   * @returns {void}
++   */
++  onRequestStart (controller, context) {
++    if (this.#controller === null) {
++      this.#ensureController(controller)
++    } else {
++      this.#transport = controller
++    }
++    return super.onRequestStart(this.#controller, context)
++  }
++
+   /**
+    * @param {Controller} controller
+    * @param {number} statusCode
+@@ -263,6 +499,8 @@ class DecompressHandler extends DecoratorHandler {
+    * @returns {void}
+    */
+   onResponseStart (controller, statusCode, headers, statusMessage) {
++    const consumerController = this.#ensureController(controller)
++
+     // Repeated field lines reach us as an array. RFC 9110 section 5.3 lets a
+     // recipient join them with commas, which yields the single-line form the
+     // decompression chain already handles.
+@@ -273,14 +511,14 @@ class DecompressHandler extends DecoratorHandler {
+ 
+     // If content encoding is not supported or status code is in skip list
+     if (this.#shouldSkipDecompression(contentEncoding, statusCode)) {
+-      return super.onResponseStart(controller, statusCode, headers, statusMessage)
++      return super.onResponseStart(consumerController, statusCode, headers, statusMessage)
+     }
+ 
+     const decompressors = this.#createDecompressionChain(contentEncoding.toLowerCase())
+ 
+     if (decompressors.length === 0) {
+       this.#cleanupDecompressors()
+-      return super.onResponseStart(controller, statusCode, headers, statusMessage)
++      return super.onResponseStart(consumerController, statusCode, headers, statusMessage)
+     }
+ 
+     this.#decompressors = decompressors
+@@ -315,13 +553,9 @@ class DecompressHandler extends DecoratorHandler {
+       }
+     }
+ 
+-    if (this.#decompressors.length === 1) {
+-      this.#setupSingleDecompressor(controller)
+-    } else {
+-      this.#setupMultipleDecompressors(controller)
+-    }
++    this.#setupDecompressors()
+ 
+-    return super.onResponseStart(controller, statusCode, newHeaders, statusMessage)
++    return super.onResponseStart(consumerController, statusCode, newHeaders, statusMessage)
+   }
+ 
+   /**
+@@ -330,11 +564,26 @@ class DecompressHandler extends DecoratorHandler {
+    * @returns {void}
+    */
+   onResponseData (controller, chunk) {
++    if (this.#terminated) {
++      return
++    }
++
++    const consumerController = this.#ensureController(controller)
++
+     if (this.#decompressors.length > 0) {
+-      this.#decompressors[0].write(chunk)
++      const decompressor = this.#decompressors[0]
++      const ok = decompressor.write(chunk)
++      if (!ok && !this.#decoderFull) {
++        this.#decoderFull = true
++        this.#updateTransport()
++        decompressor.once('drain', () => {
++          this.#decoderFull = false
++          this.#updateTransport()
++        })
++      }
+       return
+     }
+-    super.onResponseData(controller, chunk)
++    super.onResponseData(consumerController, chunk)
+   }
+ 
+   /**
+@@ -343,13 +592,21 @@ class DecompressHandler extends DecoratorHandler {
+    * @returns {void}
+    */
+   onResponseEnd (controller, trailers) {
++    if (this.#terminated) {
++      return
++    }
++
++    const consumerController = this.#ensureController(controller)
++
+     if (this.#decompressors.length > 0) {
+       this.#inputEnded = true
+       this.#trailers = trailers
+       this.#decompressors[0].end()
+       return
+     }
+-    super.onResponseEnd(controller, trailers)
++
++    this.#terminated = true
++    super.onResponseEnd(consumerController, trailers)
+   }
+ 
+   /**
+@@ -362,12 +619,11 @@ class DecompressHandler extends DecoratorHandler {
+       return
+     }
+ 
++    const consumerController = this.#ensureController(controller)
++
+     this.#terminated = true
+-    for (const decompressor of this.#decompressors) {
+-      decompressor.destroy()
+-    }
+-    this.#cleanupDecompressors()
+-    super.onResponseError(controller, err)
++    this.#destroyDecompressors()
++    super.onResponseError(consumerController, err)
+   }
+ }
+ 
+diff --git a/test/interceptors/decompress-backpressure.js b/test/interceptors/decompress-backpressure.js
+new file mode 100644
+index 0000000..33e622c
+--- /dev/null
++++ b/test/interceptors/decompress-backpressure.js
+@@ -0,0 +1,749 @@
++'use strict'
++
++const assert = require('node:assert')
++const { test } = require('node:test')
++const { createServer } = require('node:http')
++const { once } = require('node:events')
++const { randomBytes } = require('node:crypto')
++const {
++  gzipSync,
++  deflateSync,
++  brotliCompressSync,
++  zstdCompressSync,
++  constants: zlibConstants
++} = require('node:zlib')
++
++const { Client, errors, interceptors } = require('../..')
++
++const KiB = 1024
++const MiB = 1024 * KiB
++
++const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
++
++async function turns (n = 3) {
++  for (let i = 0; i < n; i++) {
++    await new Promise(resolve => setImmediate(resolve))
++  }
++}
++
++async function settle () {
++  await sleep(20)
++  await turns(3)
++}
++
++async function waitFor (condition, ms = 5000) {
++  const deadline = Date.now() + ms
++  while (!condition() && Date.now() < deadline) {
++    await sleep(1)
++  }
++}
++
++const encoders = {
++  gzip: (buf) => gzipSync(buf),
++  deflate: (buf) => deflateSync(buf),
++  br: (buf) => brotliCompressSync(buf, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } }),
++  zstd: (buf) => zstdCompressSync(buf)
++}
++
++// `Content-Encoding: a, b` means a was applied first, then b.
++function encode (body, encoding) {
++  let out = body
++  for (const name of encoding.split(',').map(s => s.trim())) {
++    out = encoders[name](out)
++  }
++  return out
++}
++
++function pieces (buf, size) {
++  const out = []
++  for (let off = 0; off < buf.length; off += size) {
++    out.push(buf.subarray(off, off + size))
++  }
++  return out
++}
++
++const WORDS = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliet',
++  'kilo', 'lima', 'mike', 'november', 'oscar', 'papa', 'quebec', 'romeo', 'sierra', 'tango', 'uniform']
++
++function textBody (size) {
++  const parts = []
++  let length = 0
++  for (let i = 0; length < size; i++) {
++    const word = `${WORDS[(i * 7 + (i >> 3)) % WORDS.length]}${i % 97} `
++    parts.push(word)
++    length += word.length
++  }
++  return Buffer.from(parts.join('').slice(0, size))
++}
++
++// A transport controller that counts every call the interceptor makes on it.
++function createTransport ({ reportAbort = false } = {}) {
++  const transport = {
++    handler: null,
++    onResume: null,
++    pauseCalls: 0,
++    resumeCalls: 0,
++    abortCalls: 0,
++    paused: false,
++    aborted: false,
++    reason: null,
++    rawHeaders: null,
++    rawTrailers: null,
++    pause () {
++      transport.pauseCalls++
++      transport.paused = true
++    },
++    resume () {
++      transport.resumeCalls++
++      transport.paused = false
++      transport.onResume?.()
++    },
++    abort (reason) {
++      transport.abortCalls++
++      transport.aborted = true
++      transport.reason = reason
++      if (reportAbort) {
++        transport.handler.onResponseError(transport, reason)
++      }
++    }
++  }
++  return transport
++}
++
++// The consumer: records what it receives and whether it was paused at that moment.
++function createConsumer (hooks = {}) {
++  const consumer = {
++    controller: null,
++    controllers: [],
++    chunks: [],
++    ends: 0,
++    errors: [],
++    trailers: undefined,
++    rawTrailers: undefined,
++    headers: undefined,
++    isPaused: false,
++    dataWhilePaused: 0,
++    endWhilePaused: 0,
++    pause () {
++      consumer.isPaused = true
++      consumer.controller.pause()
++    },
++    resume () {
++      consumer.isPaused = false
++      consumer.controller.resume()
++    },
++    onRequestStart (ctrl) {
++      consumer.controller = ctrl
++      consumer.controllers.push(ctrl)
++    },
++    onResponseStart (ctrl, statusCode, headers) {
++      consumer.controllers.push(ctrl)
++      consumer.headers = headers
++      hooks.onResponseStart?.(consumer, ctrl)
++    },
++    onResponseData (ctrl, chunk) {
++      consumer.controllers.push(ctrl)
++      if (consumer.isPaused) consumer.dataWhilePaused++
++      consumer.chunks.push(chunk)
++      hooks.onResponseData?.(consumer, chunk)
++    },
++    onResponseEnd (ctrl, trailers) {
++      consumer.controllers.push(ctrl)
++      if (consumer.isPaused) consumer.endWhilePaused++
++      consumer.ends++
++      consumer.trailers = trailers
++      consumer.rawTrailers = ctrl.rawTrailers
++      hooks.onResponseEnd?.(consumer, ctrl)
++    },
++    onResponseError (ctrl, err) {
++      consumer.controllers.push(ctrl)
++      consumer.errors.push(err)
++    }
++  }
++  return consumer
++}
++
++// Drives interceptors.decompress(opts)(dispatch) by calling the handler's callbacks.
++function start ({ transport, consumer, encoding, opts, statusCode = 200 }) {
++  let handler = null
++  const dispatch = interceptors.decompress(opts)((_opts, h) => {
++    handler = h
++    return true
++  })
++  dispatch({ method: 'GET', path: '/', origin: 'http://localhost' }, consumer)
++  transport.handler = handler
++
++  handler.onRequestStart(transport, {})
++
++  const headers = { 'x-test': '1' }
++  transport.rawHeaders = ['x-test', '1']
++  if (encoding) {
++    headers['content-encoding'] = encoding
++    headers['content-length'] = '1000'
++    transport.rawHeaders.push('content-encoding', encoding, 'content-length', '1000')
++  }
++  handler.onResponseStart(transport, statusCode, headers, 'OK')
++  return handler
++}
++
++function finish (handler, transport, trailers = {}) {
++  transport.rawTrailers = Object.entries(trailers).flat()
++  handler.onResponseEnd(transport, trailers)
++}
++
++test('a paused consumer receives no data and no end until it resumes', async () => {
++  const body = textBody(MiB)
++  const trailers = { 'x-trailer': 'yes' }
++
++  for (const encoding of ['gzip', 'deflate', 'br', 'zstd', 'gzip, deflate', 'deflate, br']) {
++    const input = encode(body, encoding)
++    for (const pieceSize of [input.length, KiB]) {
++      const label = `${encoding}, pieces of ${pieceSize} bytes`
++      const transport = createTransport()
++      const consumer = createConsumer({
++        onResponseData (c) {
++          if (c.chunks.length === 1) {
++            c.pause()
++          } else if (c.perChunk) {
++            c.pause()
++            setImmediate(() => c.resume())
++          }
++        }
++      })
++      const handler = start({ transport, consumer, encoding })
++      for (const piece of pieces(input, pieceSize)) {
++        handler.onResponseData(transport, piece)
++      }
++      finish(handler, transport, trailers)
++
++      await waitFor(() => consumer.chunks.length > 0)
++      await settle()
++      assert.ok(consumer.chunks.length === 1 && consumer.ends === 0,
++        `data delivered while paused (${label}: ${consumer.chunks.length} chunks, ${consumer.ends} ends)`)
++
++      consumer.perChunk = true
++      consumer.resume()
++      await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++      await turns(3)
++
++      assert.deepStrictEqual(consumer.errors, [], label)
++      assert.strictEqual(consumer.dataWhilePaused, 0, `data delivered while paused (${label})`)
++      assert.strictEqual(consumer.endWhilePaused, 0, `end delivered while paused (${label})`)
++      assert.ok(consumer.chunks.length - 1 > 2, `held output delivered in more than 2 pieces (${label})`)
++      assert.ok(consumer.chunks.every(chunk => chunk.length <= 64 * KiB), `no chunk larger than 64 KiB (${label})`)
++      assert.ok(Buffer.concat(consumer.chunks).equals(body), `decoded body equals the original (${label})`)
++      assert.strictEqual(consumer.ends, 1, `one end (${label})`)
++      assert.deepStrictEqual(consumer.trailers, trailers, `trailers passed on (${label})`)
++      assert.strictEqual(consumer.rawTrailers, transport.rawTrailers, `rawTrailers of the transport (${label})`)
++    }
++  }
++
++  // A body that decodes to a single chunk, the consumer pausing on it.
++  for (const encoding of ['gzip', 'gzip, deflate', 'br']) {
++    const small = Buffer.from('a single small chunk')
++    const transport = createTransport()
++    const consumer = createConsumer({ onResponseData (c) { c.pause() } })
++    const handler = start({ transport, consumer, encoding })
++    handler.onResponseData(transport, encode(small, encoding))
++    finish(handler, transport)
++
++    await waitFor(() => consumer.chunks.length > 0)
++    await settle()
++    assert.strictEqual(consumer.chunks.length, 1, `single chunk (${encoding})`)
++    assert.strictEqual(consumer.ends, 0, `end delivered while paused (${encoding}, single chunk)`)
++
++    consumer.resume()
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    await turns(3)
++    assert.deepStrictEqual(consumer.errors, [])
++    assert.strictEqual(consumer.ends, 1, `one end after resume (${encoding}, single chunk)`)
++    assert.ok(Buffer.concat(consumer.chunks).equals(small))
++  }
++
++  // An empty body, the consumer paused in onResponseStart.
++  {
++    const transport = createTransport()
++    const consumer = createConsumer({ onResponseStart (c) { c.pause() } })
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    handler.onResponseData(transport, encode(Buffer.alloc(0), 'gzip'))
++    finish(handler, transport)
++
++    await settle()
++    await settle()
++    assert.strictEqual(consumer.chunks.length, 0, 'no data for an empty body')
++    assert.strictEqual(consumer.ends, 0, 'end delivered while paused (empty body)')
++
++    consumer.resume()
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    await turns(3)
++    assert.deepStrictEqual(consumer.errors, [])
++    assert.strictEqual(consumer.chunks.length, 0, 'no data for an empty body')
++    assert.strictEqual(consumer.ends, 1, 'one end after resume (empty body)')
++  }
++
++  // A consumer that pauses inside onResponseEnd gets no second end.
++  {
++    const small = textBody(4 * KiB)
++    const transport = createTransport()
++    const consumer = createConsumer({ onResponseEnd (c) { c.pause() } })
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    handler.onResponseData(transport, encode(small, 'gzip'))
++    finish(handler, transport)
++
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    await settle()
++    assert.strictEqual(consumer.ends, 1, 'one end (pause inside onResponseEnd)')
++    consumer.resume()
++    await settle()
++    assert.strictEqual(consumer.ends, 1, 'no second end (pause inside onResponseEnd)')
++    assert.ok(Buffer.concat(consumer.chunks).equals(small))
++  }
++
++  // pause() twice, then resume() twice, behaves like one pause.
++  {
++    const transport = createTransport()
++    const consumer = createConsumer({
++      onResponseData (c) {
++        if (c.chunks.length === 1) {
++          c.pause()
++          c.pause()
++        }
++      }
++    })
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    handler.onResponseData(transport, encode(body, 'gzip'))
++    finish(handler, transport)
++
++    await waitFor(() => consumer.chunks.length > 0)
++    await settle()
++    assert.ok(consumer.chunks.length === 1 && consumer.ends === 0, 'data delivered while paused (pause twice)')
++
++    consumer.resume()
++    consumer.resume()
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    await turns(3)
++    assert.deepStrictEqual(consumer.errors, [])
++    assert.strictEqual(consumer.ends, 1)
++    assert.ok(Buffer.concat(consumer.chunks).equals(body), 'decoded body equals the original (pause twice)')
++  }
++
++  // pause() immediately followed by resume() inside onResponseData changes nothing.
++  {
++    const transport = createTransport()
++    const consumer = createConsumer({
++      onResponseData (c) {
++        c.pause()
++        c.resume()
++      }
++    })
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    handler.onResponseData(transport, encode(body, 'gzip'))
++    finish(handler, transport)
++
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    await turns(3)
++    assert.deepStrictEqual(consumer.errors, [])
++    assert.strictEqual(consumer.ends, 1)
++    assert.ok(consumer.chunks.every(chunk => chunk.length <= 64 * KiB))
++    assert.ok(Buffer.concat(consumer.chunks).equals(body), 'decoded body equals the original (pause+resume)')
++  }
++
++  // 1-byte pieces of a list of five codings, pausing on every chunk.
++  {
++    const small = textBody(8 * KiB)
++    const encoding = 'gzip, deflate, br, zstd, gzip'
++    const transport = createTransport()
++    const consumer = createConsumer({
++      onResponseData (c) {
++        c.pause()
++        setImmediate(() => c.resume())
++      }
++    })
++    const handler = start({ transport, consumer, encoding })
++    for (const piece of pieces(encode(small, encoding), 1)) {
++      handler.onResponseData(transport, piece)
++    }
++    finish(handler, transport, trailers)
++
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    await turns(3)
++    assert.deepStrictEqual(consumer.errors, [])
++    assert.strictEqual(consumer.dataWhilePaused, 0, 'data delivered while paused (five codings)')
++    assert.strictEqual(consumer.ends, 1)
++    assert.ok(Buffer.concat(consumer.chunks).equals(small), 'decoded body equals the original (five codings)')
++  }
++})
++
++test('the transport is paused while the consumer or the decoder holds it', async () => {
++  // Consumer paused in onResponseStart, a chunk that fills the decoder, then the consumer resumes.
++  {
++    const random = randomBytes(256 * KiB)
++    const transport = createTransport()
++    const consumer = createConsumer({ onResponseStart (c) { c.pause() } })
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    handler.onResponseData(transport, encode(random, 'gzip'))
++    consumer.resume()
++    assert.ok(transport.paused === true && transport.resumeCalls === 0,
++      `transport resumed while the decoder is full (pause ${transport.pauseCalls}, resume ${transport.resumeCalls})`)
++
++    await waitFor(() => transport.resumeCalls > 0)
++    assert.strictEqual(transport.pauseCalls, 1, 'one transport pause')
++    assert.strictEqual(transport.resumeCalls, 1, 'one transport resume once the decoder caught up')
++    finish(handler, transport)
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    assert.deepStrictEqual(consumer.errors, [])
++    assert.strictEqual(consumer.ends, 1)
++    assert.ok(Buffer.concat(consumer.chunks).equals(random))
++  }
++
++  // A 256 KiB chunk that does not compress pauses the transport before onResponseData returns.
++  for (const encoding of ['gzip', 'br', 'zstd', 'gzip, deflate']) {
++    const random = randomBytes(256 * KiB)
++    const transport = createTransport()
++    const consumer = createConsumer()
++    const handler = start({ transport, consumer, encoding })
++    handler.onResponseData(transport, encode(random, encoding))
++    assert.strictEqual(transport.pauseCalls, 1, `transport paused while the decoder is full (${encoding})`)
++
++    await waitFor(() => transport.resumeCalls > 0)
++    await settle()
++    assert.strictEqual(transport.resumeCalls, 1, `transport resumed once without its end (${encoding})`)
++    finish(handler, transport)
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    assert.deepStrictEqual(consumer.errors, [])
++    assert.strictEqual(consumer.ends, 1)
++    assert.ok(Buffer.concat(consumer.chunks).equals(random), `body completes (${encoding})`)
++  }
++
++  // A transport that sends 64 KiB pieces only while it is not paused.
++  {
++    const random = randomBytes(MiB)
++    const input = encode(random, 'gzip')
++    const transport = createTransport()
++    const consumer = createConsumer()
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    for (const piece of pieces(input, 64 * KiB)) {
++      await waitFor(() => !transport.paused)
++      handler.onResponseData(transport, piece)
++    }
++    await waitFor(() => !transport.paused)
++    finish(handler, transport)
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    assert.deepStrictEqual(consumer.errors, [])
++    assert.ok(transport.pauseCalls >= 1, 'transport paused at least once')
++    assert.strictEqual(transport.resumeCalls, transport.pauseCalls, 'resumed as many times as paused')
++    assert.ok(Buffer.concat(consumer.chunks).equals(random))
++  }
++
++  // Decoder idle, consumer paused: the transport stays paused until the consumer resumes.
++  {
++    const small = textBody(4 * KiB)
++    const transport = createTransport()
++    const consumer = createConsumer({ onResponseStart (c) { c.pause() } })
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    handler.onResponseData(transport, encode(small, 'gzip'))
++    await settle()
++    assert.ok(transport.paused === true && transport.resumeCalls === 0, 'transport resumed while the consumer is paused')
++    consumer.resume()
++    assert.strictEqual(transport.resumeCalls, 1, 'transport resumed by the consumer resume')
++    finish(handler, transport)
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    assert.strictEqual(consumer.ends, 1)
++    assert.ok(Buffer.concat(consumer.chunks).equals(small))
++  }
++
++  // resume() without a pause, while the decoder is full: no transport resume.
++  {
++    const random = randomBytes(256 * KiB)
++    const transport = createTransport()
++    const consumer = createConsumer()
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    handler.onResponseData(transport, encode(random, 'gzip'))
++    assert.strictEqual(transport.pauseCalls, 1)
++    consumer.controller.resume()
++    assert.strictEqual(transport.resumeCalls, 0, 'transport resumed while the decoder is full (resume without pause)')
++    await waitFor(() => transport.resumeCalls > 0)
++    assert.strictEqual(transport.resumeCalls, 1)
++    finish(handler, transport)
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    assert.ok(Buffer.concat(consumer.chunks).equals(random))
++  }
++
++  // pause() three times: one transport pause, one resume.
++  {
++    const small = textBody(4 * KiB)
++    const transport = createTransport()
++    const consumer = createConsumer({
++      onResponseStart (c) {
++        c.pause()
++        c.pause()
++        c.pause()
++      }
++    })
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    assert.strictEqual(transport.pauseCalls, 1, 'one transport pause for three consumer pauses')
++    handler.onResponseData(transport, encode(small, 'gzip'))
++    await settle()
++    consumer.resume()
++    assert.strictEqual(transport.resumeCalls, 1, 'one transport resume')
++    finish(handler, transport)
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    assert.strictEqual(transport.pauseCalls, 1)
++    assert.strictEqual(transport.resumeCalls, 1)
++    assert.strictEqual(consumer.ends, 1)
++    assert.ok(Buffer.concat(consumer.chunks).equals(small))
++  }
++})
++
++test('a real client with default options reads a large decoded body at its own pace', async (t) => {
++  const text = Buffer.from('repeated text for the backpressure test\n'.repeat(Math.ceil(2 * MiB / 40)).slice(0, 2 * MiB))
++  const large = Buffer.alloc(64 * MiB + 1, 0x61)
++  const chainBody = textBody(100 * KiB)
++  const chainGzip = gzipSync(chainBody)
++  const limitBody = textBody(MiB)
++
++  const payloads = {
++    '/text': { encoding: 'gzip', data: gzipSync(text) },
++    '/large': { encoding: 'gzip', data: gzipSync(large) },
++    '/chain': { encoding: 'gzip, deflate', data: deflateSync(chainGzip) },
++    '/limit': { encoding: 'gzip', data: gzipSync(limitBody) }
++  }
++
++  const server = createServer({ joinDuplicateHeaders: true }, (req, res) => {
++    const { encoding, data } = payloads[req.url]
++    res.writeHead(200, { 'content-encoding': encoding, 'content-length': data.length })
++    res.end(data)
++  })
++  server.listen(0)
++  await once(server, 'listening')
++  const origin = `http://localhost:${server.address().port}`
++
++  const clients = []
++  t.after(async () => {
++    await Promise.all(clients.map(client => client.destroy()))
++    server.close()
++    await once(server, 'close')
++  })
++  const compose = (opts) => {
++    const client = new Client(origin)
++    clients.push(client)
++    return client.compose(interceptors.decompress(opts))
++  }
++
++  {
++    const client = compose()
++    const response = await client.request({ method: 'GET', path: '/text', highWaterMark: 32 * KiB })
++    await sleep(200)
++    const buffered = response.body.readableLength
++    assert.ok(buffered <= 160 * KiB, `body stream buffered more than 160 KiB (${buffered} bytes)`)
++    const received = Buffer.from(await response.body.arrayBuffer())
++    assert.ok(received.equals(text), 'body read whole and equal')
++  }
++
++  {
++    const client = compose()
++    const response = await client.request({ method: 'GET', path: '/large' })
++    let size = 0
++    for await (const chunk of response.body) {
++      size += chunk.length
++    }
++    assert.strictEqual(size, large.length, '64 MiB + 1 byte delivered whole with no options')
++  }
++
++  {
++    const client = compose({ maxSize: Math.max(chainGzip.length, chainBody.length) })
++    const response = await client.request({ method: 'GET', path: '/chain' })
++    const received = Buffer.from(await response.body.arrayBuffer())
++    assert.ok(received.equals(chainBody), 'gzip, deflate within the per-stage limit')
++  }
++
++  {
++    const client = compose({ maxSize: 64 * KiB })
++    const error = await new Promise((resolve) => {
++      client.dispatch({ method: 'GET', path: '/limit' }, {
++        onRequestStart (ctrl) { this.controller = ctrl },
++        onResponseStart () {},
++        onResponseData (ctrl) {
++          ctrl.pause()
++          setImmediate(() => ctrl.resume())
++        },
++        onResponseEnd () { resolve(null) },
++        onResponseError (_ctrl, err) { resolve(err) }
++      })
++    })
++    assert.ok(error instanceof errors.ResponseExceededMaxSizeError, `ResponseExceededMaxSizeError expected, got ${error}`)
++  }
++})
++
++test('the consumer keeps one controller and an abort ends the request once', async () => {
++  const body = textBody(MiB)
++  const input = encode(body, 'gzip')
++
++  // Abort while paused after the input ended: the transport reports nothing, then reports the abort back.
++  for (const reportAbort of [false, true]) {
++    const label = reportAbort ? 'transport reports the abort' : 'transport silent'
++    const reason = new Error('consumer abort')
++    const transport = createTransport({ reportAbort })
++    const consumer = createConsumer({ onResponseData (c) { if (c.chunks.length === 1) c.pause() } })
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    handler.onResponseData(transport, input)
++    finish(handler, transport)
++
++    await waitFor(() => consumer.chunks.length > 0)
++    await settle()
++    const chunksBefore = consumer.chunks.length
++    const endsBefore = consumer.ends
++    consumer.controller.abort(reason)
++    await turns(3)
++
++    assert.ok(consumer.errors.length === 1 && consumer.errors[0] === reason,
++      `abort did not end the request with its reason (${label}: ${consumer.errors.length} errors)`)
++    assert.strictEqual(consumer.chunks.length, chunksBefore, `no data after the abort (${label})`)
++    assert.strictEqual(consumer.ends, endsBefore, `no end after the abort (${label})`)
++    assert.strictEqual(consumer.ends, 0, `no end (${label})`)
++    assert.strictEqual(transport.abortCalls, 1, `transport aborted once (${label})`)
++    assert.strictEqual(transport.reason, reason, `transport aborted with the reason (${label})`)
++    assert.strictEqual(consumer.controller.aborted, true)
++    assert.strictEqual(consumer.controller.reason, reason)
++  }
++
++  // Decoded response: one controller, its state and the raw headers.
++  {
++    const small = textBody(4 * KiB)
++    const transport = createTransport()
++    const consumer = createConsumer()
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    const ctrl = consumer.controller
++    assert.strictEqual(ctrl.paused, false)
++    assert.strictEqual(ctrl.aborted, false)
++    assert.strictEqual(ctrl.reason, null)
++    ctrl.pause()
++    assert.strictEqual(ctrl.paused, true)
++    ctrl.resume()
++    assert.strictEqual(ctrl.paused, false)
++    const names = ctrl.rawHeaders.filter((_, i) => i % 2 === 0).map(name => `${name}`.toLowerCase())
++    assert.ok(!names.includes('content-encoding') && !names.includes('content-length'), 'decoded raw headers stripped')
++    assert.ok(names.includes('x-test'))
++
++    handler.onResponseData(transport, encode(small, 'gzip'))
++    finish(handler, transport, { 'x-trailer': 'yes' })
++    await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++    assert.strictEqual(consumer.ends, 1)
++    assert.deepStrictEqual(ctrl.rawTrailers, transport.rawTrailers)
++    const replaced = ['x-other', '1']
++    ctrl.rawTrailers = replaced
++    assert.strictEqual(transport.rawTrailers, replaced, 'rawTrailers written to the transport')
++    assert.ok(consumer.controllers.length >= 4)
++    assert.ok(consumer.controllers.every(c => c === ctrl), 'one controller for a decoded response')
++  }
++
++  // Undecoded response: one controller, pause/resume reach the transport.
++  {
++    const transport = createTransport()
++    const consumer = createConsumer()
++    const handler = start({ transport, consumer, encoding: 'identity' })
++    const ctrl = consumer.controller
++    assert.strictEqual(consumer.headers['content-encoding'], 'identity')
++    ctrl.pause()
++    assert.strictEqual(transport.pauseCalls, 1, 'undecoded pause reaches the transport')
++    ctrl.resume()
++    assert.strictEqual(transport.resumeCalls, 1, 'undecoded resume reaches the transport')
++    handler.onResponseData(transport, Buffer.from('plain'))
++    finish(handler, transport)
++    await turns(3)
++    assert.strictEqual(consumer.ends, 1)
++    assert.strictEqual(Buffer.concat(consumer.chunks).toString(), 'plain')
++    assert.ok(consumer.controllers.every(c => c === ctrl), 'one controller for an undecoded response')
++  }
++
++  // Corrupt body: exactly one error, no end, one abort of the transport.
++  {
++    const transport = createTransport()
++    const consumer = createConsumer()
++    const handler = start({ transport, consumer, encoding: 'gzip' })
++    const ctrl = consumer.controller
++    handler.onResponseData(transport, Buffer.from('this is not a gzip stream at all, just garbage'))
++    await turns(3)
++    await waitFor(() => consumer.errors.length > 0 || transport.aborted, 2000)
++    if (!transport.aborted) {
++      finish(handler, transport)
++    }
++    await settle()
++    assert.strictEqual(consumer.errors.length, 1, 'one error for a corrupt body')
++    assert.strictEqual(consumer.ends, 0, 'no end for a corrupt body')
++    assert.strictEqual(transport.abortCalls, 1, 'transport aborted once for a corrupt body')
++    assert.ok(consumer.controllers.every(c => c === ctrl), 'one controller for a failed response')
++  }
++})
++
++test('a consumer pause survives a retry', async (t) => {
++  const data = Buffer.from('The quick brown fox jumps over the lazy dog. '.repeat(4000))
++  const compressed = gzipSync(data)
++
++  async function run ({ decode, pause }) {
++    const label = `${decode ? 'retry + decompress' : 'retry alone'}${pause ? '' : ', no pause'}`
++    let requests = 0
++    let answered
++    const rangeAnswered = new Promise(resolve => { answered = resolve })
++    const server = createServer({ joinDuplicateHeaders: true }, (req, res) => {
++      requests++
++      const total = compressed.length
++      if (!req.headers.range) {
++        res.writeHead(200, { 'content-encoding': 'gzip', 'content-length': total })
++        res.write(compressed.subarray(0, total - 8))
++        setTimeout(() => res.socket.resetAndDestroy(), 50)
++      } else {
++        const begin = Number(/bytes=(\d+)-/.exec(req.headers.range)[1])
++        res.writeHead(206, {
++          'content-encoding': 'gzip',
++          'content-range': `bytes ${begin}-${total - 1}/${total}`,
++          'content-length': total - begin
++        })
++        res.end(compressed.subarray(begin), () => answered())
++      }
++    })
++    server.listen(0)
++    await once(server, 'listening')
++
++    const client = new Client(`http://localhost:${server.address().port}`)
++    const dispatcher = client.compose(decode
++      ? [interceptors.retry(), interceptors.decompress()]
++      : interceptors.retry())
++
++    try {
++      const consumer = createConsumer({
++        onResponseData (c) {
++          if (pause && c.chunks.length === 1) c.pause()
++        }
++      })
++      dispatcher.dispatch({ method: 'GET', path: '/', retryOptions: { minTimeout: 10 } }, consumer)
++
++      if (pause) {
++        await Promise.race([rangeAnswered, sleep(5000)])
++        await sleep(100)
++        assert.ok(consumer.chunks.length === 1 && consumer.ends === 0 && consumer.errors.length === 0,
++          `new connection delivered data while paused (${label}: ${consumer.chunks.length} chunks, ${consumer.ends} ends, ${consumer.errors.length} errors)`)
++        assert.strictEqual(requests, 2, `the response was resumed on a new connection (${label})`)
++        assert.strictEqual(consumer.controller.paused, true, `consumer still paused after the retry (${label})`)
++        consumer.resume()
++      }
++
++      await waitFor(() => consumer.ends > 0 || consumer.errors.length > 0)
++      await turns(3)
++      assert.deepStrictEqual(consumer.errors, [], label)
++      assert.strictEqual(consumer.dataWhilePaused, 0, `new connection delivered data while paused (${label})`)
++      assert.strictEqual(consumer.ends, 1, `one end (${label})`)
++      assert.ok(Buffer.concat(consumer.chunks).equals(decode ? data : compressed), `whole body (${label})`)
++      assert.strictEqual(requests, 2, `two attempts (${label})`)
++    } finally {
++      await client.destroy()
++      server.close()
++      await once(server, 'close')
++    }
++  }
++
++  await run({ decode: false, pause: true })
++  await run({ decode: true, pause: true })
++  await run({ decode: false, pause: false })
++  await run({ decode: true, pause: false })
++})
+diff --git a/test/interceptors/decompress.js b/test/interceptors/decompress.js
+index 4cb38b0..8c971a7 100644
+--- a/test/interceptors/decompress.js
++++ b/test/interceptors/decompress.js
+@@ -1247,17 +1247,20 @@ test('should allow a decompressed response exactly equal to maxSize', async t =>
+ })
+ 
+ test('should reject invalid maxSize values', async t => {
+-  t = tspl(t, { plan: 5 })
++  t = tspl(t, { plan: 7 })
+ 
+-  for (const maxSize of [0, -1, 1.5, Infinity, '1024']) {
++  for (const maxSize of [-1, 1.5, Infinity, NaN, '1024', 2 ** 53]) {
+     const dispatch = createDecompressInterceptor({ maxSize })(() => true)
+     t.throws(() => dispatch({ method: 'GET' }, {}), {
+       name: 'InvalidArgumentError',
+       code: 'UND_ERR_INVALID_ARG',
+-      message: 'maxSize must be a positive integer'
++      message: 'maxSize must be a non-negative integer'
+     })
+   }
+ 
++  const dispatch = createDecompressInterceptor({ maxSize: 0 })(() => true)
++  t.doesNotThrow(() => dispatch({ method: 'GET' }, {}))
++
+   await t.completed
+ })
+ 
+diff --git a/types/interceptors.d.ts b/types/interceptors.d.ts
+index c11d401..432c519 100644
+--- a/types/interceptors.d.ts
++++ b/types/interceptors.d.ts
+@@ -12,7 +12,11 @@ declare namespace Interceptors {
+   export type DecompressInterceptorOpts = {
+     skipErrorResponses?: boolean
+     skipStatusCodes?: number[]
+-    /** Maximum decompressed response size in bytes. @default 67108864 */
++    /**
++     * Maximum number of decoded bytes for each decoding stage (each
++     * `Content-Encoding` coding is checked separately). `0` disables the limit.
++     * @default 0
++     */
+     maxSize?: number
+   }
+ 

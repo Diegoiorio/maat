@@ -1,0 +1,6 @@
+== test -z "$(gofmt -l 'cmd/evaluate_sequence_command_test.go')"
+== exit 0
+== test -z "$(gofmt -l 'pkg/yqlib/lexer_conditional_test.go')"
+== exit 0
+== test -z "$(gofmt -l 'pkg/yqlib/operator_conditional_test.go')"
+== exit 0

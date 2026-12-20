@@ -1,0 +1,8 @@
+pkg/yqlib/operator_conditional_test.go
+pkg/yqlib/lexer_conditional_test.go
+cmd/evaluate_sequence_command_test.go
+pkg/yqlib/lexer_conditional.go
+pkg/yqlib/operator_conditional.go
+pkg/yqlib/lexer.go
+pkg/yqlib/lexer_participle.go
+pkg/yqlib/operation.go

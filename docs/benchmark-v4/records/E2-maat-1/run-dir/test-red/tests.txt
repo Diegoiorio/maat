@@ -1,0 +1,1 @@
+de508db9ee58fd018d5945a71d1c2d59fc2f2693d31e912eb0ade1efadd97589  tests/git-changelog.bats

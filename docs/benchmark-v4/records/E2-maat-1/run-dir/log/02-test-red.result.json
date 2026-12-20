@@ -1,0 +1,18 @@
+{
+ "fase": "test-red",
+ "esito": "OK",
+ "motivo": "5 red tests (T1–T5) in tests/git-changelog.bats, no stubs",
+ "deviazioni": [],
+ "bloccato_su": "nessuno",
+ "file": [
+  "tests/git-changelog.bats"
+ ],
+ "gate_interni": [
+  {
+   "comando": "bats tests/git-changelog.bats",
+   "esito": "FAIL",
+   "dettaglio": "1..5 not ok 1..5 (expected red: T1-T3 command failed status 1, T4-T5 output does not contain substring)"
+  }
+ ],
+ "finding": []
+}

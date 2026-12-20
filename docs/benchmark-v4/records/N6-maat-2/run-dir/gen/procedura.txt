@@ -1,0 +1,12 @@
+Plan format: 2
+Impronta piano: 89c1d2d236fd
+Test level: std
+vitest: (nessuno)
+pytest: tests/server.rs tests/client.rs
+altri: (nessuno)
+cmd pytest: python3 .claude/bench/cargo-junit.py /home/bench/bench4-run/home/copies/N6-maat-2/.claude/.ai-workflow/spec-header-size.run/gen/tests-hyper.junit.xml --features full && : 'tests/server.rs' 'tests/client.rs'
+cmd counterproof: PROJECT_ROOT=/home/bench/bench4-run/home/copies/N6-maat-2 MAAT_CONFIG=/home/bench/bench4-run/home/copies/N6-maat-2/.claude/maat.json bash /home/bench/bench-run-config/plugins/cache/maat/maat/1.9.8/scripts/counterproof.sh /home/bench/bench4-run/home/copies/N6-maat-2/.claude/.ai-workflow/spec-header-size.run/counterproof/mutations.json
+mutazioni: 2
+blocco B1: scrive=src/proto/h1/io.rs,src/proto/h1/conn.rs,src/proto/h1/decode.rs · dopo=nessuno
+blocco B2: scrive=src/server/conn/http1.rs,src/client/conn/http1.rs · dopo=B1
+blocco B3: scrive=tests/server.rs,tests/client.rs · dopo=B2

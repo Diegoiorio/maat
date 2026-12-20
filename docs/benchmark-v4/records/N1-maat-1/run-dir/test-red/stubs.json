@@ -1,0 +1,13 @@
+{
+ "changelog.d/+portal-call-async.added.rst": {
+  "simboli": null
+ },
+ "changelog.d/+portal-future-cancel.fixed.rst": {
+  "simboli": null
+ },
+ "stub_esistenti": {
+  "src/anyio/from_thread.py": {
+   "simboli": []
+  }
+ }
+}

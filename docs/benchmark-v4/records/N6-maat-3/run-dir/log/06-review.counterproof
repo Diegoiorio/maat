@@ -1,0 +1,5 @@
+counterproof: 2 mutations, 2 to run (exact duplicates once only), luogo=mirror
+counterproof: T1 -> rosso_asserzione (PASS, 20 s) red on the named test and on the expected assertion
+counterproof: T2 -> rosso_asserzione (PASS, 9 s) red on the named test and on the expected assertion
+counterproof: esito=PASS prove=2/2 fail=0 bloccate=0 tempo=30s luogo=mirror
+exit=0

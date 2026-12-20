@@ -1,0 +1,6 @@
+schema=gates-1
+tree=5835a5c0a526ef27db81a79ed09a2a60d1ffa389
+livello=std
+cmd.tests-hyper=cd '<repo>' && python3 .claude/bench/cargo-junit.py '<report>' --features full && : 'tests/client.rs' 'tests/h1_flush_before_yield.rs' 'tests/h1_server/fixture.rs' 'tests/h1_server/mod.rs' 'tests/h1_shutdown_while_buffered.rs' 'tests/integration.rs' 'tests/ready_on_poll_stream.rs' 'tests/server.rs' 'tests/support/mod.rs' 'tests/support/tokiort.rs' 'tests/support/trailers.rs' 'tests/unbuffered_stream.rs'
+TZ=<non impostata>
+CI=<non impostata>
