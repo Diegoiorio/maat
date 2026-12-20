@@ -710,6 +710,24 @@ rm -f "$TRUN2/log/deviazioni-accettate.txt"; printf '2026-11-23T00:00:00Z Deviaz
 FAKE_OUT="$T/b23g" FIC_GATES="$T/gates-s2" FIC_COUNTERPROOF="$T/cp-s2" FAKE_JUDGE="bash \"$T/giudice-s2.sh\" pieno" \
   FAKE_RESULT="$(impres "[\"$DEVS\"]" | sed 's/"fase":"implement"/"fase":"fix"/; s/PHASE RESULT implement/PHASE RESULT fix/')" bash "$RP" "$TRUN2" b23g-fix "$T/prompt.md" 2>/dev/null </dev/null
 check "  cancellare deviazioni-accettate.txt non abbassa il conteggio (riga di driver.log) → STOP d_once" 'sed -n 1p "$TRUN2/log/b23g-fix.esito" | grep -q "^PHASE RESULT fix: STOP — T1 già corretto in questo ciclo (b23-implement)"' "$(sed -n 1p "$TRUN2/log/b23g-fix.esito")"
+# 1.9.9 (N4 of benchmark v4): a defective-test line may name several tests («T1, T3 — <class> — <why>», FORMA-ELENCO):
+# each test goes through the checks and the proofs on its own, and is corrected at most once (UNA-VOLTA per test; the
+# register: a test of a line «T0, T1 — …» already accepted in the cycle, GIA-ELENCO). Counterproofs: forma with one id
+# only (the line is out of its form); the register read without the list (T1 corrected a second time, OK)
+S2_DEV11="test-difettoso: T1, T1 — patch-non-ripristinata — Conf.soglia resta 5 per test_vittima"
+s2k b24 "^PHASE RESULT implement: STOP — T1 già corretto in questo ciclo (b24-implement)" "S2 1.9.9: «T1, T1 — …» (l elenco letto per test, lo stesso test due volte) → STOP d_once" X=1 -- "$S2_DEV11"
+S2_REG01="printf 'b0-implement\ttest-difettoso: T0, T1 — stato-condiviso — x\tACCEPT — ok\n' >> \"$TRUN2/log/deviazioni-accettate.txt\""
+s2k b25 "^PHASE RESULT implement: STOP — T1 già corretto in questo ciclo (b0-implement)" "S2 1.9.9: T1 in una riga «T0, T1 — …» già accettata nel ciclo → STOP d_once (GIA-ELENCO)" X=1 -- "" "" "$S2_REG01"
+if mrp_mut 's/(?: \*\[,\/\] \*\[A-Za-z0-9._-\]+)\*) — (\\S+) — (\.+)\$", d) or \\$/) — (\\S+) — (.+)$", d) or \\/'; then
+  ( s2run b24m "$S2_DEV11" pieno "" "$MRP" )
+  check "controprova S2 1.9.9: forma con un solo id → la riga di due test è fuori forma (rosso)" 'se1 b24m | grep -q "^PHASE RESULT implement: STOP — deviazione test-difettoso fuori dalla sua forma"' "$(se1 b24m)"
+else check "controprova FORMA-ELENCO: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
+if mrp_mut 's/if (!hit \&\& n > 0) {/if (0) {/'; then
+  ( s2run b25m "$DEVS" pieno "$S2_REG01" "$MRP" )
+  check "controprova S2 1.9.9: senza GIA-ELENCO il T1 di una riga «T0, T1» già accettata è corretto di nuovo (OK, rosso)" '[ "$(se1 b25m)" = "PHASE RESULT implement: OK — fatto" ]' "$(se1 b25m)"
+else check "controprova GIA-ELENCO: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
 # counterproofs: each check removed, its red case passes (must be red); both phases with the same mutated run-phase.sh
 s2m() { # <name> <sed> <case> <expected regex> <description> <env…>
   local nm=$1 sd=$2 c=$3 re=$4 ds=$5; shift 5

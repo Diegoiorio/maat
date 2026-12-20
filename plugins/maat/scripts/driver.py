@@ -1668,10 +1668,19 @@ def righe_dev_impl(run_fs, label):
         if t in acc and t.startswith(TEST_DIFETTOSO + TEST_RILIEVO):
             tn = t.split(": ", 1)[1].split(" — ", 1)[0].strip()
             fam = FAMIGLIA_RILIEVO if t.startswith(TEST_RILIEVO) else FAMIGLIA_DIFETTOSO   # 1.9.3 (S5)
-            r = "%s%s · %s · %s · sha=%s" % (DEV_ACCETTATA_RIGA, label, fam, tn, sha)
-            if r not in out:
-                out.append(r)
+            for x in tn_elenco(tn):   # 1.9.9: one line per test of «T1, T3 — …» (RIGA-PER-TEST)
+                r = "%s%s · %s · %s · sha=%s" % (DEV_ACCETTATA_RIGA, label, fam, x, sha)
+                if r not in out:
+                    out.append(r)
     return out
+
+
+TN_ELENCO = re.compile(r"[A-Za-z0-9._-]+(?:\s*[,/]\s*[A-Za-z0-9._-]+)+")
+
+
+def tn_elenco(tn):
+    """1.9.9: the tests of the id part of a deviation, «T1, T3» or «T1/T3» -> [T1, T3]; anything else as it is, [tn]"""
+    return re.split(r"\s*[,/]\s*", tn) if TN_ELENCO.fullmatch(tn) else [tn]
 
 
 def righe_rilievi(spec_fs, run_fs, label, root):

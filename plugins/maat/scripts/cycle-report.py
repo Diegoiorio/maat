@@ -609,6 +609,7 @@ FAMIGLIE_DEV = (("test-data", ("test-data: ", "dati-test: ")), ("test-difettoso"
                 ("rilievo-test", ("rilievo-test: ", "finding-test: ")))   # 1.9.3 (S5): the third family
 ACCEPT_RX = re.compile(r"ACCEPT\b(?!\s*\|)")
 DEV_ACCETTATA_RIGA = " Deviazione accettata: "   # driver.py (1.9.0, K4): a token, every language
+TN_ELENCO = re.compile(r"[A-Za-z0-9._-]+(?:\s*[,/]\s*[A-Za-z0-9._-]+)+")   # 1.9.9: «T1, T3», as driver.py tn_elenco
 
 
 def accepted_of(arg):
@@ -634,7 +635,9 @@ def accepted_of(arg):
             if fam:
                 seen.add((label, t))
                 tn = t.split(": ", 1)[1].split(" — ", 1)[0].strip()
-                regs.add((label, fam, tn))
+                # 1.9.9: «T1, T3 — …» is one deviation for two tests, one per test (ELENCO-TN)
+                for x in (re.split(r"\s*[,/]\s*", tn) if TN_ELENCO.fullmatch(tn) else [tn]):
+                    regs.add((label, fam, x))
     # K0.6: the lines «Deviazione accettata: <label> · <famiglia> · <Tn> · sha=…» of driver.log, which deleting the
     # files does not erase: union with the files, one per label, family and test
     try:

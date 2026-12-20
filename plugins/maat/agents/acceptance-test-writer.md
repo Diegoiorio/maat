@@ -63,9 +63,10 @@ The caller gives you:
 3. Nothing else: no production code outside the stubs, no fixtures elsewhere, no snapshot files.
 4. **Test deviation** (1.8.0): when the row as written cannot hold only for its DATA — fixtures, inputs, internal names,
    the organization of the tests (e.g. other base paths so that two routes do not collide) — declare it as
-   `Plan deviation: test-data: <Tn> — <what changes> — <why>` and keep the row's assertion, requirement, file and test
-   name exactly. Anything else that does not hold is a plain `Plan deviation` (a STOP). The caller has the deviation
-   judged; do not change the test file after reporting.
+   `Plan deviation: test-data: <Tn>[, <Tn>…] — <what changes> — <why>` and keep the row's assertion, requirement, file
+   and test name exactly. One line may name several tests that change for the same reason (`test-data: T1, T3 — …`):
+   each of them is judged on its own. Anything else that does not hold is a plain `Plan deviation` (a STOP). The caller
+   has the deviation judged; do not change the test file after reporting.
 
 ## Inner loop
 
@@ -107,7 +108,7 @@ Stub:
 - <file> — <exported symbols>
 Gates run:
 - <command> → <FAIL (expected) | PASS | BLOCKED> — <last lines of the REAL output>
-Plan deviation: none | <row> — <what does not hold> — <evidence file:line> | test-data: <Tn> — <what changes> — <why>
+Plan deviation: none | <row> — <what does not hold> — <evidence file:line> | test-data: <Tn>[, <Tn>…] — <what changes> — <why>
 Blocked on: none | <reason>
 ```
 

@@ -10,11 +10,12 @@ goes to the agent as it is. Its `Plan deviation` or `Blocked on` (also the
 Italian `Deviazione dal piano`, `Bloccato su`) → STOP, except a `Plan deviation` of the `test-data:` family (below).
 End with `PHASE RESULT test-red: OK — <tests, stubs>` and the JSON block (`"fase": "test-red"`).
 
-## Test deviation (`test-data: <Tn> — <what changes> — <why>`, also `dati-test: `)
+## Test deviation (`test-data: <Tn>[, <Tn>…] — <what changes> — <why>`, also `dati-test: `)
 
 Only data, fixtures, internal names or the organization of the tests — never an assertion, a requirement, a file or
-the name of a test. For each one, before closing, launch in the **foreground** (never `run_in_background`) the agent
-`maat:spec-plan-reviewer-light`. Recommended prompt: after the test file is final, run (the text in a heredoc with a
+the name of a test. One line may name several tests (`test-data: T1, T3 — …`): the driver checks each one as a line of
+its own, so each one needs its own judge. For each one (each `<Tn>` of each line), before closing, launch in the
+**foreground** (never `run_in_background`) the agent `maat:spec-plan-reviewer-light`. Recommended prompt: after the test file is final, run (the text in a heredoc with a
 quoted delimiter: an apostrophe, `$` or a backtick reach the script as written)
 
 ```bash

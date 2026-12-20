@@ -1157,7 +1157,9 @@ def verifica_file(c, m, tn, blocchi, dd, pref):   # 1.9.3 (S5): the checks of a 
     # byte for byte (never a containment check)
     if blocchi + ("deviation: %s\n" % riga).encode("utf-8") + dd != b:
         return "incompleto giudizio:contenuto", None
-    if not re.match(re.escape(tn) + r"[ \t]*\u2014", re.sub(pref, "", riga)):
+    # 1.9.9: the line may name several tests ("T1, T3 \u2014 ..."): tn one of them
+    li = re.match(r"([A-Za-z0-9._-]+(?:[ \t]*[,/][ \t]*[A-Za-z0-9._-]+)*)[ \t]*\u2014", re.sub(pref, "", riga))
+    if not li or tn not in re.split(r"[ \t]*[,/][ \t]*", li.group(1)):  # GIUDIZIO-TN-ELENCO
         return "incompleto giudizio:tn", None
     rl = t.split("\n")
     if rl and rl[-1] == "":
@@ -1265,7 +1267,7 @@ pc_root() { # the repository root of plan-check.sh (its repo_root): the base of 
   if [ -n "${PLAN_CHECK_ROOT:-}" ]; then printf '%s' "$PLAN_CHECK_ROOT"; else git -C "$(dirname "$SPEC_F")" rev-parse --show-toplevel 2>/dev/null || pwd; fi
 }
 deviazioni_test() { # $1 = file with the test-data deviations (one per line); prints the cause of a STOP, nothing if accepted
-  local d tn k=0 dl rc st out vd sha gt tmp="$dir/log/$label.deviazioni-test.tmp" pfx="$dir/log/$label.dev"
+  local d tn ids k=0 dl rc st out vd sha gt tmp="$dir/log/$label.deviazioni-test.tmp" pfx="$dir/log/$label.dev"
   "$FIC_PY" -c 'import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8")).get("test") or {}
 sys.exit(0 if d and all(isinstance(v, dict) and v.get("esito") == "dimostrato" for v in d.values()) else 1)' "$TR/rossi.json" 2>>"$err" ||
@@ -1273,9 +1275,13 @@ sys.exit(0 if d and all(isinstance(v, dict) and v.get("esito") == "dimostrato" f
   : > "$tmp"
   while IFS= read -r d; do
     [ -n "$d" ] || continue
+    # 1.9.9 (N4 of benchmark v4): one line may name several tests, «test-data: T1, T3 — <what> — <why>» (ids separated by
+    # «,» or «/»). Each id goes through the whole check below as a line of its own (its rows, its judge with DEV_TN=<id>,
+    # plan-check deviazione) and gets its row in .deviazioni-test with the same text; the first id that fails is the STOP
+    ids=$(printf '%s\n' "$d" | sed -n 's/^\(test-data\|dati-test\): *\([A-Za-z0-9._-]\+\( *[,/] *[A-Za-z0-9._-]\+\)*\) *—.*/\2/p' | tr -s ' ,/' ' ')  # DEV-ELENCO-TN
+    [ -n "$ids" ] || { msg run-phase-180.dev_no_tn d="$d"; return 0; }
+    for tn in $ids; do   # the body is not indented again: one pass per id
     k=$((k + 1))
-    tn=$(printf '%s\n' "$d" | sed -n 's/^\(test-data\|dati-test\): *\([A-Za-z0-9._-]*\) *—.*/\2/p')
-    [ -n "$tn" ] || { msg run-phase-180.dev_no_tn d="$d"; return 0; }
     out=$(bash "$PC" deviazione - "$SPEC_F" "$tn" 2>>"$err" | tr -d '\r'); rc=$?
     [ $rc -eq 0 ] || { printf '%s\n' "$out" | sed -n 's/^Deviazione: STOP — //p' | head -1; return 0; }
     printf '%s' "$(printf '%s\n' "$out" | sed -n 's/^test row: //p')" > "$pfx$k.row"
@@ -1324,10 +1330,12 @@ sys.exit(0 if d and all(isinstance(v, dict) and v.get("esito") == "dimostrato" f
     fi
     if [ -n "$gt" ]; then printf '%s\t%s\t%s\tgiudicato=%s\n' "$d" "$vd" "$sha" "$gt" >> "$tmp"
     else printf '%s\t%s\t%s\n' "$d" "$vd" "$sha" >> "$tmp"; fi
+    done
   done < "$1"
   mv -f "$tmp" "$dir/log/$label.deviazioni-test"
+  # 1.9.9: a line of several tests has one row per test in .deviazioni-test, the same line once here
   { [ -f "$dir/log/deviazioni-accettate.txt" ] && tr -d '\r' < "$dir/log/deviazioni-accettate.txt" | grep -v "^$label	"
-    awk -F'\t' -v l="$label" '{ print l "\t" $1 "\t" $2 ($4 != "" ? "\t" $4 : "") }' "$dir/log/$label.deviazioni-test"; } > "$dir/log/deviazioni-accettate.txt.tmp" &&
+    awk -F'\t' -v l="$label" '{ r = l "\t" $1 "\t" $2 ($4 != "" ? "\t" $4 : ""); if (!(r in s)) print r; s[r] = 1 }' "$dir/log/$label.deviazioni-test"; } > "$dir/log/deviazioni-accettate.txt.tmp" &&
     mv -f "$dir/log/deviazioni-accettate.txt.tmp" "$dir/log/deviazioni-accettate.txt"
 }
 # 1.8.1 (G2-1): the second round of verify_red (RED2_PY). «ammesso <rossi.json>»: exit 0 when the STOP of rossi has
@@ -1791,10 +1799,10 @@ registro_impl() { # $1 = file of the lines «text\tverdict\tsha»
   local sp="${dir%.run}.md" b0 b1 rc
   mv -f "$1" "$dir/log/$label.deviazioni-impl" || return 1
   { [ -f "$dir/log/deviazioni-accettate.txt" ] && tr -d '\r' < "$dir/log/deviazioni-accettate.txt" | grep -v "^$label	"
-    awk -F'\t' -v l="$label" '{ print l "\t" $1 "\t" $2 }' "$dir/log/$label.deviazioni-impl"; } > "$dir/log/deviazioni-accettate.txt.tmp" &&
+    awk -F'\t' -v l="$label" '{ r = l "\t" $1 "\t" $2; if (!(r in s)) print r; s[r] = 1 }' "$dir/log/$label.deviazioni-impl"; } > "$dir/log/deviazioni-accettate.txt.tmp" &&
     mv -f "$dir/log/deviazioni-accettate.txt.tmp" "$dir/log/deviazioni-accettate.txt"
   [ -f "$sp" ] || return 0
-  cut -f1 "$dir/log/$label.deviazioni-impl" > "$dir/log/$label.note-impl"
+  cut -f1 "$dir/log/$label.deviazioni-impl" | awk '!($0 in s) { print } { s[$0] = 1 }' > "$dir/log/$label.note-impl"   # 1.9.9: a line of several tests once
   b0=$(bash "$PC_SH" basis "$sp" 2>/dev/null | tr -d '\r' | grep '^Basis: ')
   cp "$sp" "$dir/log/$label.note-impl.spec-pre"
   "$FIC_PY" -c "$DIFENSIVE_PY" nota "$sp" "$label" "$dir/log/$label.note-impl" corretto 2>>"$err"; rc=$?
@@ -1810,11 +1818,14 @@ gia_corretto() { # $1 = Tn
   # 1.9.3 (S5): a Tn is corrected at most once per cycle, whatever the family (rilievo-test / finding-test too)
   { tr -d '\r' < "$dir/driver.log" 2>/dev/null | sed -n 's/.*Deviazione accettata: \([^ ]*\) · \(test-difettoso\|defective-test\|rilievo-test\|finding-test\) · '"$1"' · .*/\1/p'
     tr -d '\r' < "$dir/log/deviazioni-accettate.txt" 2>/dev/null |
-      awk -F'\t' -v t="$1" '{ d = $2; sub(/^(test-difettoso|defective-test|rilievo-test|finding-test): (corsia [0-9]+: |lane [0-9]+: )?/, "", d) }
-        $2 ~ /^(test-difettoso|defective-test|rilievo-test|finding-test): / && index(d, t " ") == 1 { print $1 }'; } | head -1
+      awk -F'\t' -v t="$1" '{ d = $2; sub(/^(test-difettoso|defective-test|rilievo-test|finding-test): (corsia [0-9]+: |lane [0-9]+: )?/, "", d)
+          hit = index(d, t " ") == 1; n = index(d, " — ")   # 1.9.9: or one of the tests of «T1, T3 — …» (GIA-ELENCO)
+          if (!hit && n > 0) { k = split(substr(d, 1, n - 1), a, /[ ,\/]+/); for (i = 1; i <= k; i++) if (a[i] == t) hit = 1 } }
+        $2 ~ /^(test-difettoso|defective-test|rilievo-test|finding-test): / && hit { print $1 }'; } | head -1
 }
 # 1.9.0 (K6b, S2 D1-D8): the helper of the proofs (S2_PY, the run dir files as input, prints one answer):
-#   forma <deviation>                → «<Tn>\t<class>» (prefix, «corsia k: » / «lane k: » removed); exit 1 not in its form or
+#   forma <deviation>                → «<Tn>\t<class>», one line per test (1.9.9: «T1, T3 — …» two lines) (prefix,
+#                                      «corsia k: » / «lane k: » removed); exit 1 not in its form or
 #                                      <why> over 200 characters
 #   info <rossi.json> <Tn>           → «<file>\t<name>» of rossi.json (test-red), exit 1 missing
 #   runner <file>                    → the controprova runner of its module in maat.json (pytest, vitest, …; «-» none)
@@ -1843,11 +1854,14 @@ def jl(p):
         return None
 if a[0] == "forma":
     d = " ".join(a[1].split())
-    m = re.match(r"^(?:test-difettoso|defective-test): (?:(?:corsia|lane) [0-9]+: )?([A-Za-z0-9._-]+) — (\S+) — (.+)$", d) or \
+    # 1.9.9: a defective-test line may name several tests («T1, T3 — <class> — <why>»): one line per test (FORMA-ELENCO);
+    # a finding is of one test, its key of one Tn
+    m = re.match(r"^(?:test-difettoso|defective-test): (?:(?:corsia|lane) [0-9]+: )?([A-Za-z0-9._-]+(?: *[,/] *[A-Za-z0-9._-]+)*) — (\S+) — (.+)$", d) or \
         re.match(r"^(?:rilievo-test|finding-test): ([A-Za-z0-9._-]+) — ([0-9a-f]{8}) — (.+)$", d)   # 1.9.3 (S5): Tn, key
     if not m or len(m.group(3)) > 200:   # FORMA-PERCHE
         sys.exit(1)
-    print("%s\t%s" % (m.group(1), m.group(2)))
+    for tn in re.split(r" *[,/] *", m.group(1)):  # FORMA-ELENCO
+        print("%s\t%s" % (tn, m.group(2)))
 elif a[0] == "info":
     t = ((jl(a[1]) or {}).get("test") or {}).get(a[2])
     if not isinstance(t, dict) or not t.get("file") or not t.get("nome"):
@@ -2249,10 +2263,13 @@ s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = ev
   diff <(tr -d '\r' < "$TR/tests.txt") <(bash "$PC" tests "$SPEC_F" 2>/dev/null | tr -d '\r') | sed -n 's/^[<>] [0-9A-Za-z]*  //p' | LC_ALL=C sort -u > "$dir/log/$label.dif-acc"
   : > "$dir/log/$label.dif-files"; : > "$tmp"
   local devs=(); mapfile -t devs < <(grep -v '^$' "$f")   # read once: the proofs below must not consume it
+  # 1.9.9: «<deviation>\t<Tn>\t<class or key>», one per test (forma prints one line per test of a line that names
+  # several, FORMA-ELENCO): the proofs, the judge and the register go per test, the text stays the declared one
+  local pr=() p fx
   for d in ${devs[@]+"${devs[@]}"}; do   # FORMA, CLASSE, UNA-VOLTA: before any proof
     local dfam; case "$d" in rilievo-test:*|finding-test:*) dfam=rilievo-test ;; *) dfam=test-difettoso ;; esac   # not in x: x takes the output of forma
-    x=$(s2py forma "$d") || { msg run-phase-190.form fam="$dfam" d="$d"; return; }
-    tn=${x%%	*}; cl=${x#*	}
+    fx=$(s2py forma "$d") || { msg run-phase-190.form fam="$dfam" d="$d"; return; }
+    while IFS=$'\t' read -r tn cl; do
     case "$d" in
       rilievo-test:*|finding-test:*)   # 1.9.3 (S5): a finding exists only for the fix (implement: STOP); cl = its key
         [ "$phase" = fix ] || { msg run-phase-193.rt_phase phase="$phase"; return; } ;;
@@ -2262,10 +2279,12 @@ s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = ev
     visti="$visti$tn "
     x=$(gia_corretto "$tn"); [ -z "$x" ] || { msg run-phase-190.d_once tn="$tn" label="$x"; return; }   # D6
     IFS=$'\t' read -r x _ < <(s2py info "$TR/rossi.json" "$tn") && echo "$x" >> "$dir/log/$label.dif-files"
+    pr+=("$d	$tn	$cl")
+    done <<< "$fx"
   done
   local pd rc cj=()
-  for d in "${devs[@]}"; do
-    x=$(s2py forma "$d"); tn=${x%%	*}; cl=${x#*	}; g=$((g + 1))
+  for p in ${pr[@]+"${pr[@]}"}; do
+    d=${p%%	*}; p=${p#*	}; tn=${p%%	*}; cl=${p#*	}; g=$((g + 1))
     pd="$dir/log/$label.dif-$tn"; inl="$pd.ingressi"
     rm -f "$inl" "$pd".*   # nothing of a previous round (or written by the session) stands for a proof of this one
     case "$d" in
@@ -2290,8 +2309,8 @@ s2_prove() { # $1 = file of the deviations of the family (one per line), $2 = ev
   st=$(MAAT_SCRIPTS_PY=$(maat_cygm "$MAAT_SCRIPTS" 2>/dev/null || printf '%s' "$MAAT_SCRIPTS") "$FIC_PY" -c "$DEV_PY" giudice --tutti "$log" \
        "$dir/log/$label.dif" "$dir" "$(pc_root)" "$g" "${args[@]}" 2>>"$err" | tr -d '\r')
   g=0
-  for d in "${devs[@]}"; do
-    x=$(s2py forma "$d"); tn=${x%%	*}; cl=${x#*	}; g=$((g + 1))
+  for p in ${pr[@]+"${pr[@]}"}; do
+    d=${p%%	*}; p=${p#*	}; tn=${p%%	*}; cl=${p#*	}; g=$((g + 1))
     local fam=test-difettoso; case "$d" in rilievo-test:*|finding-test:*) fam=rilievo-test ;; esac
     case $st in
       ok) ;;
@@ -2342,13 +2361,13 @@ for p in sys.argv[2:]:
 open(sys.argv[1] + ".tmp", "w", encoding="utf-8").write(json.dumps(c, ensure_ascii=False, indent=1) + "\n")' \
     "$TR/correzioni.json" "${cj[@]}" 2>>"$err" && mv -f "$TR/correzioni.json.tmp" "$TR/correzioni.json"
   registro_impl "$tmp"
-  while IFS=$'\t' read -r d vd sha; do
-    x=$(s2py forma "$d")
+  for p in ${pr[@]+"${pr[@]}"}; do   # 1.9.9: one notice per test (the rows of .deviazioni-impl, in their order)
+    d=${p%%	*}; p=${p#*	}; tn=${p%%	*}; cl=${p#*	}
     case "$d" in   # 1.9.3 (S5): the notice of a test corrected on a finding names its key
-      rilievo-test:*|finding-test:*) avviso "AVVISO: $(msg run-phase-193.ok_finding tn="${x%%	*}" k="${x#*	}" d="$d")" ;;
-      *) avviso "AVVISO: $(msg run-phase-190.ok_corrected tn="${x%%	*}" d="$d")" ;;
+      rilievo-test:*|finding-test:*) avviso "AVVISO: $(msg run-phase-193.ok_finding tn="$tn" k="$cl" d="$d")" ;;
+      *) avviso "AVVISO: $(msg run-phase-190.ok_corrected tn="$tn" d="$d")" ;;
     esac
-  done < "$dir/log/$label.deviazioni-impl"
+  done
 }
 
 # --- lanes (harness-pt13): see LANES at the top ---

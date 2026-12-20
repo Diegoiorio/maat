@@ -371,6 +371,17 @@ hk=$(crk "$HK" "$W/cr-rt.py")
 { ! cmp -s "$CR" "$W/cr-rt.py" && ! grep -q "rilievo-test 2" <<< "$hk"; } && ok ||
   ko "controprova S5: un lettore senza la famiglia rilievo-test non la conta (rosso)" "$hk"
 rm -f "$HK/log/05-fix.deviazioni-impl"
+# 1.9.9 (N4 of benchmark v4): a line of two tests («T7, T8 — …», one row per test with the same text, or «T5/T9») counts
+# one per test, in either family (ELENCO-TN). Counterproof: the id part read as one test
+printf 'test-data: T7, T8 — other names — collide\tACCEPT\t0\ntest-data: T7, T8 — other names — collide\tACCEPT\t0\n' > "$HK/log/09-test-red.deviazioni-test"
+printf 'defective-test: T5/T9 — shared-state — DATI resta modificata\tACCEPT\t0\n' > "$HK/log/11-implement.deviazioni-impl"
+hk=$(crk "$HK")
+grep -qx "   Deviazioni accettate: test-data 3 · test difettoso 3 · rilievo-test 1" <<< "$hk" && ok || ko "1.9.9 una riga di due test conta due (test-data T7, T8; test difettoso T5/T9)" "$hk"
+sed 's/^                for x in (re.split(r"\\s\*\[,\/\]\\s\*", tn) if TN_ELENCO.fullmatch(tn) else \[tn\]):$/                for x in [tn]:/' "$CR" > "$W/cr-el.py"
+hk=$(crk "$HK" "$W/cr-el.py")
+{ ! cmp -s "$CR" "$W/cr-el.py" && grep -qx "   Deviazioni accettate: test-data 2 · test difettoso 2 · rilievo-test 1" <<< "$hk"; } && ok ||
+  ko "controprova 1.9.9: un lettore che legge «T7, T8» come un test solo conta uno (rosso)" "$hk"
+rm -f "$HK/log/09-test-red.deviazioni-test" "$HK/log/11-implement.deviazioni-impl"
 mcols() { # $1 csv file → per row: number of fields and last field, "|" between rows
   "$FIC_PY" -c 'import csv, sys
 print("|".join("%d:%s" % (len(r), r[-1]) for r in csv.reader(open(sys.argv[1], encoding="utf-8", newline=""))))' "$1" | tr -d '\r'

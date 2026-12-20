@@ -785,6 +785,16 @@ if tmut dlr 's/^\( *\)ev(r)$/\1pass/'; then
   IRUN_DRV="$T/drv-dlr.py" irun FAKE_ACC=1
   check "  controprova: senza la scrittura in driver.log nessuna riga (rosso)" '! grep -q "Deviazione accettata: " "$RR/driver.log" 2>/dev/null'
 else check "  controprova riga Deviazione accettata: la mutazione si applica" false; fi
+# 1.9.9: a defective-test line of two tests («T5, T6 — …») accepted → one «Deviazione accettata» line per test, so the
+# once-per-cycle rule of run-phase.sh (gia_corretto) sees both (RIGA-PER-TEST). Counterproof: the id part as one test
+DI12='test-difettoso: T5, T6 — stato-condiviso — la costante DATI resta modificata per T7'
+DI1=$DI12 irun FAKE_ACC=1
+check "1.9.9 run: riga «T5, T6 — …» accettata → una riga «Deviazione accettata» per test (T5, T6)" 'grep -q "Deviazione accettata: 01-implement · test-difettoso · T5 · sha=[0-9a-f]\{12\}$" "$RR/driver.log" && grep -q "Deviazione accettata: 01-implement · test-difettoso · T6 · sha=[0-9a-f]\{12\}$" "$RR/driver.log" && [ "$(grep -c "Deviazione accettata: " "$RR/driver.log")" = 2 ]' || tail -5 "$T/run.out"
+if tmut tnel 's/^\( *\)for x in tn_elenco(tn):   # 1\.9\.9.*$/\1for x in [tn]:/'; then
+  DI1=$DI12 IRUN_DRV="$T/drv-tnel.py" irun FAKE_ACC=1
+  check "  controprova: senza tn_elenco una sola riga «T5, T6» (rosso)" 'grep -q "Deviazione accettata: 01-implement · test-difettoso · T5, T6 · sha=" "$RR/driver.log" && [ "$(grep -c "Deviazione accettata: " "$RR/driver.log")" = 1 ]'
+else check "  controprova RIGA-PER-TEST: la mutazione si applica" false; fi
+rm -f "$T/drv-tnel.py"
 rm -rf "$RR" "$T/drv-dlr.py" "$T/rp-impl" "$T/cs-impl"
 # --- 15c. 1.9.3 (S5): an acceptance test changed by the fix on a finding of the review («rilievo-test: »/«finding-test: »).
 # classifica and _json_rule accept the family like test-difettoso (ACCEPT in log/<label>.deviazioni-impl); in run, the

@@ -389,7 +389,7 @@ run-phase-180.probe_disproved	probe disproved in test-red: {tests} (the declassi
 run-phase-180.park_technical	test-red ended without an outcome (exit {code})	test-red finita senza esito (exit {code})
 run-phase-180.s3_kept	the files parked by a STOP of test-red belong to another plan fingerprint ({fp}): kept in staging.scartato, not copied	i file parcheggiati da uno STOP di test-red sono di un'altra impronta del piano ({fp}): conservati in staging.scartato, non ricopiati
 run-phase-180.dev_not_proven	test-data deviation with a test not «dimostrato» in rossi.json: the deviation is not accepted	deviazione test-data con un test non «dimostrato» in rossi.json: la deviazione non è accettata
-run-phase-180.dev_no_tn	test-data deviation without its test ID («test-data: <Tn> — <what> — <why>»): {d}	deviazione test-data senza il suo ID di test («test-data: <Tn> — <cosa> — <perché>»): {d}
+run-phase-180.dev_no_tn	test-data deviation without its test ID («test-data: <Tn>[, <Tn>…] — <what> — <why>»): {d}	deviazione test-data senza il suo ID di test («test-data: <Tn>[, <Tn>…] — <cosa> — <perché>»): {d}
 run-phase-180.dev_no_diff	test-data deviation of {tn}: the diff of its test file cannot be computed (plan-check.sh diff-test)	deviazione test-data di {tn}: il diff del suo file di test non è calcolabile (plan-check.sh diff-test)
 run-phase-180.dev_judge_never	test-data deviation of {tn}: the judge maat:spec-plan-reviewer-light was never called in the foreground of the session	deviazione test-data di {tn}: il giudice maat:spec-plan-reviewer-light non è mai stato chiamato in primo piano dalla sessione
 run-phase-180.dev_judge_input	test-data deviation of {tn}: the prompt of the judge lacks inputs ({which}: 1 = the fixed instructions, 2 = the test plan row, then the traceability rows, the other rows of the same test file, the deviation, the diff recomputed by plan-check.sh diff-test)	deviazione test-data di {tn}: al prompt del giudice mancano ingressi ({which}: 1 = le istruzioni fisse, 2 = la riga del piano di test, poi le righe di tracciabilità, le altre righe dello stesso file di test, la deviazione, il diff ricalcolato da plan-check.sh diff-test)
@@ -641,6 +641,10 @@ run-phase-194.green_unseen	{tn} is not seen green {where} ({e}): the vitest log 
 run-phase-194.where_a	in its file on tree A	nel suo file sull'albero A
 run-phase-194.where_fase	in its file on the tree of the phase	nel suo file sull'albero della fase
 run-phase-194.intero_failed	the whole-file run of {file} for the variants of a describe matrix is not usable ({why}): its variants are not claimed	il lancio del file intero di {file} per le varianti di una matrice di describe non è utilizzabile ({why}): le sue varianti non si reclamano
+
+# --- plan-check-199 (1.9.9, written by hand): the red at the position of a shared test helper (N4 of benchmark v4), a mutation that drops names (N6)
+plan-check-199.red_proven_helper	red on the declared assertion via shared test helper {pos}	rosso sull'asserzione dichiarata tramite un aiutante di test condiviso {pos}
+plan-check-199.mut_names_dropped	line {n}: {id}: the mutation of {f} drops names the search uses ({names}): where an unused name is a build error (Go always, Rust deny(warnings), tsc noUnusedLocals, -Werror) the counterproof does not compile and proves nothing; keep them in the replacement (`<cond> && false`, `<cond> || true`), never a bare literal	riga {n}: {id}: la mutazione di {f} toglie nomi usati dalla ricerca ({names}): dove un nome inutilizzato è un errore di build (Go sempre, Rust deny(warnings), tsc noUnusedLocals, -Werror) la controprova non compila e non prova nulla; tienili nella sostituzione (`<cond> && false`, `<cond> || true`), mai un letterale nudo
 
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
