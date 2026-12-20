@@ -167,7 +167,8 @@ purely defensive becomes a major finding). **In doubt it is not defensive**: sto
 - **not** defensive: the order of two checks of an endpoint (secret before body) chosen differently from the
   plan — it changes the observable response (which error a caller gets), so it is a STOP.
 
-**A defective acceptance test** (`defective-test: <Tn> — <class> — <why>`): only when a test of the file cannot pass with
+**A defective acceptance test** (`defective-test: <Tn>[, <Tn>…] — <class> — <why>`; several tests of one line are each
+proved and judged on their own): only when a test of the file cannot pass with
 correct code because acceptance test `<Tn>` leaks state it creates itself. `<Tn>` is the test that pollutes (its patch or
 its data reach the others), not the one that fails: **never touch the failing test**. Two classes: `shared-state` (Tn
 changes data defined in the test file → `copy.deepcopy(NAME)` with `import copy`, or `structuredClone(NAME)` / `{ ...NAME }`

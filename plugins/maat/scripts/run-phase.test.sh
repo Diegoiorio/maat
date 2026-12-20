@@ -989,8 +989,9 @@ export PCK TSP TRUN FIC_PY
 cat > "$T/giudice.sh" <<'EOF'
 #!/usr/bin/env bash
 # giudice.sh <mode> <deviation> <verdict> <covered>: the jsonl events of a foreground call of the judge
-mode=$1 dev=$2 vd=$3 cov=$4
-out=$(bash "$PCK" deviazione - "$TSP" T1 | tr -d '\r')
+# (1.9.9: GJ_TN the test judged, default T1; GJ_ID the number of the call, default 1: ids g<n> and r<n>)
+mode=$1 dev=$2 vd=$3 cov=$4 gtn=${GJ_TN:-T1}
+out=$(bash "$PCK" deviazione - "$TSP" "$gtn" | tr -d '\r')
 ist=$(printf '%s\n' "$out" | sed -n 's/^judge instructions: //p')
 row=$(printf '%s\n' "$out" | sed -n 's/^test row: //p'); trc=$(printf '%s\n' "$out" | sed -n 's/^trace row: //p')
 oth=$(printf '%s\n' "$out" | sed -n 's/^other row: //p')   # 1.9.1 (C1): the other planned tests of the same file
@@ -1051,7 +1052,7 @@ case $mode in
       gp=$(cygpath -m "$TRUN/test-red/giudizio-T1-${gs:0:16}.md" 2>/dev/null || printf '%s' "$TRUN/test-red/giudizio-T1-${gs:0:16}.md")
       gl="judge file: $gp · sha256 $gs
 Read that file whole with Read before judging: it holds your instructions, the plan rows, the deviation and the diff."
-    else gl=$(printf '%s\n' "$gtx" | bash "$PCK" giudizio "$TSP" T1 --run-dir "$TRUN" | tr -d '\r'); fi
+    else gl=$(printf '%s\n' "$gtx" | bash "$PCK" giudizio "$TSP" "$gtn" --run-dir "$TRUN" | tr -d '\r'); fi
     jl=$(printf '%s\n' "$gl" | sed -n 1p); gf="$TRUN/test-red/$(printf '%s\n' "$jl" | sed 's/^judge file: .*\/\([^/]*\) · sha256 .*$/\1/')"
     # rifai <python on the text t of the file>: the file rewritten, its sha256 and name recomputed, the line updated
     rifai() { local n; n=$("$FIC_PY" -c 'import hashlib, os, sys
@@ -1082,10 +1083,12 @@ $(printf '%s\n' "$gl" | sed -n 2p)" ;;   # the right name in another folder
     rd=$(cygpath -w "$gf" 2>/dev/null || printf '%s' "$gf")
     prompt=$gl ;;
 esac
+[ "$rdp" != g1 ] || rdp="g${GJ_ID:-1}"
 "$FIC_PY" - "$tipo" "$prompt" "Deviation verdict: $vd
-Requirements still covered: $cov" "$mode" "$rd" "$rdx" "$rdp" "$rde" <<'PY'
+Requirements still covered: $cov" "$mode" "$rd" "$rdx" "$rdp" "$rde" "${GJ_ID:-1}" <<'PY'
 import json, sys
-t, p, r, m, rd, rdx, rdp, rde = sys.argv[1:9]
+t, p, r, m, rd, rdx, rdp, rde, gid = sys.argv[1:10]
+g, r1 = "g" + gid, "r" + gid
 side = {"isSidechain": True} if m == "sidechain" else {}
 inp = {"subagent_type": t, "prompt": p}
 if m == "asincrono":   # only the receipt of a background launch
@@ -1095,16 +1098,16 @@ def ev(tipo, blocco, parent=None):
     return json.dumps(dict({"type": tipo, "parent_tool_use_id": parent, "message": {"content": [blocco]}}, **side))
 if rdp == "g0":   # another call (not the judge) whose sub-agent reads the file
     print(ev("assistant", {"type": "tool_use", "id": "g0", "name": "Agent", "input": {"subagent_type": "general-purpose", "prompt": "read it"}}))
-print(ev("assistant", {"type": "tool_use", "id": "g1", "name": "Agent", "input": inp}))
+print(ev("assistant", {"type": "tool_use", "id": g, "name": "Agent", "input": inp}))
 if rd:
     if rdp == "g0":
         print(ev("user", {"type": "tool_result", "tool_use_id": "g0", "content": "done"}))
-    print(ev("assistant", {"type": "tool_use", "id": "r1", "name": "Read", "input": dict({"file_path": rd}, **json.loads(rdx))}, rdp))
-    res = {"tool_use_id": "r1", "type": "tool_result", "content": "     1\t--- /dev/null"}
+    print(ev("assistant", {"type": "tool_use", "id": r1, "name": "Read", "input": dict({"file_path": rd}, **json.loads(rdx))}, rdp))
+    res = {"tool_use_id": r1, "type": "tool_result", "content": "     1\t--- /dev/null"}
     if rde == "1":
         res.update(content="EISDIR: illegal operation", is_error=True)
     print(ev("user", res, rdp))
-print(ev("user", {"type": "tool_result", "tool_use_id": "g1", "content": r}))
+print(ev("user", {"type": "tool_result", "tool_use_id": g, "content": r}))
 PY
 EOF
 chmod +x "$T/giudice.sh"
@@ -1113,9 +1116,11 @@ devres() { # <deviations JSON list> [bloccato_su] [text]: the result event with 
   printf '{"type":"result","result":"%s","structured_output":{"fase":"test-red","esito":"OK","motivo":"rossi con dati diversi","deviazioni":%s,"bloccato_su":"%s","file":[],"gate_interni":[],"finding":[]}}' \
     "${3:-lavoro\\nPHASE RESULT test-red: OK — rossi}" "$1" "${2:-nessuno}"; }
 drun() { # <label> <judge mode> <verdict> <covered> [deviations JSON] [bloccato_su] [text] [extra FAKE_CMD] [run-phase]
+  # (1.9.9: DRUN_JUDGE replaces the call of the judge, e.g. one call per test of a line that names two)
   mkspec; [ -z "${DRUN_PRE:-}" ] || eval "$DRUN_PRE"
+  local fj="bash \"$T/giudice.sh\" $2 \"$DEV1\" \"$3\" \"$4\""; [ -z "${DRUN_JUDGE:-}" ] || fj=$DRUN_JUDGE
   FAKE_OUT="$T/$1" FIC_GATES="$T/gates-red" FAKE_EVDIR="$T/ev-$1" FAKE_CMD="$WRITE_RED${8:+; $8}" \
-    FAKE_JUDGE="bash \"$T/giudice.sh\" $2 \"$DEV1\" \"$3\" \"$4\"" FAKE_RESULT="$(devres "${5:-[\"$DEV1\"]}" "${6:-nessuno}" "${7:-}")" \
+    FAKE_JUDGE="$fj" FAKE_RESULT="$(devres "${5:-[\"$DEV1\"]}" "${6:-nessuno}" "${7:-}")" \
     bash "${9:-$RP}" "$TRUN" "$1" "$T/prompt.md" 2>"$T/$1.err" </dev/null
 }
 e1() { sed -n 1p "$TRUN/log/$1.esito"; }
@@ -1236,6 +1241,38 @@ else check "controprova limiti del giudizio: la mutazione si applica" false; fi
 cp "$RP" "$MRP"
 drun 61h-test-red file-errore "ACCEPT — ok" RF1
 check "(1.8.1) Read in errore → manca l ultimo ingresso" 'nodiff 61h-test-red'
+# 1.9.9 (N4 of benchmark v4): one test-data line for two tests, «test-data: T1, T2 — … — …» (T1 and T2 in the same file,
+# each judged by its judge file). Each id is checked as a line of its own (its rows, its judge with DEV_TN=<id>,
+# plan-check deviazione) and gets its row in .deviazioni-test with the same text; the first id that fails is the STOP.
+# Counterproofs: the old parse of one id (DEV-ELENCO-TN) and the old Tn check of the judge file (GIUDIZIO-TN-ELENCO).
+DEV12="test-data: T1, T2 — other fixture names — routes collide"
+gj2() { # <verdict of T1> <verdict of T2> [ids]: one judge-file call per id, as the FAKE_JUDGE of drun
+  local k=0 t v
+  for t in ${3:-T1 T2}; do k=$((k + 1)); v=$1; [ $k -eq 1 ] || v=$2
+    printf 'GJ_TN=%s GJ_ID=%s bash "%s" giudizio "%s" "%s" RF1; ' "$t" "$k" "$T/giudice.sh" "$DEV1" "$v"; done; }
+d12() { # <label> <judge calls> [run-phase]: drun of the line DEV12 with T1 and T2 in the same test file
+  DEV1=$DEV12 MKSPEC_ALTRI=1 FAKE_RED=due DRUN_JUDGE="$2" drun "$1" giudizio "ACCEPT — ok" RF1 "" "" "" "$ALTRO" "${3:-$RP}"; }
+d12 64a-test-red "$(DEV1=$DEV12 gj2 "ACCEPT — ok" "ACCEPT — ok")"
+check "(1.9.9) test-data: T1, T2 — … con un giudice per id (judge file) → .esito OK" '[ "$(e1 64a-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+check "  .deviazioni-test: una riga per test con lo stesso testo; deviazioni-accettate.txt la riga una volta" '[ "$(grep -c "^$DEV12	ACCEPT — ok	[0-9a-f]\{64\}$" "$TRUN/log/64a-test-red.deviazioni-test")" = 2 ] && [ "$(grep -cx "64a-test-red	$DEV12	ACCEPT — ok" "$TRUN/log/deviazioni-accettate.txt")" = 1 ]'
+check "  i file del giudizio di T1 e di T2, ognuno col suo id" 'ls "$TRUN"/test-red/giudizio-T1-*.md "$TRUN"/test-red/giudizio-T2-*.md >/dev/null'
+d12 64b-test-red "$(DEV1=$DEV12 gj2 "ACCEPT — ok" "-" T1)"
+check "(1.9.9) giudice solo per T1 → STOP sulla deviazione di T2, nessun .deviazioni-test" 'e1 64b-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T2: il file del giudizio nel prompt non è accettato (percorso)" && [ ! -f "$TRUN/log/64b-test-red.deviazioni-test" ]'
+d12 64c-test-red "$(DEV1=$DEV12 gj2 "ACCEPT — ok" "STOP — the assertion changes")"
+check "(1.9.9) giudice ACCEPT per T1 e STOP per T2 → STOP, nessun .deviazioni-test" 'e1 64c-test-red | grep -q "^PHASE RESULT test-red: STOP — verdetto del giudice non ACCEPT" && [ ! -f "$TRUN/log/64c-test-red.deviazioni-test" ]'
+DEV19="test-data: T1, T9 — other fixture names — routes collide"
+DEV1=$DEV19 MKSPEC_ALTRI=1 FAKE_RED=due DRUN_JUDGE="$(DEV1=$DEV19 gj2 "ACCEPT — ok" "-" T1)" drun 64d-test-red giudizio "ACCEPT — ok" RF1 "" "" "" "$ALTRO"
+check "(1.9.9) un id che non è una riga del piano (T9) → STOP, nessun .deviazioni-test" 'e1 64d-test-red | grep -q "^PHASE RESULT test-red: STOP — .*T9" && [ ! -f "$TRUN/log/64d-test-red.deviazioni-test" ]'
+if mrp_mut '/# DEV-ELENCO-TN$/s/| tr -s [^)]*)/| cut -d, -f1)/'; then   # only the first id of the line is checked
+  d12 64e-test-red "$(DEV1=$DEV12 gj2 "ACCEPT — ok" "-" T1)" "$MRP"
+  check "controprova (1.9.9): controllando solo il primo id della riga, T2 senza giudice passa (rosso)" '[ "$(e1 64e-test-red)" = "PHASE RESULT test-red: OK — rossi" ]'
+else check "controprova DEV-ELENCO-TN: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
+if mrp_mut '/# GIUDIZIO-TN-ELENCO$/s/tn not in re\.split(.*li\.group(1))/tn != li.group(1)/'; then   # the whole id part must be tn
+  d12 64f-test-red "$(DEV1=$DEV12 gj2 "ACCEPT — ok" "ACCEPT — ok")" "$MRP"
+  check "controprova (1.9.9): senza l elenco nel controllo del Tn la deviazione di T1 non è accettata (rosso)" 'e1 64f-test-red | grep -q "^PHASE RESULT test-red: STOP — deviazione test-data di T1: il file del giudizio nel prompt non è accettato ("'
+else check "controprova GIUDIZIO-TN-ELENCO: la mutazione si applica" false; fi
+cp "$RP" "$MRP"
 # counterproofs on the copy of the plugin
 if mrp_mut 's/^    why=\$(deviazioni_test "\$devf.elenco")  # CONTROLLI-DEVIAZIONE$/    why=""/'; then
   drun 88-test-red mai "ACCEPT" RF1 "" "" "" "" "$MRP"

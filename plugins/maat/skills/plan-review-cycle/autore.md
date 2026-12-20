@@ -349,6 +349,11 @@ test`, `azione | tipo | valore` (`aggiunge` / `toglie`, `stringa` / `data-test`,
   (double-backtick span with spaces: `\`), never `` `\` → `/` `` (the new reading would swallow the next span). File and
   test in the same module of `.claude/maat.json` (a test under the `radice` of the file's module). Which rows
   carry one follows the level (none at `min`, the central gate at `std`, every new case at `full`).
+  The replacement **keeps every name** the search uses: `if a > max {` → `if a > max && false {` (or `|| true`), never
+  `if false {` or another bare literal. A name left unused breaks the build of the counterproof in Go (an unused local
+  or import is always an error), in Rust with `deny(warnings)`, in TypeScript with `noUnusedLocals`, with `-Werror`:
+  then the counterproof does not compile (`rosso_raccolta`), and a build error never counts as the mutation killed.
+  `lint2` warns (`AVVISO`) when a mutation of a `.go`, `.rs`, `.ts`, `.cs`, `.java` or C/C++ file drops a name.
 - `[floor:`, `[e2e-locator:` and `⚠️` lines stay list items under the table, as in format 1; a
   floor that is a row of the table names its ID.
 - **Strings and data-test**: every string or `data-test` the plan removes (`removes`) or adds (`adds`).

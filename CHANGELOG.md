@@ -2,6 +2,37 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.9.9 — the stops of benchmark v4 that came from Maat itself
+
+A patch. Five of the runs of benchmark v4 (Maat 1.9.8) stopped with no defect in the code: on N4 because of how
+test-red read a red and a deviation, on N6 because of the mutation the plan wrote.
+
+- **A red at the position of a shared test helper (N4).** Go prints the `t.Errorf` position of the helper that fails,
+  a sibling `_test.go` of the package outside the write scope of the plan, never the test file: test-red found no
+  position and stopped with `rosso_senza_asserzione` although the red was on the declared text. `plan-check.sh rossi`
+  now takes, only when the declared text matched and the test file is named nowhere in the message, the first
+  `<path>:<line>` of another test file of the same test unit (Go: a `*_test.go` in the same folder; Rust: a `.rs`
+  under the same `tests/` tree), with the reason «red on the declared assertion via shared test helper <file:line>»
+  (POSIZIONE-HELPER). Never a production file, another folder or a traceback of another file. Counterproof: without
+  POSIZIONE-HELPER the helper case is `rosso_senza_asserzione` again.
+- **One deviation line for several tests (N4).** `test-data: T1, T3 — <what> — <why>` (ids separated by `,` or `/`)
+  was refused as a line without its test ID. Each id now goes through the whole check as a line of its own — its rows,
+  its own judge (the judge file of `plan-check.sh giudizio` for that id), `plan-check.sh deviazione` — with one row
+  per id in `.deviazioni-test` and the first id that fails as the STOP (DEV-ELENCO-TN, GIUDIZIO-TN-ELENCO). The same
+  for `defective-test: T1, T3 — <class> — <why>` in implement and fix (FORMA-ELENCO): proofs, judge and «corrected
+  once per cycle» per test (GIA-ELENCO), one `Deviazione accettata` line per test in `driver.log`, counted per test
+  by `cycle-report.py`. Counterproofs: checking only the first id lets a test without its judge pass; the old Tn check
+  of the judge file refuses the line; forma with one id leaves the line out of its form; the register without the list
+  corrects a test twice; `driver.py` and `cycle-report.py` reading «T5, T6» as one test.
+- **A mutation that drops names (N6).** The plans replaced a condition with a bare literal (`if a > max {` →
+  `if false {`): under Rust `deny(warnings)` the counterproof did not build, `rosso_raccolta`, and nothing was proven
+  (correctly: a build error is never the mutation killed). The plan author and both plan reviewers now ask for a
+  replacement that keeps the names (`<cond> && false`, `<cond> || true`), and `plan-check.sh lint2` prints an
+  `AVVISO` naming the dropped names for `.go`, `.rs`, `.ts`, `.cs`, `.java` and C/C++ files (MUT-NOMI-PERSI; a warning,
+  not a violation: a name may still be used elsewhere). Counterproof: without MUT-NOMI-PERSI no `AVVISO`.
+
+The harness fingerprint changes: update between cycles.
+
 ## 1.9.8 — a test check that could not fail, and more time for the Linux CI groups
 
 A patch with no change to how Maat behaves.

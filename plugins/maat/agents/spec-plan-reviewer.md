@@ -160,6 +160,10 @@ table `ID | requirement | file | assertion | mutation`, `### Strings and data-te
 - **the structure is already checked**: `plan-check.sh lint2` ran before you. Judge the content — is the mutation
   the right one, does the example table say what the requirement says, does `writes:` really cover
   what the block writes — not the shape;
+- **a mutation whose replacement drops names the search uses is `major`** in Go, in Rust with `deny(warnings)`, in
+  TypeScript with `noUnusedLocals` or with `-Werror` (`if a > max {` → `if false {`): the counterproof does not build and
+  proves nothing. Ask for a replacement that keeps them (`<cond> && false`, `<cond> || true`); `lint2` prints an
+  `AVVISO` naming the dropped names;
 - **procedure findings never block**: commands, runner paths, selectors and `mutations.json` are
   generated from the table (`plan-check.sh gen`), not written. A remark on them is `minor` at most;
 - **two sections that contradict each other are always blocking** (a decision's example vs a step, a

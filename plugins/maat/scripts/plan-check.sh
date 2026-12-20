@@ -1682,6 +1682,42 @@ def report_nessuno(M):
     return out
 
 
+# 1.9.9 (N6 of benchmark v4): the languages where a name left unused breaks the build of the counterproof (Go: an unused
+# local or import is always an error; Rust with deny(warnings); TypeScript with noUnusedLocals; C, C++, C#, Java with
+# warnings as errors), and the words that are not names of the code (keywords, literals)
+NOMI_ESTENSIONI = (".go", ".rs", ".ts", ".tsx", ".mts", ".cts", ".cs", ".java", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh",
+                   ".hpp")
+NOMI_PAROLE = set("""if else for while loop do switch case default match break continue return yield goto fallthrough
+func fn def let mut const var static final pub private protected public internal async await go defer select chan
+type struct enum union interface impl trait class new delete this self Self super extends implements import package use
+mod crate where in is as of typeof instanceof sizeof try catch finally throw throws panic true false nil null None
+Some Ok Err undefined void int uint float double bool boolean char byte string str usize isize i8 i16 i32 i64 u8 u16 u32
+u64 f32 f64 auto unsafe ref move dyn box""".split())
+NOMI_ID = re.compile(r"(?<![\w$])[A-Za-z_][A-Za-z0-9_]*")
+NOMI_STRINGA = re.compile(r"\"(?:\\.|[^\"\\])*\"|\x27(?:\\.|[^\x27\\])*\x27|`[^`]*`")   # \x27: the apostrophe
+
+
+def nomi_persi(M):
+    """1.9.9 (N6 of benchmark v4): a mutation whose replacement drops names its search uses (`if a > max {` -> `if
+    false {`): where an unused name is a build error the counterproof never compiles (rosso_raccolta, nothing proven).
+    AVVISO, not a violation (the name may still be used elsewhere): keep the names, `<cond> && false`, `<cond> || true`"""
+    out = []
+    for tid in M["order"]:
+        T = M["tests"][tid]
+        m = T.get("mut")
+        if not m or not m["file"].lower().endswith(NOMI_ESTENSIONI):
+            continue
+        ids = lambda s: [x for x in NOMI_ID.findall(NOMI_STRINGA.sub(" ", s)) if x not in NOMI_PAROLE]
+        dopo = set(ids(m["sostituisci"]))
+        persi = []
+        for x in ids(m["cerca"]):
+            if x not in dopo and x not in persi:
+                persi.append(x)
+        if persi:
+            out.append(_msg.T("plan-check-199.mut_names_dropped", n=T["n"], id=tid, f=m["file"], names=", ".join(persi)))
+    return out
+
+
 # 1.8.0 (D3, B10): the probe of a declassified decision, a list item of the plan zone, the tokens the same in every
 # language: «⚠️ Rischio da verificare in test-red: <claim> — sonda: <Tn> — decisione: <key> — se vera: «<expected>»».
 # It is valid only if <key> is a «declassata:» key of a .ripresa of the run dir REGISTERED in driver.log (driver.py
@@ -1839,6 +1875,7 @@ def lint2(M, root, run=None):
     E.extend(id_py(M))  # CONTROLLO-ID-PY-LINT2
     E.extend(firma_base(M, root))  # CONTROLLO-FIRMA-LINT2
     W.extend(report_nessuno(M))
+    W.extend(nomi_persi(M))  # MUT-NOMI-PERSI
     files = set(M["files"])
     for S in steps:
         for x in S["tests"]:
@@ -3167,6 +3204,36 @@ def posizione(T, raw, trel):
     return "%s:%s" % (T["path"], hit[-1]) if hit else None
 
 
+# 1.9.9 (N4 of benchmark v4): a relative «<path>:<line>» of a Go or Rust source in a failure message (never an absolute
+# path, never the «File "…", line N» form of a traceback)
+HELPER_POS = re.compile(r"(?<![\w./-])((?:[\w.-]+/)*[\w.-]+\.(?:go|rs)):([0-9]+)")
+
+
+def posizione_helper(T, raw, trel):
+    """1.9.9 (N4 of benchmark v4): the position of a shared test helper, only when the test file is named nowhere in
+    the message: the first «<path>:<line>» whose path is another test file of the same test unit. Go: a *_test.go in
+    the folder of the test file (a _test.go is never imported by another package); Rust: a .rs under the same tests/
+    tree (tests/common/mod.rs of tests/limits.rs). Never a production file. The position relative to the repository
+    root, as T["path"]; None otherwise"""
+    r = raw.replace("\\", "/")
+    if trel.rsplit("/", 1)[-1] in r:   # the test file is named: its own position or none
+        return None
+    d = trel.rsplit("/", 1)[0] if "/" in trel else ""
+    if trel.endswith("_test.go"):
+        ok = lambda p: p.endswith("_test.go") and (p.rsplit("/", 1)[0] if "/" in p else "") == d
+    elif trel.endswith(".rs") and "tests" in trel.split("/")[:-1]:
+        segs = trel.split("/")
+        tree = "/".join(segs[:segs.index("tests") + 1]) + "/"
+        ok = lambda p: p.endswith(".rs") and p.startswith(tree)
+    else:
+        return None
+    for p, ln in HELPER_POS.findall(r):
+        p = p[2:] if p.startswith("./") else p
+        if p != trel and ok(p):
+            return "%s%s:%s" % (T["path"][:len(T["path"]) - len(trel)], p, ln)
+    return None
+
+
 def verdict(T, failed, suite, ran, passed, imp, trel, cornice=False):
     """(esito, motivo, messaggio, posizione) di un test di accettazione sulla base con stub. 1.9.3 (N2-d): cornice=True
     (only the vitest branch): the texts are compared with the error without the code frame vitest prints
@@ -3185,6 +3252,10 @@ def verdict(T, failed, suite, ran, passed, imp, trel, cornice=False):
                 return "rosso_diverso", _msg.T("plan-check-193.red_frame_only", texts=" | ".join(texts)), msg, pos
             return "rosso_diverso", _msg.T("plan-check.red_other", texts=" | ".join(texts)), msg, pos
         if not pos:  # CONTROLLO-POSIZIONE: ID + position in the test file
+            # 1.9.9: or, the declared text matched, at the position of a shared test helper of the same test unit
+            hp = posizione_helper(T, raw, trel)  # POSIZIONE-HELPER
+            if hp:
+                return "dimostrato", _msg.T("plan-check-199.red_proven_helper", pos=hp), msg, hp
             return "rosso_senza_asserzione", _msg.T("plan-check.red_no_pos"), msg, pos
         return "dimostrato", _msg.T("plan-check.red_proven"), msg, pos
     if suite:

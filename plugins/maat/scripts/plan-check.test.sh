@@ -2562,6 +2562,63 @@ open(p, "w", encoding="utf-8").write(s.replace(a, "    return \"altro\"\n" + a))
 EOF
 expect 1 "^conflitto: m.body_test.go::TestX/limit_5 " "controprova D1-bis: relazione ridotta all uguaglianza -> i sottotest di N3 tornano conflitti" -- env NOMI_TEST_PY="$(cygpath -m "$T/nomi-uguale.py" 2>/dev/null || printf '%s' "$T/nomi-uguale.py")" env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$PC" rossi "$D1/padre.md" --evidence "$D1/ev-n3" --run-dir "$D1/r.run"
 
+# ── 1.9.9 (N4 of benchmark v4): the red printed at the position of a shared test helper ─────────────────────────────
+# Go prints the t.Errorf position of the helper that fails (a sibling _test.go of the package, outside the write scope
+# of the plan), never the test file: the red on the declared text is proven at the helper position (POSIZIONE-HELPER),
+# only when the test file is named nowhere in the message and only for a test file of the same test unit (Go: a
+# *_test.go in the same folder; Rust: a .rs under the same tests/ tree). A production file, another folder, the test
+# file named without a line: no position, as before. Counterproof: without POSIZIONE-HELPER the helper case is red again.
+GO_HLP_A='<testcase classname="m.body_test.go" name="TestX"><failure message="Failed">=== RUN   TestX
+    '
+GO_HLP_Z=': expected 5 got 50
+--- FAIL: TestX (0.00s)</failure></testcase>'
+d1ev "$D1/ev-helper" "${GO_HLP_A}m/helper_test.go:84${GO_HLP_Z}"
+d1ev "$D1/ev-helper-prod" "${GO_HLP_A}m/body.go:84${GO_HLP_Z}"
+d1ev "$D1/ev-helper-altra" "${GO_HLP_A}n/helper_test.go:84${GO_HLP_Z}"
+d1ev "$D1/ev-helper-nominato" "${GO_HLP_A}m/body_test.go: setup
+    m/helper_test.go:84${GO_HLP_Z}"
+expect 0 "^rosso T1: dimostrato m/helper_test.go:84 — rosso sull'asserzione dichiarata tramite un aiutante di test condiviso m/helper_test.go:84 " "1.9.9 rossi: rosso Go alla posizione di un aiutante condiviso del pacchetto (_test.go nella stessa cartella) = dimostrato" -- d1r "$D1/padre.md" --evidence "$D1/ev-helper" --run-dir "$D1/r.run"
+expect 0 "^ *\"posizione\": \"m/helper_test.go:84\",$" "1.9.9 rossi: rossi.json posizione = quella dell aiutante" -- cat "$D1/r.run/test-red/rossi.json"
+expect 0 "^rosso T1: dimostrato m/helper_test.go:84 — red on the declared assertion via shared test helper m/helper_test.go:84 " "en (MAAT_LINGUA=en) 1.9.9 rossi: il motivo dell aiutante in inglese" -- env MAAT_LINGUA=en env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$PC" rossi "$D1/padre.md" --evidence "$D1/ev-helper" --run-dir "$D1/r.run"
+expect 1 "^rosso T1: rosso_senza_asserzione .*senza posizione" "1.9.9 rossi: posizione in un file di produzione (m/body.go) = nessuna posizione" -- d1r "$D1/padre.md" --evidence "$D1/ev-helper-prod" --run-dir "$D1/r.run"
+expect 1 "^rosso T1: rosso_senza_asserzione .*senza posizione" "1.9.9 rossi: aiutante _test.go di un altra cartella (n/) = nessuna posizione" -- d1r "$D1/padre.md" --evidence "$D1/ev-helper-altra" --run-dir "$D1/r.run"
+expect 1 "^rosso T1: rosso_senza_asserzione .*senza posizione" "1.9.9 rossi: il file di test nominato senza riga accanto all aiutante = nessuna posizione" -- d1r "$D1/padre.md" --evidence "$D1/ev-helper-nominato" --run-dir "$D1/r.run"
+expect 0 "^rosso T1: dimostrato m/body_test.go:31 " "1.9.9 rossi: la posizione nel file di test resta la prima scelta" -- d1r "$D1/padre.md" --evidence "$D1/ev-n3" --run-dir "$D1/r.run"
+mkdir -p "$D1/tests"
+d1spec 'tests/limits.rs::limit_five' > "$D1/rust.md"
+RS_HLP_A='<testcase classname="tests.limits.rs" name="limit_five"><failure message="Failed">thread &apos;limit_five&apos; panicked at '
+RS_HLP_Z=':5:
+expected 5 got 50</failure></testcase>'
+d1ev "$D1/ev-rs-helper" "${RS_HLP_A}tests/common/mod.rs:12${RS_HLP_Z}"
+d1ev "$D1/ev-rs-src" "${RS_HLP_A}src/lib.rs:40${RS_HLP_Z}"
+expect 0 "^rosso T1: dimostrato tests/common/mod.rs:12 " "1.9.9 rossi: rosso Rust alla posizione di un aiutante sotto lo stesso tests/ = dimostrato" -- d1r "$D1/rust.md" --evidence "$D1/ev-rs-helper" --run-dir "$D1/r.run"
+expect 1 "^rosso T1: rosso_senza_asserzione .*senza posizione" "1.9.9 rossi: rosso Rust in src/lib.rs (produzione) = nessuna posizione" -- d1r "$D1/rust.md" --evidence "$D1/ev-rs-src" --run-dir "$D1/r.run"
+if mutpc d1hlp 's/^\( *\)hp = posizione_helper(T, raw, trel)  # POSIZIONE-HELPER$/\1hp = None/'; then
+  expect 1 "^rosso T1: rosso_senza_asserzione .*senza posizione" "controprova 1.9.9: senza POSIZIONE-HELPER il rosso dell aiutante Go torna senza posizione" -- env MAAT_ROOT="$PLUGIN_DIR" env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$T/pcm-d1hlp/plan-check.sh" rossi "$D1/padre.md" --evidence "$D1/ev-helper" --run-dir "$D1/r.run"
+else echo "FAIL [controprova POSIZIONE-HELPER: la mutazione non si applica]"; fail=$((fail+1)); fi
+
+# ── 1.9.9 (N6 of benchmark v4): a mutation that drops names the search uses ──────────────────────────────────────────
+# `if a > max {` → `if false {` leaves a and max unused: with Go (always), Rust deny(warnings), tsc noUnusedLocals or
+# -Werror the counterproof does not build and proves nothing. lint2 AVVISO (MUT-NOMI-PERSI) naming the dropped names,
+# only for those languages; `<cond> && false` keeps them. Counterproof: without MUT-NOMI-PERSI no AVVISO.
+d1mspec() { # $1 = mutated file (new) · $2 = search · $3 = replacement
+  d1spec 'm/body_test.go::TestX' | sed "s#^- \`m/body_test.go\`\$#&\n- \`$1\` (new)#; s#^writes: \`m/body.go\`#writes: \`$1\`, \`m/body.go\`#; s#^| T1 | FR1 | \(.*\) | — |\$#| T1 | FR1 | \1 | \`$1\` · \`largest\` · \`$2\` → \`$3\` · red if: \`expected 5 got 50\` |#"
+}
+d1mspec m/limit.rs 'if a > max {' 'if false {' > "$D1/mut-rs.md"
+d1mspec m/limit.rs 'if a > max {' 'if a > max \&\& false {' > "$D1/mut-rs-ok.md"
+d1mspec m/limit.py 'if a > max:' 'if False:' > "$D1/mut-py.md"
+d1mspec m/limit.go 'return a + b' 'return 0' > "$D1/mut-go.md"
+d1l2() { env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$PC" lint2 "$@"; }
+expect 0 "^AVVISO: riga [0-9]+: T1: la mutazione di m/limit.rs toglie nomi usati dalla ricerca \(a, max\)" "1.9.9 lint2: .rs if a > max { → if false { = AVVISO con a e max" -- d1l2 "$D1/mut-rs.md"
+expect 0 "^AVVISO: line [0-9]+: T1: the mutation of m/limit.rs drops names the search uses \(a, max\)" "en (MAAT_LINGUA=en) 1.9.9 lint2: l AVVISO in inglese" -- env MAAT_LINGUA=en env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$PC" lint2 "$D1/mut-rs.md"
+expect 0 "^AVVISO: riga [0-9]+: T1: la mutazione di m/limit.go toglie nomi usati dalla ricerca \(a, b\)" "1.9.9 lint2: .go return a + b → return 0 = AVVISO con a e b" -- d1l2 "$D1/mut-go.md"
+refute "toglie nomi" "1.9.9 lint2: .rs if a > max && false { (i nomi restano) = nessun AVVISO" -- d1l2 "$D1/mut-rs-ok.md"
+refute "toglie nomi" "1.9.9 lint2: .py if a > max: → if False: = nessun AVVISO (un nome inutilizzato non rompe la build)" -- d1l2 "$D1/mut-py.md"
+if mutpc d1nomi 's/^\( *\)W\.extend(nomi_persi(M))  # MUT-NOMI-PERSI$/\1pass/'; then
+  refute "toglie nomi" "controprova 1.9.9: senza MUT-NOMI-PERSI la mutazione .rs che toglie a e max passa senza AVVISO" -- env MAAT_ROOT="$PLUGIN_DIR" env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$T/pcm-d1nomi/plan-check.sh" lint2 "$D1/mut-rs.md"
+  expect 0 "-" "controprova 1.9.9: (il mutante di MUT-NOMI-PERSI gira: uscita 0)" -- env MAAT_ROOT="$PLUGIN_DIR" env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$T/pcm-d1nomi/plan-check.sh" lint2 "$D1/mut-rs.md"
+else echo "FAIL [controprova MUT-NOMI-PERSI: la mutazione non si applica]"; fail=$((fail+1)); fi
+
 # ── 1.8.1 (G2-1): an unstable existing test, the package that fell (N3 of the development round 2) ─────────────────
 # The JUnit of the record reduced: T1 red on its assertion (package m), an existing test of the root package red
 # (EOF on its own server) and three «did not run … the package failed before this test ran» of the same package,
