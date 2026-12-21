@@ -1,7 +1,0 @@
-src/proto/h1/mod.rs
-src/proto/h1/role.rs
-src/proto/h1/io.rs
-src/proto/h1/conn.rs
-src/proto/h1/decode.rs
-src/server/conn/http1.rs
-src/client/conn/http1.rs

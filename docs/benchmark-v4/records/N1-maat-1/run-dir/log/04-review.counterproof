@@ -1,4 +1,0 @@
-counterproof: 1 mutations, 1 to run (exact duplicates once only), luogo=mirror
-counterproof: T3 -> rosso_asserzione (PASS, 15 s) red on the named test and on the expected assertion
-counterproof: esito=PASS prove=1/1 fail=0 bloccate=0 tempo=15s luogo=mirror
-exit=0

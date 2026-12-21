@@ -1,2 +1,0 @@
-PHASE RESULT fix: OK — chain of decoders now ends only after the pipeline succeeds and the last stream emits 'end'; targeted tests 43/43 and lint PASS
-state=62dfa85ca8e4

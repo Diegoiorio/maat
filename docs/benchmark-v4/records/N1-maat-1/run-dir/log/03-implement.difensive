@@ -1,1 +1,0 @@
-defensive: lane 1: src/anyio/_backends/_asyncio.py run_sync_soon_from_thread except RuntimeError — RuntimeError mapped to RunFinishedError only when loop.is_closed(), otherwise re-raised — the closed-loop case the plan names is unchanged

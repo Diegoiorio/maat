@@ -1,9 +1,0 @@
-# The tests the spec declares as failing at the starting commit (section «Failures already present»): they connect to
-# an unroutable address and wait for a timeout, which a closed network answers at once. Not counted, never run.
-^prioritize socket errors over timeouts$
-^connect-timeout \(Client\)$
-^connect-timeout \(Pool\)$
-^autoSelectFamily AggregateError with ETIMEDOUT is normalized to ConnectTimeoutError$
-# The timing-dependent cache test the spec declares as unreliable (it waits a fixed 100 ms for a background
-# revalidation): skipping the suite by its name skips both of its tests.
-^revalidates the request, handles 304s during stale-while-revalidate$

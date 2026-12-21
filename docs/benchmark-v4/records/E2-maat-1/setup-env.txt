@@ -1,1 +1,0 @@
-setup-env: vendor/bats-all at a16a4a2cfa744878992a5f5d3f206319dba54158

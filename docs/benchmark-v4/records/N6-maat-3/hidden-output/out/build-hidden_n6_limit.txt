@@ -1,3 +1,0 @@
-   Compiling hyper v1.11.1 (/tmp/tmp.g5ufHS5RoX/tree)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.17s
-  Executable tests/hidden_n6_limit.rs (target/debug/deps/hidden_n6_limit-38658bd7dda11d63)

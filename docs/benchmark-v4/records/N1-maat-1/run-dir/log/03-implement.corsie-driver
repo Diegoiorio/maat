@@ -1,6 +1,0 @@
-blocks-independent: esito=parallelo corsie=2
-corsia 1: B1,B2
-corsia 2: B3
-scope 1: src/anyio/abc/_eventloop.py,src/anyio/_backends/_asyncio.py,src/anyio/_backends/_trio.py,src/anyio/from_thread.py,changelog.d/+portal-call-async.added.rst,changelog.d/+portal-future-cancel.fixed.rst
-scope 2: tests/test_from_thread.py
-dependency: B1~B2 — dopo: declared

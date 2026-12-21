@@ -1,7 +1,0 @@
-schema=gates-1
-tree=a13f8490877bee4e59c94c8a0e29be5c4da60d8c
-livello=std
-cmd.tests-undici=cd '<repo>' && python3 .claude/bench/node-junit.py '<report>' 'test/interceptors/decompress-backpressure.js' 'test/interceptors/decompress.js'
-cmd.controlli-undici=cd '<repo>' && node_modules/.bin/eslint 'test/interceptors/decompress-backpressure.js' ; cd '<repo>' && node_modules/.bin/eslint 'test/interceptors/decompress.js'
-TZ=<non impostata>
-CI=<non impostata>

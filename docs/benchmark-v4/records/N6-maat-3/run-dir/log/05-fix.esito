@@ -1,3 +1,0 @@
-PHASE RESULT fix: OK — T2 mutation now compiles and goes red on the expected message; Deviazioni difensive: 1
-state=303058538bda
-AVVISO: 1 defensive deviations declared (they do not stop the cycle, the review judges them): log/deviazioni-difensive.txt

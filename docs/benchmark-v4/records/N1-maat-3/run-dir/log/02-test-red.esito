@@ -1,2 +1,0 @@
-PHASE RESULT test-red: OK — 5 red acceptance tests (T1-T5) in tests test_from_thread.py, additive stub BlockingPortal.call_async in src anyio from_thread.py
-state=c03a343fc63c

@@ -1,3 +1,0 @@
-PHASE RESULT implement: OK — parallel lanes: lane 1: B1, B3 and B4 implemented. T1–T6 and the existing decompress and retry tests pass, eslint clean. Deviazioni difensive: 1 · lane 2: B2/P6 done in retry-handler.js (lane 2): eslint and retry suites pass 30/30; T4 retry-alone variants pass, the decompress variant waits on B1
-state=9a31dc4db0da
-AVVISO: 1 defensive deviations declared (they do not stop the cycle, the review judges them): log/deviazioni-difensive.txt

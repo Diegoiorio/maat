@@ -1,1 +1,0 @@
-driver: Driver result: STOP — PHASE RESULT test-red: STOP — acceptance tests not proven: T1 rosso_senza_asserzione (log/02-test-red.rossi) · 3 files of the phase parked in .claude/.ai-workflow/spec-if-then-else.run/staging/ (staging.origine=stop), the tree back to the pre-tree · proof: .claude/.ai-workflow/spec-if-then-else.run/log/02-test-red.result.json

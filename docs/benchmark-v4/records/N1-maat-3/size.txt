@@ -1,3 +1,0 @@
-2026-12-19T16:39:15Z · avvio · automatic size: T1 in the plan phase, T2 on the approved plan
-2026-12-19T16:54:15Z · P 01-plan · prova=sì (5 spec-plan-reviewer) · leggeri=0 · ultimo=-
-2026-12-19T16:54:16Z · T2 · Taglia: piena — files 4/3 · steps 11/6 · requirements 13/12 · api-contract: declared · security: permission (plan line 308) · request: full — cross-thread cancellation between two event loops of possibly different backends · fatti F1=4/3 F2=0/1 F3=11/6 F4=13/12 F5=5/10 F6=212/250 F7=0 F8=1 F9=0 F10=0 F11=1 F12=- F13=- F14=1 · piano: taglia=piena · metriche=1

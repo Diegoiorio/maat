@@ -1,5 +1,0 @@
-Cost: $9.20 API-equivalent · 17.6 min · 3 phases · 5h quota window reset during the cycle
-  01-plan                        $6.69    15.2 min
-  02-test-red                    $1.32     0.6 min
-  03-test-red                    $1.19     1.9 min
-Note: API-equivalent cost as reported by Claude Code; on a subscription it is not billed, the 5h quota is the measure. A phase relaunched with the same label overwrites its log: earlier attempts are not counted.

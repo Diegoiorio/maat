@@ -1,4 +1,0 @@
-counterproof T1: rosso_raccolta (the test file fails at collection: no test run)
-finalize: Evidence composed — 9 requirements, 9 not covered
-finalize: esito=FAIL — counterproof T1: rosso_raccolta (the test file fails at collection: no test run)
-exit=3

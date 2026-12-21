@@ -1,8 +1,0 @@
-== test -z "$(gofmt -l 'pkg/yqlib/expression_parser_test.go')"
-== exit 0
-== test -z "$(gofmt -l 'pkg/yqlib/lexer_conditional.go')"
-== exit 0
-== test -z "$(gofmt -l 'pkg/yqlib/operator_if.go')"
-== exit 0
-== test -z "$(gofmt -l 'pkg/yqlib/operator_if_test.go')"
-== exit 0

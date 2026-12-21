@@ -1,1 +1,0 @@
-test-data: T1 — the first assertion calls a local helper _portal_add(a, b) (checkpoint, then a + b) instead of the module's async_add — async_add asserts it runs in the main thread, so it would fail in the portal's thread once call_async works; the assertion assert await portal.call_async(<add>, 1, 2) == 3 and its red text "assert None == 3" are unchanged
