@@ -646,6 +646,10 @@ run-phase-194.intero_failed	the whole-file run of {file} for the variants of a d
 plan-check-199.red_proven_helper	red on the declared assertion via shared test helper {pos}	rosso sull'asserzione dichiarata tramite un aiutante di test condiviso {pos}
 plan-check-199.mut_names_dropped	line {n}: {id}: the mutation of {f} drops names the search uses ({names}): where an unused name is a build error (Go always, Rust deny(warnings), tsc noUnusedLocals, -Werror) the counterproof does not compile and proves nothing; keep them in the replacement (`<cond> && false`, `<cond> || true`), never a bare literal	riga {n}: {id}: la mutazione di {f} toglie nomi usati dalla ricerca ({names}): dove un nome inutilizzato è un errore di build (Go sempre, Rust deny(warnings), tsc noUnusedLocals, -Werror) la controprova non compila e non prova nulla; tienili nella sostituzione (`<cond> && false`, `<cond> || true`), mai un letterale nudo
 
+# --- run-phase-1100 (1.10.0, written by hand): a background subagent stopped by Claude Code, the reason of a phase that had already stopped
+run-phase-1100.bg_killed	Claude Code stopped a background subagent of the phase at its wait cap (stderr: Background tasks still running): Maat runs the subsessions with CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1, check that it is not set to another value	Claude Code ha fermato un sotto-agente in background della fase al limite di attesa (stderr: Background tasks still running): Maat lancia le sotto-sessioni con CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1, controlla che non abbia un altro valore
+run-phase-1100.tg_phase_stop	the phase had already stopped: {r}	la fase si era già fermata: {r}
+
 # --- run-phase (lingua-converti.py)
 run-phase.usage_fp	usage: {script} --harness-fp [<repo>]	uso: {script} --harness-fp [<repo>]
 run-phase.hfp_nc	harness fingerprint not computable	impronta del harness non calcolabile

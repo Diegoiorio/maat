@@ -2,6 +2,32 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.10.0 — subagents in the foreground, and a stop that keeps its reason
+
+A minor version: one default changes. Found on a development pilot with two large tasks (a few thousand lines each),
+not part of any published benchmark.
+
+- **Subagents in the foreground.** Claude Code 2.1.x launches the Agent tool in the background; in `claude -p` the
+  session waits at most 10 minutes after its last turn, then stops what is still running and drops its partial result
+  (stderr: `Background tasks still running …`). On a large task the acceptance-test-writer of test-red was still
+  writing when the cap came: the phase closed with no JSON block, a STOP, and the work of the phase parked in staging.
+  `run-phase.sh` now launches every phase subsession with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` (documented by
+  Claude Code: it removes `run_in_background` from the subagent tools and stops moving subagents to the background), so
+  the subsession waits for its subagents as the workers always asked. A value already in the environment is kept. A STOP
+  of `valida` after that stderr line now says that Claude Code stopped a background subagent at its wait cap (BG-CAP).
+  Counterproof: without the export the fake subsession sees no value.
+- **A stop that keeps its reason.** The acceptance-test check after implement and fix ran its analysis (prescribed
+  change, functions unchanged) only for an OK outcome; on a phase that had already stopped it replaced the stop with
+  «acceptance tests changed after test-red (files)», hiding why the phase had stopped (the pilot: an implementer that
+  stopped on an acceptance test no correct code could pass, shown as five source files with inline Rust tests changed).
+  The analysis now runs for a STOP too, never re-recording the fingerprint: every change prescribed by the plan → the
+  STOP of the phase unchanged, with the usual `AVVISO` lines (STOP-INVARIATO); a real change of an acceptance test or a
+  file outside every `scrive:` → the deviation as before, followed by «the phase had already stopped: <its reason>»
+  (STOP REASON KEPT). Counterproofs: with the analysis back to OK outcomes only the prescribed case is the
+  deviation again; without the suffix the reason is lost.
+
+The harness fingerprint changes: update between cycles.
+
 ## 1.9.9 — the stops of benchmark v4 that came from Maat itself
 
 A patch. Five of the runs of benchmark v4 (Maat 1.9.8) stopped with no defect in the code: on N4 because of how

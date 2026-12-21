@@ -395,7 +395,16 @@ valida() { # <log> <schema> <phase> <result.json>: prints the outcome (see above
   vres=$( { o=$("$FIC_PY" "$DRV" valida "$@" 2>&3 3>&-); vrc=$?; printf '\n\036%s\036%s\036' "$vrc" "$o"; } 3>&1 )
   verr=${vres%%$'\n\036'*}; vres=${vres#*$'\n\036'}; vrc=${vres%%$'\036'*}; o=${vres#*$'\036'}; o=${o%$'\036'}
   [ -n "$verr" ] && printf '%s\n' "$verr" >&2
-  if [ "$vrc" = 0 ]; then [ -n "$o" ] && printf '%s\n' "$o"; return 0; fi
+  if [ "$vrc" = 0 ]; then
+    # 1.10.0 (FOREGROUND SUBAGENTS): a STOP after Claude Code stopped a background subagent at its wait cap says so
+    if [ -n "$o" ] && [ -f "${err:-}" ] && grep -q '^Background tasks still running' "$err" 2>/dev/null &&
+       printf '%s\n' "$o" | sed -n 1p | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: STOP — '; then
+      line=$(printf '%s\n' "$o" | sed -n '2,$p')   # BG-CAP
+      o="$(printf '%s\n' "$o" | sed -n 1p) · $(msg run-phase-1100.bg_killed)"
+      [ -n "$line" ] && o+=$'\n'"$line"
+    fi
+    [ -n "$o" ] && printf '%s\n' "$o"; return 0
+  fi
   rm -f "$4"
   line=$(printf '%s\n' "$verr" | tr -d '\r' | sed '/^[[:space:]]*$/d' | tail -1)
   line=${line:0:200}
@@ -602,6 +611,11 @@ case "$label" in
   *plan*) phase=plan ;; *) phase=probe ;;
 esac
 export FIC_PHASE=$phase
+# 1.10.0: FOREGROUND SUBAGENTS. Claude Code (2.1.x) launches the Agent tool in the background; in `claude -p` the
+# session waits at most 10 minutes after its last turn, then stops the subagent and drops its work (pilot of the large
+# tasks: the acceptance-test-writer of a test-red killed at the cap, the phase closed with no JSON block). The phase
+# subsessions run their subagents in the foreground, as the workers ask. A value already set is kept (the user decides).
+export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-1}
 
 # --- attribution (see ATTRIBUTION) ---
 tree_now() { (cd "$FIC_REPO" && bash "$RS" tree) 2>>"$err"; }
@@ -1711,15 +1725,19 @@ tg_rilievo() { # $1 = the changed acceptance files, one per line
   msg run-phase-193.tg_undeclared k="$ks" files="$(printf '%s\n' "$1" | grep . | paste -sd, -)"
 }
 tests_guard() { # $1 = outcome; prints the outcome, STOP if an acceptance test file changed (PRESCRIBED CHANGE above)
-  local e1 now ch t="$dir/log/.gen-tests.$$" out fuori camb trees=() f bt x
+  local e1 now ch t="$dir/log/.gen-tests.$$" out fuori camb trees=() f bt x isok
   rm -f "$dir/log/$label.rt-non-dichiarato"
   [ -f "$TR/tests.txt" ] && [ -f "$SPEC_F" ] || { printf '%s\n' "$1"; return 0; }
   now=$(bash "$PC" tests "$SPEC_F" 2>/dev/null | tr -d '\r')
   [ "$now" = "$(tr -d '\r' < "$TR/tests.txt")" ] && { printf '%s\n' "$1"; return 0; }   # CONFRONTO-TEST-ACCETTAZIONE
   e1=$(printf '%s\n' "$1" | sed -n 1p)
   ch=$(diff <(tr -d '\r' < "$TR/tests.txt") <(printf '%s\n' "$now") | sed -n 's/^[<>] [0-9A-Za-z]*  //p' | LC_ALL=C sort -u)
-  # only for an OK outcome: a STOP stays such, and no fingerprint is re-recorded
-  if printf '%s\n' "$e1" | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: OK' && [ -n "$ch" ]; then
+  # an OK outcome: the analysis below, the fingerprint re-recorded if every change is prescribed. 1.10.0 (STOP REASON
+  # KEPT): a STOP outcome gets the same analysis, never a re-recorded fingerprint: every change prescribed -> the STOP of
+  # the phase unchanged with the AVVISO lines (a test inline in a source file the plan writes, e.g. Rust, is not
+  # tampering); otherwise the deviation, with the reason of the phase after it (tg_stop)
+  isok=0; printf '%s\n' "$e1" | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: OK' && isok=1
+  if { [ $isok = 1 ] || printf '%s\n' "$e1" | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: STOP — '; } && [ -n "$ch" ]; then
     bt="$TR/tests.red.txt"; [ -f "$bt" ] || bt="$TR/tests.txt"
     while IFS= read -r f; do [ -n "$f" ] && trees+=("$(tr -d '\r' < "$f")"); done < <(ls "$dir"/log/*test-red.post-tree 2>/dev/null | LC_ALL=C sort -r)
     rm -rf "$t"; mkdir -p "$t" && printf '%s\n' "$ch" > "$t/cambiati"
@@ -1732,6 +1750,15 @@ tests_guard() { # $1 = outcome; prints the outcome, STOP if an acceptance test f
     # every changed file has an ok/nonverificabile line (no fuori, no cambiato, no mancante)
     if [ -n "$out" ] && [ -z "$fuori" ] && [ -z "$camb" ] &&
        [ "$(printf '%s\n' "$out" | awk -F'\t' '$1 == "ok" || $1 == "nonverificabile" { print $2 }' | LC_ALL=C sort -u)" = "$ch" ]; then
+      if [ $isok = 0 ]; then   # STOP-INVARIATO: the STOP of the phase, the prescribed changes named, nothing recorded
+        printf '%s\n' "$out" | while IFS=$'\t' read -r k p b x; do
+          case $k in
+            ok) avviso "AVVISO: $(msg run-phase.tg_ok p="$p" b="$b" x="$x")" ;;
+            nonverificabile) avviso "AVVISO: $(msg run-phase.tg_unverified p="$p" b="$b" x="$x")" ;;
+          esac
+        done
+        printf '%s\n' "$1"; return 0
+      fi
       [ -f "$TR/tests.red.txt" ] || cp "$TR/tests.txt" "$TR/tests.red.txt"   # the test-red base stays that one
       if bash "$PC" tests "$SPEC_F" 2>>"$err" | tr -d '\r' > "$TR/tests.txt.nuovo" && mv -f "$TR/tests.txt.nuovo" "$TR/tests.txt" &&
          bash "$PC" basis "$SPEC_F" --write-tests >> "$err" 2>&1; then
@@ -1746,16 +1773,22 @@ tests_guard() { # $1 = outcome; prints the outcome, STOP if an acceptance test f
       printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$(msg run-phase.tg_not_recorded files="$(printf '%s\n' "$ch" | paste -sd, -)" label="$label")" "$e1"
       return 0
     fi
-    if x=$(tg_rilievo "$ch"); then   # 1.9.3 (S5): asked by a finding but not declared: the same STOP, another cause
+    if [ $isok = 1 ] && x=$(tg_rilievo "$ch"); then   # 1.9.3 (S5): asked by a finding but not declared: the same STOP, another cause
       printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$x" "$e1"
       return 0
     fi
     if [ -n "$camb" ]; then
-      printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$(msg run-phase.tg_deviation files="$camb")" "$e1"
+      tg_stop "$(msg run-phase.tg_deviation files="$camb")"
       return 0
     fi
   fi
-  printf 'PHASE RESULT %s: STOP — %s\noriginale=%s\n' "$phase" "$(msg run-phase.tg_deviation files="$(printf '%s\n' "$ch" | paste -sd, - | sed 's/^$/?/')")" "$e1"
+  tg_stop "$(msg run-phase.tg_deviation files="$(printf '%s\n' "$ch" | paste -sd, - | sed 's/^$/?/')")"
+}
+tg_stop() { # $1 = the cause: the STOP line, originale= the line of the session; a phase that had stopped on its own
+  # keeps its reason after the cause (1.10.0, STOP REASON KEPT: a person reads why the phase stopped, not only the guard)
+  local r=""
+  printf '%s\n' "$e1" | grep -Eq '^(PHASE RESULT|ESITO FASE) [^:]*: STOP — ' && r=" · $(msg run-phase-1100.tg_phase_stop r="${e1#*: STOP — }")"
+  printf 'PHASE RESULT %s: STOP — %s%s\noriginale=%s\n' "$phase" "$1" "$r" "$e1"
 }
 
 # --- 1.9.0 (K6a, S2): DEFECTIVE ACCEPTANCE TEST, a deviation of implement/fix accepted with a proof ---
