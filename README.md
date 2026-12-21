@@ -83,7 +83,7 @@ claude plugin install maat@maat --scope project
 Then restart Claude Code or type `/reload-plugins`. `--scope project` writes the choice in `.claude/settings.json`: if you
 commit it, whoever clones the project gets Maat too.
 
-You need Claude Code, git, bash (on Windows the one of Git for Windows) and Python 3.8 or newer for the guard. Maat has
+You need Claude Code, git, bash (on Windows the one of Git for Windows) and Python 3.10 or newer for the guard. Maat has
 no other configuration, no working folder to set up and no test report format to follow.
 
 ## The guard

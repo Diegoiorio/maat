@@ -10,10 +10,10 @@ for py in "${MAAT_PYTHON:-}" python3 python "py -3"; do
   [ -n "$py" ] || continue
   # MAAT_PYTHON may contain spaces; "py -3" is a command with an argument
   if [ "$py" = "py -3" ]; then run=(py -3); else run=("$py"); fi
-  if "${run[@]}" -c 'import sys; sys.exit(sys.version_info < (3, 8))' </dev/null >/dev/null 2>&1; then
+  if "${run[@]}" -c 'import sys; sys.exit(sys.version_info < (3, 10))' </dev/null >/dev/null 2>&1; then
     out=$("${run[@]}" "$here/guard.py") || ask "the guard stopped with an error, so this command was not checked."
     [ -z "$out" ] || printf '%s\n' "$out"
     exit 0
   fi
 done
-ask "Python 3.8 or newer was not found, so this command was not checked. Install it or set MAAT_PYTHON."
+ask "Python 3.10 or newer was not found, so this command was not checked. Install it or set MAAT_PYTHON."
