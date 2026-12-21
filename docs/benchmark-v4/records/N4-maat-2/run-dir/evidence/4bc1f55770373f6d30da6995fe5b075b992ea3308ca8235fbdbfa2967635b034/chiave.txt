@@ -1,7 +1,0 @@
-schema=gates-1
-tree=dfe2d2e06d0c336986c98823d22537a05c304083
-livello=std
-cmd.tests-yq=cd '<repo>' && python3 .claude/bench/go-junit.py '<report>' && go vet ./... && : 'cmd/evaluate_sequence_command_test.go' 'pkg/yqlib/lexer_conditional_test.go' 'pkg/yqlib/operator_conditional_test.go'
-cmd.controlli-yq=cd '<repo>' && test -z "$(gofmt -l 'cmd/evaluate_sequence_command_test.go')" ; cd '<repo>' && test -z "$(gofmt -l 'pkg/yqlib/lexer_conditional_test.go')" ; cd '<repo>' && test -z "$(gofmt -l 'pkg/yqlib/operator_conditional_test.go')"
-TZ=<non impostata>
-CI=<non impostata>

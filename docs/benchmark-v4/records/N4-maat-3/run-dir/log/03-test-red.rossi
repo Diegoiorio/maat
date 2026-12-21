@@ -1,4 +1,0 @@
-rosso T1: dimostrato pkg/yqlib/operator_if_then_else_test.go:704 — red on the declared assertion — FAIL: TestIfThenElseOperatorScenarios === RUN TestIfThenElseOperatorScenarios pkg/yqlib/operator_if_then_else_test.go:704: Error parsing expression if true then "a" elif true then "b" else "c" end of 
-rosso T2: dimostrato pkg/yqlib/expression_parser_test.go:190 — red on the declared assertion — FAIL: TestParserConditionalErrors === RUN TestParserConditionalErrors pkg/yqlib/expression_parser_test.go:190: if . then 1: expected error "bad expression, could not find matching `end`", got "1:1: le
-rosso T3: dimostrato pkg/yqlib/operator_if_then_else_test.go:704 — red on the declared assertion — FAIL: TestIfThenElseKeywordCompatibilityScenarios === RUN TestIfThenElseKeywordCompatibilityScenarios pkg/yqlib/operator_if_then_else_test.go:704: Error parsing expression if .if then .then elif .elif
-rossi: esito=OK — 3/3 acceptance tests red on their assertion

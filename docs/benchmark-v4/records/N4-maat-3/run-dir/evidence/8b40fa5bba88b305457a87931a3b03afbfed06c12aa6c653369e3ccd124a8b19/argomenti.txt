@@ -1,3 +1,0 @@
-std
-pkg/yqlib/expression_parser_test.go
-pkg/yqlib/operator_if_then_else_test.go

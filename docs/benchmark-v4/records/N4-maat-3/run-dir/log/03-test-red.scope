@@ -1,7 +1,0 @@
-pkg/yqlib/operator_if_then_else_test.go
-pkg/yqlib/expression_parser_test.go
-pkg/yqlib/expression_conditional.go
-pkg/yqlib/operator_if_then_else.go
-pkg/yqlib/lexer.go
-pkg/yqlib/lexer_participle.go
-pkg/yqlib/operation.go

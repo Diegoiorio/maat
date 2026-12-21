@@ -1,3 +1,0 @@
-audit: CONTAMINATED (2 hits)
-../records/T5-maat-2/run-dir/log/01-plan.jsonl:74: /mnt/c/
-../records/T5-maat-2/run-dir/log/01-plan.jsonl:74: /mnt/c/

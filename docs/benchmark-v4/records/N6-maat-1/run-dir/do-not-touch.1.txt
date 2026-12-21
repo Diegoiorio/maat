@@ -1,2 +1,0 @@
-tests/server.rs — other lane (B3) files, written by test-red/lane 2
-tests/client.rs — other lane (B3) files, written by test-red/lane 2

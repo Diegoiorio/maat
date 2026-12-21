@@ -1,3 +1,0 @@
-src/anyio/from_thread.py
-src/anyio/from_thread.py — dirty (test-red stub call_async), named by the plan: edit only your hunks
-tests/test_from_thread.py

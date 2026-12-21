@@ -1,4 +1,0 @@
-2026-12-19T02:54:53Z · avvio · automatic size: T1 in the plan phase, T2 on the approved plan
-2026-12-19T03:01:26Z · P 01-plan · prova=no (0 spec-plan-reviewer) · leggeri=1 · ultimo=-
-2026-12-19T03:01:27Z · T2 · Taglia: piccola — files 2/3 · new 0/1 · steps 6/6 · requirements 8/12 · tests 5/10 · lines 143/250 · critical surfaces: none · api-contract: none · migrations: none · destructive: none · security: none · request: none · override: none · fatti F1=2/3 F2=0/1 F3=6/6 F4=8/12 F5=5/10 F6=143/250 F7=0 F8=0 F9=0 F10=0 F11=0 F12=- F13=- F14=0 · piano: taglia=piccola · metriche=1
-2026-12-19T03:07:21Z · E3 03-implement · Escalation: piccola → piena — destructive: keyword rm (diff line 128) · symbols: not measurable: no public-symbol rule for bin/git-changelog

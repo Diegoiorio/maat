@@ -1,2 +1,0 @@
-audit: CONTAMINATED (1 hits, 0 of them plugin text)
-hit ../records/N1-maat-3/run-dir/log/02-test-red.jsonl:51: /mnt/c/
