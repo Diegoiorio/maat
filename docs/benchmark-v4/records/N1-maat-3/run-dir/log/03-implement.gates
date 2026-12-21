@@ -1,3 +1,0 @@
-tests-anyio: PASS (eseguito) — 3157 tests, 0 failed, 0 errors, 123 skipped
-gates: esito=PASS chiave=59e2bd66c3355da4ce1bfbdd7281ff9c2a8ac1eb97e91739886e601d65b8255f evidence=/home/bench/bench4-run/home/copies/N1-maat-3/.claude/.ai-workflow/spec-portal-call-async.run/evidence/59e2bd66c3355da4ce1bfbdd7281ff9c2a8ac1eb97e91739886e601d65b8255f
-exit=0 livello=std

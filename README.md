@@ -6,52 +6,86 @@
 
 [![CI](https://github.com/Diegoiorio/maat/actions/workflows/ci.yml/badge.svg)](https://github.com/Diegoiorio/maat/actions/workflows/ci.yml)
 
-**Verified AI development for Claude Code.**
+**Controlled AI development for Claude Code.**
 
-**Maat is a Claude Code plugin that makes agents work like a good team.** You describe the change you want. Maat
-carries it all the way to written and reviewed code, and stops when it needs a decision from you.
+**Maat is a Claude Code plugin for people who want to control how a change is made, not only see its result.** You
+describe the change. Maat plans it, has the plan reviewed, writes the tests before the code, has the code reviewed by a
+different agent, and keeps a written record of every step. When it finds something it should not decide by itself, it
+stops and asks you.
 
-## What it does
+> **Read this first.** Recent Claude models already write good code on their own. For most changes Claude Code alone is
+> the better choice: it is faster and costs much less. **We make no claim that Maat produces better code**, and in our
+> own trials so far it did not. Maat is for when you need to control the process and keep proof of it.
 
-You give it a **spec**, a text file that describes the change. With a single command Maat runs five stages, in
-order:
+## What you get
 
-1. **Plan.** One agent writes the plan, another one critiques it. This repeats until the plan is approved.
-2. **Code.** An agent writes the code following the plan and runs the project's tests.
-3. **Review.** A different agent compares the code with the plan and the spec.
-4. **Fixes.** If the review finds serious problems, the code is fixed and reviewed again.
-5. **Sign-off.** The final outcome: everything done, or what is left to verify.
+You give it a **spec**, a text file that describes the change. One command runs these stages, each in a separate Claude
+session, so that no agent reviews its own work:
 
-Each stage runs in a separate Claude session: no agent judges its own work.
+1. **Plan.** One agent writes the plan, another one critiques it, until it is approved.
+2. **Tests first.** The acceptance tests are written before the code, and a script checks that each one fails for the
+   reason the plan declares.
+3. **Code.** An agent writes the code following the plan and runs the project's tests.
+4. **Review.** A different agent compares the code with the plan and the spec; serious problems are fixed and reviewed
+   again.
+5. **Sign-off.** A final outcome that says what was verified and what was not.
 
-While it works, Maat:
+What stays with you at the end, and what happens along the way:
 
-- **blocks dangerous commands**: production, push and git commands that change state, installations;
-- **never commits**: the code stays modified in the folder, and you make the commit after looking at it;
-- **resumes where it left off**: if it is interrupted, you run the same command again.
+- **a record you can read later**: spec, approved plan, review findings, the tests that were run and their results, in
+  the project's `.claude/.ai-workflow/` folder;
+- **stops instead of guesses**: a plan step that turns out to be wrong, or a test no correct code can pass, is a
+  question for you, with the reason;
+- **a guard on dangerous commands**: production, push, git commands that change state, installations;
+- **no commits**: the code stays modified in the folder, and you commit after looking at it;
+- **resumable**: if it is interrupted, or after you have answered a stop, you run the same command again.
 
 - Author: [Diego Iorio](https://github.com/Diegoiorio). [MIT](LICENSE) license: free to use, modify and
   redistribute.
 - Full guide to the flows, with diagrams: [`docs/GUIDA-FLUSSI.html`](docs/GUIDA-FLUSSI.html) (open it in a browser).
-- What's new in each version: [`CHANGELOG.md`](CHANGELOG.md). Current version: **1.9.0**.
+- What's new in each version: [`CHANGELOG.md`](CHANGELOG.md). Current version: **1.10.1**.
 
-## When to use Maat
+## When Maat is useful
 
-Maat fits when:
+**1. You have to show how a change was made.** For a client, an audit, a team, or yourself in six months. At the end
+you have, in one folder, what was asked, the approved plan, which tests failed before the code and pass after it, what
+the review found and what was not verified. With Claude Code alone that story is scattered in a chat.
 
-- the change can be described in a spec, with requirements you can verify;
-- the project has tests, or at least checks that can be run;
-- you want a second agent to check the work, and a written record of what was verified and what was not.
+**2. You want to decide on the plan, not on the diff.** `/maat:plan-review-cycle` stops at a plan reviewed by a second
+agent. You read it, correct it, and only then start the code. This is also the cheapest way to use Maat: you can take
+the approved plan and have the code written by Claude Code alone.
 
-Maat is not the right tool for:
+**3. You want a second opinion on delicate code.** `/maat:implementation-review-cycle` reviews changes already in your
+folder, whoever wrote them, with an agent that did not write them. It compares them with an approved plan, or with the
+text of a plan you paste. It suits payments, permissions, migrations and deletion of data, where one mistake costs more
+than the review. If you have no plan and only want a second look, the review built into Claude Code is simpler.
 
-- one-line fixes: a single Claude Code session is faster;
-- exploratory prototypes, or requirements you are still discovering: there is no spec to verify against yet;
-- projects without tests: Maat still works, but the best outcome is `NEEDS_VERIFICATION`, because nothing can be
-  run to prove the change.
+**4. You want fixed rules around the agents.** Every change follows the same steps, dangerous commands are blocked or need
+your confirmation, and nothing is committed for you.
 
-A cycle starts several Claude Code sessions and takes from minutes to hours. At the end, Maat prints its cost and
-duration, phase by phase.
+The full cycle fits when you need the first point, the change can be written as requirements you can verify, the project
+has tests, and **someone is there to answer** when it stops.
+
+## When Claude Code alone is better
+
+- **Everyday changes**: fixes, small features, interface work, refactoring. Ask for the change and the tests.
+- **You want it quickly or cheaply.** A full cycle can take an hour or more, and several times the tokens.
+- **Nobody will be there to answer.** Maat often stops before the end, and a stop before the code is written leaves you
+  with **no code**.
+- **The requirements are still being discovered.** Explore first; a plan made too early only gets rewritten.
+- **The project has no tests.** Maat still works, but the best outcome is `NEEDS_VERIFICATION`.
+
+| Your situation | What to use |
+|---|---|
+| An ordinary change | Claude Code alone, with tests |
+| A delicate change | a short plan, Claude Code, then `/maat:implementation-review-cycle` |
+| A large change, or one with several ways to do it | `/maat:plan-review-cycle`, read the plan, then the code |
+| A change you must be able to account for | the full cycle |
+
+**Whatever you choose, try the result.** An approved review and green tests do not replace using the feature: tests can
+share the same wrong assumption as the code. Open the page, call the API, run the command.
+
+At the end of each cycle Maat prints its own cost and duration, phase by phase, so you can judge on your own project.
 
 ## Before you start
 
@@ -91,11 +125,11 @@ Maat is installed **once for each project** you want to use it in.
 and run these two commands, copying them exactly as they are:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.10.0 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.10.1 --scope project
 claude plugin install maat@maat --scope project
 ```
 
-- The first command tells Claude Code **where to get Maat from**: the GitHub repo, at version `v1.10.0` (the part
+- The first command tells Claude Code **where to get Maat from**: the GitHub repo, at version `v1.10.1` (the part
   after `#`). This address is the "source".
 - The second one installs the `maat` plugin from that source.
 - `--scope project` saves the choice in the project's `.claude/settings.json` file. If you commit that file, whoever
@@ -131,7 +165,7 @@ The setup:
 **Check, whenever you want.** From the project folder:
 
 ```bash
-bash ~/.claude/plugins/cache/maat/maat/1.10.0/scripts/maat-doctor.sh
+bash ~/.claude/plugins/cache/maat/maat/1.10.1/scripts/maat-doctor.sh
 ```
 
 The check changes nothing and prints one line per verification:
@@ -180,6 +214,7 @@ the change. The agent reads the code, asks you questions if something is unclear
 
 In the chat you only see the progress lines. Depending on the change, the cycle takes from a few minutes to a few
 hours.
+Stay reachable: a stop waits for your answer, and the cycle goes on only after it.
 
 ### 3. Read the outcome
 
@@ -300,107 +335,18 @@ so existing specs, approved plans and cycles keep working; don't translate an ap
 ## Updating to a new version
 
 Maat never updates itself: it stays at the version written in the source. To move to a new version, for example
-`v1.10.0`, from the project folder:
+`v1.10.1`, from the project folder:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.10.0 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v1.10.1 --scope project
 claude plugin update maat@maat --scope project
 ```
 
 Then restart Claude Code and run the check: the version line must say OK. Don't update while a cycle is running. If
 you do, the cycle notices, stops and asks you to confirm.
 
-From 1.9.9 to 1.10.0 one default changes: the phase subsessions run with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, so
-their subagents work in the foreground and are never stopped at Claude Code's wait cap (a value you set yourself is
-kept). A phase that had already stopped keeps its own reason when the acceptance-test check adds its own, and a change
-the plan prescribes in a file holding acceptance tests (tests inline in a source file, as in Rust) no longer turns
-that stop into «acceptance tests changed». The harness fingerprint changes: update between cycles. See `CHANGELOG.md`.
-
-From 1.9.8 to 1.9.9 no default changes: a red printed at the position of a shared test helper of the same test unit
-counts as proven, one `test-data:` or `defective-test:` line may name several tests (each judged on its own), and
-`lint2` warns about a mutation that drops names the counterproof needs to build. The harness fingerprint changes:
-update between cycles. See `CHANGELOG.md`.
-
-From 1.9.7 to 1.9.8 no default changes and no change in behaviour: a test check that could not fail now checks the
-right run, and the Linux CI groups have more time. The harness fingerprint changes: update between cycles.
-
-From 1.9.6 to 1.9.7 no default changes and no change in behaviour: the longest test suite is split in two for the
-Windows CI. The harness fingerprint changes: update between cycles. See `CHANGELOG.md`.
-
-From 1.9.5 to 1.9.6 no default changes. The counterproof selects the variants of a describe matrix for a test named
-`<describe> > <title>` (one optional level before the title in its `-t` filter). The harness fingerprint changes:
-update between cycles. See `CHANGELOG.md`.
-
-From 1.9.4 to 1.9.5 no default changes. The source title of an `it` run by a describe matrix may also carry the
-`describe` titles of the source (`<describe> > <title>` for `<describe> > <target> > <title> (<target>)`), with the
-same proofs as in 1.9.4. The harness fingerprint changes: update between cycles. See `CHANGELOG.md`.
-
-From 1.9.3 to 1.9.4 no default changes. A vitest test named by the source title of its `it` covers its variants (an
-`it` run once per target by a describe matrix, the title with the suffix ` (<target>)`): each variant must be red on
-the declared text, as the JSON of one more whole-file run of the counterproof at test-red shows (the text log never
-prints a green, skipped or todo case). A name that matches no case of the log but looks like reds of its file is the STOP
-`nome_non_attribuito`, with the name to write. The harness fingerprint changes: update between cycles. See
-`CHANGELOG.md`.
-
-From 1.9.2 to 1.9.3 no default changes, and one new outcome. With `--worktree` (so `--no-dev`) a cycle whose only
-open checks are the DEV items of its plan (`[e2e-locator:` lines and the new `[dev: <ID>]` items of the test plan)
-ends `DEV_PENDING`, exit 5, instead of `NEEDS_VERIFICATION`: it is never counted as `IMPLEMENTED`, and a chain with a
-`DEV_PENDING` ring never closes as done. A test changed on a finding of the review is accepted with proof, under the
-same switch `ciclo.correzione_test`; for a vitest test any change to the body of the test stops the cycle. The reds
-of vitest are read as vitest prints them, and a ring's code is judged on its code: a chain whose code changed after its
-closing waits instead of closing. The harness fingerprint changes: update between cycles. See `CHANGELOG.md`.
-
-From 1.9.1 to 1.9.2 no default changes. The counterproof of a module without `copia` (a single-root Node project, for
-example) now finds the dependencies in its copy: the copy's `node_modules` holds one read-only link per entry of the
-project's own, so `npx vitest` runs the local vitest instead of going to the network. See `CHANGELOG.md`.
-
-From 1.9.0 to 1.9.1 no default changes. In test-red the judge of a test-data deviation also receives the plan rows of
-the other tests of the same file, and its inputs can go in one file that `plan-check.sh giudizio` composes, so the
-session copies nothing by hand; the guard reads the phase scope from the repository root. The harness fingerprint
-changes: update between cycles. See `CHANGELOG.md`.
-
-From 1.8.x to 1.9.0 two defaults change. At `std` and `full` (and for a plan without `Test level:`) the cycle runs the
-**build** of the modules it touched that declare `comandi.build`, and the closing requires it: a cycle that closed
-`IMPLEMENTED` without a build now ends at most `NEEDS_VERIFICATION` (above, «Useful options»). A defective acceptance
-test written by test-red can be corrected in implement/fix with a proof (above, «Deviations accepted with a proof»)
-instead of stopping. `ciclo.build_chiusura: false` and `ciclo.correzione_test: false` (or `FIC_BUILD_CHIUSURA=0`,
-`FIC_CORREZIONE_TEST=0`) give back 1.8; a `maat.json` that sets either key declares `"harness": ">=1.9"`. `maat-doctor`
-says, with an `INFO` line, when a project takes these defaults without having chosen them. The harness fingerprint
-changes: update **between** cycles, never during one. Specs, approved plans, `maat.json` and the run dirs are read as
-before; the new files appear only in a run dir of 1.9. See `CHANGELOG.md`.
-
-From 1.7.x to 1.8.0 the default changes: a STOP that a script judges resumable is relaunched by the driver (above,
-«When a phase stops: resumes»), test-red accepts judged deviations of test data and writes additive stubs in existing
-files, the guard denies an `Agent`/`Task` launched in the background in a sub-session, `lint2` refuses a plan whose red on the base is
-a compilation error, and a module at the repository root runs its counterproofs. `ciclo.riprese: 0` gives back the
-STOPs of 1.7. The harness fingerprint changes: update **between** cycles, never during one (a cycle in progress stops
-with «harness changed»). Specs, approved plans and `maat.json` are read as before, and a 1.7 run dir goes on: no
-resume is counted in it. See `CHANGELOG.md`.
-
-From 1.6.x to 1.7.0 the default changes: a **new** cycle on a small plan takes the small size by itself (above, «The
-size of the cycle»); `--full` gives the flow of 1.6. A cycle started with 1.6 goes on exactly as in 1.6, flags
-included, after the usual «harness changed» confirmation (its run dir has no `taglia.txt`: no size is measured). Specs, approved plans, `maat.json` and the
-run dirs are read as before. See `CHANGELOG.md`.
-
-From 1.5.1 to 1.6.0, with the plugin as installed and `FIC_DRIVER` not set, a cycle does and prints the same, except
-the fixes found by the real cycles (`CHANGELOG.md`, block Z): `plan-check.sh lint2` refuses a plan whose red holds
-only with a signature stub in an existing file and a Python test id `file.py::Class.method`, and warns (`AVVISO`) for
-a module with `report` none; the `BLOCKED` reason of test-red for that module is longer (it says the remedy);
-`maat-doctor` gives a `WARNING` for it; the «harness changed» remedy ends with «(on Windows: in Git Bash)», a shell comment in `run-phase.sh`. The
-Python driver already decided, and it is now the only engine. The bash code that decided with `FIC_DRIVER=0` is gone:
-`FIC_DRIVER` set to any value no longer changes anything, and `driver.py run` and `maat-doctor` say so (an `AVVISO`,
-a `WARNING`). The remedies of the two STOPs of a failed driver no longer suggest `FIC_DRIVER=0`. If you need the
-bash engine, go back to 1.5.1 (below). See `CHANGELOG.md`.
-
-From 1.5.0 to 1.5.1, with the plugin as installed, a cycle does and prints the same: the Python driver already
-decided. What changes is the case where something is wrong: a driver that fails, no Python or a Python older than
-3.10 stop the cycle with the reason and the remedy, instead of going on with the bash code (see `CHANGELOG.md`).
-
-From 1.4.x to 1.5.0 a cycle does and prints the same: the release is about how the driver is proven. The one change
-of behaviour: a `MAAT_LINGUA` set by hand now also reaches the commands a phase runs in WSL (see `CHANGELOG.md`).
-
-From 1.3.x to 1.4.0 the messages of the scripts become English; to keep them Italian, add `"lingua": "it"` to
-`.claude/maat.json` (see «Language»).
+What changes from one version to the next, and which defaults: [`docs/UPGRADING.md`](docs/UPGRADING.md). Update
+**between** cycles, never during one.
 
 ## Going back to 1.5.1
 
@@ -412,8 +358,8 @@ claude plugin update maat@maat --scope project
 ```
 
 Then restart Claude Code and run the check: the version line must say OK with version 1.5.1. `claude plugin update`
-accepts a lower version (no need to uninstall and install again). To come back to 1.9.3, the same two commands with
-`#v1.9.3`.
+accepts a lower version (no need to uninstall and install again). To come back to 1.10.1, the same two commands with
+`#v1.10.1`.
 
 - **A cycle in progress** stops with «harness changed», as after any change of version, with the remedy of always:
   `bash "<MAAT_ROOT>/scripts/run-phase.sh" --harness-fp > <run dir>/harness.fp`, run from the project folder (on
@@ -445,7 +391,7 @@ yourself.
 | Platform | Status |
 |---|---|
 | Linux | verified with all tests at every push (the CI, on a Linux with no Windows tools) |
-| Windows with WSL | verified in CI at every push, in Git Bash, in 7 jobs, the longest about 25 minutes; left out there, with the reason in `tools/suite-gruppi-windows.list`: the oracle (its logic does not depend on the platform; it runs on Linux and macOS) and the four suites below. The four suites that need `rsync` and `flock` (`test-fast`, `counterproof`, `vitest-classify`, `comandi-equivalenza`) run in WSL, which the CI runner does not have: they are run by hand from WSL before each release |
+| Windows with WSL | verified in CI at every push, in Git Bash, in 9 jobs, the longest about 25 minutes; left out there, with the reason in `tools/suite-gruppi-windows.list`: the oracle (its logic does not depend on the platform; it runs on Linux and macOS) and the four suites below. The four suites that need `rsync` and `flock` (`test-fast`, `counterproof`, `vitest-classify`, `comandi-equivalenza`) run in WSL, which the CI runner does not have: they are run by hand from WSL before each release |
 | Windows without WSL | verified by the same CI: the runner has no WSL, so the fallbacks without WSL are what runs there |
 | Mac | verified in CI at every push, with bash and the GNU tools from Homebrew (see «Before you start»); `counterproof` itself runs there, in its serial mode; only the tests of its parallel step need at least 4 CPUs, and on a smaller runner those tests are `SALTATO` with the reason |
 
@@ -480,12 +426,8 @@ since; the cycle that completed ran without it. It cannot be reproduced from thi
 
 Not proven yet:
 
-- that Maat produces better code than Claude Code alone. Version 4 of the benchmark
-  ([`docs/benchmark-v4/`](docs/benchmark-v4/README.md), 26 runs, protocol fixed in advance) found the opposite for
-  1.9.8: Claude Code alone passed every hidden test; Maat completed 8 runs of 13, failed one task 3 times out of 3
-  because of its own checks, and cost about 5 times as much. Where both delivered, Maat had fewer defects (2 against 5)
-  and disclosed more of them. Versions 2 and 3 were stopped by the author after 8 and 3 runs
-  ([`docs/benchmark/`](docs/benchmark/README.md), [`docs/benchmark-v3/`](docs/benchmark-v3/README.md));
+- **that Maat produces better code than Claude Code alone**: in our own trials it did not. They did not cover the way it
+  is meant to be used, with a person answering its stops; a comparison designed for that is left for later;
 - that Maat finds, on its own, defects nobody had described: in the pilot above the defect the cycle fixed was
   already described in the spec;
 - how often a cycle completes without help, across different projects;

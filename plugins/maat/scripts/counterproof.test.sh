@@ -326,7 +326,7 @@ FIC_CP_PARALLEL=1 cpr "$(mj gt.json "[$(entry GT $V/src.ts 'x = 1' 'x = 2 // ROS
 check "nome «describe > it»: -t col fullName, rosso sull asserzione" '[ "$(rc)" = 0 ] && [ "$(field GT esito)" = rosso_asserzione ] && grep -qF -- "-t somma (?:.+ )?vale uno" "$FAKE_LOG.all"'
 # 1.9.5 (VARIANTE-INTERNA): the same name on a describe matrix, «somma > web > vale uno (web)» and the node twin: the
 # optional level of pattern() selects both variants and the red is the test's own. Counterproof: the -t of 1.9.4
-# («somma vale uno») selects nothing (rosso_raccolta), the STOP of the development benchmark round N2-maat-8
+# («somma vale uno») selects nothing (rosso_raccolta), a STOP seen in a development trial
 GTM=$(mj gtm.json "[$(entry GTM $V/src.ts 'x = 1' 'x = 2 // ROSSO' "$V/tests/a.test.ts" 'somma > vale uno')]")
 FAKE_MATRICE=1 FIC_CP_PARALLEL=1 cpr "$GTM"
 check "1.9.5 nome «describe > it» su una describeMatrix (somma > web > vale uno (web)): -t con il livello facoltativo, rosso sull asserzione" '[ "$(rc)" = 0 ] && [ "$(field GTM esito)" = rosso_asserzione ]'
@@ -1325,7 +1325,7 @@ check "controprova: in-zz.json con l id IN-ZZ -> registrato fra le collisioni" '
 #   - source without node_modules, copy with the marker -> no link left (no orphan link for npx)
 #   - a real node_modules of the copy without the marker -> left as it is
 #   - links impossible (a fake ln that fails, as Git Bash without Developer Mode) -> BLOCKED with the reason, no npx
-#   Counterproofs (copies of the plugin): without the linking -> bloccato with npx on the network, as in the benchmark;
+#   Counterproofs (copies of the plugin): without the linking -> bloccato with npx on the network, as seen in a development trial;
 #   with the dot entries linked -> the source's node_modules changes (the caches land there)
 NR=$T/nmrepo; NH=$T/home-nm; NB=$T/bin-nm; NO=$NR/run/counterproof; NM=$NH/fic-mirror/node_modules
 mkdir -p "$NR/src" "$NR/test/unit" "$NR/node_modules/vitest" "$NR/node_modules/.bin" "$NR/node_modules/@scope/dep" "$NO" "$NH" "$NB" \
@@ -1399,7 +1399,7 @@ if ! grep -q 'nm_collega "\$src/node_modules"' "$T/pl-nm/scripts/counterproof.sh
   echo "FAIL [controprova 1.9.2 (a): la copia alterata di counterproof.sh non è stata scritta]"; fail=$((fail+1)); n=$((n+1))
 else
   cpnm "$T/pl-nm/scripts/counterproof.sh"
-  check "  controprova (a): senza il collegamento -> npx in rete, ENOTCACHED, bloccato (come nel benchmark)" '[ "$(nmfield esito)" = bloccato ] && grep -q npx-rete "$FAKE_LOG.all"'
+  check "  controprova (a): senza il collegamento -> npx in rete, ENOTCACHED, bloccato" '[ "$(nmfield esito)" = bloccato ] && grep -q npx-rete "$FAKE_LOG.all"'
 fi
 rm -rf "$NH/fic-mirror" "$T/pl-nm"; mkplug "$T/pl-nm"
 sed -i 's/^\(nm_voce_ok() {.*\)\.\*) return 1 ;;/\1.*) return 0 ;;/' "$T/pl-nm/scripts/counterproof.sh"

@@ -1,3 +1,0 @@
-PHASE RESULT implement: OK — parallel lanes: lane 1: lane 1, lotto 1 B1 (backends) + lotto 2 B2 (portal) COMPLETED; T1-T5 PASS (402 passed); Deviazioni difensive: 1 · lane 2: lane 2 (B3/P8): tests already complete from test-red, no files changed, collect and existing tests PASS
-state=43ca17708bae
-AVVISO: 1 defensive deviations declared (they do not stop the cycle, the review judges them): log/deviazioni-difensive.txt

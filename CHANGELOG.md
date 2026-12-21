@@ -2,10 +2,21 @@
 
 Format: one section per version (`MAJOR.MINOR.PATCH`), most recent first.
 
+## 1.10.1 — what Maat is for, and a lighter repository
+
+A patch: documents and comments only, no change of behaviour.
+
+- **README rewritten** around when Maat is worth its cost and when Claude Code alone is the better choice. The notes on
+  moving between versions are now in `docs/UPGRADING.md`.
+- **Benchmark material removed.** The trials did not cover the way Maat is meant to be used, with a person answering its
+  stops. A comparison designed for that use is left for later; until then the README claims no advantage in code quality.
+
+The harness fingerprint changes: update between cycles.
+
 ## 1.10.0 — subagents in the foreground, and a stop that keeps its reason
 
 A minor version: one default changes. Found on a development pilot with two large tasks (a few thousand lines each),
-not part of any published benchmark.
+used to find defects of Maat.
 
 - **Subagents in the foreground.** Claude Code 2.1.x launches the Agent tool in the background; in `claude -p` the
   session waits at most 10 minutes after its last turn, then stops what is still running and drops its partial result
@@ -28,10 +39,10 @@ not part of any published benchmark.
 
 The harness fingerprint changes: update between cycles.
 
-## 1.9.9 — the stops of benchmark v4 that came from Maat itself
+## 1.9.9 — stops that came from Maat itself
 
-A patch. Five of the runs of benchmark v4 (Maat 1.9.8) stopped with no defect in the code: on N4 because of how
-test-red read a red and a deviation, on N6 because of the mutation the plan wrote.
+A patch. Five development runs of 1.9.8 stopped with no defect in the code: some because of how
+test-red read a red and a deviation, others because of the mutation the plan wrote.
 
 - **A red at the position of a shared test helper (N4).** Go prints the `t.Errorf` position of the helper that fails,
   a sibling `_test.go` of the package outside the write scope of the plan, never the test file: test-red found no
@@ -90,8 +101,8 @@ The harness fingerprint changes: update between cycles.
 
 ## 1.9.6 — the counterproof selects the variants of a describe matrix
 
-A patch. On a development benchmark round of 1.9.5 the cycle went through plan, test-red, implementation and review
-(the hidden tests all green), then stopped at the final counterproof: the test of the plan, named
+A patch. On a development round of 1.9.5 the cycle went through plan, test-red, implementation and review
+with correct code, then stopped at the final counterproof: the test of the plan, named
 `<describe> > <title>` as 1.9.5 allows, was run with the `-t` filter `<describe> <title>`, which selects no case of a
 describe matrix (`<describe> <target> <title> (<target>)`), so no case ran and the counterproof had nothing to prove.
 
@@ -104,7 +115,7 @@ The harness fingerprint changes: update between cycles.
 
 ## 1.9.5 — a describe matrix named with the describe of its source
 
-A patch. On a development benchmark round of 1.9.4 the plan named the tests of a describe matrix as their source
+A patch. On a development round of 1.9.4 the plan named the tests of a describe matrix as their source
 reads, `<describe> > <title>`, and vitest prints them `<describe> > <target> > <title> (<target>)`: every case was
 red and the whole-file record agreed with the log, but 1.9.4 accepted a variant only for the bare title or with the
 `describe` of the variant itself in the name, so test-red stopped with `nome_non_attribuito` on every test of the
@@ -124,7 +135,7 @@ The harness fingerprint changes: update between cycles.
 
 ## 1.9.4 — the names of vitest tests as vitest prints them, «green» only when seen
 
-A patch. Defects of test-red and of the proofs of a test deviation seen on a development benchmark round of 1.9.3,
+A patch. Defects of test-red and of the proofs of a test deviation seen on a development round of 1.9.3,
 all on vitest. No check that guards against a false `IMPLEMENTED` is relaxed: a `verde` becomes a more precise STOP,
 the `dimostrato` of a name that covers a describe matrix gets two more conditions, and the green of the proofs of a
 vitest deviation must be seen. One new outcome of test-red for a name, `nome_non_attribuito`, and one for a variant,
@@ -174,7 +185,7 @@ vitest deviation must be seen. One new outcome of test-red for a name, `nome_non
 
 ## 1.9.3 — the reds of vitest read as vitest prints them, a ring's code judged on its code, `DEV_PENDING`
 
-A patch. Three defects of test-red seen on a development benchmark round of 1.9.2 (a STOP on correct reds), plus the
+A patch. Three defects of test-red seen on a development round of 1.9.2 (a STOP on correct reds), plus the
 reports of the user of a sibling harness. No check that guards against a false `IMPLEMENTED` is relaxed; several are
 tightened: the code frame of vitest, a matcher source in a vitest `red if`, a ring's code changed after its closing,
 the promotion of a review that only waited for the driver's gates (fail-closed), and the proofs of a test changed on a
@@ -260,7 +271,7 @@ update between cycles.
   attempt with the DEV verification (row 12d). In a chain a `DEV_PENDING` ring (`plan-check.sh closed --dev-pendente`
   exit 5) lets the next ring start with `--no-dev` only; the closing writes `Chiusura: DEV_PENDING` without the e2e
   sub-session, and a mother is never `DONE` while a ring is `DEV_PENDING`, even with an old `Chiusura: IMPLEMENTED`.
-  `cycle-report.py` has the field `dev_pendente` (CSV unchanged); the benchmark records map it to its own outcome.
+  `cycle-report.py` has the field `dev_pendente` (CSV unchanged).
 
 - **Hardening from the review of 1.9.3.** `comm` always runs with `LC_ALL=C` on data sorted the same way (a locale
   could hide a file of a previous ring), and a suite checks it; every plugin script is checked for syntax by the
@@ -274,7 +285,7 @@ update between cycles.
 
 ## 1.9.2 — the counterproof mirror of a single-root Node project gets its node_modules (read-only)
 
-A patch: one counterproof ended `BLOCKED` on a development benchmark round of 1.9.1, in a sandbox without network
+A patch: one counterproof ended `BLOCKED` on a development round of 1.9.1, in a sandbox without network
 (npm only-if-cached), on a single-root Node project with the vitest runner: `the runner produced no readable JSON
 report`, the output `npm error code ENOTCACHED … request to https://registry.npmjs.org/vitest failed`. The cycle closed
 `NEEDS_VERIFICATION` with correct code. No default changes and no check that guards against a false `IMPLEMENTED` is
@@ -304,8 +315,7 @@ relaxed.
 
 ## 1.9.1 — test-red judges a deviation on the right inputs, the guard reads its scope from the repository
 
-A patch: three STOPs of test-red that no person needed to decide, seen on a development benchmark round of 1.9.0
-(5 of 8 tasks closed `IMPLEMENTED` with every hidden test green, no false `IMPLEMENTED`, 3 STOPs in test-red). No
+A patch: three STOPs of test-red that no person needed to decide, seen on a development round of 1.9.0. No
 default changes and no check that guards against a false `IMPLEMENTED` is relaxed. The harness fingerprint changes:
 update between cycles.
 
@@ -465,7 +475,7 @@ cycles.
   `basis` `FRESH` remain. A phase can write `.claude/maat.json` (for example `ciclo.build_chiusura: false` with
   `"harness": ">=1.9"`) and the closing would leave out the build, the same class as `gate.<level>` in 1.8: it stays
   visible in `touched.txt` and to the review, no new guard.
-- **Postponed** after the benchmark: the contradictions of a spec that implement resolves on its own (S1) and the class
+- **Postponed:** the contradictions of a spec that implement resolves on its own (S1) and the class
   `tipo`/type of a defective test.
 
 ## 1.8.2 — LF in the cycle worktrees, expected texts checked against the code
@@ -655,7 +665,7 @@ diff-test` and `deviazione`.
 
 **Why 1.7.0 and not a patch:** the default behaviour changes. On a small plan a new cycle now takes a lighter flow by
 itself, with no flag: one plan-review round instead of the fan-out and the S2 loop, one implement lane, one
-code-review round. Measured on the benchmark v2 (frozen at 8 runs of 30): the plan phase was 58–73% of the cost of a
+code-review round. Measured on development runs: the plan phase was 58–73% of the cost of a
 cycle, and the review was always approved in one round. The guarantees do not change: the red tests before the code,
 the gates outside the sub-session, the counterproofs, an independent review and the signature of `finalize.sh`;
 `IMPLEMENTED` needs the same evidence. No format Maat reads changes incompatibly, and a cycle started with 1.6 goes on
@@ -691,7 +701,7 @@ in the full flow. `--full` gives the flow of 1.6.
   Maat refuses it with a clear error. The defaults are written in the schema descriptions and in `plan-check.sh`, not
   as `default` keywords: the resolved configuration of an existing `maat.json` stays byte for byte the same.
 - **`lint2`: a file declared new in a new folder.** A path `` `lib/x.js` (new) `` in a step, a test or a mutation
-  passed only if `lib/` existed, and the plan phase cannot create it (a run of the benchmark stopped there). Now a
+  passed only if `lib/` existed, and the plan phase cannot create it (a development run stopped there). Now a
   path declared new needs only to be a valid relative path; a path not declared new still needs its first folder.
 - **What the agent writes cannot keep the small size** (two independent reviews before the release). Only the driver
   writes `taglia.txt`: the guard denies it, `taglia.sha` and the phase logs and prompts (`log/`, `prompts/`) to every
@@ -1041,8 +1051,7 @@ byte the one of 1.3.0. No behaviour changes: only the text.
   of `Next`, `basis` and `contract` are identical (each side run from its own plugin tree, with the harness
   fingerprint of the run dirs regenerated for that tree and language). The driver certificate is regenerated in both
   languages: `spec=15 diverse=0 · jsonl=83 diversi=0` in each.
-- **Roadmap:** what was planned as 1.4.x moves to 1.5.x: multi-platform CI is now 1.5.3, and the benchmark comes
-  after it.
+- **Roadmap:** what was planned as 1.4.x moves to 1.5.x: multi-platform CI is now 1.5.3.
 - **Upgrading:** as with every release, a cycle in progress stops with «harness changed». Remedy:
   `bash "<MAAT_ROOT>/scripts/run-phase.sh" --harness-fp > <run dir>/harness.fp`, then run the cycle again. Set
   `"lingua"` **before** recording the fingerprint, or the next change of language stops the cycle again.
@@ -1095,9 +1104,6 @@ forms, so specs, approved plans and run dirs made with earlier versions keep wor
 - **README:** «Verified AI development for Claude Code»; new sections «When to use Maat» and «What is proven and what
   is not», each claim with the file that supports it; CI badge. The same line opens the plugin and marketplace
   descriptions (the marketplace one was still in Italian).
-- **Benchmark protocol** (`docs/BENCHMARK-PROTOCOL.md`), fixed before any run: does Maat complete a change on its own,
-  and is the result better than Claude Code alone, measured first of all by the defects its own report does not
-  disclose. Not run yet.
 - `driver.py`, `cycle-state.sh` and `run-phase.sh` are unchanged: the driver certificate stays valid.
 
 ## 1.2.0 — English, explained permission requests, chain rings no longer stale

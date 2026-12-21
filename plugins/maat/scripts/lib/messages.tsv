@@ -642,7 +642,7 @@ run-phase-194.where_a	in its file on tree A	nel suo file sull'albero A
 run-phase-194.where_fase	in its file on the tree of the phase	nel suo file sull'albero della fase
 run-phase-194.intero_failed	the whole-file run of {file} for the variants of a describe matrix is not usable ({why}): its variants are not claimed	il lancio del file intero di {file} per le varianti di una matrice di describe non è utilizzabile ({why}): le sue varianti non si reclamano
 
-# --- plan-check-199 (1.9.9, written by hand): the red at the position of a shared test helper (N4 of benchmark v4), a mutation that drops names (N6)
+# --- plan-check-199 (1.9.9, written by hand): the red at the position of a shared test helper, a mutation that drops names (N6)
 plan-check-199.red_proven_helper	red on the declared assertion via shared test helper {pos}	rosso sull'asserzione dichiarata tramite un aiutante di test condiviso {pos}
 plan-check-199.mut_names_dropped	line {n}: {id}: the mutation of {f} drops names the search uses ({names}): where an unused name is a build error (Go always, Rust deny(warnings), tsc noUnusedLocals, -Werror) the counterproof does not compile and proves nothing; keep them in the replacement (`<cond> && false`, `<cond> || true`), never a bare literal	riga {n}: {id}: la mutazione di {f} toglie nomi usati dalla ricerca ({names}): dove un nome inutilizzato è un errore di build (Go sempre, Rust deny(warnings), tsc noUnusedLocals, -Werror) la controprova non compila e non prova nulla; tienili nella sostituzione (`<cond> && false`, `<cond> || true`), mai un letterale nudo
 

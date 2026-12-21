@@ -1,3 +1,0 @@
-   Compiling hyper v1.11.1 (/tmp/tmp.X1hBVfsar9/tree)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.44s
-  Executable tests/hidden_n6_compat.rs (target/debug/deps/hidden_n6_compat-1bb53453861ecf9f)

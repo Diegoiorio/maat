@@ -1,6 +1,0 @@
-blocks-independent: esito=parallelo corsie=2
-corsia 1: B1,B2
-corsia 2: B3
-scope 1: src/proto/h1/mod.rs,src/proto/h1/role.rs,src/proto/h1/io.rs,src/proto/h1/conn.rs,src/proto/h1/decode.rs,src/server/conn/http1.rs,src/client/conn/http1.rs
-scope 2: tests/server.rs,tests/client.rs
-dependency: B1~B2 — dopo: declared

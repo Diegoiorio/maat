@@ -1296,7 +1296,7 @@ expect 0 "^judge instructions: Judge a test deviation of test-red\. .*every requ
 # 1.8.1 (G2-2, R8): the sentence of the diff file, on the same single line judge instructions:
 expect 0 "^judge instructions: Judge a test deviation .*row\. If the prompt has a \`diff file:\` line, read that file whole with Read before judging; it is the diff of the test file\. " "deviazione - (1.8.1): la frase del diff per file sulla stessa unica riga judge instructions:" -- bash "$PC" deviazione - "$T/f2t.md" T1
 refute "^If the prompt|^diff of the test file" "deviazione - (1.8.1): la frase nuova non va a capo (una sola riga di istruzioni)" -- bash "$PC" deviazione - "$T/f2t.md" T1
-# 1.9.1 (C1, N2 of the benchmark): «other row: » for every OTHER planned test of the SAME file (the diff is of the whole
+# 1.9.1 (C1): «other row: » for every OTHER planned test of the SAME file (the diff is of the whole
 # file), in plan order; none for a test of another file; both families; the fixed sentence on the one instructions line
 sed 's/^\(| T1 | RF1 | `modules\/api\/tests\/test_calc.py::test_somma` .*\)$/\1\n| T3 | RF1 | `modules\/api\/tests\/test_calc.py::test_diff` (nuovo) | rosso se: `assert 0 == 1` | — |/' "$T/f2t.md" > "$T/f2t-altri.md"
 c1o=$(bash "$PC" deviazione - "$T/f2t-altri.md" T1 2>&1 | tr -d '\r')
@@ -1350,7 +1350,7 @@ if [ ! -e "$T/dt-x.run/test-red" ]; then pass=$((pass+1)); else echo "FAIL [diff
 expect 3 "-" "diff-test --file: senza .pre-tree = uscita 3, come senza --file" -- env PLAN_CHECK_ROOT="$DTR" bash "$PC" diff-test "$T/f2t.md" modules/api/tests/test_dt.py --run-dir "$T/dt-vuoto.run" --file
 [ ! -e "$T/dt-vuoto.run/test-red" ] && pass=$((pass+1)) || { echo "FAIL [diff-test --file senza .pre-tree: nessun file scritto]"; fail=$((fail+1)); }
 rm -rf "$DTR/wf" "$DTR/modules/api/tests/test_dt2.py"
-# 1.9.1 (C2, N9 of the benchmark): giudizio <spec> <Tn> --run-dir <d>, the deviation text on stdin (ONE non-empty line):
+# 1.9.1 (C2): giudizio <spec> <Tn> --run-dir <d>, the deviation text on stdin (ONE non-empty line):
 # <d>/test-red/giudizio-<Tn>-<16>.md = the lines of «deviazione -», «deviation: <text>», the bytes of diff-test; two lines
 # out, «judge file: <path> · sha256 <sha>» and the fixed sentence. Stdin empty, blank or of two lines → exit 1, no file.
 printf 'def test_somma():\n    assert 0 == 3\n' > "$DTR/modules/api/tests/test_calc.py"
@@ -2562,7 +2562,7 @@ open(p, "w", encoding="utf-8").write(s.replace(a, "    return \"altro\"\n" + a))
 EOF
 expect 1 "^conflitto: m.body_test.go::TestX/limit_5 " "controprova D1-bis: relazione ridotta all uguaglianza -> i sottotest di N3 tornano conflitti" -- env NOMI_TEST_PY="$(cygpath -m "$T/nomi-uguale.py" 2>/dev/null || printf '%s' "$T/nomi-uguale.py")" env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$PC" rossi "$D1/padre.md" --evidence "$D1/ev-n3" --run-dir "$D1/r.run"
 
-# ── 1.9.9 (N4 of benchmark v4): the red printed at the position of a shared test helper ─────────────────────────────
+# ── 1.9.9: the red printed at the position of a shared test helper ─────────────────────────────
 # Go prints the t.Errorf position of the helper that fails (a sibling _test.go of the package, outside the write scope
 # of the plan), never the test file: the red on the declared text is proven at the helper position (POSIZIONE-HELPER),
 # only when the test file is named nowhere in the message and only for a test file of the same test unit (Go: a
@@ -2597,7 +2597,7 @@ if mutpc d1hlp 's/^\( *\)hp = posizione_helper(T, raw, trel)  # POSIZIONE-HELPER
   expect 1 "^rosso T1: rosso_senza_asserzione .*senza posizione" "controprova 1.9.9: senza POSIZIONE-HELPER il rosso dell aiutante Go torna senza posizione" -- env MAAT_ROOT="$PLUGIN_DIR" env -u MAAT_CONFIG PLAN_CHECK_ROOT="$D1" bash "$T/pcm-d1hlp/plan-check.sh" rossi "$D1/padre.md" --evidence "$D1/ev-helper" --run-dir "$D1/r.run"
 else echo "FAIL [controprova POSIZIONE-HELPER: la mutazione non si applica]"; fail=$((fail+1)); fi
 
-# ── 1.9.9 (N6 of benchmark v4): a mutation that drops names the search uses ──────────────────────────────────────────
+# ── 1.9.9: a mutation that drops names the search uses ──────────────────────────────────────────
 # `if a > max {` → `if false {` leaves a and max unused: with Go (always), Rust deny(warnings), tsc noUnusedLocals or
 # -Werror the counterproof does not build and proves nothing. lint2 AVVISO (MUT-NOMI-PERSI) naming the dropped names,
 # only for those languages; `<cond> && false` keeps them. Counterproof: without MUT-NOMI-PERSI no AVVISO.
@@ -4052,7 +4052,7 @@ if mutpc vvm 's/^\( *\)if nomi().variante(T\["name"\], s) or (len(s) == 1/\1if (
   expect 0 "^rosso T1: dimostrato " "controprova 1.9.4 B-severa (review): senza il ramo a piu segmenti di VARIANTE-VERDE la variante verde coi describe torna dimostrato (rosso)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vvm/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-vvm" --intero "$T/int-idv" --run-dir "$T/b94.run"
   expect 1 "^rosso T1: variante_verde " "controprova 1.9.4 B-severa (review): il mutante tiene il ramo di sola foglia ((i-d) resta variante_verde)" -- env MAAT_ROOT="$PLUGIN_DIR" bash "$T/pcm-vvm/plan-check.sh" rossi "$T/a94.md" --evidence "$T/ev94-idv" --intero "$T/int-idv" --run-dir "$T/b94.run"
 else echo "FAIL [controprova 1.9.4 VARIANTE-VERDE a piu segmenti: la mutazione non si applica]"; fail=$((fail+1)); fi
-# ── 1.9.4 (vi): the shape of a benchmark record, generic names: two test files of the plan, a describe matrix uno/due
+# ── 1.9.4 (vi): the shape of a real record, generic names: two test files of the plan, a describe matrix uno/due
 #    with names of the leaf only and grouped headers (T1), a T in a file without a matrix (T2). Each T proven, no conflict ─
 spec93 "$F94" 'rosso se: `expected 1 to be 2`' '—' "| T2 | RF1 | \`modules/app/apps/admin/tests/b.test.ts::somma > vale tre\` (nuovo) | rosso se: \`expected 1 to be 2\` | — |" |
   sed 's#^- `modules/app/apps/admin/tests/a.test.ts` (nuovo)$#&\n- `modules/app/apps/admin/tests/b.test.ts` (nuovo)#' > "$T/m94.md"

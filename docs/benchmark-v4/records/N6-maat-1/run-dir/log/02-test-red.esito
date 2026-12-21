@@ -1,2 +1,0 @@
-PHASE RESULT test-red: OK — 5 acceptance tests red (T1–T5 in tests/server.rs, tests/client.rs), stub max_header_size in server/client http1 builders; T1 test-data deviation accepted by the judge
-state=3928a0ae178a

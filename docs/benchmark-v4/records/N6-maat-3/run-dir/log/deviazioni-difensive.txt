@@ -1,1 +1,0 @@
-05-fix	defensive: src/proto/h1/io.rs:206 — lint attribute #[allow(unused_variables)] on the if-let statement so the T2 mutation compiles under deny(warnings) without the tracing feature — lint-only, no change to generated code, behaviour or P3 lines

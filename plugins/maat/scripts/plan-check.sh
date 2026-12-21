@@ -1682,7 +1682,7 @@ def report_nessuno(M):
     return out
 
 
-# 1.9.9 (N6 of benchmark v4): the languages where a name left unused breaks the build of the counterproof (Go: an unused
+# 1.9.9: the languages where a name left unused breaks the build of the counterproof (Go: an unused
 # local or import is always an error; Rust with deny(warnings); TypeScript with noUnusedLocals; C, C++, C#, Java with
 # warnings as errors), and the words that are not names of the code (keywords, literals)
 NOMI_ESTENSIONI = (".go", ".rs", ".ts", ".tsx", ".mts", ".cts", ".cs", ".java", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh",
@@ -1698,7 +1698,7 @@ NOMI_STRINGA = re.compile(r"\"(?:\\.|[^\"\\])*\"|\x27(?:\\.|[^\x27\\])*\x27|`[^`
 
 
 def nomi_persi(M):
-    """1.9.9 (N6 of benchmark v4): a mutation whose replacement drops names its search uses (`if a > max {` -> `if
+    """1.9.9: a mutation whose replacement drops names its search uses (`if a > max {` -> `if
     false {`): where an unused name is a build error the counterproof never compiles (rosso_raccolta, nothing proven).
     AVVISO, not a violation (the name may still be used elsewhere): keep the names, `<cond> && false`, `<cond> || true`"""
     out = []
@@ -2908,7 +2908,7 @@ DEV_ISTRUZIONI = ("Judge a test deviation of test-red. Answer with two lines: «
                   "requirement, a file or a test name, and the assertion still proves every requirement of the row. "
                   "If the prompt has a `diff file:` line, read that file whole with Read before judging; it is the "
                   "diff of the test file.")
-# 1.9.1 (C1, N2 of the benchmark): the diff is of the WHOLE test file, so it also holds the changes other planned tests of
+# 1.9.1 (C1): the diff is of the WHOLE test file, so it also holds the changes other planned tests of
 # the same file make. Their plan rows reach the judge as «other row: » lines, with this fixed sentence (in both families).
 DEV_ALTRE = ("The `other row:` lines are other planned tests of the same file: their changes in the diff are planned "
              "and are not part of this deviation; judge only the change of the test row, and STOP if a change "
@@ -3204,13 +3204,13 @@ def posizione(T, raw, trel):
     return "%s:%s" % (T["path"], hit[-1]) if hit else None
 
 
-# 1.9.9 (N4 of benchmark v4): a relative «<path>:<line>» of a Go or Rust source in a failure message (never an absolute
+# 1.9.9: a relative «<path>:<line>» of a Go or Rust source in a failure message (never an absolute
 # path, never the «File "…", line N» form of a traceback)
 HELPER_POS = re.compile(r"(?<![\w./-])((?:[\w.-]+/)*[\w.-]+\.(?:go|rs)):([0-9]+)")
 
 
 def posizione_helper(T, raw, trel):
-    """1.9.9 (N4 of benchmark v4): the position of a shared test helper, only when the test file is named nowhere in
+    """1.9.9: the position of a shared test helper, only when the test file is named nowhere in
     the message: the first «<path>:<line>» whose path is another test file of the same test unit. Go: a *_test.go in
     the folder of the test file (a _test.go is never imported by another package); Rust: a .rs under the same tests/
     tree (tests/common/mod.rs of tests/limits.rs). Never a production file. The position relative to the repository
@@ -5715,7 +5715,7 @@ cmd_diff_test() {
   printf 'diff file: %s · sha256 %s\n' "$ab" "$sha"
 }
 
-# 1.9.1 (C2, N9 of the benchmark): the inputs of the judge of a test-data deviation in ONE file composed here, so the
+# 1.9.1 (C2): the inputs of the judge of a test-data deviation in ONE file composed here, so the
 # session never copies a block verbatim (it rewrote the deviation text in prose). The deviation text on stdin, exactly
 # one non-empty line (CR removed, a final newline allowed): more lines could fake «other row:» or a diff. The file
 # <run>/test-red/giudizio-<Tn>-<sha16>.md = the lines of «deviazione - <spec> <Tn>», «deviation: <text>», then the bytes

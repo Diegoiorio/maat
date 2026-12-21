@@ -710,7 +710,7 @@ rm -f "$TRUN2/log/deviazioni-accettate.txt"; printf '2026-11-23T00:00:00Z Deviaz
 FAKE_OUT="$T/b23g" FIC_GATES="$T/gates-s2" FIC_COUNTERPROOF="$T/cp-s2" FAKE_JUDGE="bash \"$T/giudice-s2.sh\" pieno" \
   FAKE_RESULT="$(impres "[\"$DEVS\"]" | sed 's/"fase":"implement"/"fase":"fix"/; s/PHASE RESULT implement/PHASE RESULT fix/')" bash "$RP" "$TRUN2" b23g-fix "$T/prompt.md" 2>/dev/null </dev/null
 check "  cancellare deviazioni-accettate.txt non abbassa il conteggio (riga di driver.log) → STOP d_once" 'sed -n 1p "$TRUN2/log/b23g-fix.esito" | grep -q "^PHASE RESULT fix: STOP — T1 già corretto in questo ciclo (b23-implement)"' "$(sed -n 1p "$TRUN2/log/b23g-fix.esito")"
-# 1.9.9 (N4 of benchmark v4): a defective-test line may name several tests («T1, T3 — <class> — <why>», FORMA-ELENCO):
+# 1.9.9: a defective-test line may name several tests («T1, T3 — <class> — <why>», FORMA-ELENCO):
 # each test goes through the checks and the proofs on its own, and is corrected at most once (UNA-VOLTA per test; the
 # register: a test of a line «T0, T1 — …» already accepted in the cycle, GIA-ELENCO). Counterproofs: forma with one id
 # only (the line is out of its form); the register read without the list (T1 corrected a second time, OK)

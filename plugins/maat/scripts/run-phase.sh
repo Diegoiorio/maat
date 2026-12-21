@@ -1289,7 +1289,7 @@ sys.exit(0 if d and all(isinstance(v, dict) and v.get("esito") == "dimostrato" f
   : > "$tmp"
   while IFS= read -r d; do
     [ -n "$d" ] || continue
-    # 1.9.9 (N4 of benchmark v4): one line may name several tests, «test-data: T1, T3 — <what> — <why>» (ids separated by
+    # 1.9.9: one line may name several tests, «test-data: T1, T3 — <what> — <why>» (ids separated by
     # «,» or «/»). Each id goes through the whole check below as a line of its own (its rows, its judge with DEV_TN=<id>,
     # plan-check deviazione) and gets its row in .deviazioni-test with the same text; the first id that fails is the STOP
     ids=$(printf '%s\n' "$d" | sed -n 's/^\(test-data\|dati-test\): *\([A-Za-z0-9._-]\+\( *[,/] *[A-Za-z0-9._-]\+\)*\) *—.*/\2/p' | tr -s ' ,/' ' ')  # DEV-ELENCO-TN

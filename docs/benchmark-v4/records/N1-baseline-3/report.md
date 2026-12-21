@@ -1,5 +1,0 @@
-You can ignore that notice: a leftover watcher timed out after its job was already done. The 15 repeat runs it was waiting on had already finished, all passing, and the report above stands.
-
-<!-- total_cost_usd=2.5617494 duration_ms=1850 num_turns=1 -->
-<!-- usage_from_result={"cache_creation": {"ephemeral_1h_input_tokens": 1954, "ephemeral_5m_input_tokens": 0}, "cache_creation_input_tokens": 1954, "cache_read_input_tokens": 111016, "fallback_credit": null, "inference_geo": "global", "input_tokens": 4, "iterations": [{"cache_creation": {"ephemeral_1h_input_tokens": 1954, "ephemeral_5m_input_tokens": 0}, "cache_creation_input_tokens": 1954, "cache_read_input_tokens": 111016, "input_tokens": 4, "output_tokens": 88, "type": "message"}], "output_tokens": 88, "output_tokens_details": {"thinking_tokens": 29}, "server_tool_use": {"web_fetch_requests": 0, "web_search_requests": 0}, "service_tier": "standard", "speed": "standard"} -->
-<!-- usage_from_transcript={"claude-opus-5-5": {"cache_creation_input_tokens": 101704, "cache_read_input_tokens": 4147807, "calls": 51, "input_tokens": 104, "output_tokens": 1245}} -->

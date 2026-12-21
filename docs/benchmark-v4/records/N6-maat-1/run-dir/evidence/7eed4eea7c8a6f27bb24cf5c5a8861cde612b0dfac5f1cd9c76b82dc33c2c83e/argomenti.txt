@@ -1,5 +1,0 @@
-std
-src/client/conn/http1.rs
-src/server/conn/http1.rs
-tests/client.rs
-tests/server.rs

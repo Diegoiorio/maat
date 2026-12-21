@@ -1265,7 +1265,7 @@ else check "controprova limiti del giudizio: la mutazione si applica" false; fi
 cp "$RP" "$MRP"
 drun 61h-test-red file-errore "ACCEPT — ok" RF1
 check "(1.8.1) Read in errore → manca l ultimo ingresso" 'nodiff 61h-test-red'
-# 1.9.9 (N4 of benchmark v4): one test-data line for two tests, «test-data: T1, T2 — … — …» (T1 and T2 in the same file,
+# 1.9.9: one test-data line for two tests, «test-data: T1, T2 — … — …» (T1 and T2 in the same file,
 # each judged by its judge file). Each id is checked as a line of its own (its rows, its judge with DEV_TN=<id>,
 # plan-check deviazione) and gets its row in .deviazioni-test with the same text; the first id that fails is the STOP.
 # Counterproofs: the old parse of one id (DEV-ELENCO-TN) and the old Tn check of the judge file (GIUDIZIO-TN-ELENCO).

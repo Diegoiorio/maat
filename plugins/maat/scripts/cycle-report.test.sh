@@ -371,7 +371,7 @@ hk=$(crk "$HK" "$W/cr-rt.py")
 { ! cmp -s "$CR" "$W/cr-rt.py" && ! grep -q "rilievo-test 2" <<< "$hk"; } && ok ||
   ko "controprova S5: un lettore senza la famiglia rilievo-test non la conta (rosso)" "$hk"
 rm -f "$HK/log/05-fix.deviazioni-impl"
-# 1.9.9 (N4 of benchmark v4): a line of two tests («T7, T8 — …», one row per test with the same text, or «T5/T9») counts
+# 1.9.9: a line of two tests («T7, T8 — …», one row per test with the same text, or «T5/T9») counts
 # one per test, in either family (ELENCO-TN). Counterproof: the id part read as one test
 printf 'test-data: T7, T8 — other names — collide\tACCEPT\t0\ntest-data: T7, T8 — other names — collide\tACCEPT\t0\n' > "$HK/log/09-test-red.deviazioni-test"
 printf 'defective-test: T5/T9 — shared-state — DATI resta modificata\tACCEPT\t0\n' > "$HK/log/11-implement.deviazioni-impl"

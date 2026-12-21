@@ -415,7 +415,7 @@ uses it (`workers/<fase>.md`, `autore.md`, `revisori.md`, `formato-1.md`, `fresc
 | One round of the small plan review and its escalation E1 (a blocker, more than 2 major, a partial reply) | `plan-check.sh e1` | `plan-check.test.sh` |
 | `Size request:` only `full` (the model may only ask for more weight, R3) | `plan-check.sh lint` | `plan-check.test.sh` |
 | T2 on the approved plan and the reopening E2; T3 after implement/fix (E3); gates and review (E4, E5); `taglia.txt` append-only and one-way; one lane; no FIX with the small size; `--full` with `--light` = usage | `driver.py run` (`taglia_passo`) | `driver.test.sh` §13 |
-| A file declared new in a folder that does not exist yet (T3 of the benchmark) | `plan-check.sh lint2` (`path_ok`) | `plan-check.test.sh`, `guard.test.sh` (scope), `test-review-surface.sh` (single files of a new folder) |
+| A file declared new in a folder that does not exist yet | `plan-check.sh lint2` (`path_ok`) | `plan-check.test.sh`, `guard.test.sh` (scope), `test-review-surface.sh` (single files of a new folder) |
 | `piano.taglia` in `maat.json` needs `"harness": ">=1.7"` (S11) | `maat-config.py valida` | `maat-config.test.sh` |
 | Fix budget (`n<3`, `k<1`) (FIC «Worker fix») | `cycle-state.sh` row 11b | `cycle-state.test.sh` |
 | Structured outcome: JSON valid for the schema, deviazioni/bloccato_su → STOP, the more conservative of prose and JSON wins (FIC «Worker mode», «Run directory») | `run-phase.sh` + `driver.py valida`; `cycle-state.sh` 7s/11s | `run-phase.test.sh` 6b, `driver.test.sh` §2, counterproof §6 |

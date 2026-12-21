@@ -1,4 +1,0 @@
-tests-undici: FAIL (eseguito) — 410 tests, 6 failed, 0 errors, 3 skipped
-controlli-undici: PASS (eseguito) — 2 entries run, 0 failed, 0 skipped
-gates: esito=FAIL chiave=9ed1b7e4e6f6cc09ac47859b8236921b6f6a9ce8275f5142291f7418d3e73284 evidence=/home/bench/bench4-run/home/copies/N5-maat-1/.claude/.ai-workflow/spec-decompress-backpressure.run/evidence/9ed1b7e4e6f6cc09ac47859b8236921b6f6a9ce8275f5142291f7418d3e73284
-exit=1 livello=std (test-red: the acceptance tests must be red)

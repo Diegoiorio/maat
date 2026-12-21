@@ -1,3 +1,0 @@
-2026-12-19T16:01:38Z · avvio · automatic size: T1 in the plan phase, T2 on the approved plan
-2026-12-19T16:18:10Z · P 01-plan · prova=sì (7 spec-plan-reviewer) · leggeri=0 · ultimo=-
-2026-12-19T16:18:11Z · T2 · Taglia: piena — files 5/3 · steps 8/6 · requirements 13/12 · api-contract: declared · fatti F1=5/3 F2=0/1 F3=8/6 F4=13/12 F5=6/10 F6=245/250 F7=0 F8=1 F9=0 F10=0 F11=0 F12=- F13=- F14=0 · piano: taglia=piena · metriche=1

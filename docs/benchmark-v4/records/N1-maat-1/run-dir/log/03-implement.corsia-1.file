@@ -1,6 +1,0 @@
-src/anyio/abc/_eventloop.py
-src/anyio/_backends/_asyncio.py
-src/anyio/_backends/_trio.py
-src/anyio/from_thread.py
-changelog.d/+portal-call-async.added.rst
-changelog.d/+portal-future-cancel.fixed.rst

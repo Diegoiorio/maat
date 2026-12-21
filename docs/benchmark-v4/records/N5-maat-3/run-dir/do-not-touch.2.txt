@@ -1,5 +1,0 @@
-lib/interceptor/decompress.js
-test/interceptors/decompress.js
-test/interceptors/decompress-backpressure.js
-docs/docs/api/Interceptors.md
-types/interceptors.d.ts

@@ -1,6 +1,0 @@
-git-browse.bats	works with linux and github
-git-browse.bats	works with linux and gitlab
-git-browse.bats	works with linux and bitbucket
-git-browse-ci.bats	works with linux and github
-git-browse-ci.bats	works with linux and gitlab
-git-browse-ci.bats	works with linux and bitbucket

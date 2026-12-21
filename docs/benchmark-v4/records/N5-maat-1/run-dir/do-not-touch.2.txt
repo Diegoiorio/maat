@@ -1,4 +1,0 @@
-lib/interceptor/decompress.js
-lib/handler/retry-handler.js
-test/interceptors/decompress.js
-test/interceptors/decompress-backpressure.js

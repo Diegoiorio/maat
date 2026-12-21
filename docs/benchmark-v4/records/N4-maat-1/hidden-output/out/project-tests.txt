@@ -1,4 +1,0 @@
-ok  	github.com/mikefarah/yq/v4	0.008s
-ok  	github.com/mikefarah/yq/v4/cmd	0.014s
-ok  	github.com/mikefarah/yq/v4/pkg/yqlib	0.278s
-ok  	github.com/mikefarah/yq/v4/test	0.006s
