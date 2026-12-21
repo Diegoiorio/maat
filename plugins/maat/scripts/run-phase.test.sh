@@ -30,6 +30,8 @@ cat > "$T/claude" <<'EOF'
 printf '%s\n' "$@" > "$FAKE_OUT.args"
 echo "FIC_PHASE=$FIC_PHASE" > "$FAKE_OUT.env"
 echo "MAAT_CONFIG=${MAAT_CONFIG:-}" >> "$FAKE_OUT.env"
+echo "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-}" >> "$FAKE_OUT.env"   # 1.10.0
+[ -n "${FAKE_STDERR:-}" ] && echo "$FAKE_STDERR" >&2   # 1.10.0: what Claude Code prints on stderr (the wait cap)
 nc=$(( $(cat "$FAKE_OUT.calls" 2>/dev/null || echo 0) + 1 )); echo "$nc" > "$FAKE_OUT.calls"
 cat > "$FAKE_OUT.stdin"; cp "$FAKE_OUT.stdin" "$FAKE_OUT.stdin.$nc"
 if [ -f "$FAKE_OUT.gates-done" ]; then echo si; else echo no; fi > "$FAKE_OUT.gates-at-start.$nc"
@@ -885,6 +887,28 @@ check "  e nessun gate (non e' un OK), impronta NON riregistrata" '[ ! -f "$TRUN
 sed -i "s/somma(2, 2) == 4/somma(1, 2) == 3/" "$FIC_REPO/modules/api/tests/test_calc.py"
 FAKE_CMD='printf "\ndef test_terzo():\n    assert True\n" >> "$FIC_REPO/modules/api/tests/test_calc.py"' FAKE_OUT="$T/73c-fix" bash "$RP" "$TRUN" 73c-fix "$T/prompt.md" 2>/dev/null </dev/null
 check "  di nuovo un aiutante dopo la riregistrazione: la base resta test-red (tests.red.txt) → OK" '[ "$(sed -n 1p "$TRUN/log/73c-fix.esito")" = "ESITO FASE x: OK — finto" ] && grep -q "funzioni dei test di accettazione invariate da test-red (test_somma)" "$TRUN/log/73c-fix.esito"'
+# 1.10.0 (STOP REASON KEPT): a phase that had stopped on its own. Prescribed change (file in scrive:, test_somma the
+# same) -> the STOP of the phase unchanged, the AVVISO, no fingerprint recorded (pilot: Rust tests inline in source files
+# the plan writes, a STOP «test-defective T5» shown as «acceptance tests changed»). Function changed -> the deviation
+# first, then «the phase had already stopped: <its reason>».
+FSTOP='{"type":"result","result":"ESITO FASE x: STOP — bloccato finto T1","structured_output":{"fase":"fix","esito":"STOP","motivo":"bloccato finto T1","deviazioni":[],"bloccato_su":"T1 non soddisfacibile","file":[],"gate_interni":[],"finding":[]}}'
+cp "$FIC_REPO/modules/api/tests/test_calc.py" "$T/test_calc.py.prima-stop"; tx0=$(cat "$TRUN/test-red/tests.txt")
+FAKE_RESULT="$FSTOP" FAKE_CMD='printf "\ndef test_quinto():\n    assert True\n" >> "$FIC_REPO/modules/api/tests/test_calc.py"' FAKE_OUT="$T/73e-fix" bash "$RP" "$TRUN" 73e-fix "$T/prompt.md" 2>/dev/null </dev/null
+check "(1.10.0) fase gia' in STOP + modifica prescritta → resta lo STOP della fase, con l'AVVISO, nessuna deviazione" 'sed -n 1p "$TRUN/log/73e-fix.esito" | grep -q "STOP — bloccato finto T1" && ! grep -q "deviazione: test di accettazione modificati" "$TRUN/log/73e-fix.esito" && grep -q "^AVVISO: test di accettazione: modules/api/tests/test_calc.py cambiato, modifica prescritta dal piano" "$TRUN/log/73e-fix.esito"' "$(cat "$TRUN/log/73e-fix.esito")"
+check "  e impronta NON riregistrata, nessun gate (non e' un OK)" '[ "$(cat "$TRUN/test-red/tests.txt")" = "$tx0" ] && [ ! -f "$TRUN/log/73e-fix.gates" ]'
+cp "$T/test_calc.py.prima-stop" "$FIC_REPO/modules/api/tests/test_calc.py"
+FAKE_RESULT="$FSTOP" FAKE_CMD='sed -i "s/somma(1, 2) == 3/somma(2, 2) == 4/" "$FIC_REPO/modules/api/tests/test_calc.py"' FAKE_OUT="$T/73f-fix" bash "$RP" "$TRUN" 73f-fix "$T/prompt.md" 2>/dev/null </dev/null
+check "(1.10.0) fase gia' in STOP + funzione del test cambiata → deviazione, poi il motivo della fase" 'sed -n 1p "$TRUN/log/73f-fix.esito" | grep -q "^PHASE RESULT fix: STOP — deviazione: test di accettazione modificati dopo test-red (modules/api/tests/test_calc.py (test_somma)); .* · la fase si era già fermata: bloccato finto T1$"' "$(cat "$TRUN/log/73f-fix.esito")"
+cp "$T/test_calc.py.prima-stop" "$FIC_REPO/modules/api/tests/test_calc.py"
+# 1.10.0 (FOREGROUND SUBAGENTS): the subsession gets CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 (a value already set wins);
+# a STOP after Claude Code stopped a background subagent at its cap names it
+check "(1.10.0) sotto-sessione con CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1" 'grep -qx "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1" "$T/73e-fix.env"'
+CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=0 FAKE_OUT="$T/73g-fix" bash "$RP" "$TRUN" 73g-fix "$T/prompt.md" 2>/dev/null </dev/null
+check "  un valore gia' impostato resta (0)" 'grep -qx "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=0" "$T/73g-fix.env"'
+FAKE_STDERR='Background tasks still running 10m after the last turn (subagent "x"); stopping them.' FAKE_RESULT='{"type":"result","result":"aspetto il sotto-agente"}' FAKE_OUT="$T/73h-fix" bash "$RP" "$TRUN" 73h-fix "$T/prompt.md" 2>/dev/null </dev/null
+check "(1.10.0) nessun blocco JSON dopo il limite di attesa di Claude Code → lo STOP lo dice" 'sed -n 1p "$TRUN/log/73h-fix.esito" | grep -q "STOP — .*nessun blocco JSON.* · Claude Code ha fermato un sotto-agente in background della fase al limite di attesa"' "$(cat "$TRUN/log/73h-fix.esito")"
+FAKE_RESULT='{"type":"result","result":"aspetto il sotto-agente"}' FAKE_OUT="$T/73i-fix" bash "$RP" "$TRUN" 73i-fix "$T/prompt.md" 2>/dev/null </dev/null
+check "  senza quella riga nello stderr lo STOP resta quello di sempre" 'sed -n 1p "$TRUN/log/73i-fix.esito" | grep -q "STOP — .*nessun blocco JSON" && ! grep -q "limite di attesa" "$TRUN/log/73i-fix.esito"' "$(cat "$TRUN/log/73i-fix.esito")"
 cp "$TSP" "$T/w3/spec-t.prima-fuori"
 sed -i 's/^scrive: `modules\/api\/app\/calc.py`, `modules\/api\/tests\/test_calc.py`$/scrive: `modules\/api\/app\/calc.py`/' "$TSP"
 FAKE_CMD='printf "\ndef test_quarto():\n    assert True\n" >> "$FIC_REPO/modules/api/tests/test_calc.py"' FAKE_OUT="$T/73d-fix" bash "$RP" "$TRUN" 73d-fix "$T/prompt.md" 2>/dev/null </dev/null
