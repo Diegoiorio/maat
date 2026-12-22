@@ -97,8 +97,20 @@ Before each Bash or PowerShell command Claude Code asks you to confirm, with the
 - publishes a package or merges on GitHub.
 
 It reads the text of the command: it is a safety net against mistakes, not a sandbox. It never blocks and never approves
-on its own: it only makes sure you are asked. If it cannot run (no Python, a broken configuration) it asks on every
-command, and says why. In a session that skips permissions (`--dangerously-skip-permissions`) nobody is asked.
+on its own: it only makes sure you are asked.
+
+Its limits:
+
+- if the guard starts but cannot do its check (no Python, a broken `.claude/maat.json`), it asks on every command and
+  says why;
+- if Claude Code cannot start the guard at all, it reports an error in its debug log and **runs the command without
+  asking**: this is how Claude Code treats a hook that fails, and a plugin cannot change it. We saw it in a sandbox that
+  made the plugin data folder read-only;
+- in a session that skips permissions (`--dangerously-skip-permissions`) nobody is asked, and in a session with no
+  person (`claude -p`) we have not verified what happens to a confirmation request.
+
+To check it in your project: ask Claude to run `git push`. You must see a confirmation request with the reason
+«Maat guard».
 
 Optional rules for your project, in `.claude/maat.json` (regular expressions, case-insensitive):
 
