@@ -15,20 +15,27 @@ enough. Write to the user, and write the record, in the language of the request.
 ## Progress file
 
 If `.maat/status.json` exists when you start, a tool is showing this change's progress (for example Maat Studio). Keep the
-file current: overwrite it when a step starts, when you wait for the user, and when you stop. Do not create it if it does
-not exist. One line of JSON is enough:
+file current: overwrite it when a step starts, when you finish a point of the plan, when you wait for the user, and when you
+stop. Do not create it if it does not exist. One line of JSON is enough:
 
 ```json
-{"step": "plan", "state": "running", "note": "one short line, in the language of the request"}
+{"step": "plan", "state": "running", "note": "one short line, in the language of the request", "now": "what you are doing right now"}
 ```
 
-- `step`: `plan`, `code`, `review`, `try`, `done`. `state`: `running`, `waiting`, `stopped`, `done`.
-- When you wait for the user, add `question` and `options` (a list of `{"label", "detail", "recommended"}`), and ask the
-  same in the chat: the user may answer by typing one of the labels.
-- In the plan, add `files` with the paths you expect to touch, and `delicate` (one word) if the change touches money,
-  permissions, personal data, deletion or a database schema.
+- `step`: `plan`, `code`, `review`, `try`, `done`. `state`: `running`, `waiting`, `stopped`, `done`. Keep the other fields
+  you wrote before, unless they are no longer true.
+- If the file has `depth` when you start, it sets how many questions the plan asks: `minimal` only what you cannot do
+  without, `medium` also edge cases, errors, existing data and permissions, `deep` also alternatives and risks of the
+  request itself. Without it, as below.
+- When you wait for the user, add `questions`: a list of `{"id", "text", "why", "options": [{"label", "detail",
+  "recommended"}], "multi"}`, and ask the same in the chat **as plain text, not with an interactive question tool**: the
+  answer may arrive typed, or as a line telling you to read `.maat/studio/answers.md`.
+- In the plan, add `files` with the paths you expect to touch, `delicate` (one word) if the change touches money,
+  permissions, personal data, deletion or a database schema, and `todo`: the points of the plan, as `{"text", "done"}`.
+  Mark them done as you go.
+- When you run the tests, add `tests`: `{"passed", "failed", "note"}`.
 - During the real use, if the application runs at a local address, add `preview` with it.
-- Before the record, write `{"step": "done", "state": "done"}`.
+- Before the record, write `{"step": "done", "state": "done", "summary": "two or three lines: what was done and how it was verified"}`.
 
 If the request is a small change with no consequences (a text, a colour, a rename), say that it does not need this command,
 make it, test it, and stop there.

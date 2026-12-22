@@ -20,7 +20,7 @@ class Plugin(unittest.TestCase):
         self.assertEqual(tags, {version, "1.10.0"})  # this one, and the one to go back to
 
     def test_front_matter(self):
-        for path, name in [("skills/change/SKILL.md", "change"), ("skills/review/SKILL.md", "review"), ("agents/reviewer.md", "reviewer")]:
+        for path, name in [("skills/change/SKILL.md", "change"), ("skills/review/SKILL.md", "review"), ("skills/spec/SKILL.md", "spec"), ("agents/reviewer.md", "reviewer")]:
             head = read("plugins", "maat", *path.split("/")).split("---")[1]
             self.assertIn("\nname: %s\n" % name, head)
             self.assertIn("\ndescription: ", head)

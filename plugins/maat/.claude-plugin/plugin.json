@@ -1,6 +1,6 @@
 {
   "name": "maat",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "Controlled AI development for Claude Code: a short plan, an independent review and a real try for delicate changes, with a guard on dangerous commands.",
   "author": {
     "name": "Diego Iorio",
