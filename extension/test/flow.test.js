@@ -1,0 +1,165 @@
+'use strict';
+// Il giro delle specifiche con un VS Code finto: idea → domande di Claude → risposte → specifica → task → test.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const Module = require('module');
+const { execFileSync } = require('child_process');
+const { fakeVscode } = require('./helpers');
+const S = require('../lib/studio');
+
+const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+const last = f => f.posted.filter(m => m.type === 'model').pop().data;
+
+test('specifiche: domande, risposte dal pannello, task dalla specifica, test, messaggi a Claude', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-flow-'));
+  const repo = path.join(root, 'negozio');
+  fs.mkdirSync(repo);
+  sh(root, 'init', '-q', '-b', 'main', repo);
+  sh(repo, 'config', 'user.email', 't@example.com'); sh(repo, 'config', 'user.name', 'T');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'inizio');
+
+  const answers = [];
+  const f = fakeVscode(repo, answers);
+  const orig = Module._load;
+  Module._load = function (req, ...rest) { return req === 'vscode' ? f.vscode : orig.call(this, req, ...rest); };
+  const ext = require('../extension.js');
+  const subs = [];
+  ext.activate({ subscriptions: subs, extensionUri: f.vscode.Uri.file(path.join(__dirname, '..')), globalState: { get: (k, d) => d, update: async () => {} } });
+  const refresh = () => f.vscode._cmds['maatStudio.refresh']();
+  try {
+    await f.vscode._cmds['maatStudio.open']();
+    await f.send({ type: 'ready' });
+    await refresh();
+
+
+
+    // 1. bozza salvata dal pannello
+    await f.send({ type: 'saveDraft', project: repo, tmp: 'n1', draft: { kind: 'guided', fields: { title: 'Coupon una volta sola' } } });
+    const saved = f.posted.find(m => m.type === 'draftSaved' && m.tmp === 'n1');
+    assert.ok(saved && saved.id, 'il pannello riceve l\'id della bozza');
+
+    // 2. «Fammi le domande», profondità massima
+    await f.send({ type: 'action', action: 'specStart', project: repo, arg: { draft: { id: saved.id, kind: 'guided', fields: { title: 'Coupon una volta sola', goal: 'Ogni coupon vale una volta per cliente.' } }, how: 'questions', depth: 'deep' } });
+    assert.strictEqual(f.terminals.length, 1);
+    const dt = f.terminals[0];
+    const briefRel = `.maat/studio/drafts/${saved.id}/brief.md`;
+    const [o1, sid, a1] = dt.creationOptions.shellArgs;
+    assert.strictEqual(o1, '--session-id', 'ogni bozza ha la sua sessione di Claude');
+    assert.match(sid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.strictEqual(a1, `/maat:spec ${briefRel}`);
+    assert.strictEqual(dt.creationOptions.cwd, repo, 'la specifica si prepara nella cartella principale');
+    assert.strictEqual(dt.creationOptions.env.MAAT_STUDIO_TASK, `d:${saved.id}`);
+    const brief = fs.readFileSync(path.join(repo, ...briefRel.split('/')), 'utf8');
+    assert.match(brief, /^---\ndepth: deep\nmode: questions\n---/);
+    assert.match(brief, /# Coupon una volta sola/);
+    assert.strictEqual(sh(repo, 'status', '--porcelain'), '', 'la cartella delle bozze è fuori da git');
+    let d = last(f).projects[0].drafts[0];
+    assert.strictEqual(d.st, 'run');
+    assert.strictEqual(last(f).projects[0].drafts.length, 1, 'stessa bozza, non una seconda');
+
+    // 3. Claude chiede; arriva la notifica; si risponde dal pannello
+    const dir = path.join(repo, '.maat', 'studio', 'drafts', saved.id);
+    S.writeJson(path.join(dir, 'status.json'), { step: 'questions', state: 'waiting', note: 'Due cose da decidere', questions: [{ id: 'chi', text: 'Vale anche per gli ospiti?', why: 'cambia dove si salva l\'uso', options: [{ label: 'Sì, per email', recommended: true }, { label: 'No' }] }, { id: 'msg', text: 'Testo del messaggio?' }], suggestions: [{ kind: 'missing', text: 'Manca cosa succede ai coupon aziendali' }] });
+    await refresh();
+    d = last(f).projects[0].drafts[0];
+    assert.strictEqual(d.st, 'you');
+    assert.strictEqual(d.questions.length, 2);
+    assert.strictEqual(d.suggestions[0].text, 'Manca cosa succede ai coupon aziendali');
+    assert.ok(f.shown.some(s => /domande sulla specifica/.test(s)), 'notifica quando Claude aspetta');
+    await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'draft', id: saved.id, answers: { chi: { choice: ['Sì, per email'] }, msg: { text: 'Hai già usato questo coupon' } }, extra: { suggestions: ['Manca cosa succede ai coupon aziendali'], note: '' } } });
+    const ans = fs.readFileSync(path.join(dir, 'answers.md'), 'utf8');
+    assert.match(ans, /Scelta: Sì, per email/);
+    assert.match(ans, /Risposta: Hai già usato questo coupon/);
+    assert.match(ans, /## Suggerimenti accettati/);
+    assert.deepStrictEqual(dt.sent, [`Ho risposto nel pannello di Maat Studio: leggi .maat/studio/drafts/${saved.id}/answers.md e continua.`]);
+    assert.strictEqual(last(f).projects[0].drafts[0].st, 'run', 'dopo le risposte Claude riprende');
+    assert.ok(f.posted.some(m => m.type === 'answersSent' && m.key === `draft:${saved.id}`), 'il pannello svuota il modulo solo dopo la conferma');
+
+    // 3b. sessione chiusa (VS Code riaperto): le risposte non si perdono, Claude riprende LA SUA sessione e le legge
+    dt.dispose();
+    S.writeJson(path.join(dir, 'status.json'), { step: 'questions', state: 'waiting', questions: [{ id: 'q3', text: 'E i coupon scaduti?' }] });
+    await refresh();
+    assert.strictEqual(last(f).projects[0].drafts[0].st, 'you');
+    await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'draft', id: saved.id, answers: { q3: { text: 'Rifiutati' } } } });
+    assert.strictEqual(f.terminals.length, 2, 'una sessione ripresa');
+    const dt2 = f.terminals[1];
+    assert.deepStrictEqual(dt2.creationOptions.shellArgs, ['--resume', sid, `Ho risposto nel pannello di Maat Studio: leggi .maat/studio/drafts/${saved.id}/answers.md e continua.`]);
+    assert.match(fs.readFileSync(path.join(dir, 'answers.md'), 'utf8'), /Risposta: Rifiutati/);
+
+    // 4. specifica pronta → task
+    fs.writeFileSync(path.join(dir, 'spec.md'), '# Coupon una volta sola\n\n## Criteri di accettazione\n\n- [ ] il secondo uso mostra un errore\n');
+    S.writeJson(path.join(dir, 'status.json'), { step: 'done', state: 'done' });
+    await refresh();
+    assert.strictEqual(last(f).projects[0].drafts[0].st, 'ready');
+    assert.ok(f.shown.some(s => /specifica «Coupon una volta sola» è pronta/.test(s)));
+    await f.send({ type: 'action', action: 'draftToTask', project: repo, arg: { id: saved.id, depth: 'minimal' } });
+    assert.strictEqual(f.terminals.length, 3);
+    const tt = f.terminals[2];
+    assert.deepStrictEqual(tt.creationOptions.shellArgs, ['/maat:change .maat/studio/spec.md']);
+    const wt = tt.creationOptions.cwd;
+    assert.strictEqual(fs.readFileSync(path.join(wt, '.maat', 'studio', 'spec.md'), 'utf8'), fs.readFileSync(path.join(dir, 'spec.md'), 'utf8'));
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'status.json'), 'utf8')).depth, 'minimal');
+    assert.strictEqual(sh(wt, 'status', '--porcelain'), '');
+    assert.strictEqual(dt2.exitStatus && dt2.exitStatus.code, 0, 'la sessione della specifica si chiude');
+    let p = last(f).projects[0];
+    const t = p.tasks[0];
+    assert.strictEqual(t.title, 'Coupon una volta sola');
+    assert.strictEqual(t.hasSpec, true);
+    assert.strictEqual(p.drafts[0].st, 'task');
+    assert.strictEqual(p.drafts[0].taskId, t.id);
+
+    // 5. domande del piano con il modulo, e un messaggio libero su una riga sola
+    S.writeJson(path.join(wt, '.maat', 'status.json'), { step: 'plan', state: 'waiting', questions: [{ id: 'q1', text: 'Tabella nuova o colonna?', options: ['Tabella', 'Colonna'] }] });
+    await refresh();
+    assert.strictEqual(last(f).projects[0].tasks[0].st, 'you');
+    await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'task', id: t.id, answers: { q1: { choice: ['Tabella'] } } } });
+    assert.match(fs.readFileSync(path.join(wt, '.maat', 'studio', 'answers.md'), 'utf8'), /Scelta: Tabella/);
+    assert.strictEqual(tt.sent.pop(), 'Ho risposto nel pannello di Maat Studio: leggi .maat/studio/answers.md e continua.');
+    await f.send({ type: 'action', action: 'say', project: repo, id: t.id, arg: { text: 'riga uno\nriga due' } });
+    assert.strictEqual(tt.sent.pop(), 'riga uno riga due', 'un a capo invierebbe il messaggio a metà');
+    // un clic su un'opzione rimette subito la task al lavoro
+    S.writeJson(path.join(wt, '.maat', 'status.json'), { step: 'plan', state: 'waiting', note: 'Approvi il piano?', todo: [{ text: 'tabella', done: false }] });
+    await refresh();
+    await f.send({ type: 'action', action: 'answer', project: repo, id: t.id, arg: 'Approvo il piano: procedi.' });
+    assert.strictEqual(tt.sent.pop(), 'Approvo il piano: procedi.');
+    const st1 = JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'status.json'), 'utf8'));
+    assert.strictEqual(st1.state, 'running');
+    assert.deepStrictEqual(st1.todo, [{ text: 'tabella', done: false }], 'il resto dello stato resta');
+
+    // 6. test della task con il comando del progetto
+    await S.saveSettings(repo, { testCommand: 'node -e "console.log(\'2 passed\')"' });
+    await refresh();
+    await f.send({ type: 'action', action: 'runTests', project: repo, id: t.id });
+    p = last(f).projects[0];
+    const run = p.tasks[0].testRuns.pop();
+    assert.strictEqual(run.ok, true);
+    assert.strictEqual(run.passed, 2);
+    assert.ok(p.events.some(e => e.type === 'tests' && e.task === t.id && e.ok));
+
+    // 7. «Avvia subito la task» da testo libero
+    await f.send({ type: 'action', action: 'specStart', project: repo, arg: { draft: { kind: 'free', fields: {}, free: '# Esporta CSV\n\nObiettivo: dare gli ordini al commercialista.' }, how: 'task', depth: 'medium', mode: 'change' } });
+    assert.strictEqual(f.terminals.length, 4);
+    assert.deepStrictEqual(f.terminals[3].creationOptions.shellArgs, ['/maat:change .maat/studio/spec.md']);
+    p = last(f).projects[0];
+    const t2 = p.tasks.find(x => x.title === 'Esporta CSV');
+    assert.ok(t2, 'task con il titolo della specifica');
+    assert.match(fs.readFileSync(path.join(t2.worktree, '.maat', 'studio', 'spec.md'), 'utf8'), /Obiettivo: dare gli ordini/);
+    assert.strictEqual(p.drafts.find(x => x.taskId === t2.id).st, 'task');
+
+    // 8. cronologia: ogni passo ha lasciato una traccia leggibile
+    const types = p.events.map(e => e.type);
+    for (const ty of ['spec', 'status', 'answer', 'created', 'tests']) assert.ok(types.includes(ty), `evento ${ty}`);
+    assert.ok(!f.shown.some(s => String(s).startsWith('ERRORE')), f.shown.join('\n'));
+
+    // 9. una bozza vuota non parte
+    const before = f.terminals.length;
+    await f.send({ type: 'action', action: 'specStart', project: repo, arg: { draft: { kind: 'free', free: '   ' }, how: 'questions' } }).catch(() => {});
+    assert.strictEqual(f.terminals.length, before);
+  } finally {
+    for (const s of subs) { try { s.dispose(); } catch { /* finto */ } }
+    Module._load = orig;
+  }
+});

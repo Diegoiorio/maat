@@ -113,4 +113,43 @@ async function tempCommit(repo, tree, parents) {
 
 async function revParse(repo, ref) { return out(repo, ['rev-parse', ref]); }
 
-module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, revParse };
+// Righe aggiunte e tolte per file, dal punto di partenza alla cartella di lavoro (commit + modifiche non committate).
+// I file nuovi non ancora in git contano tutte le loro righe come aggiunte.
+async function lineStats(worktree, base, untracked = []) {
+  const fs = require('fs');
+  const stats = new Map();
+  const mb = await git(worktree, ['merge-base', 'HEAD', base], { allowFail: true });
+  if (mb.code === 0) {
+    const r = await git(worktree, ['diff', '--numstat', '--no-renames', mb.stdout.trim()], { allowFail: true });
+    for (const line of r.stdout.split(/\r?\n/)) {
+      const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
+      if (m) stats.set(m[3], { add: m[1] === '-' ? null : Number(m[1]), del: m[2] === '-' ? null : Number(m[2]) });
+    }
+  }
+  for (const f of untracked) {
+    if (stats.has(f)) continue;
+    try {
+      const p = path.join(worktree, f), st = fs.statSync(p);
+      if (st.size > 2 * 1024 * 1024) { stats.set(f, { add: null, del: 0 }); continue; }
+      const b = fs.readFileSync(p);
+      stats.set(f, b.includes(0) ? { add: null, del: 0 } : { add: b.toString('utf8').split('\n').filter((l, i, a) => i < a.length - 1 || l).length, del: 0 });
+    } catch { /* cancellato nel frattempo */ }
+  }
+  return stats;
+}
+
+// Commit della task dal punto di partenza, il più recente prima.
+async function commits(worktree, base, max = 30) {
+  const mb = await git(worktree, ['merge-base', 'HEAD', base], { allowFail: true });
+  if (mb.code !== 0) return [];
+  const r = await git(worktree, ['log', `--max-count=${max}`, '--format=%h%x09%ct%x09%s', `${mb.stdout.trim()}..HEAD`], { allowFail: true });
+  return r.stdout.split(/\r?\n/).filter(Boolean).map(l => { const [hash, ct, ...s] = l.split('\t'); return { hash, at: Number(ct) * 1000, subject: s.join('\t') }; });
+}
+
+// File tracciati del repository, per i suggerimenti nel campo «Dove».
+async function trackedFiles(repo, max = 4000) {
+  const r = await git(repo, ['ls-files'], { allowFail: true });
+  return r.stdout.split(/\r?\n/).filter(Boolean).slice(0, max);
+}
+
+module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, revParse, lineStats, commits, trackedFiles };

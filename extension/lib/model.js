@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const G = require('./git');
+const S = require('./studio');
 
 const STEPS = ['plan', 'code', 'review', 'try', 'done'];
 const STATE_MAP = { running: 'run', waiting: 'you', stopped: 'stop', done: 'done' };
@@ -24,13 +25,16 @@ async function saveRegistry(repo, reg) {
 }
 
 // Esclude i file di lavoro di Maat Studio da git, per tutti i worktree, senza toccare .gitignore.
+const EXCLUDE = ['.maat/status.json', '.maat/studio/'];
 async function ensureExcluded(repo) {
   const p = path.join(await G.commonDir(repo), 'info', 'exclude');
   let t = ''; try { t = fs.readFileSync(p, 'utf8'); } catch { /* nuovo */ }
-  if (!t.includes('.maat/status.json')) {
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, t + (t && !t.endsWith('\n') ? '\n' : '') + '# Maat Studio\n.maat/status.json\n');
-  }
+  const have = new Set(t.split(/\r?\n/).map(l => l.trim()));
+  const missing = EXCLUDE.filter(x => !have.has(x));
+  if (!missing.length) return;
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const head = have.has('# Maat Studio') ? '' : '# Maat Studio\n';
+  fs.writeFileSync(p, t + (t && !t.endsWith('\n') ? '\n' : '') + head + missing.join('\n') + '\n');
 }
 
 // ---------- stato scritto da /maat:change ----------
@@ -41,10 +45,15 @@ function readStatus(worktree) {
   } catch { return null; }
 }
 
-function findRecord(worktree, since) {
+function recordNames(worktree) {
+  try { return fs.readdirSync(path.join(worktree, '.maat')).filter(f => f.endsWith('.md')); } catch { return []; }
+}
+
+// Il registro scritto da /maat:change per QUESTA task: si saltano quelli già presenti al checkout (skip).
+function findRecord(worktree, since, skip = []) {
   try {
     const dir = path.join(worktree, '.maat');
-    const hits = fs.readdirSync(dir).filter(f => f.endsWith('.md'))
+    const hits = fs.readdirSync(dir).filter(f => f.endsWith('.md') && !skip.includes(f))
       .map(f => ({ f: path.join(dir, f), t: fs.statSync(path.join(dir, f)).mtimeMs }))
       .filter(x => x.t >= since).sort((a, b) => b.t - a.t);
     return hits.length ? hits[0].f : null;
@@ -56,7 +65,8 @@ function derivePhases({ status, record, alive, waitingFor, merged }) {
   if (merged) return { phase: STEPS.map(() => 'done'), st: 'merged', at: 4 };
   if (waitingFor) return { phase: ['block', 'todo', 'todo', 'todo', 'todo'], st: 'block', at: 0 };
   const stepIdx = status && STEPS.includes(status.step) ? STEPS.indexOf(status.step) : 0;
-  if (record || (status && (status.step === 'done' || status.state === 'done'))) {
+  // Il registro basta se lo stato manca o Claude è almeno alla revisione (la skill 2.0 non scrive «done»).
+  if ((status && (status.step === 'done' || status.state === 'done')) || (record && (!status || STEPS.indexOf(status.step) >= 2))) {
     return { phase: STEPS.map(() => 'done'), st: 'done', at: 4 };
   }
   let cur = status ? (STATE_MAP[status.state] || 'run') : 'run';
@@ -68,6 +78,7 @@ function derivePhases({ status, record, alive, waitingFor, merged }) {
 function stateText(t) {
   const s = t.status || {};
   if (t.st === 'merged') return 'Unita in ' + t.base;
+  if (t.st === 'block' && t.startError) return `Non è partita: ${t.startError}`;
   if (t.st === 'block') return `Aspetta che sia unita «${t.waitingForTitle}»`;
   if (t.st === 'done') return 'Fatta · pronta da unire';
   if (t.st === 'stop' && !t.alive && !(s.state === 'stopped')) return 'Sessione di Claude chiusa';
@@ -139,40 +150,129 @@ async function simulate(repo, base, ordered) {
   return results;
 }
 
+// ---------- percentuale di completamento ----------
+// Peso delle fasi: piano 15, codice e test 45, revisione 20, prova reale 15, registro 5.
+const PHASE_START = [0, 15, 60, 80, 95], PHASE_WEIGHT = [15, 45, 20, 15, 5];
+function percent(t) {
+  if (t.st === 'merged' || t.st === 'done') return 100;
+  if (t.st === 'block') return 0;
+  const at = Math.max(0, Math.min(4, t.at || 0)), s = t.status || {};
+  let inner = t.st === 'run' ? 0.25 : 0.5;
+  const todo = Array.isArray(s.todo) ? s.todo.filter(x => x && typeof x === 'object') : [];
+  if (at === 1 && todo.length) inner = todo.filter(x => x.done).length / todo.length;
+  let v = PHASE_START[at] + PHASE_WEIGHT[at] * inner;
+  if (typeof s.progress === 'number' && isFinite(s.progress)) v = Math.max(PHASE_START[at], Math.min(PHASE_START[at] + PHASE_WEIGHT[at], s.progress));
+  return Math.round(Math.max(0, Math.min(99, v)));
+}
+
+function projectPercent(tasks) {
+  if (!tasks.length) return null;
+  return Math.round(tasks.reduce((n, t) => n + t.percent, 0) / tasks.length);
+}
+
+// Tempo passato in ogni fase, dalla cronologia degli stati.
+function phaseTimes(events, now = Date.now()) {
+  const out = [0, 0, 0, 0, 0];
+  const st = events.filter(e => e.type === 'status' && STEPS.includes(e.step));
+  for (let i = 0; i < st.length; i++) {
+    const end = i + 1 < st.length ? st[i + 1].at : now;
+    if (st[i].state === 'running' || st[i].state === 'waiting') out[STEPS.indexOf(st[i].step)] += Math.max(0, end - st[i].at);
+  }
+  return out;
+}
+
+const list = (x, f) => Array.isArray(x) ? x.filter(f) : [];
+
 // ---------- raccolta completa di un progetto ----------
-async function collectProject(repo, { alive = new Set(), simulateMerges = true } = {}) {
+// deep: ricalcola anche righe cambiate e commit (più lenti); altrimenti li riprende da prev.
+async function collectProject(repo, { alive = new Set(), simulateMerges = true, deep = simulateMerges, prev = null } = {}) {
   const base = await G.mainBranch(repo);
   const reg = await loadRegistry(repo);
   const wts = await G.worktrees(repo);
+  const mainWt = wts[0] ? wts[0].path : repo;
   const byPath = new Map(wts.map(w => [path.normalize(w.path).toLowerCase(), w]));
+  const events = await S.readEvents(repo);
+  const settings = await S.loadSettings(repo);
+  const prevTask = id => prev && prev.tasks ? prev.tasks.find(x => x.id === id) : null;
   const tasks = [];
   for (const r of reg.tasks) {
     const wt = r.worktree && byPath.get(path.normalize(r.worktree).toLowerCase());
     const status = wt ? readStatus(r.worktree) : null;
-    const record = wt && r.created ? findRecord(r.worktree, r.created) : null;
-    const waitingFor = r.waitingFor && reg.tasks.find(x => x.id === r.waitingFor && !x.merged) ? r.waitingFor : null;
+    // Task della 0.1 senza elenco: valgono come già presenti i registri tracciati da git nel ramo principale.
+    const skip = wt ? (r.preRecords || (await G.out(r.worktree, ['ls-tree', '--name-only', base, '.maat/']).catch(() => '')).split(/\r?\n/).map(x => x.replace(/^\.maat\//, '')).filter(Boolean)) : [];
+    const record = wt && r.created ? findRecord(r.worktree, r.created, skip) : null;
+    const waitingFor = r.waitingFor && (r.startError || reg.tasks.find(x => x.id === r.waitingFor && !x.merged)) ? r.waitingFor : null;
     if (!wt && !r.merged && !waitingFor) continue; // worktree rimosso a mano: la task sparisce
     const d = derivePhases({ status, record, alive: alive.has(r.id), waitingFor, merged: r.merged });
     let files = [];
     if (wt) {
       try { files = (await G.changedFiles(r.worktree, base)).map(f => ({ ...f, planned: false })); } catch { files = []; }
     }
+    const pt = prevTask(r.id);
+    let stats = null, commits = [];
+    if (wt && (deep || !pt || pt.filesKey !== files.map(f => f.status + f.file).join('|'))) {
+      try { stats = await G.lineStats(r.worktree, base, files.filter(f => f.uncommitted && f.status === 'A').map(f => f.file)); } catch { stats = null; }
+      try { commits = await G.commits(r.worktree, base); } catch { commits = []; }
+    } else if (pt) {
+      stats = new Map(pt.files.filter(f => !f.planned).map(f => [f.file, { add: f.add, del: f.del }]));
+      commits = pt.commits || [];
+    }
+    const filesKey = files.map(f => f.status + f.file).join('|');
+    if (stats) for (const f of files) { const x = stats.get(f.file); if (x) { f.add = x.add; f.del = x.del; } }
     for (const p of (status && Array.isArray(status.files) ? status.files : [])) {
       if (typeof p === 'string' && !files.some(f => f.file === p)) files.push({ status: 'P', file: p, planned: true });
     }
+    let spec = null;
+    if (wt) { try { spec = fs.readFileSync(path.join(r.worktree, '.maat', 'studio', 'spec.md'), 'utf8'); } catch { /* richiesta breve */ } }
+    const s = status || {};
     const t = {
-      id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, mode: r.mode,
-      base, status, record, alive: alive.has(r.id), waitingFor, files, preview: (status && status.preview) || r.preview || null,
-      delicate: status && status.delicate ? status.delicate : null, ...d,
+      id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, mode: r.mode, depth: r.depth || null,
+      hasSpec: !!r.hasSpec, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null,
+      base, status, record, alive: alive.has(r.id), waitingFor, files, filesKey, commits, spec,
+      preview: s.preview || r.preview || null, delicate: s.delicate || null,
+      now: typeof s.now === 'string' ? s.now : null,
+      todo: list(s.todo, x => x && typeof x === 'object' && x.text).map(x => ({ text: String(x.text), done: !!x.done })),
+      tests: s.tests && typeof s.tests === 'object' ? { passed: Number.isFinite(s.tests.passed) ? s.tests.passed : null, failed: Number.isFinite(s.tests.failed) ? s.tests.failed : null, note: s.tests.note ? String(s.tests.note) : '' } : null,
+      summary: typeof s.summary === 'string' ? s.summary : null,
+      questions: S.questionsOf(status),
+      testRuns: await S.testRuns(repo, r.id),
+      ...d,
     };
+    t.recordText = null;
+    if (record) { try { t.recordText = fs.readFileSync(record, 'utf8').slice(0, 30000); } catch { /* sparito */ } }
     t.waitingForTitle = waitingFor ? (reg.tasks.find(x => x.id === waitingFor) || {}).title : null;
+    t.startError = r.startError || null;
     t.state = stateText(t);
+    t.percent = percent(t);
+    t.events = events.filter(e => e.task === r.id).slice(-60);
+    t.phaseTimes = phaseTimes(t.events);
+    t.adds = files.reduce((n, f) => n + (f.add || 0), 0);
+    t.dels = files.reduce((n, f) => n + (f.del || 0), 0);
     tasks.push(t);
+  }
+  const drafts = [];
+  for (const dr of await S.listDrafts(repo)) {
+    const key = 'd:' + dr.id;
+    const ds = S.draftState(mainWt, dr, alive.has(key));
+    if (ds.st === 'task' && !tasks.some(t => t.id === dr.taskId)) continue; // la task nata dalla bozza è stata tolta
+    const s = ds.status || {};
+    drafts.push({
+      ...dr, st: ds.st, status: ds.status, spec: ds.spec, dir: ds.dir, alive: alive.has(key),
+      questions: S.questionsOf(ds.status),
+      ideas: list(s.ideas, x => x && typeof x === 'object' && x.title).map(x => ({ title: String(x.title), detail: String(x.detail || ''), pros: String(x.pros || ''), cons: String(x.cons || ''), recommended: !!x.recommended })),
+      suggestions: list(s.suggestions, x => x && (typeof x === 'string' || x.text)).map(x => typeof x === 'string' ? { kind: 'idea', text: x } : { kind: String(x.kind || 'idea'), text: String(x.text) }),
+      note: typeof s.note === 'string' ? s.note : null,
+      events: events.filter(e => e.draft === dr.id).slice(-40),
+    });
   }
   const links = overlaps(tasks);
   const ordered = mergeOrder(tasks);
   const sim = simulateMerges ? await simulate(repo, base, ordered) : {};
-  return { repo, name: path.basename(repo), base, tasks, links, order: ordered.map(t => t.id), sim };
+  const testCommand = settings.testCommand || S.detectTestCommand(mainWt);
+  return {
+    repo, name: path.basename(repo), base, tasks, drafts, links, order: ordered.map(t => t.id), sim,
+    percent: projectPercent(tasks), events: events.slice(-120), testCommand, testCommandAuto: !settings.testCommand,
+  };
 }
 
 // ---------- utilità per creare task ----------
@@ -204,6 +304,6 @@ function predictOverlap(request, tasks) {
 }
 
 module.exports = {
-  STEPS, loadRegistry, saveRegistry, ensureExcluded, readStatus, findRecord, derivePhases, stateText, overlaps, mergeOrder,
-  simulate, snapshotCommit, collectProject, slug, titleFrom, predictOverlap,
+  STEPS, loadRegistry, saveRegistry, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder,
+  simulate, snapshotCommit, collectProject, slug, titleFrom, predictOverlap, percent, projectPercent, phaseTimes,
 };

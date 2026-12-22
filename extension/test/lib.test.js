@@ -52,7 +52,10 @@ test('fasi dallo stato di Maat, sessione chiusa, registro', async () => {
   assert.strictEqual(p.tasks[0].st, 'you');
   fs.writeFileSync(path.join(t.worktree, '.maat', '2026-12-22-iva.md'), '# Registro\n');
   p = await M.collectProject(repo, { alive: new Set([t.id]) });
-  assert.strictEqual(p.tasks[0].st, 'done');
+  assert.strictEqual(p.tasks[0].st, 'you', 'durante il piano un registro non chiude la task');
+  A.writeStatus(t.worktree, { step: 'try', state: 'running' });
+  p = await M.collectProject(repo, { alive: new Set([t.id]) });
+  assert.strictEqual(p.tasks[0].st, 'done', 'dalla revisione in poi il registro basta');
 });
 
 test('file in comune: modificati e previsti dal piano', async () => {

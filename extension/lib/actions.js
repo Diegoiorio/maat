@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const G = require('./git');
 const M = require('./model');
+const S = require('./studio');
 
 class UserError extends Error {}
 
@@ -15,9 +16,11 @@ function writeStatus(worktree, obj) {
 
 async function mainWorktree(repo) { return (await G.worktrees(repo))[0].path; }
 
-async function uniqueBranch(repo, s) {
+// taken: rami già promessi ad altre task del registro (quelle in attesa non hanno ancora il ramo in git).
+async function uniqueBranch(repo, s, taken = new Set()) {
   for (let i = 1; i < 100; i++) {
     const b = i === 1 ? `maat/${s}` : `maat/${s}-${i}`;
+    if (taken.has(b)) continue;
     const r = await G.git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true });
     if (r.code !== 0) return b;
   }
@@ -33,21 +36,43 @@ function uniqueDir(repo, s) {
   throw new UserError('Troppe cartelle con lo stesso nome');
 }
 
-function initialStatus(mode) {
-  return mode === 'free'
+const DEPTHS = ['minimal', 'medium', 'deep'];
+
+function initialStatus(mode, depth) {
+  const st = mode === 'free'
     ? { step: 'code', state: 'running', note: 'Claude lavora senza piano Maat' }
     : { step: 'plan', state: 'running', note: 'Claude legge il codice e prepara il piano' };
+  if (mode !== 'free' && DEPTHS.includes(depth)) st.depth = depth;
+  return st;
+}
+
+// La specifica della task, dentro il suo worktree e fuori da git (.maat/studio/ è escluso).
+const SPEC_REL = '.maat/studio/spec.md';
+function writeSpec(wt, spec) {
+  const p = path.join(wt, ...SPEC_REL.split('/'));
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, spec.endsWith('\n') ? spec : spec + '\n');
 }
 
 async function addWorktree(repo, task, startPoint) {
   const wt = uniqueDir(repo, task.branch.replace(/^maat\//, ''));
   await G.git(repo, ['worktree', 'add', '-b', task.branch, wt, startPoint]);
-  writeStatus(wt, initialStatus(task.mode));
+  // I registri già presenti al checkout sono di altre task (entrati in git con le loro unioni).
+  task.preRecords = M.recordNames(wt);
+  writeStatus(wt, initialStatus(task.mode, task.depth));
+  if (task.hasSpec) writeSpec(wt, task.request);
   return wt;
 }
 
+// Gli argomenti con cui avviare Claude per la task.
+function claudeArgs(t) {
+  if (t.mode === 'free') return [t.hasSpec ? `Leggi la specifica in ${SPEC_REL} e realizzala.` : t.request];
+  return [`/maat:change ${t.hasSpec ? SPEC_REL : t.request}`];
+}
+
 // Crea la task. fromTaskId: parte dal ramo di quella task. waitForId: non parte finché quella non è unita.
-async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null }) {
+// spec: true se request è una specifica in markdown (va in .maat/studio/spec.md); depth: minimal|medium|deep.
+async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null }) {
   if (!request || !request.trim()) throw new UserError('Scrivi cosa deve cambiare');
   const repo = await mainWorktree(repoIn);
   await M.ensureExcluded(repo);
@@ -56,7 +81,8 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
   const task = {
     id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     title: (title || M.titleFrom(request)).trim(), request: request.trim(), mode,
-    branch: await uniqueBranch(repo, s), worktree: null, created: Date.now(), waitingFor: waitForId || null, merged: false,
+    branch: await uniqueBranch(repo, s, new Set(reg.tasks.filter(t => !t.merged).map(t => t.branch))), worktree: null, created: Date.now(), waitingFor: waitForId || null, merged: false,
+    hasSpec: !!spec, depth: DEPTHS.includes(depth) ? depth : null, draftId: draftId || null,
   };
   if (!waitForId) {
     let start = await G.mainBranch(repo);
@@ -69,6 +95,7 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
   }
   reg.tasks.push(task);
   await M.saveRegistry(repo, reg);
+  await S.logEvent(repo, { type: 'created', task: task.id, title: task.title, text: task.waitingFor ? 'Creata, in attesa di un\'altra task' : 'Creata: worktree e ramo pronti' });
   return task;
 }
 
@@ -81,12 +108,22 @@ async function startReady(repoIn) {
     if (!t.waitingFor || t.worktree) continue;
     const dep = reg.tasks.find(x => x.id === t.waitingFor);
     if (dep && !dep.merged) continue;
-    t.waitingFor = null;
-    t.worktree = await addWorktree(repo, t, await G.mainBranch(repo));
+    try {
+      // Il ramo si sceglie ora: nel frattempo un'altra task può aver preso lo stesso nome.
+      const ex = await G.git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${t.branch}`], { allowFail: true });
+      if (ex.code === 0) t.branch = await uniqueBranch(repo, M.slug(t.title), new Set(reg.tasks.filter(x => x !== t && !x.merged).map(x => x.branch)));
+      t.worktree = await addWorktree(repo, t, await G.mainBranch(repo));
+    } catch (e) {
+      t.startError = e.message; // la task resta in attesa con il motivo; le altre partono lo stesso
+      continue;
+    }
+    t.waitingFor = null; delete t.startError;
     t.created = Date.now();
     started.push(t);
+    await M.saveRegistry(repo, reg); // subito: un errore dopo non lascia worktree orfani
+    await S.logEvent(repo, { type: 'started', task: t.id, title: t.title, text: 'Partita: la task che aspettava è stata unita' });
   }
-  if (started.length) await M.saveRegistry(repo, reg);
+  if (reg.tasks.some(t => t.startError)) await M.saveRegistry(repo, reg);
   return started;
 }
 
@@ -131,6 +168,7 @@ async function mergeTask(repoIn, id) {
   const r = reg.tasks.find(x => x.id === id);
   r.merged = true; r.mergedAt = Date.now();
   await M.saveRegistry(repo, reg);
+  await S.logEvent(repo, { type: 'merged', task: id, title: t.title, text: `Unita in ${base}` });
   return { base, commit: await G.revParse(repo, 'HEAD') };
 }
 
@@ -152,6 +190,7 @@ async function removeTask(repoIn, id, { force = false } = {}) {
   reg.tasks = reg.tasks.filter(x => x.id !== id);
   for (const x of reg.tasks) if (x.waitingFor === id) x.waitingFor = null;
   await M.saveRegistry(repo, reg);
+  await S.logEvent(repo, { type: 'removed', task: id, title: t.title, text: t.merged ? 'Worktree e ramo tolti' : 'Eliminata' });
 }
 
 async function setWaiting(repoIn, id, waitForId) {
@@ -167,4 +206,4 @@ async function setWaiting(repoIn, id, waitForId) {
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { UserError, writeStatus, createTask, startReady, mergeCheck, mergeTask, removeTask, setWaiting, mainWorktree, isDirty };
+module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, createTask, startReady, mergeCheck, mergeTask, removeTask, setWaiting, mainWorktree, isDirty };

@@ -1,0 +1,53 @@
+'use strict';
+// Un VS Code finto, quanto basta per caricare extension.js e guardare cosa fa.
+const path = require('path');
+
+function fakeVscode(repo, answers) {
+  const posted = [], terminals = [], executed = [], shown = [];
+  let onMsg = null;
+  const ev = () => { const fns = []; const f = fn => { fns.push(fn); return { dispose() {} }; }; f.fire = x => fns.forEach(g => g(x)); return f; };
+  const closeEv = ev();
+  const Uri = {
+    file: p => ({ fsPath: p, path: p, scheme: 'file', toString: () => 'file://' + p }),
+    joinPath: (u, ...s) => Uri.file(path.join(u.fsPath, ...s)),
+    parse: s => ({ toString: () => s }),
+    from: o => o,
+  };
+  const ask = async (msg) => { shown.push(msg); const a = answers.shift(); return a; };
+  const vscode = {
+    Uri, ViewColumn: { One: 1 }, StatusBarAlignment: { Left: 1 }, TreeItemCollapsibleState: { None: 0, Expanded: 2 },
+    ThemeIcon: class { constructor(id, c) { this.id = id; this.color = c; } }, ThemeColor: class { constructor(id) { this.id = id; } },
+    MarkdownString: class { constructor(s) { this.value = s; } },
+    TreeItem: class { constructor(label, st) { this.label = label; this.collapsibleState = st; } },
+    EventEmitter: class { constructor() { this.event = () => ({ dispose() {} }); } fire() {} },
+    window: {
+      terminals: [],
+      createOutputChannel: () => ({ appendLine: l => process.env.DEBUG && console.log(l), append: l => process.env.DEBUG && process.stdout.write(l), show() {}, dispose() {} }),
+      createStatusBarItem: () => ({ show() {}, dispose() {} }),
+      registerTreeDataProvider: () => ({ dispose() {} }),
+      createTerminal: o => { const t = { creationOptions: o, exitStatus: undefined, sent: [], show() {}, sendText(x) { this.sent.push(x); }, dispose() { this.exitStatus = { code: 0 }; closeEv.fire(this); } }; terminals.push(t); return t; },
+      createWebviewPanel: () => ({
+        webview: { cspSource: 'vscode-resource:', asWebviewUri: u => u.fsPath, postMessage: m => { posted.push(m); return Promise.resolve(true); }, onDidReceiveMessage: fn => { onMsg = fn; return { dispose() {} }; }, html: '' },
+        onDidDispose: () => ({ dispose() {} }), reveal() {},
+      }),
+      showInformationMessage: ask, showWarningMessage: ask, showErrorMessage: async m => { shown.push('ERRORE ' + m); },
+      showQuickPick: async () => answers.shift(), showInputBox: async () => answers.shift(), showOpenDialog: async () => answers.shift(),
+      onDidCloseTerminal: closeEv,
+    },
+    workspace: {
+      workspaceFolders: [{ uri: Uri.file(repo) }],
+      textDocuments: [],
+      getConfiguration: () => ({ get: (k, d) => k === 'claudePath' ? 'claude-finto' : d }),
+      registerTextDocumentContentProvider: () => ({ dispose() {} }),
+      createFileSystemWatcher: () => ({ onDidChange() {}, onDidCreate() {}, dispose() {} }),
+      onDidChangeWorkspaceFolders: () => ({ dispose() {} }),
+    },
+    commands: { registerCommand: (id, fn) => { vscode._cmds[id] = fn; return { dispose() {} }; }, executeCommand: async (...a) => { executed.push(a); } },
+    extensions: { getExtension: () => undefined },
+    env: { openExternal: async u => executed.push(['openExternal', u.toString()]) },
+    _cmds: {},
+  };
+  return { vscode, posted, terminals, executed, shown, send: m => onMsg(m) };
+}
+
+module.exports = { fakeVscode };

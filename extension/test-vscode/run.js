@@ -50,6 +50,44 @@ exports.run = async function () {
     const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs.map(x => x.label));
     check(tabs.some(l => l.includes('export.ts')), `vista confronto aperta: ${tabs.join(' | ')}`);
     check(tabs.includes('Maat Studio'), 'pannello Maat Studio aperto');
+
+    // 0.2: specifica → domande → risposte → task, test, cronologia
+    for (const c of ['maatStudio.inbox']) check(cmds.includes(c), `comando ${c}`);
+    await T.onMessage({ type: 'action', action: 'specStart', project: repo, arg: { draft: { kind: 'guided', fields: { title: 'Coupon una volta sola', goal: 'Ogni coupon vale una volta per cliente.' } }, how: 'questions', depth: 'deep' } });
+    await sleep(800);
+    m = T.model();
+    const d = m.projects[0].drafts[0];
+    check(!!d, `bozza creata (${d && d.st})`);
+    const dterm = opened.find(x => x.name.startsWith('Maat · specifica'));
+    const want = `/maat:spec .maat/studio/drafts/${d.id}/brief.md`;
+    const da = dterm ? dterm.creationOptions.shellArgs : [];
+    check(da.length === 3 && da[0] === '--session-id' && /^[0-9a-f-]{36}$/.test(da[1]) && da[2] === want, `argomenti della specifica ${JSON.stringify(da)}`);
+    check(dterm && path.normalize(dterm.creationOptions.cwd).toLowerCase() === path.normalize(repo).toLowerCase(), 'specifica preparata nella cartella principale');
+    const ddir = path.join(repo, '.maat', 'studio', 'drafts', d.id);
+    check(/depth: deep/.test(fs.readFileSync(path.join(ddir, 'brief.md'), 'utf8')), 'brief.md con la profondità');
+    fs.writeFileSync(path.join(ddir, 'spec.md'), '# Coupon una volta sola\n\n- [ ] secondo uso rifiutato\n');
+    fs.writeFileSync(path.join(ddir, 'status.json'), JSON.stringify({ step: 'done', state: 'done' }));
+    await T.refresh();
+    m = T.model();
+    check(m.projects[0].drafts[0].st === 'ready', `specifica pronta (${m.projects[0].drafts[0].st})`);
+    await T.onMessage({ type: 'action', action: 'draftToTask', project: repo, arg: { id: d.id, depth: 'minimal' } });
+    await sleep(800);
+    m = T.model();
+    const ts = m.projects[0].tasks.find(x => x.title === 'Coupon una volta sola');
+    check(ts && ts.hasSpec && fs.existsSync(path.join(ts.worktree, '.maat', 'studio', 'spec.md')), `task dalla specifica con spec.md nel worktree`);
+    const sterm = opened.find(x => x.name === 'Maat · Coupon una volta sola');
+    check(sterm && JSON.stringify(sterm.creationOptions.shellArgs) === '["/maat:change .maat/studio/spec.md"]', `argomenti della task ${sterm && JSON.stringify(sterm.creationOptions.shellArgs)}`);
+    const S = require(path.join(ext.extensionPath, 'lib', 'studio.js'));
+    await S.saveSettings(repo, { testCommand: 'echo 3 passed' });
+    await T.refresh();
+    await T.onMessage({ type: 'action', action: 'runTests', project: repo, id: ts.id });
+    m = T.model();
+    const run = (m.projects[0].tasks.find(x => x.id === ts.id).testRuns || []).slice(-1)[0];
+    check(run && run.ok && run.passed === 3, `test eseguiti con cmd: ${run && JSON.stringify({ ok: run.ok, passed: run.passed, code: run.code })}`);
+    const types = new Set(m.projects[0].events.map(e => e.type));
+    check(['created', 'spec', 'tests', 'status'].every(x => types.has(x)), `cronologia: ${[...types].join(',')}`);
+    const kids2 = await T.treeProvider.getChildren((await T.treeProvider.getChildren())[0]);
+    check(kids2.some(k => /%/.test(k.description)), `albero con percentuali: ${kids2.map(k => k.description).join(' | ')}`);
   } catch (e) { log.push('FAIL eccezione: ' + (e.stack || e.message)); }
   fs.writeFileSync(outFile, log.join('\n') + '\n');
 };
