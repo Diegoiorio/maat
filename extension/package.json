@@ -1,0 +1,56 @@
+{
+  "name": "maat-studio",
+  "displayName": "Maat Studio",
+  "description": "Le task di Claude Code, una per worktree, con le fasi di Maat in un diagramma: chi lavora, chi aspetta te, quali file si sovrappongono, in che ordine unire.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "maatStudio", "title": "Maat Studio", "icon": "media/icon.svg" }]
+    },
+    "views": {
+      "maatStudio": [{ "id": "maatStudio.tasks", "name": "Progetti e task" }]
+    },
+    "viewsWelcome": [{
+      "view": "maatStudio.tasks",
+      "contents": "Nessun progetto. Apri una cartella con un repository git, oppure aggiungine uno.\n[Aggiungi progetto](command:maatStudio.addProject)\n[Apri Maat Studio](command:maatStudio.open)"
+    }],
+    "commands": [
+      { "command": "maatStudio.open", "title": "Apri", "category": "Maat Studio", "icon": "$(layers)" },
+      { "command": "maatStudio.newTask", "title": "Nuova task", "category": "Maat Studio", "icon": "$(add)" },
+      { "command": "maatStudio.addProject", "title": "Aggiungi progetto", "category": "Maat Studio", "icon": "$(new-folder)" },
+      { "command": "maatStudio.removeProject", "title": "Togli dall'elenco", "category": "Maat Studio" },
+      { "command": "maatStudio.refresh", "title": "Aggiorna", "category": "Maat Studio", "icon": "$(refresh)" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "maatStudio.open", "when": "view == maatStudio.tasks", "group": "navigation@1" },
+        { "command": "maatStudio.newTask", "when": "view == maatStudio.tasks", "group": "navigation@2" },
+        { "command": "maatStudio.addProject", "when": "view == maatStudio.tasks", "group": "navigation@3" },
+        { "command": "maatStudio.refresh", "when": "view == maatStudio.tasks", "group": "navigation@4" }
+      ],
+      "view/item/context": [
+        { "command": "maatStudio.removeProject", "when": "view == maatStudio.tasks && viewItem == project" }
+      ],
+      "commandPalette": [
+        { "command": "maatStudio.removeProject", "when": "false" }
+      ]
+    },
+    "configuration": {
+      "title": "Maat Studio",
+      "properties": {
+        "maatStudio.claudePath": {
+          "type": "string",
+          "default": "",
+          "description": "Percorso di claude da usare nei terminali delle task. Vuoto: quello dell'estensione Claude Code, altrimenti claude nel PATH."
+        }
+      }
+    }
+  },
+  "scripts": { "test": "node --test test/" }
+}

@@ -1,0 +1,55 @@
+// Gira DENTRO un VS Code vero (--extensionTestsPath). Scrive l'esito in un file e chiude.
+'use strict';
+const vscode = require('vscode');
+const fs = require('fs');
+const path = require('path');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+exports.run = async function () {
+  const outFile = process.env.MAAT_STUDIO_TEST_OUT;
+  const log = [];
+  const check = (cond, what) => { log.push(`${cond ? 'OK  ' : 'FAIL'} ${what}`); };
+  try {
+    const ext = vscode.extensions.getExtension('local.maat-studio');
+    check(!!ext, 'estensione trovata');
+    const api = await ext.activate();
+    const T = api._test;
+    const cmds = await vscode.commands.getCommands(true);
+    for (const c of ['maatStudio.open', 'maatStudio.newTask', 'maatStudio.addProject', 'maatStudio.refresh']) check(cmds.includes(c), `comando ${c}`);
+    await vscode.workspace.getConfiguration('maatStudio').update('claudePath', process.env.MAAT_STUDIO_FAKE_CLAUDE, vscode.ConfigurationTarget.Global);
+    await vscode.commands.executeCommand('maatStudio.open');
+    await sleep(1500);
+    await T.refresh({ simulate: true });
+    let m = T.model();
+    check(m.projects.length === 1, `progetto dalla cartella aperta: ${m.projects.map(p => p.name)}`);
+    const repo = m.projects[0].repo;
+    const opened = [];
+    vscode.window.onDidOpenTerminal(x => opened.push(x));
+    await T.onMessage({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Esporta gli ordini in CSV', mode: 'change', start: 'go' } });
+    await sleep(800);
+    m = T.model();
+    const t = m.projects[0].tasks[0];
+    check(t && fs.existsSync(t.worktree), `task creata con worktree ${t && t.worktree}`);
+    const term = opened.find(x => x.name.startsWith('Maat ·'));
+    check(!!term, `terminale «${term && term.name}»`);
+    check(term && term.creationOptions.shellPath === process.env.MAAT_STUDIO_FAKE_CLAUDE, 'terminale avviato con il claude configurato');
+    check(term && JSON.stringify(term.creationOptions.shellArgs) === JSON.stringify(['/maat:change Esporta gli ordini in CSV']), `argomenti ${term && JSON.stringify(term.creationOptions.shellArgs)}`);
+    fs.writeFileSync(path.join(t.worktree, '.maat', 'status.json'), JSON.stringify({ step: 'review', state: 'running', note: 'Revisione in corso' }));
+    fs.writeFileSync(path.join(t.worktree, 'export.ts'), 'x\n');
+    await sleep(500);
+    await T.refresh({ simulate: true });
+    m = T.model();
+    const t2 = m.projects[0].tasks[0];
+    check(t2.at === 2, `fase revisione dal file di stato (at=${t2.at}, st=${t2.st})`);
+    check(t2.st === 'stop' && t2.state === 'Sessione di Claude chiusa', `il finto claude è uscito: «${t2.state}»`);
+    check(t2.files.some(f => f.file === 'export.ts'), 'file cambiato visto');
+    const items = await T.treeProvider.getChildren();
+    const kids = await T.treeProvider.getChildren(items[0]);
+    check(kids.length === 1 && /Revisione/.test(kids[0].description), `albero: ${kids.map(k => k.label + ' — ' + k.description)}`);
+    await T.onMessage({ type: 'action', action: 'openFile', project: repo, id: t2.id, arg: 'export.ts' });
+    await sleep(800);
+    const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs.map(x => x.label));
+    check(tabs.some(l => l.includes('export.ts')), `vista confronto aperta: ${tabs.join(' | ')}`);
+    check(tabs.includes('Maat Studio'), 'pannello Maat Studio aperto');
+  } catch (e) { log.push('FAIL eccezione: ' + (e.stack || e.message)); }
+  fs.writeFileSync(outFile, log.join('\n') + '\n');
+};
