@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.2 — progress file
+
+- `/maat:change` keeps `.maat/status.json` current when the file already exists: step, state, the open question with its
+  options, the files it expects to touch, the local address of the application. A tool can then show where each change
+  is. Without the file nothing changes.
+
 ## 2.0.1 — the record outside `.claude/`
 
 - `/maat:change` writes its record in `.maat/` at the root of the project. Claude Code protects `.claude/` and asked for a

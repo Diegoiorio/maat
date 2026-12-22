@@ -12,6 +12,24 @@ The request: $ARGUMENTS
 Five steps, in this conversation. The aim is a change that works, not paperwork: if a step has nothing to say, one line is
 enough. Write to the user, and write the record, in the language of the request.
 
+## Progress file
+
+If `.maat/status.json` exists when you start, a tool is showing this change's progress (for example Maat Studio). Keep the
+file current: overwrite it when a step starts, when you wait for the user, and when you stop. Do not create it if it does
+not exist. One line of JSON is enough:
+
+```json
+{"step": "plan", "state": "running", "note": "one short line, in the language of the request"}
+```
+
+- `step`: `plan`, `code`, `review`, `try`, `done`. `state`: `running`, `waiting`, `stopped`, `done`.
+- When you wait for the user, add `question` and `options` (a list of `{"label", "detail", "recommended"}`), and ask the
+  same in the chat: the user may answer by typing one of the labels.
+- In the plan, add `files` with the paths you expect to touch, and `delicate` (one word) if the change touches money,
+  permissions, personal data, deletion or a database schema.
+- During the real use, if the application runs at a local address, add `preview` with it.
+- Before the record, write `{"step": "done", "state": "done"}`.
+
 If the request is a small change with no consequences (a text, a colour, a rename), say that it does not need this command,
 make it, test it, and stop there.
 
