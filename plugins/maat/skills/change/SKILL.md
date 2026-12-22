@@ -30,12 +30,13 @@ stop. Do not create it if it does not exist. One line of JSON is enough:
 - When you wait for the user, add `questions`: a list of `{"id", "text", "why", "options": [{"label", "detail",
   "recommended"}], "multi"}`, and ask the same in the chat **as plain text, not with an interactive question tool**: the
   answer may arrive typed, or as a line telling you to read `.maat/studio/answers.md`.
-- In the plan, add `files` with the paths you expect to touch, `delicate` (one word) if the change touches money,
+- In the plan, add `files` with the paths you expect to touch (relative to the repository, with `/`), `delicate` (one word) if the change touches money,
   permissions, personal data, deletion or a database schema, and `todo`: the points of the plan, as `{"text", "done"}`.
   Mark them done as you go.
-- When you run the tests, add `tests`: `{"passed", "failed", "note"}`.
+- When you run the tests, add `tests`: `{"passed", "failed", "note"}`, with the counts as numbers.
 - During the real use, if the application runs at a local address, add `preview` with it.
-- Before the record, write `{"step": "done", "state": "done", "summary": "two or three lines: what was done and how it was verified"}`.
+- Before the record, set `step` and `state` to `"done"` and add `summary` (two or three lines: what was done and how it
+  was verified), keeping the other fields: the plan, the files and the test counts stay visible to the user.
 
 If the request is a small change with no consequences (a text, a colour, a rename), say that it does not need this command,
 make it, test it, and stop there.
