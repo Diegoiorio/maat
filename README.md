@@ -76,7 +76,7 @@ first. It does not fix anything unless you ask.
 From the main folder of the project:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.0.1 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.0.2 --scope project
 claude plugin install maat@maat --scope project
 ```
 
