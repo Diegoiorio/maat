@@ -55,7 +55,7 @@ If you find a defect, fix it, run the tests and try again.
 
 ## 5. Record
 
-Write `.claude/maat/<YYYY-MM-DD>-<short-name>.md`, one page at most:
+Write `.maat/<YYYY-MM-DD>-<short-name>.md` at the root of the project (not under `.claude/`, which Claude Code protects), one page at most:
 
 - **Request**, in the user's words, and the choices the user made.
 - **What was done**, with the files.

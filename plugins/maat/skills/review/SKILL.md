@@ -11,7 +11,7 @@ The user's input: $ARGUMENTS
 1. **Find the change.** By default everything not committed: `git status --short`, `git diff HEAD`, and the untracked
    files. If the user names commits, that range. If the folder also holds changes that belong to something else, list the
    files that count. Nothing to review: say so and stop.
-2. **Find the request.** What the user wrote, or the record in `.claude/maat/`, or this conversation. If you cannot tell
+2. **Find the request.** What the user wrote, or the record in `.maat/`, or this conversation. If you cannot tell
    what the change is for, ask: without a request a review can only guess.
 3. **Launch one `maat:reviewer` agent**, in the foreground. Give it the request in the user's words, the plan if there is
    one, and how to see the change (range or list of files). **Do not give it your opinion of the code, nor what you think

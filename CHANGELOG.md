@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1 — the record outside `.claude/`
+
+- `/maat:change` writes its record in `.maat/` at the root of the project. Claude Code protects `.claude/` and asked for a
+  confirmation to write there: in a non-interactive session the record was not written at all. Seen on the first real run
+  of 2.0.0.
+
 ## 2.0.0 — a lighter Maat
 
 A new design. Recent Claude models already write good code on their own, so Maat keeps only what is worth its time on

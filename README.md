@@ -44,7 +44,7 @@ A guard asks for your confirmation before commands that cannot be undone or that
    more round.
 4. **Real try.** Claude opens the page, calls the API or runs the command, with at least one case that must fail. If it
    cannot, it says so and writes down the steps for you; it never tries on production.
-5. **Record.** One page in `.claude/maat/`: request, choices, what was done, what the review found, what was tried and
+5. **Record.** One page in `.maat/`, at the root of the project: request, choices, what was done, what the review found, what was tried and
    **what was not verified**.
 
 It does not commit, push or deploy unless you ask. For a small change with no consequences it tells you it is not needed.
@@ -76,7 +76,7 @@ first. It does not fix anything unless you ask.
 From the main folder of the project:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.0.0 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.0.1 --scope project
 claude plugin install maat@maat --scope project
 ```
 
