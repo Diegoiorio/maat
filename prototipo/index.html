@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Maat Studio — prototipo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {
+  --bg: #1e1f22; --bg2: #252629; --bg3: #2d2f33; --line: #3a3d42; --text: #e6e6e6; --muted: #9aa0a6; --faint: #6b7178;
+  --blue: #4c9aff; --green: #3fb950; --amber: #e3a008; --red: #f85149; --violet: #b083f0; --orange: #f0883e;
+  --radius: 10px;
+  font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; color: var(--text);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); height: 100vh; overflow: hidden; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.app { display: grid; grid-template-columns: 48px 250px 1fr 380px; height: 100vh; }
+
+/* barra attività stile VS Code */
+.activity { background: #18191b; border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding-top: 10px; gap: 18px; }
+.activity .ico { width: 24px; height: 24px; opacity: .45; border-radius: 4px; }
+.activity .ico.on { opacity: 1; }
+
+/* albero laterale */
+.side { background: var(--bg2); border-right: 1px solid var(--line); overflow: auto; }
+.side h2 { font-size: 11px; letter-spacing: .08em; color: var(--muted); margin: 12px 14px 8px; font-weight: 600; }
+.proj { margin: 0 0 6px; }
+.proj > .row { font-weight: 600; }
+.row { display: flex; align-items: center; gap: 8px; padding: 5px 14px; cursor: pointer; border-radius: 6px; margin: 0 6px; }
+.row:hover { background: var(--bg3); }
+.row.sel { background: #2f3a4d; }
+.row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.task { padding-left: 30px; font-weight: 400; }
+.count { font-size: 11px; color: var(--muted); }
+
+/* stato: pallino */
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--faint); }
+.s-run .dot, .dot.s-run { background: var(--blue); box-shadow: 0 0 0 0 rgba(76,154,255,.6); animation: pulse 1.6s infinite; }
+.dot.s-you { background: var(--amber); }
+.dot.s-done { background: var(--green); }
+.dot.s-block { background: var(--violet); }
+.dot.s-stop { background: var(--red); }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(76,154,255,.55); } 70% { box-shadow: 0 0 0 7px rgba(76,154,255,0); } 100% { box-shadow: 0 0 0 0 rgba(76,154,255,0); } }
+
+/* area principale */
+main { display: flex; flex-direction: column; min-width: 0; }
+.top { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.top h1 { font-size: 16px; margin: 0; font-weight: 600; }
+.top .sub { color: var(--muted); }
+.tabs { display: flex; gap: 2px; background: var(--bg3); padding: 3px; border-radius: 8px; margin-left: 10px; }
+.tabs button { background: none; border: 0; padding: 5px 12px; border-radius: 6px; color: var(--muted); }
+.tabs button.on { background: #3b3f45; color: var(--text); }
+.spacer { flex: 1; }
+.btn { background: var(--bg3); border: 1px solid var(--line); padding: 6px 12px; border-radius: 7px; display: inline-flex; align-items: center; gap: 6px; }
+.btn:hover { border-color: #565b62; }
+.btn.primary { background: var(--blue); border-color: var(--blue); color: #0b1220; font-weight: 600; }
+.btn.small { padding: 3px 9px; font-size: 12px; }
+.btn.warn { border-color: var(--amber); color: var(--amber); }
+
+.summary { display: flex; gap: 10px; padding: 12px 20px 4px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; background: var(--bg2); border: 1px solid var(--line); color: var(--muted); }
+.chip b { color: var(--text); font-weight: 600; }
+.chip.you { border-color: rgba(227,160,8,.55); }
+.chip.conf { border-color: rgba(240,136,62,.55); }
+
+.view { flex: 1; overflow: auto; padding: 8px 20px 30px; position: relative; }
+.hidden { display: none !important; }
+
+/* vista Flusso */
+.phases-head { display: grid; grid-template-columns: 118px 290px repeat(5, 1fr) 140px; align-items: end; padding: 8px 0 6px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; position: sticky; top: 0; background: var(--bg); z-index: 3; }
+.phases-head div { text-align: center; }
+.lanes { position: relative; }
+.lane { display: grid; grid-template-columns: 118px 290px repeat(5, 1fr) 140px; align-items: center; min-height: 96px; border-radius: var(--radius); margin-bottom: 10px; position: relative; }
+.lane .card { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 11px 13px; cursor: pointer; transition: border-color .15s; position: relative; z-index: 2; }
+.lane .card:hover { border-color: #565b62; }
+.lane.sel .card { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue) inset; }
+.card .t { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+.card .meta { color: var(--muted); font-size: 11.5px; margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap; }
+.card .state { margin-top: 7px; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.tag { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.tag.delicate { border-color: rgba(248,81,73,.5); color: #ff9b95; }
+.mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 11.5px; }
+
+.track { grid-column: 3 / 8; display: grid; grid-template-columns: repeat(5, 1fr); position: relative; height: 100%; align-items: center; }
+.track::before { content: ""; position: absolute; left: 10%; right: 10%; top: 50%; height: 2px; background: var(--line); }
+.track .fill { position: absolute; left: 10%; top: 50%; height: 2px; background: var(--green); }
+.node { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.node .c { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--bg); border: 2px solid var(--line); color: var(--faint); font-size: 14px; font-weight: 700; }
+.node .lbl { font-size: 11px; color: var(--faint); text-align: center; max-width: 120px; line-height: 1.25; min-height: 28px; }
+.node.done .c { border-color: var(--green); background: rgba(63,185,80,.14); color: var(--green); }
+.node.done .lbl { color: var(--muted); }
+.node.run .c { border-color: var(--blue); color: var(--blue); animation: pulse 1.6s infinite; background: rgba(76,154,255,.12); }
+.node.run .lbl { color: var(--blue); font-weight: 600; }
+.node.you .c { border-color: var(--amber); color: var(--amber); background: rgba(227,160,8,.14); }
+.node.you .lbl { color: var(--amber); font-weight: 600; }
+.node.stop .c { border-color: var(--red); color: var(--red); background: rgba(248,81,73,.12); }
+.node.stop .lbl { color: var(--red); font-weight: 600; }
+.node.block .c { border-color: var(--violet); color: var(--violet); background: rgba(176,131,240,.12); }
+.node.block .lbl { color: var(--violet); font-weight: 600; }
+.acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; padding-left: 10px; }
+
+/* collegamenti fra task */
+svg.links { position: absolute; left: 0; top: 0; width: 118px; height: 100%; overflow: visible; pointer-events: none; z-index: 1; }
+svg.links path { fill: none; stroke-width: 2; }
+.link-badge { position: absolute; z-index: 4; font-size: 10.5px; padding: 2px 7px; border-radius: 999px; white-space: nowrap; cursor: help; transform: translateY(-50%); }
+.link-badge.overlap { background: #3b2a1a; color: var(--orange); border: 1px solid rgba(240,136,62,.6); }
+.link-badge.dep { background: #2c2240; color: var(--violet); border: 1px solid rgba(176,131,240,.6); }
+
+.legend { display: flex; gap: 16px; color: var(--muted); font-size: 11.5px; padding: 14px 2px 0; flex-wrap: wrap; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 18px; height: 0; border-top: 2px dashed var(--orange); display: inline-block; }
+.legend i.dep { border-top: 2px solid var(--violet); }
+
+/* pannello dettagli */
+.detail { background: var(--bg2); border-left: 1px solid var(--line); overflow: auto; padding: 16px 18px 30px; }
+.detail h3 { margin: 0 0 4px; font-size: 16px; }
+.detail .sec { margin-top: 18px; }
+.detail .sec h4 { margin: 0 0 8px; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.ask { border: 1px solid rgba(227,160,8,.6); background: rgba(227,160,8,.08); border-radius: var(--radius); padding: 12px 13px; }
+.ask .q { font-weight: 600; margin-bottom: 4px; }
+.ask p { margin: 4px 0 10px; color: #d6d0c0; line-height: 1.45; }
+.opt { display: block; width: 100%; text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 6px; }
+.opt:hover { border-color: var(--amber); }
+.opt small { display: block; color: var(--muted); margin-top: 2px; }
+.opt.rec { border-color: rgba(227,160,8,.7); }
+.info { border: 1px solid var(--line); background: var(--bg); border-radius: var(--radius); padding: 11px 13px; line-height: 1.45; }
+.info.run { border-color: rgba(76,154,255,.5); }
+.info.warnbox { border-color: rgba(240,136,62,.6); background: rgba(240,136,62,.07); }
+.steps { list-style: none; margin: 0; padding: 0; position: relative; }
+.steps li { position: relative; padding: 0 0 13px 26px; }
+.steps li::before { content: ""; position: absolute; left: 7px; top: 16px; bottom: -2px; width: 2px; background: var(--line); }
+.steps li:last-child::before { display: none; }
+.steps .d { position: absolute; left: 0; top: 2px; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line); background: var(--bg2); }
+.steps .done .d { border-color: var(--green); background: var(--green); }
+.steps .run .d { border-color: var(--blue); animation: pulse 1.6s infinite; }
+.steps .you .d { border-color: var(--amber); background: var(--amber); }
+.steps .name { font-weight: 600; }
+.steps .when { color: var(--faint); font-size: 11px; margin-left: 6px; font-weight: 400; }
+.steps .ops { color: var(--muted); font-size: 12px; margin-top: 3px; line-height: 1.5; }
+.steps .todo .name { color: var(--faint); font-weight: 400; }
+.files { list-style: none; margin: 0; padding: 0; }
+.files li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.files li:hover { background: var(--bg3); }
+.files .st { width: 16px; text-align: center; font-weight: 700; font-size: 11px; }
+.files .st.M { color: var(--amber); } .files .st.A { color: var(--green); } .files .st.P { color: var(--faint); }
+.files .ov { margin-left: auto; font-size: 10.5px; color: var(--orange); }
+.kv { display: grid; grid-template-columns: 110px 1fr; gap: 5px 10px; color: var(--muted); font-size: 12px; }
+.kv b { color: var(--text); font-weight: 500; }
+.btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.i { width: 13px; height: 13px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.qi { display: inline-grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; border: 1px solid var(--faint); font-size: 9px; cursor: help; text-transform: none; }
+.node .sl { font-weight: 600; font-size: 10.5px; }
+/* tooltip */
+#tip { position: fixed; z-index: 50; max-width: 290px; background: #0f1012; border: 1px solid #4a4f56; border-radius: 8px; padding: 9px 11px; font-size: 12px; line-height: 1.45; color: #ddd; box-shadow: 0 8px 24px rgba(0,0,0,.45); pointer-events: none; opacity: 0; transition: opacity .12s; }
+#tip.on { opacity: 1; }
+#tip b { color: #fff; display: block; margin-bottom: 3px; }
+#tip .k { color: var(--muted); display: block; margin-top: 5px; font-size: 11px; }
+
+/* vista Unioni */
+.merge-wrap { display: grid; grid-template-columns: 1fr 360px; gap: 22px; padding-top: 14px; }
+.panel { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.panel h4 { margin: 0 0 10px; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.order { list-style: none; margin: 0; padding: 0; counter-reset: o; }
+.order li { counter-increment: o; position: relative; padding: 10px 10px 10px 40px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; background: var(--bg); }
+.order li::before { content: counter(o); position: absolute; left: 11px; top: 10px; width: 20px; height: 20px; border-radius: 50%; background: var(--bg3); display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+.order .res { font-size: 12px; margin-top: 4px; }
+.ok { color: var(--green); } .ko { color: var(--orange); } .wait { color: var(--violet); }
+
+/* vista Anteprime */
+.prev-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; padding-top: 14px; }
+.browser { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--bg2); }
+.browser .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.browser .url { flex: 1; background: var(--bg); border-radius: 6px; padding: 4px 10px; color: var(--muted); }
+.browser .page { height: 290px; background: #f6f7f9; color: #1d2330; padding: 16px; font-size: 12px; }
+.shop-h { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 15px; margin-bottom: 12px; }
+.shop-row { display: flex; justify-content: space-between; padding: 8px 10px; background: #fff; border: 1px solid #e3e6eb; border-radius: 6px; margin-bottom: 6px; }
+.shop-tot { display: flex; justify-content: space-between; font-weight: 700; padding: 10px; border-top: 2px solid #1d2330; margin-top: 8px; }
+.hl { background: #fff4c2; outline: 2px solid #e3a008; border-radius: 4px; padding: 0 3px; }
+.browser .foot { display: flex; gap: 8px; align-items: center; padding: 9px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.browser.off .page { display: grid; place-items: center; color: #7a8290; background: #e9ebef; }
+
+/* finestra nuova task */
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; z-index: 40; }
+.modal { width: 620px; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
+.modal h3 { margin: 0 0 4px; font-size: 17px; }
+.modal label { display: block; color: var(--muted); font-size: 12px; margin: 14px 0 5px; }
+.modal textarea, .modal select, .modal input { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font: inherit; padding: 9px 10px; }
+.modal textarea { height: 76px; resize: none; }
+.check { margin-top: 14px; border-radius: 8px; padding: 10px 12px; background: rgba(240,136,62,.08); border: 1px solid rgba(240,136,62,.55); line-height: 1.45; }
+.modal .end { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.radio { display: flex; gap: 8px; }
+.radio div { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
+.radio div.on { border-color: var(--blue); }
+.radio small { display: block; color: var(--muted); margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="activity">
+    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#ccc" stroke-width="1.6"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4z"/></svg>
+    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#ccc" stroke-width="1.6"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#ccc" stroke-width="1.6"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="9" r="2.2"/><path d="M6 8v8M18 11c0 4-6 3-11 6"/></svg>
+    <svg class="ico on" viewBox="0 0 24 24" fill="none" stroke="#4c9aff" stroke-width="1.8" data-tip="<b>Maat Studio</b>Le tue task, dove sono e cosa aspettano."><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+  </nav>
+
+  <aside class="side">
+    <h2>MAAT · PROGETTI</h2>
+    <div id="tree"></div>
+  </aside>
+
+  <main>
+    <div class="top">
+      <h1 id="ptitle">negozio-online</h1>
+      <span class="sub mono" data-tip="<b>Cartella del progetto</b>Ogni task lavora in un worktree separato, accanto a questa cartella: il codice principale non si tocca finché non unisci.">C:\progetti\negozio-online · main</span>
+      <div class="tabs" id="tabs">
+        <button data-v="flow" class="on" data-tip="<b>Flusso</b>Ogni riga è una task, da sinistra a destra le sue fasi.">Flusso</button>
+        <button data-v="merge" data-tip="<b>Unioni</b>In che ordine unire le task finite e cosa succederebbe, simulato prima di farlo.">Unioni</button>
+        <button data-v="prev" data-tip="<b>Anteprime</b>Le app avviate dalle task, da vedere qui o nel browser.">Anteprime</button>
+      </div>
+      <div class="spacer"></div>
+      <button class="btn primary" id="newtask" data-tip="<b>Nuova task</b>Crea un worktree, avvia Claude con <span class=mono>/maat:change</span> e la aggiunge al flusso.">+ Nuova task</button>
+    </div>
+    <div class="summary" id="summary"></div>
+
+    <section class="view" id="v-flow">
+      <div class="phases-head">
+        <div></div><div style="text-align:left;padding-left:4px">Task</div>
+        <div data-tip="<b>Piano</b>Mezza pagina: cosa cambia, cosa può rompersi, come sapremo che funziona. Si ferma solo se c'è una scelta da fare o se la modifica è delicata.">Piano <span class="qi">?</span></div>
+        <div data-tip="<b>Codice e test</b>Claude scrive il codice e i test che dimostrano il piano.">Codice e test <span class="qi">?</span></div>
+        <div data-tip="<b>Revisione</b>Un agente che non ha scritto il codice lo rilegge senza sapere cosa pensa l'autore.">Revisione <span class="qi">?</span></div>
+        <div data-tip="<b>Prova reale</b>La modifica viene usata come la userebbe una persona: i test verdi possono avere lo stesso errore del codice.">Prova reale <span class="qi">?</span></div>
+        <div data-tip="<b>Fatta</b>Registro di una pagina in <span class=mono>.maat/</span>. Pronta da unire.">Fatta <span class="qi">?</span></div>
+        <div></div>
+      </div>
+      <div class="lanes" id="lanes"><svg class="links" id="links"></svg></div>
+      <div class="legend">
+        <span><span class="dot s-run"></span> Claude sta lavorando</span>
+        <span><span class="dot s-you"></span> Aspetta te</span>
+        <span><span class="dot s-block"></span> In attesa di un'altra task</span>
+        <span><span class="dot s-done"></span> Fatta</span>
+        <span><span class="dot s-stop"></span> Ferma per un problema</span>
+        <span><i></i> File in comune</span>
+        <span><i class="dep"></i> Deve aspettare</span>
+      </div>
+    </section>
+
+    <section class="view hidden" id="v-merge">
+      <div class="merge-wrap">
+        <div class="panel">
+          <h4>Rami delle task e ramo principale</h4>
+          <svg id="mgraph" style="width:100%;height:auto" viewBox="20 20 740 310"></svg>
+        </div>
+        <div>
+          <div class="panel">
+            <h4>Ordine di unione consigliato</h4>
+            <ol class="order" id="morder"></ol>
+            <div class="btnrow" style="margin-top:6px">
+              <button class="btn small" data-tip="Rifà la simulazione su <span class=mono>main</span> com'è adesso. Non cambia nulla.">↻ Simula di nuovo</button>
+            </div>
+          </div>
+          <div class="info" style="margin-top:14px; color:var(--muted)">
+            La simulazione usa <span class="mono">git merge-tree</span>: calcola il risultato senza toccare né i rami né la cartella. L'unione vera avviene solo quando premi <b style="color:var(--text)">Unisci</b> e confermi.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view hidden" id="v-prev">
+      <div class="prev-grid">
+        <div class="browser">
+          <div class="bar"><span class="dot s-run"></span><span class="url mono">http://localhost:5173/carrello</span>
+            <button class="btn small" data-tip="Apre l'anteprima in una scheda di VS Code.">Apri qui</button>
+            <button class="btn small" data-tip="Apre l'indirizzo nel browser predefinito di Windows.">Browser ↗</button></div>
+          <div class="page">
+            <div class="shop-h"><span>Carrello</span><span style="font-size:11px;color:#6b7280;font-weight:500">3 articoli</span></div>
+            <div class="shop-row"><span>Tazza in ceramica × 2</span><span>€ 24,00</span></div>
+            <div class="shop-row"><span>Teiera in ghisa</span><span>€ 39,90</span></div>
+            <div class="shop-row"><span>Spedizione</span><span>€ 4,90</span></div>
+            <div class="shop-row"><span>IVA 22% inclusa</span><span class="hl">€ 12,41</span></div>
+            <div class="shop-tot"><span>Totale</span><span class="hl">€ 68,80</span></div>
+          </div>
+          <div class="foot"><b style="color:var(--text)">Totale carrello con IVA</b> · prova reale in corso · <span style="color:var(--amber)">evidenziato ciò che la task ha cambiato</span></div>
+        </div>
+        <div class="browser off">
+          <div class="bar"><span class="dot"></span><span class="url mono">http://localhost:5174/checkout</span>
+            <button class="btn small" data-tip="Avvia l'app nel worktree di questa task con il comando indicato nel suo piano.">▶ Avvia</button></div>
+          <div class="page"><div style="text-align:center">Anteprima spenta<br><small>Sconti con codice coupon · si avvia con <span class="mono">npm run dev</span></small></div></div>
+          <div class="foot"><b style="color:var(--text)">Sconti con codice coupon</b> · in revisione</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="detail" id="detail"></aside>
+</div>
+<div id="tip"></div>
+<div id="modal"></div>
+
+<script>
+const ICON = {
+  branch: '<svg class="i" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="5" r="1.6"/><path d="M4 5v6M12 6.6c0 3-5 2.5-7.5 4.6"/></svg>',
+  clock: '<svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>',
+};
+const PHASES = ['Piano', 'Codice e test', 'Revisione', 'Prova reale', 'Fatta'];
+const projects = [
+  { id: 'p1', name: 'negozio-online', tasks: ['t1', 't2', 't3', 't4', 't5'] },
+  { id: 'p2', name: 'app-prenotazioni', tasks: ['t6', 't7'] },
+];
+// stato di ogni fase: done | run | you | stop | block | todo
+const tasks = {
+  t3: { title: 'Pagamento con PayPal', branch: 'maat/paypal', delicate: 'pagamenti', at: 0, st: 'you', since: '12 min', cost: '0,31',
+        state: 'Aspetta la tua scelta sul piano', phase: ['you', 'todo', 'todo', 'todo', 'todo'],
+        files: [['M', 'src/checkout/payment.ts', ''], ['A', 'src/checkout/paypal.ts', ''], ['P', 'src/cart/total.ts', 'anche in «Totale carrello con IVA»']] },
+  t1: { title: 'Sconti con codice coupon', branch: 'maat/coupon', at: 2, st: 'run', since: '41 min', cost: '0,94',
+        state: 'Revisione indipendente in corso', phase: ['done', 'done', 'run', 'todo', 'todo'],
+        files: [['M', 'src/cart/total.ts', 'anche in «Totale carrello con IVA»'], ['M', 'src/cart/Cart.vue', 'anche in «Totale carrello con IVA»'], ['A', 'src/cart/coupon.ts', ''], ['A', 'tests/coupon.test.ts', '']] },
+  t4: { title: 'Totale carrello con IVA', branch: 'maat/iva-totale', at: 3, st: 'run', since: '1 h 05', cost: '1,12',
+        state: 'Prova reale nel browser', phase: ['done', 'done', 'done', 'run', 'todo'],
+        files: [['M', 'src/cart/total.ts', 'anche in «Sconti con codice coupon»'], ['M', 'src/cart/Cart.vue', 'anche in «Sconti con codice coupon»'], ['M', 'tests/total.test.ts', '']] },
+  t2: { title: 'Esportazione ordini in CSV', branch: 'maat/export-csv', at: 4, st: 'done', since: '2 h', cost: '0,78',
+        state: 'Fatta · pronta da unire', phase: ['done', 'done', 'done', 'done', 'done'],
+        files: [['A', 'src/admin/exportCsv.ts', ''], ['M', 'src/admin/Orders.vue', ''], ['A', 'tests/exportCsv.test.ts', '']] },
+  t5: { title: 'Storico ordini nel profilo', branch: 'maat/storico-ordini', at: 1, st: 'block', since: '20 min', cost: '0,22',
+        state: 'Aspetta che sia unita «Esportazione ordini in CSV»', phase: ['done', 'block', 'todo', 'todo', 'todo'],
+        files: [['P', 'src/admin/Orders.vue', 'anche in «Esportazione ordini in CSV»'], ['P', 'src/profile/History.vue', '']] },
+  t6: { title: 'Promemoria via email', branch: 'maat/promemoria', at: 1, st: 'stop', since: '8 min', cost: '0,40',
+        state: 'Ferma: 2 test non passano', phase: ['done', 'stop', 'todo', 'todo', 'todo'], files: [] },
+  t7: { title: 'Calendario settimanale', branch: 'maat/calendario', at: 4, st: 'done', since: 'ieri', cost: '0,65',
+        state: 'Fatta · pronta da unire', phase: ['done', 'done', 'done', 'done', 'done'], files: [] },
+};
+const links = [
+  { kind: 'overlap', a: 't1', b: 't4', text: '2 file in comune',
+    tip: '<b>2 file in comune</b>«Sconti con codice coupon» e «Totale carrello con IVA» modificano <span class=mono>src/cart/total.ts</span> e <span class=mono>Cart.vue</span>.<span class=k>Si possono unire, ma la seconda dovrà rifare i test dopo la prima. Ordine consigliato nella vista Unioni.</span>' },
+  { kind: 'overlap', a: 't3', b: 't4', text: '1 file previsto',
+    tip: '<b>1 file previsto in comune</b>Il piano di «Pagamento con PayPal» dice che toccherà <span class=mono>src/cart/total.ts</span>, già modificato da «Totale carrello con IVA».<span class=k>Per ora è solo un avviso: il file non è ancora cambiato.</span>' },
+  { kind: 'dep', a: 't2', b: 't5', text: 'aspetta',
+    tip: '<b>Deve aspettare</b>«Storico ordini nel profilo» riusa il codice di «Esportazione ordini in CSV». Riparte da sola quando quella è unita.' },
+];
+const SHORT = { run: 'in corso', you: 'aspetta te', stop: 'ferma', block: 'in attesa' };
+const STLABEL = { run: 'Claude sta lavorando', you: 'Aspetta te', done: 'Fatta', block: 'In attesa di un\'altra task', stop: 'Ferma per un problema' };
+const STICON = { done: '✓', run: '●', you: '!', stop: '✕', block: '❙❙', todo: '' };
+const PTIP = {
+  done: f => `<b>${f}: fatto</b>`,
+  run: f => `<b>${f}: in corso</b>Clic per vedere cosa sta facendo Claude adesso.`,
+  you: f => `<b>${f}: aspetta te</b>C'è una scelta da fare. Rispondi nel pannello a destra.`,
+  stop: f => `<b>${f}: ferma</b>Qualcosa non va. Il motivo e cosa fare sono nel pannello a destra.`,
+  block: f => `<b>${f}: in attesa</b>Aspetta un'altra task. Riparte da sola.`,
+  todo: f => `<b>${f}</b>Non ancora iniziata.`,
+};
+
+const params = new URLSearchParams(location.hash.slice(1));
+let sel = params.get('task') || 't3';
+let curProject = 'p1';
+
+function tree() {
+  document.getElementById('tree').innerHTML = projects.map(p => {
+    const waiting = p.tasks.filter(t => tasks[t].st === 'you').length;
+    return `<div class="proj"><div class="row" data-tip="<b>${p.name}</b>${p.tasks.length} task${waiting ? ', ' + waiting + ' aspetta te' : ''}">▾ <span class="grow">${p.name}</span><span class="count">${p.tasks.length}</span></div>` +
+      p.tasks.map(id => { const t = tasks[id];
+        return `<div class="row task ${id === sel ? 'sel' : ''}" data-task="${id}" data-tip="<b>${t.title}</b>${STLABEL[t.st]} · ${PHASES[t.at]}"><span class="dot s-${t.st}"></span><span class="grow">${t.title}</span></div>`; }).join('') + '</div>';
+  }).join('');
+}
+
+function summary() {
+  const ids = projects[0].tasks, by = s => ids.filter(i => tasks[i].st === s).length;
+  document.getElementById('summary').innerHTML = `
+    <span class="chip"><b>${ids.length}</b> task attive</span>
+    <span class="chip"><span class="dot s-run"></span><b>${by('run')}</b> in lavorazione</span>
+    <span class="chip you" data-tip="<b>Aspetta te</b>Clic per andare alla prima task che ha bisogno di una tua risposta."><span class="dot s-you"></span><b>${by('you')}</b> aspetta te</span>
+    <span class="chip conf" data-tip="<b>File in comune</b>Task diverse che toccano gli stessi file: vanno unite in ordine."><span style="color:var(--orange)">⚠</span><b>2</b> sovrapposizioni</span>
+    <span class="chip"><span class="dot s-done"></span><b>${by('done')}</b> pronta da unire</span>
+    <span class="chip" data-tip="<b>Costo stimato</b>Somma delle sessioni Claude di oggi, a prezzi API.">oggi ≈ <b>$ 3,37</b></span>`;
+}
+
+function lanes() {
+  const el = document.getElementById('lanes');
+  el.innerHTML = '<svg class="links" id="links"></svg>' + projects[0].tasks.map(id => {
+    const t = tasks[id];
+    const doneN = t.phase.filter(p => p === 'done').length;
+    const fillW = Math.min(doneN, 4) * 20;
+    const acts = {
+      you: `<button class="btn small warn" data-tip="Apre la scelta nel pannello a destra.">Rispondi</button><button class="btn small" data-tip="Apre il terminale di VS Code dove lavora Claude per questa task.">Terminale</button>`,
+      run: `<button class="btn small" data-tip="Apre il terminale di VS Code dove lavora Claude per questa task.">Terminale</button><button class="btn small" data-tip="Mostra le modifiche rispetto a main, file per file, nella vista confronto di VS Code.">Differenze</button>`,
+      done: `<button class="btn small primary" data-tip="Simula l'unione su main; se è pulita ti chiede conferma e unisce.">Unisci…</button><button class="btn small" data-tip="Apre il registro di una pagina della task.">Registro</button>`,
+      block: `<button class="btn small" data-tip="Mostra quale task aspetta e perché.">Perché?</button>`,
+      stop: `<button class="btn small" data-tip="Apre il terminale con l'errore.">Vedi errore</button>`,
+    }[t.st];
+    return `<div class="lane ${id === sel ? 'sel' : ''}" data-task="${id}">
+      <div></div>
+      <div class="card" data-task="${id}">
+        <div class="t"><span class="dot s-${t.st}"></span>${t.title}</div>
+        <div class="meta"><span class="mono" data-tip="<b>Ramo e worktree</b>La task lavora qui, separata dalle altre.">${ICON.branch} ${t.branch}</span>${t.delicate ? `<span class="tag delicate" data-tip="<b>Modifica delicata</b>Tocca ${t.delicate}: il piano si ferma sempre per la tua approvazione.">${t.delicate}</span>` : ''}</div>
+        <div class="state" style="color:var(--${{run:'blue',you:'amber',done:'green',block:'violet',stop:'red'}[t.st]})">${t.state}</div>
+        <div class="meta"><span>${ICON.clock} ${t.since}</span><span>≈ $ ${t.cost}</span></div>
+      </div>
+      <div class="track"><div class="fill" style="width:${fillW}%"></div>
+        ${t.phase.map((p, i) => `<div class="node ${p}" data-tip="${PTIP[p](PHASES[i])}"><div class="c">${STICON[p]}</div><div class="lbl">${PHASES[i]}${SHORT[p] ? `<br><span class="sl">${SHORT[p]}</span>` : ''}</div></div>`).join('')}
+      </div>
+      <div class="acts">${acts}</div>
+    </div>`;
+  }).join('');
+  requestAnimationFrame(drawLinks);
+}
+
+function drawLinks() {
+  const box = document.getElementById('lanes'), svg = document.getElementById('links');
+  const top = box.getBoundingClientRect().top;
+  const mid = id => { const r = box.querySelector(`.lane[data-task=${id}] .card`).getBoundingClientRect(); return r.top - top + r.height / 2; };
+  let paths = '', x = [96, 70, 96];
+  box.querySelectorAll('.link-badge').forEach(b => b.remove());
+  links.forEach((l, i) => {
+    const y1 = mid(l.a), y2 = mid(l.b), xx = x[i];
+    const col = l.kind === 'overlap' ? 'var(--orange)' : 'var(--violet)';
+    const dash = l.kind === 'overlap' ? 'stroke-dasharray="5 4"' : '';
+    paths += `<path d="M118 ${y1} H${xx} V${y2} H118" stroke="${col}" ${dash}/>`;
+    if (l.kind === 'dep') paths += `<path d="M112 ${y2 - 4} L118 ${y2} L112 ${y2 + 4}" stroke="${col}"/>`;
+    const b = document.createElement('div');
+    b.className = 'link-badge ' + l.kind; b.textContent = l.text; b.dataset.tip = l.tip; b.dataset.linkid = i;
+    b.style.top = (l.kind === 'dep' ? y2 - 22 : (y1 + y2) / 2) + 'px'; b.style.right = `calc(100% - ${xx - 4}px)`;
+    box.appendChild(b);
+  });
+  svg.innerHTML = paths;
+}
+
+function detail() {
+  const t = tasks[sel], d = document.getElementById('detail');
+  const steps = t.phase.map((p, i) => {
+    const ops = {
+      t3: ['Letti 6 file del checkout · piano scritto · 1 scelta aperta'],
+      t1: ['Piano approvato da solo (nessuna scelta aperta)', '3 file, 9 test nuovi · test verdi 112/112', 'Il revisore sta leggendo <span class=mono>coupon.ts</span> (2 di 4 file)'],
+      t4: ['Piano approvato', '2 file, 4 test nuovi · verdi', 'Nessun difetto · 1 nota minore', 'App avviata su localhost:5173 · carrello con 3 articoli'],
+      t2: ['Piano approvato', '2 file, 6 test', 'OK', 'File CSV aperto e controllato', 'Registro in .maat/2026-12-22-export-csv.md'],
+      t5: ['Piano approvato', 'Aspetta l\'unione di «Esportazione ordini in CSV»'],
+    }[sel] || [];
+    return `<li class="${p}"><span class="d"></span><span class="name">${PHASES[i]}</span>${p === 'done' ? '<span class="when">fatto</span>' : p === 'run' ? '<span class="when">adesso</span>' : ''}${ops[i] ? `<div class="ops">${ops[i]}</div>` : ''}</li>`;
+  }).join('');
+  const ask = {
+    t3: `<div class="ask"><div class="q">Il piano ha una scelta per te</div>
+          <p>PayPal permette rimborsi parziali. Li gestiamo già in questa modifica o solo il pagamento?</p>
+          <button class="opt rec">Solo il pagamento, rimborsi dopo <small>Consigliata · modifica più piccola, 4 file</small></button>
+          <button class="opt">Pagamento e rimborsi parziali <small>7 file, tocca anche la pagina ordini</small></button>
+          <button class="opt">Scrivo io a Claude <small>Apre il terminale della task</small></button></div>`,
+    t1: `<div class="info run"><b>Adesso:</b> il revisore indipendente sta leggendo le modifiche. Non sa cosa pensa chi le ha scritte.<br><span style="color:var(--muted)">Di solito ci mette 3–6 minuti. Non serve fare niente.</span></div>`,
+    t4: `<div class="info run"><b>Adesso:</b> Claude usa il carrello nel browser come lo userebbe un cliente.<br><button class="btn small" style="margin-top:8px">Guarda l'anteprima</button></div>`,
+    t2: `<div class="info" style="border-color:rgba(63,185,80,.5)"><b>Fatta.</b> Simulazione su main: <span class="ok">unione pulita</span>.<div class="btnrow" style="margin-top:8px"><button class="btn small primary">Unisci…</button><button class="btn small">Registro</button></div></div>`,
+    t5: `<div class="info" style="border-color:rgba(176,131,240,.5)"><b>In attesa.</b> Riusa il codice di «Esportazione ordini in CSV». Riparte da sola quando quella è unita.</div>`,
+  }[sel] || '';
+  const ovl = t.files.filter(f => f[2]).length;
+  d.innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px"><span class="dot s-${t.st}"></span><span style="color:var(--muted);font-size:12px">${STLABEL[t.st]}</span></div>
+    <h3>${t.title}</h3>
+    <div class="kv" style="margin-top:8px">
+      <span>Ramo</span><b class="mono">${t.branch}</b>
+      <span>Worktree</span><b class="mono">..\\negozio-online-${t.branch.split('/')[1]}</b>
+      <span>Da</span><b>${t.since}</b><span>Costo stimato</span><b>$ ${t.cost}</b>
+    </div>
+    <div class="sec">${ask}</div>
+    <div class="sec"><h4>Percorso</h4><ul class="steps">${steps}</ul></div>
+    <div class="sec"><h4>File ${t.files.length ? '· ' + t.files.length : ''}</h4>
+      ${ovl ? `<div class="info warnbox" style="margin-bottom:8px">⚠ ${ovl} file ${ovl > 1 ? 'sono' : 'è'} anche in un'altra task. Andranno uniti in ordine.</div>` : ''}
+      <ul class="files">${t.files.map(f => `<li data-tip="${f[0] === 'P' ? '<b>Previsto dal piano</b>Non ancora modificato.' : 'Clic: apre il confronto con main.'}"><span class="st ${f[0]}">${f[0] === 'P' ? '○' : f[0]}</span><span class="mono">${f[1]}</span>${f[2] ? `<span class="ov">${f[2]}</span>` : ''}</li>`).join('')}</ul>
+      <div style="color:var(--faint);font-size:11px;margin-top:6px">M modificato · A aggiunto · ○ previsto dal piano</div></div>
+    <div class="sec btnrow"><button class="btn small">Terminale</button><button class="btn small">Differenze</button><button class="btn small">Apri cartella</button><button class="btn small" style="color:var(--red)" data-tip="Ferma Claude per questa task. Il worktree resta com'è.">Ferma</button></div>`;
+}
+
+function merge() {
+  document.getElementById('morder').innerHTML = `
+    <li><b>Esportazione ordini in CSV</b><div class="res ok">✓ Pulita · 3 file, nessuno in comune</div><button class="btn small primary" style="margin-top:7px">Unisci…</button></li>
+    <li><b>Storico ordini nel profilo</b><div class="res wait">❙❙ Ancora in lavorazione · partirà dopo la 1</div></li>
+    <li><b>Totale carrello con IVA</b><div class="res">● In prova reale · poi unione pulita</div></li>
+    <li><b>Sconti con codice coupon</b><div class="res ko">⚠ Dopo la 3: conflitto in <span class="mono">total.ts</span> riga 18–24. Claude lo risolverà e rifarà i test.</div></li>
+    <li><b>Pagamento con PayPal</b><div class="res" style="color:var(--amber)">! Piano da approvare</div></li>`;
+  const g = document.getElementById('mgraph');
+  const Y = 290, L = (x1, y1, x2, y2, c, dash) => `<path d="M${x1} ${y1} C ${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}" stroke="${c}" stroke-width="2.5" fill="none" ${dash ? 'stroke-dasharray="6 5"' : ''}/>`;
+  const br = [
+    { n: 'Esportazione ordini in CSV', y: 50, x0: 70, x1: 470, c: '#3fb950', m: 'ok' },
+    { n: 'Totale carrello con IVA', y: 105, x0: 120, x1: 560, c: '#4c9aff', m: 'ok' },
+    { n: 'Sconti con codice coupon', y: 160, x0: 160, x1: 650, c: '#f0883e', m: 'ko' },
+    { n: 'Pagamento con PayPal', y: 215, x0: 300, x1: null, c: '#e3a008', m: 'no' },
+  ];
+  let s = `<line x1="30" y1="${Y}" x2="740" y2="${Y}" stroke="#9aa0a6" stroke-width="3"/><text x="30" y="${Y + 26}" fill="#9aa0a6" font-size="15">main</text>`;
+  br.forEach(b => {
+    s += L(b.x0, Y, b.x0 + 40, b.y, b.c);
+    const end = b.x1 ? b.x1 - 40 : 520;
+    s += `<line x1="${b.x0 + 40}" y1="${b.y}" x2="${end}" y2="${b.y}" stroke="${b.c}" stroke-width="2.5"/>`;
+    if (b.x1) s += L(end, b.y, b.x1, Y, b.c, true);
+    s += `<circle cx="${b.x0}" cy="${Y}" r="5" fill="#1e1f22" stroke="#9aa0a6" stroke-width="2"/>`;
+    s += `<text x="${b.x0 + 48}" y="${b.y - 9}" fill="#e6e6e6" font-size="16">${b.n}</text>`;
+    if (b.x1) s += `<circle cx="${b.x1}" cy="${Y}" r="8" fill="${b.m === 'ok' ? '#3fb950' : '#f0883e'}" stroke="#1e1f22" stroke-width="2"/><text x="${b.x1}" y="${Y + 4}" text-anchor="middle" font-size="10" font-weight="700" fill="#0b1220">${b.m === 'ok' ? '✓' : '!'}</text>`;
+  });
+  s += `<text x="460" y="${Y + 26}" fill="#9aa0a6" font-size="14">unioni simulate, nell'ordine consigliato →</text>`;
+  g.innerHTML = s;
+}
+
+function modal(open) {
+  document.getElementById('modal').innerHTML = !open ? '' : `<div class="modal-bg"><div class="modal">
+    <h3>Nuova task in negozio-online</h3><div style="color:var(--muted)">Claude prepara un piano. Tu lo vedi prima che scriva codice.</div>
+    <label>Cosa deve cambiare</label>
+    <textarea>Il codice coupon deve poter essere usato una sola volta per cliente</textarea>
+    <label>Come lavorare</label>
+    <div class="radio"><div class="on"><b>Maat completo</b><small>piano, codice e test, revisione, prova reale</small></div><div><b>Solo revisione</b><small>scrivi tu o Claude libero, poi revisione indipendente</small></div></div>
+    <div class="check"><b style="color:var(--orange)">⚠ Probabile sovrapposizione</b><br>Dalle parole della richiesta, questa task toccherà quasi certamente <span class="mono">src/cart/coupon.ts</span>, che sta cambiando «Sconti con codice coupon» (in revisione).<div class="btnrow" style="margin-top:8px"><button class="btn small">Aspetta che finisca</button><button class="btn small">Parti dal suo ramo</button><button class="btn small">Parti comunque</button></div></div>
+    <div class="end"><button class="btn" onclick="modal(false)">Annulla</button><button class="btn primary">Crea worktree e avvia</button></div>
+  </div></div>`;
+}
+
+function view(v) {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  ['flow', 'merge', 'prev'].forEach(x => document.getElementById('v-' + x).classList.toggle('hidden', x !== v));
+  if (v === 'flow') requestAnimationFrame(drawLinks);
+}
+
+function render() { tree(); summary(); lanes(); detail(); merge(); }
+
+document.addEventListener('click', e => {
+  const tb = e.target.closest('#tabs button'); if (tb) return view(tb.dataset.v);
+  if (e.target.closest('#newtask')) return modal(true);
+  const tk = e.target.closest('[data-task]'); if (tk && !e.target.closest('.btn')) { sel = tk.dataset.task; render(); }
+});
+const tip = document.getElementById('tip');
+function showTip(el) {
+  tip.innerHTML = el.dataset.tip; tip.classList.add('on');
+  const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = Math.min(r.left, innerWidth - w - 10), y = r.bottom + 8;
+  if (y + h > innerHeight - 10) y = r.top - h - 8;
+  tip.style.left = Math.max(10, x) + 'px'; tip.style.top = y + 'px';
+}
+let pinned = false;
+document.addEventListener('mouseover', e => { if (pinned) return; const el = e.target.closest('[data-tip]'); if (el) showTip(el); else tip.classList.remove('on'); });
+window.addEventListener('resize', () => requestAnimationFrame(drawLinks));
+
+render();
+view(params.get('view') || 'flow');
+if (params.get('modal')) modal(true);
+if (params.get('tip')) setTimeout(() => { const q = params.get('tip'); const el = document.querySelector(/^\d+$/.test(q) ? `[data-linkid="${q}"]` : q); if (el) { pinned = true; showTip(el); } }, 400);
+</script>
+</body>
+</html>
