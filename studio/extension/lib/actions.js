@@ -185,10 +185,34 @@ async function mergeTask(repoIn, id) {
   await G.git(repo, ['merge', '--no-ff', '-m', `Maat: ${t.title}`, t.branch]);
   const reg = await M.loadRegistry(repo);
   const r = reg.tasks.find(x => x.id === id);
-  r.merged = true; r.mergedAt = Date.now();
+  const commit = await G.revParse(repo, 'HEAD');
+  r.merged = true; r.mergedAt = Date.now(); r.mergeCommit = commit;
   await M.saveRegistry(repo, reg);
   await S.logEvent(repo, { type: 'merged', task: id, title: t.title, text: `Unita in ${base}` });
-  return { base, commit: await G.revParse(repo, 'HEAD') };
+  return { base, commit };
+}
+
+// Annulla l'unione di una task unita dal pannello: un commit nuovo che toglie le sue modifiche (git revert del
+// commit d'unione), la storia resta. Con conflitti torna com'era (--abort) e lo dice. Mai su una cartella sporca.
+async function revertTask(repoIn, id) {
+  const repo = await mainWorktree(repoIn);
+  const reg = await M.loadRegistry(repo);
+  const r = reg.tasks.find(x => x.id === id);
+  if (!r || !r.merged) throw new UserError('La task non risulta unita.');
+  if (r.reverted) throw new UserError('L\'unione è già stata annullata.');
+  if (!r.mergeCommit) throw new UserError('Questa task non è stata unita dal pannello: non so quale commit annullare.');
+  if (await isDirty(repo)) throw new UserError('La cartella principale ha modifiche non salvate in un commit: salvale o mettile da parte, poi riprova.');
+  const run = await G.git(repo, ['revert', '--no-edit', '-m', '1', r.mergeCommit], { allowFail: true });
+  if (run.code !== 0) {
+    await G.git(repo, ['revert', '--abort'], { allowFail: true });
+    const why = /conflict/i.test(run.stdout + run.stderr) ? 'le sue modifiche si intrecciano con lavori arrivati dopo (conflitti)' : (run.stderr || run.stdout).trim().split('\n').pop();
+    throw new UserError(`Non posso annullare «${r.title}»: ${why}. Non ho cambiato niente.`);
+  }
+  const commit = await G.revParse(repo, 'HEAD');
+  r.reverted = true; r.revertedAt = Date.now(); r.revertCommit = commit;
+  await M.saveRegistry(repo, reg);
+  await S.logEvent(repo, { type: 'reverted', task: id, title: r.title, text: 'Unione annullata (git revert)' });
+  return { commit };
 }
 
 // Toglie worktree e ramo di una task. Si rifiuta se ci sono modifiche non unite, a meno di force.
@@ -206,10 +230,22 @@ async function removeTask(repoIn, id, { force = false } = {}) {
   if (del.code !== 0 && !force && !/not found/.test(del.stderr)) {
     throw new UserError(`Il ramo ${t.branch} non è unito: non lo cancello. Usa l'eliminazione forzata se sei sicuro.`);
   }
-  reg.tasks = reg.tasks.filter(x => x.id !== id);
+  // una task unita dal pannello resta nell'elenco (senza worktree e ramo): così l'unione si può ancora annullare
+  if (t.merged && t.mergeCommit) t.worktree = null;
+  else reg.tasks = reg.tasks.filter(x => x.id !== id);
   for (const x of reg.tasks) if (x.waitingFor === id) x.waitingFor = null;
   await M.saveRegistry(repo, reg);
   await S.logEvent(repo, { type: 'removed', task: id, title: t.title, text: t.merged ? 'Worktree e ramo tolti' : 'Eliminata' });
+}
+
+// Il motore (claude/codex) con cui una task è partita: si riprende sempre con quello.
+async function setEngine(repoIn, id, engine) {
+  const repo = await mainWorktree(repoIn);
+  const reg = await M.loadRegistry(repo);
+  const r = reg.tasks.find(x => x.id === id);
+  if (!r || r.engine) return;
+  r.engine = engine;
+  await M.saveRegistry(repo, reg);
 }
 
 async function setWaiting(repoIn, id, waitForId) {
@@ -225,4 +261,4 @@ async function setWaiting(repoIn, id, waitForId) {
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, createTask, createAlternative, startReady, mergeCheck, mergeTask, removeTask, setWaiting, mainWorktree, isDirty };
+module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, createTask, createAlternative, startReady, mergeCheck, mergeTask, revertTask, removeTask, setEngine, setWaiting, mainWorktree, isDirty };

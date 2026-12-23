@@ -17,7 +17,7 @@ VS Code at the end:
 - **macOS and Linux**: `curl -fsSL https://raw.githubusercontent.com/Diegoiorio/maat/main/studio/install.sh | sh`
 
 On first start the **Benvenuto** (welcome) page checks the three things Maat Studio needs and sets them up with one
-button, **Prepara tutto**: the Claude Code extension, your Claude sign-in (the only step you do yourself, in the
+button, **Configura automaticamente**: the Claude Code extension, your Claude sign-in (the only step you do yourself, in the
 browser) and Maat, installed for your user (`--scope user`, no project file changes).
 
 Without the script: download the `.vsix` from the [Releases](https://github.com/Diegoiorio/maat/releases) (tags
@@ -31,7 +31,8 @@ Without the script: download the `.vsix` from the [Releases](https://github.com/
 
 - VS Code 1.85 or later, Git 2.38 or later.
 - Claude Code (the VS Code extension) with a Claude account; the Claude microphone needs a claude.ai sign-in.
-- Maat 2.1.0 or later.
+- Maat 2.1.0 or later; with **Codex** as the engine (beta, `maatStudio.engine`), Maat 2.2.0 or later and the Codex CLI
+  with a ChatGPT sign-in.
 
 ## Beta status
 

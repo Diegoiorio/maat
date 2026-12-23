@@ -98,7 +98,7 @@ if [ "$(head -c 2 "$FILE")" != PK ]; then say 'The downloaded file is not a .vsi
 if ! "$CODE" --install-extension "$FILE" --force; then say 'VS Code could not install the extension.'; exit 1; fi
 say "Maat Studio$VER: installed"
 echo
-say 'Next: VS Code opens the Maat Studio welcome page ("Benvenuto"). Press "Prepara tutto":'
+say 'Next: VS Code opens the Maat Studio welcome page ("Benvenuto"). Press "Configura automaticamente":'
 say 'it installs Claude Code and Maat and only asks you to sign in to Claude in the browser.'
 echo
 if [ -z "${MAAT_STUDIO_NO_OPEN:-}" ]; then "$CODE" >/dev/null 2>&1 || true; fi

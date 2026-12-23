@@ -14,8 +14,14 @@ In alternativa: scarica il `.vsix` dalle [Releases](https://github.com/Diegoiori
 Maat Studio guarda se c'è una versione nuova e propone «Aggiorna» (si spegne con `maatStudio.updates`; a mano:
 «Maat Studio: Cerca aggiornamenti»).
 
+**Claude Code o Codex.** Nella pagina Benvenuto scegli con quale agente lavori (impostazione `maatStudio.engine`).
+Con **Codex** (beta) le task e le specifiche girano nella CLI di Codex con le skill di Maat 2.2.0; «Configura automaticamente»
+installa l'estensione Codex, apre l'accesso con l'account ChatGPT e installa Maat in Codex. Differenze: le specifiche
+riprendono l'ultima sessione della cartella (Codex non permette di sceglierla all'avvio), il microfono nei campi è la
+dettatura di VS Code se Claude Code non c'è, e la guardia di Maat su Codex ferma i comandi rischiosi invece di chiedere.
+
 **Per cominciare basta installare l'estensione.** Al primo avvio si apre la pagina **Benvenuto**: tre passi (Claude
-Code, accesso a Claude, Maat) che si controllano da soli e un solo pulsante, **✦ Prepara tutto**. L'unica cosa che fai tu
+Code, accesso a Claude, Maat) che si controllano da soli e un solo pulsante, **✦ Configura automaticamente**. L'unica cosa che fai tu
 è l'accesso nel browser con il tuo account claude.ai; il resto lo fa l'estensione, saltando quello che c'è già. Se
 preferisci, la stessa strada è nella guida di VS Code (*Guida introduttiva → Maat Studio: per cominciare*) e
 nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimanda finché non la riapri tu.
@@ -68,8 +74,8 @@ nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimand
   danno l'avviso dei file in comune fra loro.
   «✦ Fatti consigliare» apre una sessione di Claude che legge le differenze di ogni proposta, in sola lettura, e
   scrive quale consiglia e perché: il verdetto compare sopra le schede, con la proposta consigliata evidenziata.
-- **Prepara tutto.** Dalla pagina Benvenuto o, se manca qualcosa, dall'avviso «Prima di cominciare» con «✦ Prepara tutto» (anche dalla palette dei
-  comandi: «Maat Studio: Prepara tutto»): installa Claude Code se manca, apre l'accesso nel browser e aspetta che tu
+- **Configura automaticamente.** Dalla pagina Benvenuto o, se manca qualcosa, dall'avviso «Prima di cominciare» con «✦ Configura automaticamente» (anche dalla palette dei
+  comandi: «Maat Studio: Configura automaticamente»): installa Claude Code se manca, apre l'accesso nel browser e aspetta che tu
   finisca, installa Maat per te (`--scope user`: vale in tutti i progetti e nei worktree, nessun file del progetto cambia).
 - **Voce, con il microfono di Claude.** Clicca in un qualunque campo di testo: nell'angolo compare 🎙. Si apre (o si
   riusa) la sessione «Maat · Microfono di Claude»: tieni premuto Spazio e parla; al rilascio il testo va nel campo,
@@ -104,8 +110,8 @@ nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimand
 
 - **Git 2.38 o successivo**, per la simulazione delle unioni.
 - **L'estensione Claude Code.** Maat Studio usa il suo `claude`; un altro si indica in `maatStudio.claudePath`.
-  «Prepara tutto» la installa se manca.
-- **Maat 2.1.0 o successivo** (anche questo lo installa «Prepara tutto»), per le specifiche (`/maat:spec`) e per il piano, i test e il riepilogo nel pannello. Con
+  «Configura automaticamente» la installa se manca.
+- **Maat 2.1.0 o successivo** (anche questo lo installa «Configura automaticamente»), per le specifiche (`/maat:spec`) e per il piano, i test e il riepilogo nel pannello. Con
   Maat 2.0.2 si vedono solo le fasi.
 
 ## Come si usa

@@ -35,26 +35,58 @@ async function readEvents(repo, limit = 400) {
 async function loadSettings(repo) { return readJson(path.join(await home(repo), 'settings.json'), {}); }
 async function saveSettings(repo, s) { writeJson(path.join(await home(repo), 'settings.json'), s); }
 
-// Il comando di test più probabile per una cartella. null se non si capisce.
-function detectTestCommand(dir) {
+// I comandi di test che una cartella suggerisce, ognuno con il motivo, dal più probabile. Pura e veloce: legge
+// solo i file della cartella. `rel` è la sottocartella rispetto al progetto ('' = la radice).
+function testCandidatesIn(dir, rel) {
   const has = f => fs.existsSync(path.join(dir, f));
+  const where = rel ? ` in ${rel}` : '';
+  const inDir = c => rel ? `cd ${rel} && ${c}` : c;
+  const out = [];
   if (has('package.json')) {
     const pkg = readJson(path.join(dir, 'package.json'), {});
-    const t = pkg.scripts && pkg.scripts.test;
-    if (t && !/no test specified/.test(t)) {
-      if (has('pnpm-lock.yaml')) return 'pnpm test';
-      if (has('yarn.lock')) return 'yarn test';
-      return 'npm test';
-    }
+    const sc = pkg.scripts || {};
+    const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : 'npm';
+    const run = k => k === 'test' ? `${pm} test` : `${pm} run ${k}`;
+    const npmIn = k => rel ? (pm === 'npm' ? `npm --prefix ${rel} ${k === 'test' ? 'test' : 'run ' + k}` : inDir(run(k))) : run(k);
+    if (sc.test && !/no test specified/.test(sc.test)) out.push({ cmd: npmIn('test'), why: `package.json${where} ha lo script «test» (${sc.test.slice(0, 60)})` });
+    for (const k of Object.keys(sc)) if (k !== 'test' && /^test[:\-]/.test(k)) out.push({ cmd: npmIn(k), why: `script «${k}» di package.json${where}` });
   }
-  if (has('pytest.ini') || has('pyproject.toml') || has('setup.cfg') || has('tox.ini') || (has('tests') && fs.readdirSync(path.join(dir, 'tests')).some(f => /^test_.*\.py$/.test(f)))) return 'python -m pytest -q';
-  if (has('go.mod')) return 'go test ./...';
-  if (has('Cargo.toml')) return 'cargo test';
-  if (has('pom.xml')) return 'mvn -q test';
-  if (has('build.gradle') || has('build.gradle.kts')) return process.platform === 'win32' ? 'gradlew.bat test' : './gradlew test';
-  if (has('composer.json')) return 'composer test';
-  if (has('Gemfile')) return 'bundle exec rake test';
-  return null;
+  if (has('run_tests.sh')) out.push({ cmd: inDir('bash run_tests.sh'), why: `c'è lo script run_tests.sh${where}` });
+  const py = has('pytest.ini') || has('conftest.py') || has('pyproject.toml') || has('setup.cfg') || has('tox.ini') || (has('tests') && (() => { try { return fs.readdirSync(path.join(dir, 'tests')).some(f => /^test_.*\.py$/.test(f)); } catch { return false; } })());
+  if (py) out.push({ cmd: inDir('python -m pytest -q'), why: `progetto Python${where} (pytest.ini, pyproject.toml o tests/test_*.py)` });
+  if (has('go.mod')) out.push({ cmd: inDir('go test ./...'), why: `go.mod${where}: progetto Go` });
+  if (has('Cargo.toml')) out.push({ cmd: inDir('cargo test'), why: `Cargo.toml${where}: progetto Rust` });
+  if (has('platformio.ini')) out.push({ cmd: inDir('pio test -e native'), why: `platformio.ini${where}: Arduino/PlatformIO, test sul PC (ambiente native)` });
+  if (has('pom.xml')) out.push({ cmd: inDir('mvn -q test'), why: `pom.xml${where}: Maven` });
+  if (has('build.gradle') || has('build.gradle.kts')) out.push({ cmd: inDir(process.platform === 'win32' ? 'gradlew.bat test' : './gradlew test'), why: `build.gradle${where}: Gradle` });
+  try { if (fs.readdirSync(dir).some(f => /\.(sln|csproj)$/.test(f))) out.push({ cmd: inDir('dotnet test'), why: `progetto .NET${where}` }); } catch {}
+  if (has('composer.json')) out.push({ cmd: inDir('composer test'), why: `composer.json${where}: PHP` });
+  if (has('Gemfile')) out.push({ cmd: inDir('bundle exec rake test'), why: `Gemfile${where}: Ruby` });
+  if (has('Makefile')) { try { if (/^test\s*:/m.test(fs.readFileSync(path.join(dir, 'Makefile'), 'utf8'))) out.push({ cmd: inDir('make test'), why: `il Makefile${where} ha la regola «test»` }); } catch {} }
+  return out;
+}
+
+// Il comando di test più probabile per una cartella (solo la radice, perché si ricalcola spesso). null se non si capisce.
+function detectTestCommand(dir) {
+  const c = testCandidatesIn(dir, '');
+  return c.length ? c[0].cmd : null;
+}
+
+// Tutti i candidati: la radice e le sottocartelle fino a 3 livelli (monorepo), senza dipendenze e cartelle di build.
+// Si usa solo quando l'utente sceglie il comando, quindi può guardare più a fondo.
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', '.nuxt', '.output', 'coverage', '.maat']);
+function testCandidates(root, maxDepth = 3, budget = 600) {
+  const out = [], seen = new Set();
+  const walk = (dir, rel, depth) => {
+    if (budget-- <= 0) return;
+    for (const c of testCandidatesIn(dir, rel)) if (!seen.has(c.cmd)) { seen.add(c.cmd); out.push(c); }
+    if (depth >= maxDepth) return;
+    let ents = [];
+    try { ents = fs.readdirSync(dir, { withFileTypes: true }).sort((x, y) => x.name < y.name ? -1 : x.name > y.name ? 1 : 0); } catch { return; }
+    for (const e of ents) if (e.isDirectory() && !e.name.startsWith('.') && !SKIP_DIRS.has(e.name)) walk(path.join(dir, e.name), rel ? `${rel}/${e.name}` : e.name, depth + 1);
+  };
+  walk(root, '', 0);
+  return out;
 }
 
 // Con shell: true, kill() ferma solo la shell: su Windows i test continuerebbero. Si ferma tutto l'albero.
@@ -210,6 +242,6 @@ function readCompare(mainWt, root) {
 
 module.exports = {
   compareRel, compareFile, comparePrompt, readCompare,
-  home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, runCommand, summarizeTests, testRuns, saveTestRun,
+  home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testRuns, saveTestRun,
   listDrafts, getDraft, saveDraft, deleteDraft, draftWorkDir, draftState, questionsOf, answersMarkdown, writeAnswers, writeJson, readJson, newId,
 };

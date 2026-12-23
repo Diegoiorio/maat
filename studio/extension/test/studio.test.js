@@ -153,6 +153,25 @@ test('comando dei test: riconosciuto, eseguito, esito e coda dell\'uscita', asyn
   const py = path.join(root, 'py'); fs.mkdirSync(path.join(py, 'tests'), { recursive: true }); fs.writeFileSync(path.join(py, 'tests', 'test_x.py'), '');
   assert.strictEqual(S.detectTestCommand(py), 'python -m pytest -q');
 
+  // Scelta guidata: candidati con il motivo, anche nelle sottocartelle (monorepo), senza node_modules.
+  const mono = path.join(root, 'mono');
+  fs.mkdirSync(path.join(mono, 'modules', 'api', 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(mono, 'modules', 'api', 'run_tests.sh'), '');
+  fs.writeFileSync(path.join(mono, 'modules', 'api', 'tests', 'test_a.py'), '');
+  fs.mkdirSync(path.join(mono, 'node_modules', 'x'), { recursive: true });
+  fs.mkdirSync(path.join(mono, 'modules', 'web'), { recursive: true });
+  fs.writeFileSync(path.join(mono, 'modules', 'web', 'package.json'), JSON.stringify({ scripts: { test: 'vitest run', 'test:e2e': 'playwright test' } }));
+  fs.writeFileSync(path.join(mono, 'node_modules', 'x', 'package.json'), JSON.stringify({ scripts: { test: 'x' } }));
+  fs.writeFileSync(path.join(mono, 'Makefile'), 'build:\n\techo\ntest:\n\techo ok\n');
+  assert.strictEqual(S.detectTestCommand(mono), 'make test', 'la radice: il Makefile con la regola test');
+  const cs = S.testCandidates(mono), cmds = cs.map(c => c.cmd);
+  assert.deepStrictEqual(cmds, ['make test', 'cd modules/api && bash run_tests.sh', 'cd modules/api && python -m pytest -q', 'npm --prefix modules/web test', 'npm --prefix modules/web run test:e2e']);
+  assert.ok(cs.every(c => c.why && c.why.length > 5), 'ogni candidato dice perché');
+  assert.match(cs[3].why, /vitest run/);
+  assert.ok(!cmds.some(c => c.includes('node_modules')), 'node_modules non si guarda');
+  fs.writeFileSync(path.join(mono, 'platformio.ini'), '');
+  assert.ok(S.testCandidates(mono).some(c => c.cmd === 'pio test -e native'), 'Arduino/PlatformIO');
+
   const ok = await S.runCommand(dir, 'node -e "console.log(\'3 passed\')"');
   assert.strictEqual(ok.ok, true);
   assert.match(ok.tail, /3 passed/);

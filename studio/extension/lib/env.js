@@ -67,31 +67,37 @@ function gitVersion() {
 
 // Pura, per i test. in: { maat, maatCommitted, git, claude: { path, found }, auth: { loggedIn, method }?, testCommand }
 // Ritorna i problemi, dal più grave: { key, level: 'error'|'warn', title, text, fix?, copy? }.
+// input.engine (facoltativo): il motore scelto, { id, label, maatMin, install, team, setting }. Senza: Claude Code.
 function checks(input) {
   const out = [];
   const m = input.maat || {};
+  const en = input.engine || {};
+  const label = en.label || 'Claude Code', min = en.maatMin || MAAT_MIN, codex = en.id === 'codex';
+  const install = en.install || INSTALL, team = en.id && en.id !== 'claude' ? undefined : INSTALL_TEAM;
+  const upd = codex ? 'Aggiorna il plugin Maat in Codex: «Configura automaticamente», oppure codex plugin marketplace upgrade maat.' : 'Aggiorna il plugin Maat dal menu /plugin di Claude Code.';
   if (!m.version) {
     const elsewhere = (m.others || []).length;
     out.push({
       short: 'Maat manca', key: 'maat', level: 'error', title: 'Maat non è installato per questo progetto',
-      text: elsewhere ? `Claude Code ha Maat solo per un'altra cartella. Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano di fase.` : 'Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano di fase.',
-      fix: '«Prepara tutto» lo installa per te: vale in tutti i tuoi progetti e nei worktree delle task, senza toccare i file del progetto. A mano, in un terminale:',
-      copy: INSTALL, team: INSTALL_TEAM, setup: true,
+      text: elsewhere ? `${label} ha Maat solo per un'altra cartella. Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano di fase.` : 'Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano di fase.',
+      fix: '«Configura automaticamente» lo installa per te: vale in tutti i tuoi progetti e nei worktree delle task, senza toccare i file del progetto. A mano, in un terminale:',
+      copy: install, team, setup: true,
     });
   } else {
-    if (cmpVer(m.version, MAAT_PHASES) < 0) out.push({ short: 'Maat da aggiornare', key: 'maat-old', level: 'error', setup: true, title: `Maat ${m.version} è troppo vecchio`, text: `Il pannello legge lo stato scritto da Maat ${MAAT_PHASES} o successivo: con questa versione le task restano ferme sulla prima fase.`, fix: 'Aggiorna il plugin Maat dal menu /plugin di Claude Code.' });
-    else if (cmpVer(m.version, MAAT_MIN) < 0) out.push({ key: 'maat-old', level: 'warn', title: `Maat ${m.version}: manca /maat:spec`, text: `Le specifiche con le domande di Claude, il piano, i test e il riepilogo nel pannello chiedono Maat ${MAAT_MIN}.`, fix: 'Aggiorna il plugin Maat dal menu /plugin di Claude Code.' });
-    if (m.scope === 'local') out.push({ key: 'maat-scope', level: 'warn', title: 'Maat è installato solo in locale', text: 'L\'installazione locale non entra in git: nei worktree delle task Claude Code potrebbe non trovarlo.', fix: 'Installalo per te (vale anche nei worktree), in un terminale:', copy: INSTALL, team: INSTALL_TEAM });
+    if (cmpVer(m.version, MAAT_PHASES) < 0) out.push({ short: 'Maat da aggiornare', key: 'maat-old', level: 'error', setup: true, title: `Maat ${m.version} è troppo vecchio`, text: `Il pannello legge lo stato scritto da Maat ${MAAT_PHASES} o successivo: con questa versione le task restano ferme sulla prima fase.`, fix: upd });
+    else if (cmpVer(m.version, min) < 0) out.push({ key: 'maat-old', level: codex ? 'error' : 'warn', setup: codex || undefined, title: codex ? `Maat ${m.version} non conosce Codex` : `Maat ${m.version}: manca /maat:spec`, text: codex ? `Con Codex serve Maat ${min} o successivo.` : `Le specifiche con le domande di Claude, il piano, i test e il riepilogo nel pannello chiedono Maat ${min}.`, fix: upd });
+    if (m.scope === 'local') out.push({ key: 'maat-scope', level: 'warn', title: 'Maat è installato solo in locale', text: 'L\'installazione locale non entra in git: nei worktree delle task Claude Code potrebbe non trovarlo.', fix: 'Installalo per te (vale anche nei worktree), in un terminale:', copy: install, team });
     else if (m.scope === 'project' && input.maatCommitted === false) out.push({ key: 'maat-scope', level: 'warn', title: '.claude/settings.json non è nel commit', text: 'Maat è attivato per il progetto, ma i worktree delle task nascono dall\'ultimo commit: lì Claude Code non lo vedrebbe.', fix: 'Committa .claude/settings.json nel ramo principale.' });
   }
   if (input.git === null) out.push({ short: 'git non risponde', key: 'git', level: 'error', title: 'git non risponde', text: 'Senza git non ci sono rami, worktree né unioni.', fix: 'Installa git e riapri VS Code.' });
   else if (input.git && cmpVer(input.git, GIT_MIN) < 0) out.push({ key: 'git', level: 'warn', title: `git ${input.git} è vecchio`, text: `La simulazione delle unioni chiede git ${GIT_MIN.replace(/\.0$/, '')} o successivo.`, fix: 'Aggiorna git.' });
   const c = input.claude || {};
-  if (c.found === false) out.push({ short: 'claude non trovato', key: 'claude', level: 'error', setup: true, title: 'Non trovo claude', text: `Ho cercato «${c.path}».`, fix: '«Prepara tutto» installa l\'estensione Claude Code; oppure indica il percorso in maatStudio.claudePath.' });
+  const prog = codex ? 'codex' : 'claude';
+  if (c.found === false) out.push({ short: `${prog} non trovato`, key: 'claude', level: 'error', setup: true, title: `Non trovo ${prog}`, text: `Ho cercato «${c.path}».`, fix: codex ? '«Configura automaticamente» installa l\'estensione Codex di VS Code; se il programma codex non si trova ancora, installa la CLI di Codex o indica il percorso in maatStudio.codexPath.' : '«Configura automaticamente» installa l\'estensione Claude Code; oppure indica il percorso in maatStudio.claudePath.' });
   const au = input.auth;
-  if (au && au.loggedIn === false) out.push({ short: 'Accesso mancante', key: 'login', level: 'error', setup: true, title: 'Claude Code non ha un accesso', text: 'Senza accesso le sessioni di Claude non partono.', fix: '«Prepara tutto» apre l\'accesso nel browser e aspetta che tu finisca.' });
-  else if (au && au.loggedIn && au.method && au.method !== 'claude.ai') out.push({ key: 'login-method', level: 'warn', title: 'Il microfono di Claude chiede l\'account claude.ai', text: `Claude Code usa «${au.method}»: le sessioni funzionano, ma la dettatura di Claude no.`, fix: 'In un terminale: claude auth login --claudeai. In alternativa, impostazione maatStudio.dictation = vscode.' });
-  if (!input.testCommand) out.push({ key: 'tests', level: 'warn', title: 'Nessun comando per i test', text: 'Senza, il pannello non può eseguire i test delle task né saltare quelle rosse quando unisce.', fix: 'Indicalo nelle impostazioni del progetto (per esempio npm test).', action: 'setTestCommand' });
+  if (au && au.loggedIn === false) out.push({ short: 'Accesso mancante', key: 'login', level: 'error', setup: true, title: `${label} non ha un accesso`, text: `Senza accesso le sessioni di ${codex ? 'Codex' : 'Claude'} non partono.`, fix: '«Configura automaticamente» apre l\'accesso nel browser e aspetta che tu finisca.' });
+  else if (!codex && au && au.loggedIn && au.method && au.method !== 'claude.ai') out.push({ key: 'login-method', level: 'warn', title: 'Il microfono di Claude chiede l\'account claude.ai', text: `Claude Code usa «${au.method}»: le sessioni funzionano, ma la dettatura di Claude no.`, fix: 'In un terminale: claude auth login --claudeai. In alternativa, impostazione maatStudio.dictation = vscode.' });
+  if (!input.testCommand) out.push({ key: 'tests', level: 'warn', title: 'Nessun comando per i test', text: 'Non l\'ho riconosciuto dai file del progetto. Senza, il pannello non può eseguire i test delle task né saltare quelle rosse quando unisce.', fix: 'Scegli: ti propongo i comandi trovati nelle sottocartelle, con il motivo, ed esempi (npm test, python -m pytest -q, go test ./…).', action: 'setTestCommand' });
   return out.sort((a, b) => (a.level === 'error' ? 0 : 1) - (b.level === 'error' ? 0 : 1));
 }
 

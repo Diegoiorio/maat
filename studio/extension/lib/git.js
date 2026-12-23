@@ -152,4 +152,19 @@ async function trackedFiles(repo, max = 4000) {
   return r.stdout.split(/\r?\n/).filter(Boolean).slice(0, max);
 }
 
-module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, revParse, lineStats, commits, trackedFiles };
+// Il ramo corrente rispetto al suo remoto, senza rete (i conteggi valgono all'ultimo fetch).
+// { branch, upstream, remote, ahead, behind, remotes }; upstream null se il ramo non ne ha uno.
+async function syncState(repo) {
+  const branch = await currentBranch(repo).catch(() => null);
+  const remotes = (await out(repo, ['remote']).catch(() => '')).split(/\r?\n/).filter(Boolean);
+  const up = await git(repo, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], { allowFail: true });
+  const upstream = up.code === 0 ? up.stdout.trim() : null;
+  let ahead = 0, behind = 0;
+  if (upstream) {
+    const c = await git(repo, ['rev-list', '--left-right', '--count', 'HEAD...@{u}'], { allowFail: true });
+    const m = c.stdout.trim().match(/^(\d+)\s+(\d+)$/); if (m) { ahead = +m[1]; behind = +m[2]; }
+  }
+  return { branch, upstream, remote: upstream ? upstream.split('/')[0] : remotes[0] || null, ahead, behind, remotes };
+}
+
+module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, revParse, lineStats, commits, trackedFiles, syncState };

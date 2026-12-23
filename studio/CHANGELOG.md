@@ -3,6 +3,28 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.12.0
+
+- **Codex** as an alternative engine (beta): choose Claude Code or Codex on the welcome page (`maatStudio.engine`). Tasks
+  and specs run in the Codex CLI with Maat's skills (Maat 2.2.0); *Configura automaticamente* installs the Codex extension, opens
+  the ChatGPT sign-in and installs Maat in Codex. Claude Code stays the default and is unchanged. Each task and draft keeps
+  the engine it started with, so switching engine never resumes a Claude session with Codex or the other way round.
+- Choosing the **test command** is now a pick list: what the project suggests first, each command with the reason
+  (also in subfolders, for monorepos), then examples, a free command and *Riconoscilo da solo*. PlatformIO projects get
+  `pio test -e native`.
+- **Deleting a draft** spec: a trash icon next to each draft in the project list and on its card, *Elimina questa bozza*
+  at the end of the writing area and *Elimina* in the footer, which no longer overlaps the main button.
+- The 🎙 is now always visible (faint) in every field you can dictate into, and one click starts dictation.
+- Welcome page: the button is now **Configura automaticamente** (was *Prepara tutto*). The sign-in step says
+  *sto controllando…* with a spinner while it checks, and *da verificare* with a *Ricontrolla* button when Claude Code's
+  answer cannot be read; before, it showed *controllo…* forever and checked again on every refresh.
+- **Annulla l'unione** (rollback) on tasks merged by the panel: one new commit that takes the task's changes out
+  (`git revert -m 1` of the merge commit). The history stays. With conflicts it stops and changes nothing, and it refuses
+  on a dirty folder. Merged tasks now stay listed after *Togli worktree e ramo*, so they can still be undone.
+- **Ricevi / Invia** next to the branch, with the commits to receive and send. Push asks first and says where it goes;
+  pull is `--ff-only`. Both run in a terminal, so Git shows credentials and errors itself. With no remote, VS Code
+  publishes the branch.
+
 ## 0.11.0
 
 - One-command install: `install.ps1` (Windows) and `install.sh` (macOS, Linux). They find VS Code even when `code` is

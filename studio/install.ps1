@@ -95,7 +95,7 @@
   if ($LASTEXITCODE -ne 0) { Say "VS Code could not install the extension (exit code $LASTEXITCODE)."; return }
   Say "Maat Studio${ver}: installed"
   Write-Host ''
-  Say 'Next: VS Code opens the Maat Studio welcome page ("Benvenuto"). Press "Prepara tutto":'
+  Say 'Next: VS Code opens the Maat Studio welcome page ("Benvenuto"). Press "Configura automaticamente":'
   Say 'it installs Claude Code and Maat and only asks you to sign in to Claude in the browser.'
   Write-Host ''
   if (-not $env:MAAT_STUDIO_NO_OPEN) { & $code | Out-Null }
