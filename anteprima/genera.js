@@ -146,6 +146,14 @@ async function events(repo, list) {
   const t22 = await A.createTask(repo2, { request: 'Orari di apertura diversi per festivi' });
   A.writeStatus(t22.worktree, { step: 'plan', state: 'waiting', question: 'I festivi li prendiamo da un calendario nazionale o li inserisce lo studio?', options: [{ label: 'Li inserisce lo studio', recommended: true }, { label: 'Calendario nazionale' }] });
 
+  // Due proposte per la stessa richiesta, entrambe fatte: si confrontano e se ne tiene una.
+  const t23 = await A.createTask(repo2, { request: 'Esporta gli appuntamenti nel calendario del telefono' });
+  w(t23.worktree, 'api/ics.py', 'def ics():\n    pass\n'); w(t23.worktree, 'api/slots.py', 'def slots():\n    return [1]\n');
+  A.writeStatus(t23.worktree, { step: 'done', state: 'done', files: ['api/ics.py'], tests: { passed: 12, failed: 0 }, summary: 'File **.ics** generato a mano: nessuna dipendenza nuova.' });
+  const t23b = await A.createAlternative(repo2, t23.id);
+  w(t23b.worktree, 'api/calendar_feed.py', 'def feed():\n    pass\n'); w(t23b.worktree, 'requirements.txt', 'icalendar\n');
+  A.writeStatus(t23b.worktree, { step: 'done', state: 'done', files: ['api/calendar_feed.py'], tests: { passed: 9, failed: 0 }, summary: 'Feed **iCal** in abbonamento con la libreria `icalendar`: il telefono si aggiorna da solo.' });
+
   const F = (wt, f) => path.join(wt, f);
   transcript(coupon.worktree, '6f1c2a90-1111-4c4c-8888-000000000001', [
     [3100, 'you', '/maat:change .maat/studio/spec.md'],

@@ -109,6 +109,7 @@ function overlaps(tasks) {
   for (let i = 0; i < act.length; i++) for (let j = i + 1; j < act.length; j++) {
     const a = act[i], b = act[j];
     const fa = new Map(a.files.map(f => [f.file, f])), common = [];
+    if ((a.altOf || a.id) === (b.altOf || b.id)) continue; // proposte della stessa richiesta: è normale
     for (const f of b.files) if (fa.has(f.file)) common.push({ file: f.file, planned: fa.get(f.file).planned || f.planned });
     if (common.length) res.push({ kind: 'overlap', a: a.id, b: b.id, files: common.map(c => c.file), real: common.filter(c => !c.planned).map(c => c.file), planned: common.every(c => c.planned) });
   }
@@ -119,7 +120,7 @@ function overlaps(tasks) {
 // ---------- ordine di unione e simulazione ----------
 function mergeOrder(tasks) {
   const rank = { done: 0, try: 1, review: 2, code: 3, plan: 4 };
-  const act = tasks.filter(t => t.st !== 'merged');
+  const act = tasks.filter(t => t.st !== 'merged' && !t.altState); // le proposte si scelgono a mano
   const score = t => (t.st === 'done' ? 0 : 1 + (4 - t.at)) * 10 + (t.st === 'block' ? 50 : 0);
   const sorted = [...act].sort((a, b) => score(a) - score(b) || a.created - b.created);
   // le dipendenze prima di chi le aspetta
@@ -252,7 +253,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     const s = status || {};
     const t = {
       id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, mode: r.mode, depth: r.depth || null,
-      hasSpec: !!r.hasSpec, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null,
+      hasSpec: !!r.hasSpec, altOf: r.altOf || null, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null,
       base, status, record, alive: alive.has(r.id), waitingFor, files, filesKey, commits, spec,
       preview: s.preview || r.preview || null, delicate: s.delicate || null,
       now: typeof s.now === 'string' ? s.now : null,
@@ -294,6 +295,18 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       // Solo con l'id: nella cartella principale ci sono anche le sessioni dell'utente.
       live: dr.sessionId && ds.st !== 'task' ? safeLive(mainWt, dr.sessionId) : null,
     });
+  }
+  // Proposte della stessa richiesta: ognuna conosce le altre (anche quelle unite).
+  for (const t of tasks) {
+    const root = t.altOf || t.id;
+    const sib = tasks.filter(x => x !== t && (x.altOf || x.id) === root);
+    t.alts = sib.map(x => x.id);
+    const won = sib.find(x => x.st === 'merged');
+    // da scegliere: fuori dall'ordine di unione finché non ne tieni una; superata: un'altra è stata unita
+    t.altState = t.st === 'merged' || !sib.length ? null : won ? 'superseded' : 'choose';
+    t.supersededBy = won ? won.title : null;
+    if (t.altState === 'choose' && t.st === 'done') t.state = `Fatta · una di ${sib.length + 1} proposte, da scegliere`;
+    if (t.altState === 'superseded') t.state = `Superata: è stata unita «${won.title}»`;
   }
   const links = overlaps(tasks);
   const ordered = mergeOrder(tasks);

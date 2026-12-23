@@ -60,19 +60,23 @@ async function addWorktree(repo, task, startPoint) {
   // I registri già presenti al checkout sono di altre task (entrati in git con le loro unioni).
   task.preRecords = M.recordNames(wt);
   writeStatus(wt, initialStatus(task.mode, task.depth));
-  if (task.hasSpec) writeSpec(wt, task.request);
+  if (task.hasSpec) writeSpec(wt, task.altOf ? `${task.request.trimEnd()}\n\n## Nota di Maat Studio\n\n${ALT_NOTE}\n` : task.request);
   return wt;
 }
 
+// Seconda proposta: Claude sa che un'altra sessione lavora sulla stessa richiesta.
+const ALT_NOTE = 'Questa è una proposta indipendente: un\'altra sessione lavora sulla stessa richiesta, e alla fine se ne terrà una sola. Scegli liberamente l\'approccio, anche diverso da quello più ovvio, e scrivi nel riassunto quale hai scelto e perché.';
+
 // Gli argomenti con cui avviare Claude per la task.
 function claudeArgs(t) {
-  if (t.mode === 'free') return [t.hasSpec ? `Leggi la specifica in ${SPEC_REL} e realizzala.` : t.request];
-  return [`/maat:change ${t.hasSpec ? SPEC_REL : t.request}`];
+  const req = t.altOf && !t.hasSpec ? `${t.request} — ${ALT_NOTE}` : t.request;
+  if (t.mode === 'free') return [t.hasSpec ? `Leggi la specifica in ${SPEC_REL} e realizzala.` : req];
+  return [`/maat:change ${t.hasSpec ? SPEC_REL : req}`];
 }
 
 // Crea la task. fromTaskId: parte dal ramo di quella task. waitForId: non parte finché quella non è unita.
 // spec: true se request è una specifica in markdown (va in .maat/studio/spec.md); depth: minimal|medium|deep.
-async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null }) {
+async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null }) {
   if (!request || !request.trim()) throw new UserError('Scrivi cosa deve cambiare');
   const repo = await mainWorktree(repoIn);
   await M.ensureExcluded(repo);
@@ -84,6 +88,7 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
     branch: await uniqueBranch(repo, s, new Set(reg.tasks.filter(t => !t.merged).map(t => t.branch))), worktree: null, created: Date.now(), waitingFor: waitForId || null, merged: false,
     hasSpec: !!spec, depth: DEPTHS.includes(depth) ? depth : null, draftId: draftId || null,
   };
+  if (altOf) task.altOf = altOf;
   if (!waitForId) {
     let start = await G.mainBranch(repo);
     if (fromTaskId) {
@@ -97,6 +102,20 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
   await M.saveRegistry(repo, reg);
   await S.logEvent(repo, { type: 'created', task: task.id, title: task.title, text: task.waitingFor ? 'Creata, in attesa di un\'altra task' : 'Creata: worktree e ramo pronti' });
   return task;
+}
+
+// Un'altra proposta per la stessa richiesta: worktree e ramo suoi, stessa modalità, specifica e profondità.
+// Le proposte di una richiesta condividono la radice (altOf = id della prima).
+async function createAlternative(repoIn, id) {
+  const repo = await mainWorktree(repoIn);
+  const reg = await M.loadRegistry(repo);
+  const o = reg.tasks.find(t => t.id === id);
+  if (!o) throw new UserError('La task non esiste più');
+  if (o.merged) throw new UserError('La task è già unita: non serve un\'altra proposta');
+  const root = o.altOf || o.id;
+  const n = reg.tasks.filter(t => t.id === root || t.altOf === root).length + 1;
+  const base = o.title.replace(/ · proposta \d+$/, '');
+  return createTask(repo, { request: o.request, mode: o.mode, title: `${base} · proposta ${n}`, spec: o.hasSpec, depth: o.depth, altOf: root });
 }
 
 // Avvia le task in attesa la cui dipendenza è stata unita. Restituisce le task avviate.
@@ -206,4 +225,4 @@ async function setWaiting(repoIn, id, waitForId) {
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, createTask, startReady, mergeCheck, mergeTask, removeTask, setWaiting, mainWorktree, isDirty };
+module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, createTask, createAlternative, startReady, mergeCheck, mergeTask, removeTask, setWaiting, mainWorktree, isDirty };

@@ -513,6 +513,14 @@ async function onMessage(m) {
     case 'record': if (t.record) await vscode.window.showTextDocument(vscode.Uri.file(t.record), { preview: false }); return;
     case 'openFolder': return vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(t.worktree), { forceNewWindow: true });
     case 'merge': return doMerge(p, t);
+    case 'alt': {
+      if (!await maatGate(p.repo)) return;
+      const created = await busy('Preparo un\'altra proposta…', () => A.createAlternative(p.repo, t.id));
+      launchClaude(findTask(p.repo, created.id).t || { ...created });
+      post({ type: 'toast', text: `Avviata «${created.title}»: lavora in parallelo, poi le confronti` });
+      return refresh({ select: { project: p.repo, task: created.id, view: 'flow' } });
+    }
+    case 'keepAlt': return keepAlt(p, t);
     case 'askResolve': {
       const term = alive(t.id);
       const text = `Porta dentro questo ramo le modifiche di ${t.base} (git merge ${t.base}), risolvi i conflitti tenendo il comportamento di entrambe le parti, poi rifai i test.`;
@@ -736,6 +744,25 @@ async function doMerge(p, t) {
   const term = terminals.get(t.id);
   const next = await vscode.window.showInformationMessage(`«${t.title}» è unita in ${r.base} (${r.commit.slice(0, 8)}).`, 'Togli worktree e ramo', 'Più tardi');
   if (next === 'Togli worktree e ramo') { if (term) { term.dispose(); terminals.delete(t.id); } await busy('Tolgo il worktree…', () => A.removeTask(p.repo, t.id)); }
+}
+
+// Tieni una proposta: la unisce (con i soliti controlli), poi offre di scartare le altre della stessa richiesta.
+async function keepAlt(p, t) {
+  await doMerge(p, t);
+  const x = (await M.loadRegistry(p.repo)).tasks.find(r => r.id === t.id);
+  if (x && !x.merged) return refresh(); // annullata o non unibile
+  await refresh();
+  const others = ((findProject(p.repo) || {}).tasks || []).filter(o => (t.alts || []).includes(o.id) && o.st !== 'merged');
+  if (!others.length) return;
+  const ok = await vscode.window.showWarningMessage(others.length === 1 ? `Scartare l'altra proposta, «${others[0].title}»?` : `Scartare le altre ${others.length} proposte?`,
+    { modal: true, detail: `${others.map(o => `· ${o.title} (ramo ${o.branch})`).join('\n')}\n\nWorktree e rami vengono eliminati, con le loro modifiche.` }, 'Scarta');
+  if (!ok) return;
+  for (const o of others) {
+    const term = terminals.get(o.id);
+    if (term) { term.dispose(); terminals.delete(o.id); }
+    await busy(`Scarto «${o.title}»…`, () => A.removeTask(p.repo, o.id, { force: true }));
+  }
+  return refresh({ simulate: true });
 }
 
 async function doRemove(p, t) {

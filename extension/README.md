@@ -44,6 +44,10 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
   spostarti, Esc per uscire.
 - **Task, in tutti i progetti.** I numeri della home (attive, al lavoro, da unire, unite oggi) si cliccano: aprono la
   lista delle task filtrata per stato. Le ferme dicono da quanto, quelle in attesa dicono quale task aspettano.
+- **Seconda proposta.** Su una task, «+ Seconda proposta» fa partire un'altra sessione di Claude sulla stessa richiesta,
+  in un worktree suo, con l'approccio libero. Quando sono fatte le vedi a confronto (riassunto, file, righe, test,
+  fuori piano): «Tieni questa» la unisce e scarta le altre. Le proposte restano fuori da «Unisci tutte» e non
+  danno l'avviso dei file in comune fra loro.
 - **Prossima mossa.** In cima alla home, la cosa più utile da fare adesso: rispondere, unire, riprendere.
 - **Resoconto.** Un markdown della giornata, per una riunione o un passaggio di consegne: unite, da unire, al lavoro,
   domande aperte, specifiche e tempo.

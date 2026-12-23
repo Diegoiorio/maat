@@ -557,6 +557,14 @@ a.tlink:hover { text-decoration: underline; }
 
 .hlink { cursor: pointer; border-radius: 8px; }
 .hlink:hover b { text-decoration: underline; }
+/* Proposte a confronto */
+.altc { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; }
+.altc.me { background: var(--bg3); border-color: #4a4f57; }
+.altc-h { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.altc-s { margin: 4px 0 2px; color: var(--text); }
+.altc-n { color: var(--muted); margin-top: 3px; }
+.altgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
+.altgrid .altc { margin: 0; }
 /* Lista delle task di tutti i progetti */
 .trow { display: grid; grid-template-columns: 10px minmax(0, 1fr) 170px 110px 90px 34px; align-items: center; gap: 10px; padding: 8px 6px; border-radius: 6px; border-bottom: 1px solid var(--line); }
 .trow:last-child { border-bottom: 0; }

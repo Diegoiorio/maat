@@ -156,8 +156,15 @@
     const out = [];
     for (const p of projects()) {
       if (only && p.repo !== only) continue;
+      const chose = new Set();
       for (const t of p.tasks) {
         const lastRun = (t.testRuns || []).slice(-1)[0];
+        if (t.altState === 'superseded') { out.push({ p, kind: 'superseded', pri: 2, title: t.title, text: `Superata: è stata unita «${t.supersededBy}». Questa proposta si può scartare`, task: t.id, btn: 'Scarta…', act: 'remove', color: 'red' }); continue; }
+        if (t.st === 'done' && t.altState === 'choose') {
+          const root = t.altOf || t.id;
+          if (!chose.has(root)) { chose.add(root); out.push({ p, kind: 'choose', pri: 1, title: t.title.replace(/ · proposta \d+$/, ''), text: `${t.alts.length + 1} proposte per la stessa richiesta: confrontale e tieni la migliore`, task: t.id, btn: 'Confronta', color: 'green' }); }
+          continue;
+        }
         if (t.st === 'you') out.push({ p, kind: 'question', pri: 0, title: t.title, text: t.questions.length ? `${plural(t.questions.length, 'domanda', 'domande')}: ${t.questions[0].text}` : 'Aspetta una tua risposta nel terminale', task: t.id, btn: 'Rispondi', color: 'amber' });
         else if (t.idleMin) out.push({ p, kind: 'idle', pri: 1, title: t.title, text: `Nessuna attività da ${t.idleMin} min: forse aspetta un permesso nel terminale`, task: t.id, btn: 'Terminale', act: 'terminal', color: 'red' });
         else if (t.st === 'stop') out.push({ p, kind: 'stop', pri: 2, title: t.title, text: t.state, task: t.id, btn: t.alive ? 'Vedi' : 'Riprendi', act: t.alive ? 'terminal' : 'resume', color: 'red' });
@@ -193,7 +200,7 @@
       <div class="small muted">${esc(why)}${it.since ? ` · da ${dur(Date.now() - it.since)}` : ''}</div>
       <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"` : `data-open="1"`}>${esc(it.btn)} →</button></div>`;
   }
-  const KIND_LABEL = { env: 'Ambiente', idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica' };
+  const KIND_LABEL = { env: 'Ambiente', idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica', choose: 'Da scegliere', superseded: 'Da scartare' };
   function inboxRow(it, showProject) {
     return `<div class="irow" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
       <span class="ikind k-${it.color}">${KIND_LABEL[it.kind]}</span>
@@ -297,6 +304,7 @@
     if (it.kind === 'question' && t) body = answerForm('task', t);
     else if (it.kind === 'dquestion' && d) body = answerForm('draft', d);
     else if (it.kind === 'dready' && d) body = `<div class="md small-md fspec">${MD.render(d.spec || '')}</div><div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="draftToTask" data-id="${d.id}">Crea worktree e avvia /maat:change →</button><button class="btn" data-act="draftMore" data-id="${d.id}">Chiedi una modifica…</button></div>`;
+    else if (it.kind === 'choose' && t) body = altsBox(it.p, t, true);
     else if (it.kind === 'merge' && t) {
       const sim = (it.p.sim || {})[t.id] || {}, last = (t.testRuns || []).slice(-1)[0];
       body = `<ul class="fcheck"><li class="${sim.kind === 'ok' ? 'ok' : sim.kind === 'ko' ? 'ko' : ''}">Simulazione su ${esc(t.base)}: ${esc(sim.text || 'in corso')}</li>
@@ -469,7 +477,7 @@
       const acts = {
         you: `<button class="btn small warn" data-act="select" data-id="${t.id}" data-tab="questions"${tipAttr('Rispondi', 'Apre le domande nel pannello a destra.')}>Rispondi</button><button class="btn small" data-act="terminal" data-id="${t.id}"${tipAttr('Terminale', 'Apre il terminale di VS Code dove lavora Claude per questa task.')}>Terminale</button>`,
         run: `<button class="btn small" data-act="terminal" data-id="${t.id}"${tipAttr('Terminale', 'Apre il terminale di VS Code dove lavora Claude per questa task.')}>Terminale</button><button class="btn small" data-act="diff" data-id="${t.id}"${tipAttr('Differenze', 'Le modifiche rispetto al ramo principale, file per file, nella vista confronto di VS Code.')}>Differenze</button>`,
-        done: `<button class="btn small primary" data-act="merge" data-id="${t.id}"${tipAttr('Unisci', 'Controlla e simula l\'unione; se è pulita ti chiede conferma e unisce.')}>Unisci…</button>${t.record ? `<button class="btn small" data-act="select" data-id="${t.id}" data-tab="summary"${tipAttr('Registro', 'Il registro di una pagina scritto da Maat, nel pannello a destra.')}>Registro</button>` : ''}`,
+        done: t.altState === 'choose' ? `<button class="btn small primary" data-act="keepAlt" data-id="${t.id}"${tipAttr('Tieni questa', `Una di ${t.alts.length + 1} proposte per la stessa richiesta: la unisce e ti chiede se scartare le altre.`)}>Tieni…</button>` : `<button class="btn small primary" data-act="merge" data-id="${t.id}"${tipAttr('Unisci', 'Controlla e simula l\'unione; se è pulita ti chiede conferma e unisce.')}>Unisci…</button>${t.record ? `<button class="btn small" data-act="select" data-id="${t.id}" data-tab="summary"${tipAttr('Registro', 'Il registro di una pagina scritto da Maat, nel pannello a destra.')}>Registro</button>` : ''}`,
         block: `<button class="btn small" data-act="select" data-id="${t.id}"${tipAttr('Perché?', 'Mostra quale task aspetta.')}>Perché?</button>`,
         stop: t.alive ? `<button class="btn small" data-act="terminal" data-id="${t.id}"${tipAttr('Vedi', 'Apre il terminale con il motivo.')}>Vedi</button>` : `<button class="btn small" data-act="resume" data-id="${t.id}"${tipAttr('Riprendi', 'Riapre Claude in questo worktree e continua la conversazione di prima.')}>Riprendi</button>`,
       }[t.st] || '';
@@ -537,6 +545,8 @@
   // ---------- Unioni ----------
   function mergeView(p) {
     const ordered = p.order.map(id => p.tasks.find(t => t.id === id)).filter(Boolean);
+    const toChoose = p.tasks.filter(t => t.altState === 'choose' && !t.altOf);
+    const chooseNote = toChoose.length ? `<div class="info" style="margin-bottom:12px">Fuori dall'ordine, finché non ne scegli una: ${toChoose.map(t => `<a class="tlink" data-task="${t.id}">${esc(t.title)}</a> (${t.alts.length + 1} proposte)`).join(', ')}.</div>` : '';
     const list = ordered.length ? ordered.map((t, i) => {
       const s = p.sim[t.id] || { kind: 'none', text: '' };
       // Con chi si scontra: le task che vengono prima nell'ordine e toccano gli stessi file.
@@ -547,7 +557,7 @@
         ${t.st === 'done' && s.kind === 'ok' ? `<button class="btn small primary" style="margin-top:7px" data-act="merge" data-id="${t.id}">Unisci…</button>` : ''}
         ${s.kind === 'ko' ? `<button class="btn small" style="margin-top:7px" data-act="askResolve" data-id="${t.id}"${tipAttr('Chiedi a Claude', 'Scrive nel terminale della task di portare dentro il ramo principale, risolvere i conflitti e rifare i test.')}>Chiedi a Claude di risolvere</button>` : ''}</li>`;
     }).join('') : '<li style="list-style:none;padding-left:10px;color:var(--muted)">Nessuna task da unire.</li>';
-    return `<div class="merge-wrap"><div class="panel"><h4>Rami delle task e ramo principale</h4><svg id="mgraph" style="width:100%;height:auto">${mergeGraph(p, ordered)}</svg></div>
+    return `${chooseNote}<div class="merge-wrap"><div class="panel"><h4>Rami delle task e ramo principale</h4><svg id="mgraph" style="width:100%;height:auto">${mergeGraph(p, ordered)}</svg></div>
       <div><div class="panel"><h4>Ordine di unione consigliato</h4><ol class="order">${list}</ol>
         <div class="btnrow" style="margin-top:6px">${ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok').length > 1 ? `<button class="btn small primary" data-act="mergeAll"${tipAttr('Unisci tutte le pronte', 'In ordine, una per volta, con conferma. Salta quelle con i test rossi e si ferma al primo problema.')}>⑃ Unisci tutte le pronte (${ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok').length})</button>` : ''}<button class="btn small" data-act="simulate"${tipAttr('Simula di nuovo', 'Rifà la simulazione sul ramo principale com\'è adesso. Non cambia nulla.')}>↻ Simula di nuovo</button></div></div>
         <div class="info" style="margin-top:14px;color:var(--muted)">La simulazione usa <span class="mono">git merge-tree</span> sulle modifiche di ogni task, anche quelle non ancora in un commit: calcola il risultato senza toccare né i rami né le cartelle. L'unione vera avviene solo quando premi <b style="color:var(--text)">Unisci</b> e confermi.</div></div></div>`;
@@ -793,7 +803,7 @@
       box = `<div class="info" style="border-color:rgba(248,81,73,.55)"><b>Ferma.</b> ${esc(t.state)}.<div class="btnrow" style="margin-top:8px">${t.alive ? `<button class="btn small" data-act="terminal" data-id="${t.id}">Apri il terminale</button>` : `<button class="btn small primary" data-act="resume" data-id="${t.id}">Riprendi la conversazione</button>`}</div></div>`;
     } else if (t.st === 'done') {
       const sim = (p.sim || {})[t.id];
-      box = `<div class="info" style="border-color:rgba(63,185,80,.5)"><b>Fatta.</b> ${sim ? `Simulazione su ${esc(t.base)}: <span class="${sim.kind === 'ok' ? 'ok' : 'ko'}">${esc(sim.text)}</span>${sim.files ? ` in <span class="mono">${sim.files.map(esc).join(', ')}</span>` : ''}.` : ''}<div class="btnrow" style="margin-top:8px"><button class="btn small primary" data-act="merge" data-id="${t.id}">Unisci…</button></div></div>`;
+      box = `<div class="info" style="border-color:rgba(63,185,80,.5)"><b>Fatta.</b> ${sim ? `Simulazione su ${esc(t.base)}: <span class="${sim.kind === 'ok' ? 'ok' : 'ko'}">${esc(sim.text)}</span>${sim.files ? ` in <span class="mono">${sim.files.map(esc).join(', ')}</span>` : ''}.` : ''}<div class="btnrow" style="margin-top:8px">${t.altState === 'choose' ? `<button class="btn small primary" data-act="keepAlt" data-id="${t.id}">Tieni questa</button><span class="muted small">È una di ${t.alts.length + 1} proposte: confrontale qui sotto.</span>` : `<button class="btn small primary" data-act="merge" data-id="${t.id}">Unisci…</button>`}</div></div>`;
     } else if (t.st === 'block') {
       box = `<div class="info" style="border-color:rgba(176,131,240,.5)"><b>In attesa.</b> Parte da sola quando «${esc(t.waitingForTitle)}» è unita.<div class="btnrow" style="margin-top:8px"><button class="btn small" data-act="unwait" data-id="${t.id}"${tipAttr('Non aspettare più', 'La task parte subito dal ramo principale com\'è adesso.')}>Non aspettare più</button></div></div>`;
     } else if (t.st === 'merged') {
@@ -812,15 +822,37 @@
     const record = t.recordText ? `<div class="sec"><details ${t.st === 'done' ? 'open' : ''}><summary><h4 style="display:inline">Registro</h4></summary><div class="md small-md">${MD.render(t.recordText)}</div><button class="btn small" data-act="record" data-id="${t.id}">Apri nell'editor</button></details></div>` : '';
     const say = t.alive ? `<div class="sec"><h4>Scrivi a Claude</h4><div class="say"><input data-say="${t.id}" placeholder="Una precisazione, un cambio di rotta… Invio per inviare"><button class="btn small" data-say-send="${t.id}">Invia</button></div></div>` : '';
     const oop = (t.outOfPlan || []).length && t.st !== 'merged' ? `<div class="oop"${tipAttr('Fuori dal piano', 'Il piano di Maat non elencava questi file. Può essere giusto (un test, una correzione vicina) oppure un allargamento non chiesto: guardali prima di unire.')}><b>${plural(t.outOfPlan.length, 'file fuori dal piano', 'file fuori dal piano')}</b> ${t.outOfPlan.slice(0, 4).map(f => `<a class="mono tlink" data-act="openFile" data-id="${t.id}" data-arg="${esc(f)}">${esc(f.split('/').pop())}</a>`).join(', ')}${t.outOfPlan.length > 4 ? ` e altri ${t.outOfPlan.length - 4}` : ''}</div>` : '';
-    return `${box}${oop}${summary}${todo}<div class="sec"><h4>Percorso</h4><ul class="steps">${steps}</ul></div>${tests}${record}${say}
+    return `${box}${altsBox(p, t)}${oop}${summary}${todo}<div class="sec"><h4>Percorso</h4><ul class="steps">${steps}</ul></div>${tests}${record}${say}
       <div class="sec btnrow">
         ${t.worktree ? `<button class="btn small" data-act="terminal" data-id="${t.id}">Terminale</button><button class="btn small" data-act="diff" data-id="${t.id}">Differenze</button><button class="btn small" data-act="openFolder" data-id="${t.id}"${tipAttr('Apri cartella', 'Apre il worktree della task in una nuova finestra di VS Code.')}>Apri cartella</button>` : ''}
         ${t.mode === 'free' && t.st !== 'done' && t.worktree ? `<button class="btn small" data-act="review" data-id="${t.id}"${tipAttr('Revisione', 'Lancia /maat:review nel terminale della task.')}>Revisione</button><button class="btn small" data-act="markDone" data-id="${t.id}">Segna fatta</button>` : ''}
+        ${t.st !== 'merged' && t.altState !== 'superseded' && t.worktree ? `<button class="btn small" data-act="alt" data-id="${t.id}"${tipAttr('Seconda proposta', 'Un\'altra sessione di Claude lavora sulla stessa richiesta, in un worktree suo, con approccio libero. Quando sono pronte le confronti e tieni la migliore.')}>+ Seconda proposta</button>` : ''}
         ${t.st !== 'merged' ? `<button class="btn small" data-act="waitFor" data-id="${t.id}"${tipAttr('Aspetta un\'altra task', 'Questa task non verrà unita prima di quella scelta.')}>Aspetta…</button>` : ''}
         <button class="btn small" data-act="preview" data-id="${t.id}"${tipAttr('Anteprima', t.preview ? `Apre ${t.preview} dentro VS Code.` : 'Imposta l\'indirizzo dell\'app avviata da questa task.')}>Anteprima</button>
         <span class="grow"></span><span class="danger-zone">${t.alive ? `<button class="btn small" style="color:var(--red)" data-act="stop" data-id="${t.id}"${tipAttr('Ferma Claude', 'Chiude il terminale di Claude per questa task. Il worktree resta com\'è.')}>Ferma</button>` : ''}
         ${t.st !== 'merged' ? `<button class="btn small" style="color:var(--red)" data-act="remove" data-id="${t.id}"${tipAttr('Elimina task', 'Rimuove worktree e ramo. Chiede conferma, e una seconda se ci sono modifiche non unite.')}>Elimina</button>` : ''}</span>
       </div>`;
+  }
+  // Proposte della stessa richiesta, una sotto l'altra: numeri, prima frase del riassunto, «Tieni questa».
+  function altsBox(p, t, wide) {
+    if (!(t.alts || []).length) return '';
+    const group = [t, ...t.alts.map(id => p.tasks.find(x => x.id === id)).filter(Boolean)].sort((a, b) => a.created - b.created);
+    const test = x => { const r = (x.testRuns || []).slice(-1)[0]; return r ? `<span class="${r.ok ? 'c-green' : 'c-red'}">${r.ok ? '✓ test verdi' : '✕ test rossi'}</span>` : x.tests ? `<span class="${x.tests.failed ? 'c-red' : 'c-green'}">${x.tests.passed ?? '?'} test ok${x.tests.failed ? `, ${x.tests.failed} ko` : ''}</span>` : '<span class="faint">test: —</span>'; };
+    const first = md => { const x = String(md || '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim(); const m = x.match(/^.{1,160}?[.!?](\s|$)/); return m ? m[0].trim() : x.slice(0, 160); };
+    const cards = group.map((x, i) => {
+      const st = x.idleMin && x.st === 'run' ? 'stop' : x.st;
+      const nf = x.files.filter(f => !f.planned).length, oop = (x.outOfPlan || []).length;
+      const btn = x.st === 'merged' ? '<span class="c-green small">✓ tenuta</span>'
+        : x.st === 'done' && x.altState === 'choose' ? `<button class="btn small primary" data-act="keepAlt" data-id="${x.id}"${tipAttr('Tieni questa', 'La unisce con i soliti controlli, poi ti chiede se scartare le altre proposte.')}>Tieni questa</button>`
+        : x.altState === 'superseded' ? `<button class="btn small" data-act="remove" data-id="${x.id}">Scarta</button>`
+        : `<span class="muted small">${esc(x.st === 'run' && x.idleMin ? `ferma da ${x.idleMin} min` : STLABEL[x.st])} · ${x.percent}%</span>`;
+      return `<div class="altc ${x.id === t.id ? 'me' : ''}"><div class="altc-h"><span class="dot s-${st}"></span><b ${x.id === t.id ? '' : `class="tlink" data-task="${x.id}" data-project="${esc(p.repo)}"`}>Proposta ${i + 1}</b>${x.id === t.id && !wide ? '<span class="faint small">questa</span>' : ''}<span class="grow"></span>${x.worktree && x.st !== 'merged' ? `<button class="btn small ghost" data-act="diff" data-id="${x.id}">Differenze</button>` : ''}${btn}</div>
+        ${x.summary ? `<div class="small altc-s">${esc(first(x.summary))}</div>` : ''}
+        <div class="small altc-n">${plural(nf, 'file', 'file')} · <span class="c-green">+${x.adds || 0}</span> <span class="c-red">−${x.dels || 0}</span> · ${test(x)}${oop ? ` · <span class="c-amber"${tipAttr('Fuori dal piano', x.outOfPlan.join(', '))}>${oop} fuori piano</span>` : ''}</div></div>`;
+    }).join('');
+    const sup = t.altState === 'superseded' ? `<div class="small c-amber" style="margin-bottom:6px">È stata unita «${esc(t.supersededBy)}»: questa proposta non serve più.</div>` : '';
+    return `<div class="sec alts"><h4>Proposte a confronto · ${group.length}</h4>${sup}<div class="${wide ? 'altgrid' : ''}">${cards}</div>
+      <div class="faint small" style="margin-top:6px">Ognuna lavora nel suo worktree, senza disturbare le altre. Leggi i riassunti, guarda le differenze, poi tieni la migliore.</div></div>`;
   }
   function filesTab(p, t) {
     const ovFiles = new Set(p.links.filter(l => l.kind === 'overlap' && (l.a === t.id || l.b === t.id)).flatMap(l => l.files));
@@ -1155,6 +1187,7 @@
     const stopped = ps.reduce((n, p) => n + p.tasks.filter(t => t.st === 'stop' && !t.alive && t.worktree).length + (p.drafts || []).filter(d => d.st === 'stop').length, 0);
     items.push({ g: 'Azioni', label: 'Nuova specifica', hint: 'n', icon: '+', run: () => { if (!proj() && ps.length) selProject = ps[0].repo; newStudio(); } });
     items.push({ g: 'Azioni', label: 'Da fare per te', hint: 'i', icon: '!', run: () => goTo({ project: '*', view: 'inbox' }) });
+    { const ct = selTask && task(selTask); if (ct && ct.st !== 'merged' && ct.worktree && ct.altState !== 'superseded') items.push({ g: 'Azioni', label: `Seconda proposta per «${ct.title}»`, sub: 'un altro tentativo in parallelo, poi tieni il migliore', icon: '+', run: () => act('alt', ct.id, null, projOfTask(ct.id).repo) }); }
     items.push({ g: 'Azioni', label: 'Tutte le task', sub: 'di tutti i progetti, per stato', icon: '≡', run: () => { tasksFilter = 'active'; goTo({ project: '*', view: 'tasks' }); } });
     items.push({ g: 'Azioni', label: 'Una alla volta', sub: 'le cose che aspettano te, in fila, da sbrigare lì', hint: 'Spazio', icon: '▶', run: openFocus });
     items.push({ g: 'Azioni', label: 'Tutti i progetti', hint: 'h', icon: '⌂', run: () => goTo({ project: '*', view: 'home' }) });
