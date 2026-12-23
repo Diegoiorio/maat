@@ -119,13 +119,22 @@
       ${L.started ? `<span class="lchip"${tipAttr('Durata', `Dalla prima riga della sessione, ${new Date(L.started).toLocaleString('it-IT')}.`)}>${dur(L.lastAt - L.started)}</span>` : ''}
     </div>`;
   }
-  function feedList(L, taskId, max = 40) {
-    const items = L.feed.slice(-max).reverse();
+  function feedList(L, taskId, max = 40, skipSay = '') {
+    // l'ultima frase di Claude è già, intera, nel riquadro sopra: qui non si ripete
+    const norm = v => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    const said = norm(skipSay);
+    let skipped = !said;
+    const items = L.feed.slice(-max).reverse().filter(x => {
+      if (skipped || x.kind !== 'say') return true;
+      const a = norm(x.text);
+      if (a && (said.startsWith(a) || a.startsWith(said))) { skipped = true; return false; }
+      return true;
+    });
     if (!items.length) return '<div class="muted small">Ancora niente.</div>';
     return `<ul class="feed">${items.map(x => {
       const open = x.file && x.kind === 'edit' && taskId ? ` data-act="openFile" data-id="${taskId}" data-arg="${esc(x.file)}"` : '';
       const tip = x.cmd ? tipAttr('Comando', '', x.cmd) : x.kind === 'edit' && taskId ? tipAttr('Confronto', `Apre ${x.file} accanto alla versione del ramo principale.`) : '';
-      return `<li class="k-${x.kind} ${open ? 'click' : ''}"${open}${tip}><span class="ft">${x.at ? new Date(x.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ''}</span><span class="fi c-${FEED_COL[x.kind] || 'faint'}">${FEED_ICON[x.kind] || '·'}</span><div class="grow">${x.kind === 'say' || x.kind === 'you' ? `<span class="${x.kind === 'you' ? 'c-amber' : ''}">${esc(x.text)}</span>` : `<span class="muted">${esc(x.verb)}</span> <span class="${x.file ? 'mono' : ''}">${esc(x.text)}</span>`}</div></li>`;
+      return `<li class="k-${x.kind} ${open ? 'click' : ''}"${open}${tip}><span class="ft"${x.at ? ` title="${new Date(x.at).toLocaleTimeString('it-IT')}"` : ''}>${x.at ? new Date(x.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : ''}</span><span class="fi c-${FEED_COL[x.kind] || 'faint'}">${FEED_ICON[x.kind] || '·'}</span><div class="grow">${x.kind === 'say' || x.kind === 'you' ? `<span class="${x.kind === 'you' ? 'c-amber' : ''}">${esc(x.text)}</span>` : `<span class="muted">${esc(x.verb)}</span> <span class="${x.file ? 'mono' : ''}">${esc(x.text)}</span>`}</div></li>`;
     }).join('')}</ul>`;
   }
   function liveTab(p, t) {
@@ -134,7 +143,7 @@
     const todos = L.todos && L.todos.length ? `<div class="sec"><h4>Il piano di Claude · ${L.todos.filter(x => x.done).length} di ${L.todos.length}</h4><ul class="todo">${L.todos.map(x => `<li class="${x.done ? 'on' : ''} ${x.now ? 'now' : ''}"><span class="cbx">${x.done ? '✓' : x.now ? '▸' : ''}</span>${esc(x.text)}</li>`).join('')}</ul></div>` : '';
     const edited = L.edited.length ? `<div class="sec"><h4>File toccati in questa sessione · ${L.edited.length}</h4><div class="chips">${L.edited.map(f => `<button class="chip btnchip mono" data-act="openFile" data-id="${t.id}" data-arg="${esc(f)}">${esc(f)}</button>`).join('')}</div></div>` : '';
     return `${liveChips(L, t.idleMin)}${L.lastSay ? `<div class="lastsay"><span class="faint small">Claude ha scritto</span><div class="md small-md">${MD.render(L.lastSay)}</div></div>` : ''}${todos}
-      <div class="sec"><h4>Diario dal vivo${L.partial ? ' <span class="faint small">· sessione lunga: solo la parte recente</span>' : ''}</h4>${feedList(L, t.id)}</div>${edited}
+      <div class="sec"><h4>Diario dal vivo${L.partial ? ' <span class="faint small">· sessione lunga: solo la parte recente</span>' : ''}</h4>${feedList(L, t.id, 40, L.lastSay)}</div>${edited}
       <div class="faint small" style="margin-top:10px">Letto dal trascritto locale di Claude Code, sessione <span class="mono">${esc(L.id.slice(0, 8))}</span>. Niente esce dal computer.</div>`;
   }
 
