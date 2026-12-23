@@ -8,6 +8,8 @@ permissions:
 jobs:
   checks:
     uses: ./.github/workflows/studio.yml
+    with:
+      macos: false
   release:
     needs: checks
     runs-on: ubuntu-latest

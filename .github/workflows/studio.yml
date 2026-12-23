@@ -8,6 +8,11 @@ on:
     paths: ["studio/**", ".github/workflows/studio*.yml"]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      macos:
+        description: Also run the tests on macOS
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -15,17 +20,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         node: ["18", "20"]
-        exclude:
-          - { os: macos-latest, node: "18" }
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - name: Syntax
+        working-directory: studio/extension
+        run: for f in extension.js lib/*.js media/*.js; do node --check "$f"; done
+      - name: Tests (extension and install.sh)
+        working-directory: studio/extension
+        run: node --test test/
+  # macOS runners are sometimes not assigned for a long time: this job reports but does not gate the
+  # result, and the release (macos: false) skips it.
+  extension-macos:
+    if: ${{ inputs.macos != false }}
+    continue-on-error: true
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
       - name: Syntax
         working-directory: studio/extension
         run: for f in extension.js lib/*.js media/*.js; do node --check "$f"; done
