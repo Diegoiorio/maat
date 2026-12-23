@@ -13,7 +13,7 @@ const A = require('../lib/actions');
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-test-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-test-')));
   const repo = path.join(root, 'negozio');
   fs.mkdirSync(path.join(repo, 'src', 'cart'), { recursive: true });
   sh(root, 'init', '-q', '-b', 'main', repo);

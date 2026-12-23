@@ -8,7 +8,7 @@ function fakeVscode(repo, answers) {
   // Una cartella di Claude Code finta, con Maat installato per l'utente: i test non leggono quella vera.
   // Chi vuole provare l'assenza di Maat imposta MAAT_STUDIO_CLAUDE_HOME prima di chiamare fakeVscode.
   if (!process.env.MAAT_STUDIO_CLAUDE_HOME) {
-    const h = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-claude-'));
+    const h = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-claude-')));
     fs.mkdirSync(path.join(h, 'plugins'));
     fs.writeFileSync(path.join(h, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'maat@maat': [{ scope: 'user', version: '2.1.0' }] } }));
     process.env.MAAT_STUDIO_CLAUDE_HOME = h;

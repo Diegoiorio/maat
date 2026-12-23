@@ -16,7 +16,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const until = async (fn, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { try { if (await fn()) return; } catch { /* ancora no */ } await sleep(25); } };
 
 test('file in comune: avviso al primo cambio vero, non per quelli solo previsti, una volta sola', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ov-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ov-')));
   const repo = path.join(root, 'negozio');
   fs.mkdirSync(repo);
   sh(root, 'init', '-q', '-b', 'main', repo);

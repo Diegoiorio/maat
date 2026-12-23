@@ -10,7 +10,7 @@ const Module = require('module');
 const { execFileSync } = require('child_process');
 
 // Una cartella di Claude Code finta, tutta nostra: le impostazioni del microfono le scrive il test.
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-voice-'));
+const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-voice-')));
 fs.mkdirSync(path.join(home, 'plugins'));
 fs.writeFileSync(path.join(home, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'maat@maat': [{ scope: 'user', version: '2.1.0' }] } }));
 process.env.MAAT_STUDIO_CLAUDE_HOME = home;
@@ -25,7 +25,7 @@ const last = f => f.posted.filter(m => m.type === 'model').pop().data;
 const toasts = f => f.posted.filter(m => m.type === 'toast').map(m => m.text);
 
 test('voiceSettings: impostazioni utente, poi quelle del progetto; spento se non c\'è niente', () => {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-voice-cwd-'));
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-voice-cwd-')));
   setUser({});
   assert.deepStrictEqual(E.voiceSettings(cwd), { enabled: false, mode: 'hold', language: '' });
   setUser({ language: 'it', voice: { enabled: true, mode: 'tap' } });
@@ -39,7 +39,7 @@ test('voiceSettings: impostazioni utente, poi quelle del progetto; spento se non
 });
 
 test('Parla con Claude: terminale della task, accensione con /voice hold, istruzioni secondo modo e lingua', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-voice-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-voice-')));
   const repo = path.join(root, 'negozio');
   fs.mkdirSync(repo);
   sh(root, 'init', '-q', '-b', 'main', repo);
@@ -114,7 +114,7 @@ test('Parla con Claude: terminale della task, accensione con /voice hold, istruz
 async function until(fn, ms = 5000) { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise(r => setTimeout(r, 10)); } }
 
 function boot(tag) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), `maat-studio-${tag}-`));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `maat-studio-${tag}-`)));
   const repo = path.join(root, 'negozio');
   fs.mkdirSync(repo);
   sh(root, 'init', '-q', '-b', 'main', repo);
@@ -207,7 +207,7 @@ test('Racconta a voce: bozza con sessione di Claude che aspetta il racconto, poi
 });
 
 test('Microfono di Claude nei campi: sessione dedicata, aggancio che passa il testo al campo e blocca il messaggio', async () => {
-  const vdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-voce-'));
+  const vdir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-voce-')));
   process.env.MAAT_STUDIO_VOICE_DIR = vdir;
   const { repo, f, done } = boot('mic');
   const dictated = () => f.posted.filter(m => m.type === 'dictated');

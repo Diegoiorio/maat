@@ -15,7 +15,7 @@ const last = f => f.posted.filter(m => m.type === 'model').pop().data;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 test('test automatici quando una task è fatta; Unisci tutte in ordine, saltando i test rossi', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ma-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ma-')));
   const repo = path.join(root, 'negozio');
   fs.mkdirSync(repo);
   sh(root, 'init', '-q', '-b', 'main', repo);
