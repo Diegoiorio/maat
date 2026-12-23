@@ -416,7 +416,7 @@
     }).join('') : '<li style="list-style:none;padding-left:10px;color:var(--muted)">Nessuna task da unire.</li>';
     return `<div class="merge-wrap"><div class="panel"><h4>Rami delle task e ramo principale</h4><svg id="mgraph" style="width:100%;height:auto">${mergeGraph(p, ordered)}</svg></div>
       <div><div class="panel"><h4>Ordine di unione consigliato</h4><ol class="order">${list}</ol>
-        <div class="btnrow" style="margin-top:6px"><button class="btn small" data-act="simulate"${tipAttr('Simula di nuovo', 'Rifà la simulazione sul ramo principale com\'è adesso. Non cambia nulla.')}>↻ Simula di nuovo</button></div></div>
+        <div class="btnrow" style="margin-top:6px">${ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok').length > 1 ? `<button class="btn small primary" data-act="mergeAll"${tipAttr('Unisci tutte le pronte', 'In ordine, una per volta, con conferma. Salta quelle con i test rossi e si ferma al primo problema.')}>⑃ Unisci tutte le pronte (${ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok').length})</button>` : ''}<button class="btn small" data-act="simulate"${tipAttr('Simula di nuovo', 'Rifà la simulazione sul ramo principale com\'è adesso. Non cambia nulla.')}>↻ Simula di nuovo</button></div></div>
         <div class="info" style="margin-top:14px;color:var(--muted)">La simulazione usa <span class="mono">git merge-tree</span> sulle modifiche di ogni task, anche quelle non ancora in un commit: calcola il risultato senza toccare né i rami né le cartelle. L'unione vera avviene solo quando premi <b style="color:var(--text)">Unisci</b> e confermi.</div></div></div>`;
   }
   function mergeGraph(p, ordered) {

@@ -135,6 +135,11 @@
           "type": "boolean",
           "default": true,
           "description": "Avvisa con una notifica di VS Code quando una task o una specifica aspetta una tua risposta, o è pronta."
+        },
+        "maatStudio.autoTests": {
+          "type": "boolean",
+          "default": true,
+          "description": "Esegue i test del progetto da solo quando una task diventa «fatta»."
         }
       }
     },

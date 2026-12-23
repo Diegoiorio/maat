@@ -204,6 +204,11 @@ async function track(p) {
     else if (it.st === 'done') msg = `«${it.title}» è fatta: pronta da unire.`;
     else if (it.st === 'ready') msg = `La specifica «${it.title}» è pronta.`;
     if (msg) vscode.window.showInformationMessage(msg, btn).then(b => { if (b) openPanel(sel); });
+    // Task appena fatta: i test partono da soli, così prima di unirla sai già se sono verdi.
+    if (it.kind === 'task' && it.st === 'done' && p.testCommand && vscode.workspace.getConfiguration('maatStudio').get('autoTests', true)) {
+      const t = p.tasks.find(x => x.id === it.key);
+      if (t && t.worktree) setTimeout(() => runTests(p, t).catch(e => out.appendLine(`Test automatici: ${e.message}`)), 0);
+    }
   }
   // Sessione ferma senza motivo apparente (spesso un permesso da dare nel terminale): un avviso per volta.
   for (const t of p.tasks) {
@@ -212,6 +217,36 @@ async function track(p) {
     idleWarned.add(t.id);
     if (!vscode.workspace.getConfiguration('maatStudio').get('notifications', true)) continue;
     vscode.window.showWarningMessage(`«${t.title}»: nessuna attività di Claude da ${t.idleMin} minuti. Forse aspetta un permesso nel terminale.`, 'Apri il terminale').then(b => { if (b) { const term = alive(t.id); if (term) term.show(); } });
+  }
+}
+
+// Unisce in ordine tutte le task fatte con la simulazione pulita. Si ferma al primo problema.
+async function mergeAll(repo) {
+  const p = findProject(repo);
+  if (!p) return;
+  const ready = p.order.map(id => p.tasks.find(t => t.id === id)).filter(t => t && t.st === 'done');
+  const red = ready.filter(t => { const r = (t.testRuns || []).slice(-1)[0]; return r && !r.ok; });
+  const go = ready.filter(t => !red.includes(t));
+  if (!go.length) { vscode.window.showInformationMessage(red.length ? 'Le task pronte hanno i test rossi: nessuna da unire.' : 'Nessuna task pronta da unire.'); return; }
+  const lines = go.map((t, i) => { const r = (t.testRuns || []).slice(-1)[0]; return `${i + 1}. ${t.title} · +${t.adds || 0} −${t.dels || 0}${r ? ' · test verdi' : ' · test non eseguiti'}`; });
+  const ok = await vscode.window.showWarningMessage(`Unire ${go.length} task in ${p.base}, in quest'ordine?`, { modal: true, detail: `${lines.join('\n')}${red.length ? `\n\nSaltate perché con i test rossi: ${red.map(t => t.title).join(', ')}.` : ''}\n\nOgni unione è controllata e simulata subito prima; al primo problema mi fermo.` }, 'Unisci tutte');
+  if (!ok) return;
+  const done = [];
+  for (const t of go) {
+    const c = await A.mergeCheck(p.repo, t.id);
+    if (c.problems.length) {
+      vscode.window.showWarningMessage(`Mi sono fermato a «${t.title}»: ${c.problems.join(' ')}${done.length ? ` Unite: ${done.map(x => x.title).join(', ')}.` : ''}`);
+      break;
+    }
+    await busy(`Unisco «${t.title}»…`, () => A.mergeTask(p.repo, t.id));
+    done.push(t);
+  }
+  await refresh({ simulate: true });
+  if (!done.length) return;
+  const next = await vscode.window.showInformationMessage(`Unite in ${p.base}: ${done.map(t => `«${t.title}»`).join(', ')}.`, 'Togli worktree e rami', 'Più tardi');
+  if (next === 'Togli worktree e rami') {
+    for (const t of done) { const term = terminals.get(t.id); if (term) { term.dispose(); terminals.delete(t.id); } await busy('Tolgo i worktree…', () => A.removeTask(p.repo, t.id)); }
+    await refresh({ simulate: true });
   }
 }
 
@@ -351,6 +386,7 @@ async function onMessage(m) {
     case 'specStart': return specStart(m.project, a);
     case 'resumeAll': return resumeAll(m.project || null);
     case 'report': return openReport(m.project || null);
+    case 'mergeAll': return mergeAll(m.project);
     case 'draftToTask': return draftToTask(m.project, a);
     case 'draftResume': { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: !alive('d:' + d.id) }); return refresh(); }
     case 'draftTerminal': { const t = alive('d:' + a.id); if (t) t.show(); else { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: true }); } return; }
