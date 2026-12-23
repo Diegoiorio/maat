@@ -70,7 +70,7 @@ function checks(input) {
     const elsewhere = (m.others || []).length;
     out.push({
       short: 'Maat manca', key: 'maat', level: 'error', title: 'Maat non è installato per questo progetto',
-      text: elsewhere ? `Claude Code ha Maat solo per un'altra cartella. Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano.` : 'Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano.',
+      text: elsewhere ? `Claude Code ha Maat solo per un'altra cartella. Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano di fase.` : 'Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano di fase.',
       fix: 'Dalla cartella del progetto, in un terminale (poi committa .claude/settings.json, così lo trovano anche i worktree delle task):',
       copy: INSTALL,
     });

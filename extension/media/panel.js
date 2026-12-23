@@ -156,7 +156,7 @@
   function nextMove(items) {
     const it = items[0];
     if (!it) return `<div class="nextmove calm-nm"><div class="nmk">Prossima mossa</div><div class="nmt">Niente da fare per te</div><div class="muted small">Claude lavora da solo: quando servi, arriva una notifica.</div></div>`;
-    const why = { question: 'Claude è fermo finché non rispondi', dquestion: 'La specifica non va avanti senza le tue risposte', merge: 'È pronta: unirla libera la strada alle altre', dready: 'Rileggila e falla diventare una task', stop: 'La sessione è ferma', idle: 'Forse aspetta un permesso nel terminale', tests: 'I test sono rossi', dstop: 'La sessione è ferma', env: 'Senza questo le task non partono' }[it.kind] || '';
+    const why = { question: 'Claude è fermo finché non rispondi', dquestion: 'La specifica non va avanti senza le tue risposte', merge: 'È pronta: unirla libera la strada alle altre', dready: 'Rileggila e falla diventare una task', stop: 'La sessione è ferma', idle: 'Forse aspetta un permesso nel terminale', tests: 'I test sono rossi', dstop: 'La sessione è ferma', env: 'Senza Maat le task non avanzano di fase' }[it.kind] || '';
     return `<div class="nextmove k-${it.color}" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
       <div class="nmk">Prossima mossa${items.length > 1 ? ` <span class="faint">· poi altre ${items.length - 1}</span>` : ''}</div>
       <div class="nmt ell">${esc(it.title)}</div>
@@ -221,7 +221,7 @@
     const events = ps.flatMap(p => (p.events || []).map(e => ({ ...e, p }))).sort((a, b) => b.at - a.at).slice(0, 14);
     return `<div class="hero">${ring(pct, 84, 8)}<div class="hstats">
         <div><b>${act.length}</b><span>task attive</span></div><div><b class="c-blue">${by('run')}</b><span>al lavoro</span></div>
-        <div><b class="c-amber">${inbox.filter(x => x.color === 'amber').length}</b><span>aspettano te</span></div><div><b class="c-green">${by('done')}</b><span>pronte da unire</span></div>
+        <div class="hlink" data-nav="inbox"${tipAttr('Da fare per te', 'Domande, sessioni ferme, test rossi, unioni e specifiche pronte. Clic per la lista.')}><b class="c-amber">${inbox.length}</b><span>da fare per te</span></div><div><b class="c-green">${by('done')}</b><span>pronte da unire</span></div>
         <div><b>${mergedToday}</b><span>unite oggi</span></div></div>${nextMove(inbox)}</div>
       <div class="cols2 home2"><div class="stack">${nowPanel(ps)}<div class="panel"><h4>Da fare per te${inbox.length ? ` · ${inbox.length}` : ''}</h4>${inbox.length ? inbox.slice(0, 6).map(it => inboxRow(it, true)).join('') + (inbox.length > 6 ? `<button class="btn small" data-nav="inbox">Tutte (${inbox.length})</button>` : '') : '<div class="calm">Niente da fare: Claude non aspetta nessuna risposta.</div>'}</div></div>
         <div class="panel scrolly"><h4>Attività recente</h4>${events.length ? timeline(events, true) : '<div class="muted">Ancora nulla.</div>'}</div></div>
@@ -250,7 +250,7 @@
     return `<div class="pcard" data-project="${esc(p.repo)}" data-nav-to="overview">
       <div class="ph">${ring(p.percent, 50, 5)}<div class="grow"><b>${esc(p.name)}</b><div class="muted small mono ell">${esc(p.base)} · ${esc(p.repo)}</div></div>${you ? `<span class="badge amber"${tipAttr('Aspettano te', 'Domande o specifiche che aspettano una tua risposta.')}>${you}</span>` : ''}</div>
       <div class="chips"><span class="chip"><b>${act.length}</b> attive</span><span class="chip"><span class="dot s-run"></span><b>${by('run')}</b></span><span class="chip"><span class="dot s-done"></span><b>${by('done')}</b> da unire</span>${(p.drafts || []).filter(d => d.st !== 'task').length ? `<span class="chip">${ICON.pen}<b>${(p.drafts || []).filter(d => d.st !== 'task').length}</b> specifiche</span>` : ''}</div>
-      ${running.map(t => `<div class="mini"><span class="dot s-run"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${esc(PHASES[t.at])}</span>${bar(t.percent, 'sm')}</div>`).join('') || `<div class="muted small" style="margin-top:8px">${act.length ? 'Nessuna task al lavoro adesso.' : 'Nessuna task: crea una specifica.'}</div>`}
+      ${running.map(t => `<div class="mini"><span class="dot s-${t.idleMin ? 'stop' : 'run'}"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${esc(PHASES[t.at])}</span>${bar(t.percent, 'sm')}</div>`).join('') || `<div class="muted small" style="margin-top:8px">${act.length ? 'Nessuna task al lavoro adesso.' : 'Nessuna task: crea una specifica.'}</div>`}
     </div>`;
   }
   function inboxView() {
@@ -272,7 +272,7 @@
     if (!act.length && !drafts.length && !recent.length) return envPanel(p) + emptyProject(p);
     return `${envPanel(p)}<div class="hero">${ring(p.percent, 84, 8)}<div class="hstats">
         <div><b>${act.length}</b><span>task attive</span></div><div><b class="c-blue">${working.length}</b><span>al lavoro</span></div>
-        <div><b class="c-amber">${inbox.filter(x => x.color === 'amber').length}</b><span>aspettano te</span></div><div><b class="c-green">${by('done').length}</b><span>pronte da unire</span></div>
+        <div><b class="c-amber">${inbox.length}</b><span>da fare per te</span></div><div><b class="c-green">${by('done').length}</b><span>pronte da unire</span></div>
         <div><b>${p.links.filter(l => l.kind === 'overlap').length}</b><span${tipAttr('Sovrapposizioni', 'Coppie di task che toccano gli stessi file.')}>sovrapposizioni</span></div>
         <div><b>${p.tasks.reduce((n, t) => n + (t.adds || 0), 0)}<small class="c-green"> +</small> ${p.tasks.reduce((n, t) => n + (t.dels || 0), 0)}<small class="c-red"> −</small></b><span>righe cambiate</span></div></div>${nextMove(inbox)}</div>
       ${inbox.length ? `<div class="panel" style="margin-top:14px"><h4>Ti aspettano · ${inbox.length}</h4>${inbox.map(it => inboxRow(it, false)).join('')}</div>` : ''}
@@ -330,7 +330,7 @@
     let lastDay = '';
     return `<ul class="tl">${events.map(e => {
       const day = new Date(e.at).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
-      const head = day !== lastDay ? `<li class="day">${esc(day)}</li>` : ''; lastDay = day;
+      const head = day !== lastDay ? `<li class="day">${esc(day.charAt(0).toUpperCase() + day.slice(1))}</li>` : ''; lastDay = day;
       const link = e.task ? `data-task="${e.task}"` : e.draft ? `data-draft="${e.draft}"` : '';
       return `${head}<li class="ev c-${evClass(e)}" ${link} ${e.p ? `data-project="${esc(e.p.repo)}"` : ''}><span class="et">${new Date(e.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</span><span class="ei">${EV_ICON[e.type] || '·'}</span><div class="grow"><b>${esc(e.title || '')}</b>${showProject && e.p ? ` <span class="faint small">· ${esc(e.p.name)}</span>` : ''}<div class="muted small">${esc(evText(e))}</div></div></li>`;
     }).join('')}</ul>`;
@@ -345,14 +345,14 @@
     const KL = { work: 'Claude lavora', you: 'Aspetta te', stop: 'Ferma' };
     const T = D.totals, W = D.longestWait;
     const sum = `<div class="dsum">
-      <span${tipAttr('Lavoro di Claude', 'Somma, su tutte le task di oggi, del tempo in cui Claude lavorava (piano, codice, revisione, prova).')}><i class="sw k-work"></i><b>${DAY.dur(T.work)}</b> di lavoro</span>
+      <span${tipAttr('Lavoro di Claude', 'Somma, su tutte le task di oggi, del tempo in cui Claude lavorava (piano, codice, revisione, prova).')}><i class="sw k-work"></i><b>${DAY.dur(T.work)}</b> di lavoro${D.lanes.filter(l => l.totals.work).length > 1 ? ` <span class="faint">su ${D.lanes.filter(l => l.totals.work).length} task in parallelo</span>` : ''}</span>
       <span${tipAttr('Attesa per te', 'Tempo in cui una task era ferma su una tua risposta. È spesso il collo di bottiglia: rispondere prima accorcia la giornata più di qualunque modello.')}><i class="sw k-you"></i><b>${DAY.dur(T.you)}</b> ad aspettare te</span>
       ${T.stop ? `<span${tipAttr('Ferma', 'Tempo in cui una task era ferma per un problema.')}><i class="sw k-stop"></i><b>${DAY.dur(T.stop)}</b> ferme</span>` : ''}
       ${W && W.ms >= 5 * 60000 ? `<span class="faint">attesa più lunga: <a class="tlink" ${W.task ? `data-task="${W.task}"` : `data-draft="${W.draft}"`}>${esc(W.title)}</a>, ${DAY.dur(W.ms)}${W.open ? ' e continua' : ''}</span>` : ''}
     </div>`;
-    const axis = `<div class="drow axis"><div></div><div class="dtrack">${DAY.ticks(D.from, D.to).filter(t => (D.to - t) / span > 0.07).map(t => `<span class="tick" style="left:${x(t)}%">${hm(t)}</span>`).join('')}<span class="tick now" style="left:100%">adesso</span></div><div></div></div>`;
+    const axis = `<div class="drow axis"><div></div><div class="dtrack">${DAY.ticks(D.from, D.to).filter(t => (D.to - t) / span > 0.07).map(t => `<span class="tick" style="left:${x(t)}%">${hm(t)}</span>`).join('')}<span class="tick now" style="left:100%">adesso</span></div><div class="dtot faint small"${tipAttr('Per task', 'Tempo di lavoro di Claude · tempo in cui ha aspettato te (in giallo).')}>lavoro · <span class="c-amber">attesa</span></div></div>`;
     const rows = D.lanes.map(L => {
-      const segs = L.segs.map(s => `<span class="seg k-${s.kind} st-${esc(s.step)}" style="left:${x(s.from)}%;width:${Math.max(0.4, x(s.to) - x(s.from))}%"${tipAttr(`${KL[s.kind]} · ${DAY.STEP_LABEL[s.step] || s.step || ''}`, `${hm(s.from)}–${hm(s.to)} · ${DAY.dur(s.to - s.from)}${s.note ? ` · ${s.note}` : ''}`)}></span>`).join('');
+      const segs = L.segs.map(s => `<span class="dseg k-${s.kind} st-${esc(s.step)}" style="left:${x(s.from)}%;width:${Math.max(0.4, x(s.to) - x(s.from))}%"${tipAttr(`${KL[s.kind]} · ${DAY.STEP_LABEL[s.step] || s.step || ''}`, `${hm(s.from)}–${hm(s.to)} · ${DAY.dur(s.to - s.from)}${s.note ? ` · ${s.note}` : ''}`)}></span>`).join('');
       const MK = { green: ['●', 'Test verdi'], red: ['●', 'Test rossi'], done: ['✓', 'Fatta'], merged: ['◆', 'Unita'], removed: ['×', 'Tolta'] };
       const marks = L.marks.map(m => `<span class="mk ${m.kind}" style="left:${x(m.at)}%"${tipAttr(MK[m.kind][1], hm(m.at))}>${MK[m.kind][0]}</span>`).join('');
       const link = L.task ? `data-task="${L.task}"` : `data-draft="${L.draft}"`;
@@ -373,7 +373,7 @@
   function flowView(p) {
     const act = active(p), merged = p.tasks.filter(t => t.st === 'merged');
     if (!act.length) return emptyProject(p) + mergedList(merged);
-    const head = `<div class="phases-head"><div></div><div style="text-align:left;padding-left:4px">Task</div>${PHASES.map((ph, i) => `<div${tipAttr(ph, PHASE_HELP[i])}>${ph} <span class="qi">?</span></div>`).join('')}<div></div></div>`;
+    const head = `<div class="phases-head"><div></div><div style="text-align:left;padding-left:4px">Task</div>${PHASES.map((ph, i) => `<div${tipAttr(ph, PHASE_HELP[i])}><span class="phl">${ph}</span><span class="phs">${['Piano', 'Codice', 'Revis.', 'Prova', 'Fatta'][i]}</span> <span class="qi">?</span></div>`).join('')}<div></div></div>`;
     const lanes = act.map(t => {
       const doneN = t.phase.filter(x => x === 'done').length;
       const col = STCOLOR[t.st];
@@ -422,12 +422,16 @@
     box.querySelectorAll('.link-badge').forEach(b => b.remove());
     let paths = '', k = 0;
     const title = id => (p.tasks.find(t => t.id === id) || {}).title;
+    // la colonna dei collegamenti si stringe sugli schermi piccoli: le corsie si adattano alla sua larghezza
+    const first = box.querySelector('.lane .card');
+    const W = first ? Math.max(40, Math.round(first.getBoundingClientRect().left - box.getBoundingClientRect().left)) : 140;
+    const step = Math.max(10, Math.floor((W - 12) / 5));
     p.links.forEach(l => {
       if (!card(l.a) || !card(l.b)) return;
-      const y1 = mid(l.a), y2 = mid(l.b), xx = [122, 94, 66, 38][k++ % 4];
+      const y1 = mid(l.a), y2 = mid(l.b), xx = W - 18 - step * (k++ % 4);
       const ov = l.kind === 'overlap', col = ov ? 'var(--orange)' : 'var(--violet)';
-      paths += `<path d="M140 ${y1} H${xx} V${y2} H140" stroke="${col}" ${ov ? 'stroke-dasharray="5 4"' : ''}/>`;
-      if (!ov) paths += `<path d="M134 ${y2 - 4} L140 ${y2} L134 ${y2 + 4}" stroke="${col}"/>`;
+      paths += `<path d="M${W} ${y1} H${xx} V${y2} H${W}" stroke="${col}" ${ov ? 'stroke-dasharray="5 4"' : ''}/>`;
+      if (!ov) paths += `<path d="M${W - 6} ${y2 - 4} L${W} ${y2} L${W - 6} ${y2 + 4}" stroke="${col}"/>`;
       const b = document.createElement('div');
       b.className = 'link-badge ' + (ov ? 'overlap' : 'dep');
       const full = ov ? (l.planned ? `${l.files.length} file previst${l.files.length > 1 ? 'i' : 'o'} in comune` : `${l.files.length} file in comune`) : 'aspetta';
@@ -645,13 +649,14 @@
     const answered = qs.filter(q => { const a = fm.answers[q.id] || {}; return a.decide || (a.choice && a.choice.length) || (a.text && a.text.trim()); }).length;
     const ideas = target === 'draft' ? item.ideas || [] : [];
     const sugg = target === 'draft' ? item.suggestions || [] : [];
-    const head = `<div class="ahead"><div class="grow"><b>${qs.length ? (ideas.length ? 'Claude propone delle strade e ha delle domande' : 'Claude ha delle domande') : ideas.length ? 'Claude propone delle strade' : 'Claude aspetta una tua risposta'}</b>${item.status && item.status.note ? `<div class="muted small">${esc(item.status.note)}</div>` : ''}</div>${qs.some(q => q.options.some(o => o.recommended)) || ideas.some(x => x.recommended) ? `<button class="btn small" data-accept-rec${tipAttr('Accetta le consigliate', 'Sceglie l\'opzione consigliata in ogni domanda ancora senza risposta, e l\'idea consigliata. Poi puoi cambiare quello che vuoi.')}>✓ Accetta le consigliate</button>` : ''}${qs.length ? `<span class="cnt"${tipAttr('Risposte date', 'Le domande senza risposta le decide Claude, con la scelta che consiglia.')}>${answered} di ${qs.length}${bar(qs.length ? 100 * answered / qs.length : 0, 'sm')}</span>` : ''}</div>`;
+    const need = qs.length + (ideas.length ? 1 : 0), got = answered + (ideas.length && fm.ideas.length ? 1 : 0);
+    const head = `<div class="ahead"><div><b>${qs.length ? (ideas.length ? 'Claude propone delle strade e ha delle domande' : 'Claude ha delle domande') : ideas.length ? 'Claude propone delle strade' : 'Claude aspetta una tua risposta'}</b>${item.status && item.status.note ? `<div class="muted small">${esc(item.status.note)}</div>` : ''}</div><div class="arow">${qs.some(q => q.options.some(o => o.recommended)) || ideas.some(x => x.recommended) ? `<button class="btn small" data-accept-rec${tipAttr('Accetta le consigliate', 'Sceglie l\'opzione consigliata in ogni domanda ancora senza risposta, e l\'idea consigliata. Poi puoi cambiare quello che vuoi.')}>✓ Accetta le consigliate</button>` : ''}<span class="grow"></span>${need ? `<span class="cnt"${tipAttr('Risposte date', 'Quello che resta senza risposta lo decide Claude, con la scelta che consiglia.')}>${got} di ${need} ${bar(100 * got / need, 'sm')}</span>` : ''}</div></div>`;
     const ideaHtml = ideas.length ? `<h4>Strade possibili <span class="faint">· scegline una o più</span></h4><div class="ideas">${ideas.map((x, i) => `<div class="idea ${fm.ideas.includes(x.title) ? 'on' : ''}" data-idea="${i}"><div class="it"><span class="cbx">${fm.ideas.includes(x.title) ? '✓' : ''}</span><b class="grow">${esc(x.title)}</b>${x.recommended ? '<span class="rec">consigliata</span>' : ''}</div><div class="small">${esc(x.detail)}</div>${x.pros ? `<div class="small c-green">+ ${esc(x.pros)}</div>` : ''}${x.cons ? `<div class="small c-red">− ${esc(x.cons)}</div>` : ''}</div>`).join('')}</div>` : '';
     const qHtml = qs.map((q, i) => {
       const a = fm.answers[q.id] || {};
       return `<div class="qcard ${a.decide ? 'decided' : ''}" data-q="${esc(q.id)}"><div class="qn">${i + 1}<small>/${qs.length}</small></div><div class="grow">
         <div class="qt">${esc(q.text)}</div>${q.why ? `<div class="why">${ICON.chat} ${esc(q.why)}</div>` : ''}
-        ${q.options.length ? `<div class="qopts">${q.options.map(o => `<button class="qo ${(a.choice || []).includes(o.label) ? 'on' : ''} ${o.recommended ? 'rec-o' : ''}" data-qo="${esc(o.label)}"${o.detail ? tipAttr(o.label, o.detail) : ''}>${q.multi ? `<span class="cbx sq">${(a.choice || []).includes(o.label) ? '✓' : ''}</span>` : ''}<span>${esc(o.label)}${o.recommended ? ' <span class="rec">consigliata</span>' : ''}${o.detail ? `<small>${esc(o.detail)}</small>` : ''}</span></button>`).join('')}</div>` : ''}
+        ${q.options.length ? `<div class="qopts">${q.options.map(o => `<button class="qo ${(a.choice || []).includes(o.label) ? 'on' : ''} ${o.recommended ? 'rec-o' : ''}" data-qo="${esc(o.label)}">${q.multi ? `<span class="cbx sq">${(a.choice || []).includes(o.label) ? '✓' : ''}</span>` : ''}<span>${esc(o.label)}${o.recommended ? ' <span class="rec">consigliata</span>' : ''}${o.detail ? `<small>${esc(o.detail)}</small>` : ''}</span></button>`).join('')}</div>` : ''}
         <textarea data-qtext rows="${q.options.length ? 1 : 2}" placeholder="${q.options.length ? 'Dettagli, eccezioni, o una risposta diversa…' : 'La tua risposta…'}">${esc(a.text || '')}</textarea>
         <label class="decide"><input type="checkbox" data-qdecide ${a.decide ? 'checked' : ''}> Decidi tu</label></div></div>`;
     }).join('');
@@ -659,7 +664,7 @@
     const noQ = !qs.length && !ideas.length;
     return `<div class="aform" data-form="${target}:${item.id}">${head}${ideaHtml}${qHtml ? `${ideas.length ? '<h4>Domande</h4>' : ''}<div class="qs">${qHtml}</div>` : ''}${suggHtml}
       <div class="field"><label>${noQ ? 'La tua risposta' : 'Altro da dire a Claude'} <span class="faint">(facoltativo)</span></label><textarea data-anote rows="2" placeholder="${noQ ? 'La domanda è nel terminale: puoi rispondere qui.' : 'Un vincolo che ti è venuto in mente, un esempio, una preferenza…'}">${esc(fm.note)}</textarea></div>
-      <div class="end"><button class="btn small" data-act="${target === 'draft' ? 'draftTerminal' : 'terminal'}" data-id="${item.id}"${tipAttr('Terminale', 'Le stesse domande sono anche nella conversazione con Claude.')}>Terminale</button><span class="grow"></span><button class="btn primary" data-send-form="${target}:${item.id}">Invia a Claude →</button></div></div>`;
+      <div class="end"><button class="btn small" data-act="${target === 'draft' ? 'draftTerminal' : 'terminal'}" data-id="${item.id}"${tipAttr('Terminale', 'Le stesse domande sono anche nella conversazione con Claude.')}>Terminale</button><span class="grow"></span>${sending[`${target}:${item.id}`] ? '<button class="btn primary" disabled><span class="spin"></span> Invio…</button>' : `<button class="btn primary" data-send-form="${target}:${item.id}">Invia a Claude →</button>`}</div></div>`;
   }
 
   // ---------- dettaglio di una task ----------
@@ -725,8 +730,8 @@
         ${t.mode === 'free' && t.st !== 'done' && t.worktree ? `<button class="btn small" data-act="review" data-id="${t.id}"${tipAttr('Revisione', 'Lancia /maat:review nel terminale della task.')}>Revisione</button><button class="btn small" data-act="markDone" data-id="${t.id}">Segna fatta</button>` : ''}
         ${t.st !== 'merged' ? `<button class="btn small" data-act="waitFor" data-id="${t.id}"${tipAttr('Aspetta un\'altra task', 'Questa task non verrà unita prima di quella scelta.')}>Aspetta…</button>` : ''}
         <button class="btn small" data-act="preview" data-id="${t.id}"${tipAttr('Anteprima', t.preview ? `Apre ${t.preview} dentro VS Code.` : 'Imposta l\'indirizzo dell\'app avviata da questa task.')}>Anteprima</button>
-        ${t.alive ? `<button class="btn small" style="color:var(--red)" data-act="stop" data-id="${t.id}"${tipAttr('Ferma Claude', 'Chiude il terminale di Claude per questa task. Il worktree resta com\'è.')}>Ferma</button>` : ''}
-        ${t.st !== 'merged' ? `<button class="btn small" style="color:var(--red)" data-act="remove" data-id="${t.id}"${tipAttr('Elimina task', 'Rimuove worktree e ramo. Chiede conferma, e una seconda se ci sono modifiche non unite.')}>Elimina</button>` : ''}
+        <span class="grow"></span><span class="danger-zone">${t.alive ? `<button class="btn small" style="color:var(--red)" data-act="stop" data-id="${t.id}"${tipAttr('Ferma Claude', 'Chiude il terminale di Claude per questa task. Il worktree resta com\'è.')}>Ferma</button>` : ''}
+        ${t.st !== 'merged' ? `<button class="btn small" style="color:var(--red)" data-act="remove" data-id="${t.id}"${tipAttr('Elimina task', 'Rimuove worktree e ramo. Chiede conferma, e una seconda se ci sono modifiche non unite.')}>Elimina</button>` : ''}</span>
       </div>`;
   }
   function filesTab(p, t) {
@@ -891,8 +896,31 @@
     const item = target === 'draft' ? draft(id) : task(id); if (!item) return;
     const p = target === 'draft' ? projOfDraft(id) : projOfTask(id);
     if (!item.questions.length && !(item.ideas || []).length && !fm.note.trim()) { toast('Scrivi la risposta nel campo, o usa il terminale'); return; }
-    // Il modulo si svuota solo quando l'estensione conferma l'invio (answersSent): se fallisce, il testo resta.
-    act('answers', null, { target, id, answers: fm.answers, extra: { ideas: fm.ideas, suggestions: fm.suggestions, note: fm.note } }, p.repo);
+    const go = () => {
+      // Il modulo si svuota solo quando l'estensione conferma l'invio (answersSent): se fallisce, il testo resta.
+      sending[key] = setTimeout(() => { delete sending[key]; rerenderMain(); }, 20000);
+      rerenderMain();
+      act('answers', null, { target, id, answers: fm.answers, extra: { ideas: fm.ideas, suggestions: fm.suggestions, note: fm.note } }, p.repo);
+    };
+    const open = formGaps(item, fm);
+    if (!open.length) return go();
+    confirmModal(`${open.length === 1 ? open[0] : `${open.length} risposte mancano`}`, `${open.length > 1 ? open.map(x => '· ' + x).join('\n') + '\n\n' : ''}Per quello che manca Claude sceglie la strada che consiglia. Vuoi inviare lo stesso?`, 'Invia lo stesso', go);
+  }
+  const sending = {};
+  // Cosa resta senza risposta: domande e, nelle specifiche, la scelta della strada.
+  function formGaps(item, fm) {
+    const out = [];
+    const qs = item.questions || [];
+    const left = qs.filter(q => { const a = fm.answers[q.id] || {}; return !(a.decide || (a.choice && a.choice.length) || (a.text && a.text.trim())); }).length;
+    if (left) out.push(left === 1 ? '1 domanda senza risposta' : `${left} domande senza risposta`);
+    if ((item.ideas || []).length && !fm.ideas.length) out.push('nessuna strada scelta');
+    return out;
+  }
+  function confirmModal(title, text, okLabel, fn) {
+    const el = document.getElementById('modal');
+    el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>${esc(title)}</h3><div class="muted" style="margin:6px 0 14px;white-space:pre-line">${esc(text)}</div><div class="end"><button class="btn" data-modal="no">Torna alle domande</button><button class="btn primary" data-modal="ok">${esc(okLabel)}</button></div></div></div>`;
+    el.querySelector('[data-modal="ok"]').focus();
+    el.onclick = e => { const b = e.target.closest('[data-modal]'); if (!b) return; el.innerHTML = ''; if (b.dataset.modal === 'ok') fn(); };
   }
 
   document.addEventListener('click', e => {
@@ -1021,7 +1049,7 @@
     else if (m.type === 'draftSaved') { if (studio && (studio.tmp === m.tmp || studio.id === m.id)) { studio.id = m.id; persist(); } }
     else if (m.type === 'newSpec') newStudio();
     else if (m.type === 'toast') toast(m.text);
-    else if (m.type === 'answersSent') { delete forms[m.key]; persist(); }
+    else if (m.type === 'answersSent') { delete forms[m.key]; clearTimeout(sending[m.key]); delete sending[m.key]; persist(); rerenderMain(); }
   });
   // ---------- tavolozza dei comandi (Ctrl+K o /) e tasti rapidi ----------
   const goTo = o => { if (o.project) selProject = o.project; if (o.task !== undefined) selTask = o.task; if (o.draft !== undefined) selDraft = o.draft; if (o.view) view = o.view; if (o.dtab) dtab = o.dtab; document.getElementById('main').__force = true; render(); };
@@ -1035,6 +1063,12 @@
     if (stopped) items.push({ g: 'Azioni', label: `Riprendi tutte le sessioni chiuse (${stopped})`, icon: '▶', run: () => send('action', { action: 'resumeAll', project: '' }) });
     items.push({ g: 'Azioni', label: 'Resoconto della giornata', sub: 'unite, fatte, al lavoro, in attesa: in markdown', icon: '≡', run: () => send('action', { action: 'report', project: proj() ? proj().repo : '' }) });
     items.push({ g: 'Azioni', label: 'Aggiungi un progetto', icon: '+', run: () => act('addProject') });
+    // ogni cosa che aspetta te è anche un comando: «rispondi», «unisci», «riprendi»…
+    for (const it of inboxItems().slice(0, 12)) {
+      if (it.kind === 'env') continue;
+      const go = () => { if (it.act) return act(it.act, it.task, null, it.p.repo); goTo(it.task ? { project: it.p.repo, task: it.task, view: 'flow', dtab: it.kind === 'question' ? 'questions' : 'summary' } : { project: it.p.repo, draft: it.draft, view: 'draft' }); };
+      items.push({ g: 'Azioni', label: `${it.btn.replace(/…$/, '')} «${it.title}»`, sub: `${it.p.name} · ${it.text}`, icon: '!', col: it.color, run: go });
+    }
     const t = selTask && task(selTask);
     if (t && view !== 'home') {
       const tp = projOfTask(t.id).repo;
@@ -1043,10 +1077,12 @@
       if (t.worktree) items.push({ g: `Task «${t.title}»`, label: 'Esegui i test', icon: '⚗', run: () => act('runTests', t.id, null, tp) });
       if (t.st === 'done') items.push({ g: `Task «${t.title}»`, label: 'Unisci…', icon: '⑃', run: () => act('merge', t.id, null, tp) });
       if (t.live) items.push({ g: `Task «${t.title}»`, label: 'Diario dal vivo', icon: '●', run: () => goTo({ dtab: 'live' }) });
+      if (t.st === 'you') items.push({ g: `Task «${t.title}»`, label: 'Rispondi alle domande', icon: '?', run: () => goTo({ dtab: 'questions' }) });
+      if (t.alive) items.push({ g: `Task «${t.title}»`, label: 'Ferma Claude', sub: 'interrompe la sessione nel terminale', icon: '■', run: () => act('stop', t.id, null, tp) });
     }
     for (const p of ps) {
       items.push({ g: 'Progetti', label: p.name, sub: `${p.percent != null ? p.percent + '% · ' : ''}${active(p).length} task`, icon: '◫', run: () => goTo({ project: p.repo, view: 'overview' }) });
-      for (const x of active(p)) items.push({ g: 'Task', label: x.title, sub: `${p.name} · ${STLABEL[x.st]} · ${PHASES[x.at]} · ${x.percent}%`, icon: '●', col: STCOLOR[x.st], run: () => goTo({ project: p.repo, task: x.id, view: 'flow', dtab: x.st === 'you' ? 'questions' : 'summary' }) });
+      for (const x of active(p)) items.push({ g: 'Task', label: x.title, sub: `${p.name} · ${x.idleMin ? `ferma? nessuna attività da ${x.idleMin} min` : STLABEL[x.st]} · ${PHASES[x.at]} · ${x.percent}%`, icon: '●', col: x.idleMin ? 'red' : STCOLOR[x.st], run: () => goTo({ project: p.repo, task: x.id, view: 'flow', dtab: x.st === 'you' ? 'questions' : 'summary' }) });
       for (const d of (p.drafts || []).filter(d => d.st !== 'task')) items.push({ g: 'Specifiche', label: dtitle(d), sub: `${p.name} · ${DSTATE[d.st][0]}`, icon: '✎', col: DSTATE[d.st][1], run: () => d.st === 'draft' && !d.session ? (goTo({ project: p.repo }), editDraft(d)) : goTo({ project: p.repo, draft: d.id, view: 'draft' }) });
     }
     // Un gruppo per volta, nell'ordine in cui compaiono la prima volta (le task prima dei progetti).
@@ -1063,7 +1099,10 @@
       score += 1 + (j === prev + 1 ? 3 : 0) + (j === 0 || /[\s«·\-_/]/.test(s[j - 1]) ? 4 : 0);
       prev = j; i++;
     }
-    return i === q.length ? score : 0;
+    if (i < q.length) return 0;
+    // lettere sparse lontane non bastano: «ferma» non deve trovare «Resoconto della giornata»
+    const min = q.length >= 4 ? 3 * q.length : q.length >= 3 ? 2 * q.length : 0;
+    return score < min ? 0 : score;
   }
   let pal = null;
   function openPalette() {
