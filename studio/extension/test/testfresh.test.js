@@ -165,3 +165,18 @@ test('Unisci con test scaduti che ora sono rossi: non unisce; «Unisci tutte» l
     Module._load = orig;
   }
 });
+
+test('contentTree: un file cambiato subito dopo il commit, con la stessa dimensione, cambia l\'impronta («racy git»)', async () => {
+  // Caso reso deterministico: il file cambia con la stessa dimensione e lo stesso orario registrato nell'indice, e
+  // l'indice risulta scritto in quello stesso istante. Solo il ricontrollo «racy» di git può accorgersene.
+  const repo = repoWith({ 'a.js': 'uno\n' });
+  sh(repo, 'config', 'core.trustctime', 'false');
+  const t0 = await G.contentTree(repo);
+  const f = path.join(repo, 'a.js'), st = fs.statSync(f);
+  fs.writeFileSync(f, 'due\n');
+  fs.utimesSync(f, st.atime, st.mtime);
+  const idx = path.join(repo, '.git', 'index');
+  fs.utimesSync(idx, st.atime, st.mtime);
+  await new Promise(r => setTimeout(r, 1100)); // la copia dell'indice nascerebbe in un secondo successivo
+  assert.notStrictEqual(await G.contentTree(repo), t0, 'la modifica deve cambiare l\'impronta');
+});

@@ -119,7 +119,12 @@ async function contentTree(wt) {
   const idx = path.resolve(wt, await out(wt, ['rev-parse', '--git-path', 'index']));
   const tmp = path.join(os.tmpdir(), `maat-studio-indice-${crypto.randomBytes(6).toString('hex')}`);
   try {
-    try { fs.copyFileSync(idx, tmp); } catch { /* repository senza indice: si parte da vuoto */ }
+    try {
+      fs.copyFileSync(idx, tmp);
+      // stesso orario dell'indice vero: git ricontrolla il contenuto dei file cambiati nello stesso istante in cui
+      // l'indice è stato scritto («racy git»). Con l'orario della copia li darebbe per invariati.
+      const st = fs.statSync(idx); fs.utimesSync(tmp, st.atime, st.mtime);
+    } catch { /* repository senza indice: si parte da vuoto */ }
     const env = { GIT_INDEX_FILE: tmp };
     await git(wt, ['add', '-A', '--', '.', ':(exclude).maat'], { env });
     await git(wt, ['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--', '.maat'], { env });

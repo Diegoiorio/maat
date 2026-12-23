@@ -3,6 +3,13 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.14.3
+
+- **A file changed in the same instant as the last commit, with the same size, now changes the code fingerprint.** The
+  fingerprint is computed on a copy of git's index; the copy now keeps the index's own timestamp, so git re-reads files
+  that changed in that same instant instead of taking them as unchanged («racy git»). Before, a test result could
+  stay «fresh» after such a change.
+
 ## 0.14.2
 
 - **A task started from another task's branch never owns that task's merge.** If it brings no changes of its own, its
