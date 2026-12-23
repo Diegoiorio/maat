@@ -1,0 +1,222 @@
+{
+  "name": "maat-studio",
+  "displayName": "Maat Studio",
+  "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
+  "version": "0.11.0",
+  "publisher": "diegoiorio",
+  "license": "MIT",
+  "preview": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Diegoiorio/maat.git",
+    "directory": "studio"
+  },
+  "homepage": "https://github.com/Diegoiorio/maat/tree/main/studio",
+  "bugs": "https://github.com/Diegoiorio/maat/issues",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "maatStudio",
+          "title": "Maat Studio",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "maatStudio": [
+        {
+          "id": "maatStudio.tasks",
+          "name": "Progetti e task"
+        }
+      ]
+    },
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Maat Studio: per cominciare",
+        "description": "Tre passi, quasi tutti automatici: tu fai solo l'accesso nel browser.",
+        "steps": [
+          {
+            "id": "prepare",
+            "title": "Prepara tutto",
+            "description": "Claude Code, l'accesso a Claude e Maat, in un clic. Salta quello che c'è già.\n[✦ Prepara tutto](command:maatStudio.setup)",
+            "media": { "markdown": "media/walkthrough/prepara.md" },
+            "completionEvents": ["onContext:maatStudio.ready"]
+          },
+          {
+            "id": "panel",
+            "title": "Apri il pannello",
+            "description": "Le task, a che punto sono, cosa aspetta te.\n[Apri Maat Studio](command:maatStudio.open)",
+            "media": { "markdown": "media/walkthrough/pannello.md" },
+            "completionEvents": ["onCommand:maatStudio.open"]
+          },
+          {
+            "id": "spec",
+            "title": "Scrivi la prima specifica",
+            "description": "Scritta o dettata con il microfono di Claude.\n[Nuova specifica](command:maatStudio.newTask)",
+            "media": { "markdown": "media/walkthrough/specifica.md" },
+            "completionEvents": ["onCommand:maatStudio.newTask"]
+          }
+        ]
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "maatStudio.tasks",
+        "contents": "Nessun progetto. Apri una cartella con un repository git, oppure aggiungine uno.\n[Aggiungi progetto](command:maatStudio.addProject)\n[Apri Maat Studio](command:maatStudio.open)"
+      }
+    ],
+    "commands": [
+      {
+        "command": "maatStudio.checkUpdate",
+        "title": "Cerca aggiornamenti",
+        "category": "Maat Studio"
+      },
+      {
+        "command": "maatStudio.welcome",
+        "title": "Benvenuto (i passi per cominciare)",
+        "category": "Maat Studio"
+      },
+      {
+        "command": "maatStudio.setup",
+        "title": "Prepara tutto (Claude Code, accesso, Maat)",
+        "category": "Maat Studio"
+      },
+      {
+        "command": "maatStudio.open",
+        "title": "Apri",
+        "category": "Maat Studio",
+        "icon": "$(layers)"
+      },
+      {
+        "command": "maatStudio.newTask",
+        "title": "Nuova specifica",
+        "category": "Maat Studio",
+        "icon": "$(add)"
+      },
+      {
+        "command": "maatStudio.inbox",
+        "title": "Da fare per te",
+        "category": "Maat Studio",
+        "icon": "$(bell)"
+      },
+      {
+        "command": "maatStudio.addProject",
+        "title": "Aggiungi progetto",
+        "category": "Maat Studio",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "maatStudio.removeProject",
+        "title": "Togli dall'elenco",
+        "category": "Maat Studio"
+      },
+      {
+        "command": "maatStudio.refresh",
+        "title": "Aggiorna",
+        "category": "Maat Studio",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "maatStudio.report",
+        "title": "Resoconto della giornata",
+        "category": "Maat Studio",
+        "icon": "$(output)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "maatStudio.open",
+          "when": "view == maatStudio.tasks",
+          "group": "navigation@1"
+        },
+        {
+          "command": "maatStudio.newTask",
+          "when": "view == maatStudio.tasks",
+          "group": "navigation@2"
+        },
+        {
+          "command": "maatStudio.inbox",
+          "when": "view == maatStudio.tasks",
+          "group": "navigation@2"
+        },
+        {
+          "command": "maatStudio.addProject",
+          "when": "view == maatStudio.tasks",
+          "group": "navigation@3"
+        },
+        {
+          "command": "maatStudio.refresh",
+          "when": "view == maatStudio.tasks",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "maatStudio.removeProject",
+          "when": "view == maatStudio.tasks && viewItem == project"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "maatStudio.removeProject",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Maat Studio",
+      "properties": {
+        "maatStudio.claudePath": {
+          "type": "string",
+          "default": "",
+          "description": "Percorso di claude da usare nei terminali delle task. Vuoto: quello dell'estensione Claude Code, altrimenti claude nel PATH."
+        },
+        "maatStudio.dictation": {
+          "type": "string",
+          "enum": ["claude", "vscode"],
+          "enumDescriptions": ["Il microfono di Claude Code, in una sessione dedicata che passa il testo al campo senza farlo leggere al modello", "La dettatura di VS Code (sul PC), in un editor accanto"],
+          "default": "claude",
+          "description": "Con quale microfono dettare nei campi di Maat Studio (il 🎙 nell'angolo del campo)."
+        },
+        "maatStudio.updates": {
+          "type": "boolean",
+          "default": true,
+          "description": "Controlla una volta al giorno se su GitHub c'è una versione nuova di Maat Studio e propone di installarla."
+        },
+        "maatStudio.notifications": {
+          "type": "boolean",
+          "default": true,
+          "description": "Avvisa con una notifica di VS Code quando una task o una specifica aspetta una tua risposta, o è pronta."
+        },
+        "maatStudio.autoTests": {
+          "type": "boolean",
+          "default": true,
+          "description": "Esegue i test del progetto da solo quando una task diventa «fatta»."
+        }
+      }
+    },
+    "keybindings": [
+      {
+        "command": "maatStudio.open",
+        "key": "ctrl+alt+m",
+        "mac": "cmd+alt+m"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/"
+  }
+}

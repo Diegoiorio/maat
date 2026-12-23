@@ -1,0 +1,155 @@
+'use strict';
+// Accesso a git: solo execFile con argomenti separati, mai una shell.
+const { execFile } = require('child_process');
+const path = require('path');
+
+function git(cwd, args, { allowFail = false, input } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = execFile('git', args, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
+      if (err && !allowFail) {
+        const e = new Error(`git ${args.join(' ')}: ${(stderr || err.message).trim()}`);
+        e.code = code; e.stdout = stdout; e.stderr = stderr;
+        return reject(e);
+      }
+      resolve({ code, stdout, stderr });
+    });
+    if (input !== undefined) { child.stdin.end(input); }
+  });
+}
+
+async function out(cwd, args) { return (await git(cwd, args)).stdout.trim(); }
+
+async function isRepo(dir) {
+  const r = await git(dir, ['rev-parse', '--show-toplevel'], { allowFail: true });
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
+async function commonDir(repo) {
+  const d = await out(repo, ['rev-parse', '--git-common-dir']);
+  return path.resolve(repo, d);
+}
+
+async function currentBranch(repo) {
+  const r = await git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { allowFail: true });
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
+// Il ramo principale: main, master, o quello corrente della cartella principale.
+async function mainBranch(repo) {
+  for (const b of ['main', 'master']) {
+    const r = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true });
+    if (r.code === 0) return b;
+  }
+  return (await currentBranch(repo)) || 'HEAD';
+}
+
+function parseWorktrees(text) {
+  const list = []; let cur = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith('worktree ')) { cur = { path: path.normalize(line.slice(9)), branch: null, head: null }; list.push(cur); }
+    else if (!cur) continue;
+    else if (line.startsWith('HEAD ')) cur.head = line.slice(5);
+    else if (line.startsWith('branch ')) cur.branch = line.slice(7).replace(/^refs\/heads\//, '');
+    else if (line === 'bare') cur.bare = true;
+    else if (line === 'detached') cur.detached = true;
+    else if (line.startsWith('prunable')) cur.prunable = true;
+  }
+  return list;
+}
+
+async function worktrees(repo) { return parseWorktrees(await out(repo, ['worktree', 'list', '--porcelain'])); }
+
+function parseStatus(text) {
+  // git status --porcelain=v1 -z
+  const files = []; const parts = text.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i]; if (!p) continue;
+    const xy = p.slice(0, 2), name = p.slice(3);
+    if (xy[0] === 'R' || xy[0] === 'C') i++; // il nome di origine segue
+    files.push({ status: xy === '??' ? 'A' : (xy.includes('D') ? 'D' : (xy.includes('A') ? 'A' : 'M')), file: name, uncommitted: true });
+  }
+  return files;
+}
+
+// File cambiati dalla task: commit dal punto di partenza + modifiche non committate.
+async function changedFiles(worktree, base) {
+  const map = new Map();
+  const mb = await git(worktree, ['merge-base', 'HEAD', base], { allowFail: true });
+  if (mb.code === 0) {
+    const d = await out(worktree, ['diff', '--name-status', '--no-renames', mb.stdout.trim(), 'HEAD']);
+    for (const line of d.split(/\r?\n/)) {
+      if (!line) continue;
+      const [st, file] = line.split('\t');
+      map.set(file, { status: st[0] === 'D' ? 'D' : st[0] === 'A' ? 'A' : 'M', file, uncommitted: false });
+    }
+  }
+  const s = await git(worktree, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  for (const f of parseStatus(s.stdout)) {
+    if (f.file.startsWith('.maat/')) continue;
+    const prev = map.get(f.file);
+    map.set(f.file, { ...f, status: prev ? prev.status : f.status });
+  }
+  return [...map.values()].filter(f => !f.file.startsWith('.maat/')).sort((a, b) => a.file.localeCompare(b.file));
+}
+
+// Simula l'unione di `branch` su `onto` senza toccare rami né cartelle (git >= 2.38).
+// Restituisce { clean, tree, conflicts }.
+async function simulateMerge(repo, onto, branch) {
+  const r = await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', onto, branch], { allowFail: true });
+  const lines = r.stdout.split(/\r?\n/).filter(Boolean);
+  if (r.code === 0) return { clean: true, tree: lines[0], conflicts: [] };
+  if (r.code === 1) return { clean: false, tree: lines[0], conflicts: lines.slice(1) };
+  throw new Error(`git merge-tree: ${r.stderr.trim()}`);
+}
+
+// Commit temporaneo senza riferimenti: serve solo a concatenare le simulazioni.
+async function tempCommit(repo, tree, parents) {
+  const args = ['commit-tree', tree];
+  for (const p of parents) args.push('-p', p);
+  args.push('-m', 'maat-studio: unione simulata');
+  return out(repo, args);
+}
+
+async function revParse(repo, ref) { return out(repo, ['rev-parse', ref]); }
+
+// Righe aggiunte e tolte per file, dal punto di partenza alla cartella di lavoro (commit + modifiche non committate).
+// I file nuovi non ancora in git contano tutte le loro righe come aggiunte.
+async function lineStats(worktree, base, untracked = []) {
+  const fs = require('fs');
+  const stats = new Map();
+  const mb = await git(worktree, ['merge-base', 'HEAD', base], { allowFail: true });
+  if (mb.code === 0) {
+    const r = await git(worktree, ['diff', '--numstat', '--no-renames', mb.stdout.trim()], { allowFail: true });
+    for (const line of r.stdout.split(/\r?\n/)) {
+      const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
+      if (m) stats.set(m[3], { add: m[1] === '-' ? null : Number(m[1]), del: m[2] === '-' ? null : Number(m[2]) });
+    }
+  }
+  for (const f of untracked) {
+    if (stats.has(f)) continue;
+    try {
+      const p = path.join(worktree, f), st = fs.statSync(p);
+      if (st.size > 2 * 1024 * 1024) { stats.set(f, { add: null, del: 0 }); continue; }
+      const b = fs.readFileSync(p);
+      stats.set(f, b.includes(0) ? { add: null, del: 0 } : { add: b.toString('utf8').split('\n').filter((l, i, a) => i < a.length - 1 || l).length, del: 0 });
+    } catch { /* cancellato nel frattempo */ }
+  }
+  return stats;
+}
+
+// Commit della task dal punto di partenza, il più recente prima.
+async function commits(worktree, base, max = 30) {
+  const mb = await git(worktree, ['merge-base', 'HEAD', base], { allowFail: true });
+  if (mb.code !== 0) return [];
+  const r = await git(worktree, ['log', `--max-count=${max}`, '--format=%h%x09%ct%x09%s', `${mb.stdout.trim()}..HEAD`], { allowFail: true });
+  return r.stdout.split(/\r?\n/).filter(Boolean).map(l => { const [hash, ct, ...s] = l.split('\t'); return { hash, at: Number(ct) * 1000, subject: s.join('\t') }; });
+}
+
+// File tracciati del repository, per i suggerimenti nel campo «Dove».
+async function trackedFiles(repo, max = 4000) {
+  const r = await git(repo, ['ls-files'], { allowFail: true });
+  return r.stdout.split(/\r?\n/).filter(Boolean).slice(0, max);
+}
+
+module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, revParse, lineStats, commits, trackedFiles };

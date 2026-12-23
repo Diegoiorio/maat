@@ -1,0 +1,75 @@
+'use strict';
+// Un VS Code finto, quanto basta per caricare extension.js e guardare cosa fa.
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+
+function fakeVscode(repo, answers) {
+  // Una cartella di Claude Code finta, con Maat installato per l'utente: i test non leggono quella vera.
+  // Chi vuole provare l'assenza di Maat imposta MAAT_STUDIO_CLAUDE_HOME prima di chiamare fakeVscode.
+  if (!process.env.MAAT_STUDIO_CLAUDE_HOME) {
+    const h = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-claude-')));
+    fs.mkdirSync(path.join(h, 'plugins'));
+    fs.writeFileSync(path.join(h, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'maat@maat': [{ scope: 'user', version: '2.1.0' }] } }));
+    process.env.MAAT_STUDIO_CLAUDE_HOME = h;
+  }
+  const posted = [], terminals = [], executed = [], shown = [];
+  let onMsg = null;
+  const ev = () => { const fns = []; const f = fn => { fns.push(fn); return { dispose() {} }; }; f.fire = x => fns.forEach(g => g(x)); return f; };
+  const closeEv = ev();
+  const Uri = {
+    file: p => ({ fsPath: p, path: p, scheme: 'file', toString: () => 'file://' + p }),
+    joinPath: (u, ...s) => Uri.file(path.join(u.fsPath, ...s)),
+    parse: s => ({ toString: () => s }),
+    from: o => o,
+  };
+  const ask = async (msg) => { shown.push(msg); const a = answers.shift(); return a; };
+  // Documenti ed editor di testo, quanto basta: un documento senza nome con il suo testo, gli editor visibili.
+  const editors = [];
+  const mkDoc = text => ({ text, isDirty: false, getText() { return this.text; }, get lineCount() { return this.text.split('\n').length; }, lineAt(i) { const l = this.text.split('\n')[i] || ''; return { range: { end: { line: i, character: l.length } } }; } });
+  const vscode = {
+    Uri, ViewColumn: { One: 1, Beside: -2 }, ProgressLocation: { Notification: 15 }, Selection: class { constructor(a, b) { this.anchor = a; this.active = b; } }, StatusBarAlignment: { Left: 1 }, TreeItemCollapsibleState: { None: 0, Expanded: 2 },
+    ThemeIcon: class { constructor(id, c) { this.id = id; this.color = c; } }, ThemeColor: class { constructor(id) { this.id = id; } },
+    MarkdownString: class { constructor(s) { this.value = s; } },
+    TreeItem: class { constructor(label, st) { this.label = label; this.collapsibleState = st; } },
+    EventEmitter: class { constructor() { this.event = () => ({ dispose() {} }); } fire() {} },
+    window: {
+      terminals: [],
+      createOutputChannel: () => ({ appendLine: l => process.env.DEBUG && console.log(l), append: l => process.env.DEBUG && process.stdout.write(l), show() {}, dispose() {} }),
+      createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
+      registerTreeDataProvider: () => ({ dispose() {} }),
+      createTerminal: o => { const t = { creationOptions: o, exitStatus: undefined, sent: [], show() {}, sendText(x) { this.sent.push(x); }, dispose() { this.exitStatus = { code: 0 }; closeEv.fire(this); } }; terminals.push(t); return t; },
+      createWebviewPanel: () => ({
+        webview: { cspSource: 'vscode-resource:', asWebviewUri: u => u.fsPath, postMessage: m => { posted.push(m); return Promise.resolve(true); }, onDidReceiveMessage: fn => { onMsg = fn; return { dispose() {} }; }, html: '' },
+        onDidDispose: () => ({ dispose() {} }), reveal() {},
+      }),
+      showInformationMessage: ask, showWarningMessage: ask, showErrorMessage: async m => { shown.push('ERRORE ' + m); },
+      showQuickPick: async () => answers.shift(), showInputBox: async () => answers.shift(), showOpenDialog: async () => answers.shift(),
+      onDidCloseTerminal: closeEv,
+      visibleTextEditors: editors,
+      withProgress: async (o, fn) => { const tok = { isCancellationRequested: false }; vscode._progress = { o, tok, msgs: [] }; return fn({ report: x => vscode._progress.msgs.push(x.message) }, tok); },
+      showTextDocument: async (doc, o = {}) => { let e = editors.find(x => x.document === doc); if (!e) { e = { document: doc, viewColumn: o.viewColumn, selection: null }; editors.push(e); } vscode._active = e; return e; },
+    },
+    workspace: {
+      workspaceFolders: [{ uri: Uri.file(repo) }],
+      textDocuments: [],
+      openTextDocument: async o => mkDoc(String((o && o.content) || '')),
+      getConfiguration: () => ({ get: (k, d) => k === 'claudePath' ? (vscode._config.claudePath !== undefined ? vscode._config.claudePath : 'claude-finto') : k in vscode._config ? vscode._config[k] : d }),
+      registerTextDocumentContentProvider: () => ({ dispose() {} }),
+      createFileSystemWatcher: () => ({ onDidChange() {}, onDidCreate() {}, dispose() {} }),
+      onDidChangeWorkspaceFolders: () => ({ dispose() {} }),
+    },
+    commands: { registerCommand: (id, fn) => { vscode._cmds[id] = fn; return { dispose() {} }; }, executeCommand: async (...a) => {
+      executed.push(a);
+      if (a[0] === 'workbench.action.revertAndCloseActiveEditor' && vscode._active) { editors.splice(editors.indexOf(vscode._active), 1); vscode._active = null; }
+      if (vscode._onCommand) return vscode._onCommand(...a);
+    } },
+    extensions: { getExtension: () => undefined },
+    env: { openExternal: async u => executed.push(['openExternal', u.toString()]), clipboard: { writeText: async t => executed.push(['clipboard', t]) } },
+    // il controllo degli aggiornamenti andrebbe su GitHub: spento, tranne nei test che lo provano
+    _cmds: {}, _config: { updates: false },
+  };
+  return { vscode, posted, terminals, executed, shown, send: m => onMsg(m) };
+}
+
+module.exports = { fakeVscode };

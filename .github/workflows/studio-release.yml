@@ -1,0 +1,34 @@
+name: Maat Studio release
+# A studio-vX.Y.Z tag publishes the .vsix as a GitHub pre-release (beta). Maat's own releases are untouched.
+on:
+  push:
+    tags: ["studio-v*"]
+permissions:
+  contents: read
+jobs:
+  checks:
+    uses: ./.github/workflows/studio.yml
+  release:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches package.json and the changelog
+        run: |
+          v=$(python3 -c "import json; print(json.load(open('studio/extension/package.json'))['version'])")
+          test "studio-v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, package.json $v"; exit 1; }
+          grep -qx "## $v" studio/CHANGELOG.md || { echo "no '## $v' in studio/CHANGELOG.md"; exit 1; }
+      - run: python3 studio/tools/build-vsix.py
+      - name: Release notes from the changelog
+        run: |
+          v="${GITHUB_REF_NAME#studio-v}"
+          { echo "**Beta.** Install or update with one command: see [studio/README.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/studio/README.md)."; echo
+            awk -v h="## $v" '$0 == h { f = 1; next } /^## / { if (f) exit } f' studio/CHANGELOG.md; } > notes.md
+          cat notes.md
+      - name: Pre-release with the .vsix
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" studio/dist/*.vsix --prerelease --verify-tag --title "Maat Studio ${GITHUB_REF_NAME#studio-v} (beta)" --notes-file notes.md
