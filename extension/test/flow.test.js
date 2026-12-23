@@ -154,6 +154,19 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     for (const ty of ['spec', 'status', 'answer', 'created', 'tests']) assert.ok(types.includes(ty), `evento ${ty}`);
     assert.ok(!f.shown.some(s => String(s).startsWith('ERRORE')), f.shown.join('\n'));
 
+    // 8b. «Riprendi tutte»: VS Code riaperto, la sessione della task è chiusa
+    tt.dispose();
+    S.writeJson(path.join(wt, '.maat', 'status.json'), { step: 'code', state: 'running' });
+    await refresh();
+    assert.strictEqual(last(f).projects[0].tasks.find(x => x.id === t.id).st, 'stop');
+    const n0 = f.terminals.length;
+    await f.send({ type: 'action', action: 'resumeAll', project: '' });
+    assert.strictEqual(f.terminals.length, n0 + 1, 'una sola sessione da riprendere');
+    assert.deepStrictEqual(f.terminals[n0].creationOptions.shellArgs, ['--continue']);
+    assert.strictEqual(f.terminals[n0].creationOptions.cwd, wt);
+    await f.send({ type: 'action', action: 'resumeAll', project: '' });
+    assert.strictEqual(f.terminals.length, n0 + 1, 'una sessione già aperta non si riapre');
+
     // 9. una bozza vuota non parte
     const before = f.terminals.length;
     await f.send({ type: 'action', action: 'specStart', project: repo, arg: { draft: { kind: 'free', free: '   ' }, how: 'questions' } }).catch(() => {});

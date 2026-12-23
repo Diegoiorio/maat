@@ -175,13 +175,13 @@
     let h;
     if (!p) {
       h = `<div class="top"><h1>${view === 'inbox' ? 'Da fare per te' : 'Tutti i progetti'}</h1><span class="sub">${view === 'inbox' ? 'In ordine di urgenza, in tutti i progetti' : plural(projects().length, 'progetto', 'progetti')}</span><span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
-        ${projects().length ? `<button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button>` : ''}</div>`;
+        <button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button>${projects().length ? `<button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button>` : ''}</div>`;
     } else {
       const nd = (p.drafts || []).filter(d => d.st !== 'task').length, ny = inboxItems(p.repo).length;
       h = `<div class="top has2"><h1>${esc(p.name)}</h1><span class="sub mono"${tipAttr('Cartella e ramo principale', '', p.repo)}>${esc(p.base)}</span>
         ${p.percent != null ? `<span class="ptot"${tipAttr('Completamento del progetto', 'Media delle task registrate: le fasi pesano 15 piano, 45 codice e test, 20 revisione, 15 prova reale, 5 registro. Unite e fatte contano 100.')}>${bar(p.percent)}<b>${p.percent}%</b></span>` : ''}
         <span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
-        <button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button></div>
+        <button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button><button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button></div>
         <div class="top2"><div class="tabs" id="tabs">${TABS.map(([v, l, tip]) => `<button data-v="${v}" class="${view === v || (v === 'specs' && (view === 'studio' || view === 'draft')) ? 'on' : ''}"${tipAttr(l, tip)}>${l}${v === 'specs' && nd ? ` <span class="badge">${nd}</span>` : ''}${v === 'overview' && ny ? ` <span class="badge amber">${ny}</span>` : ''}</button>`).join('')}</div></div>`;
     }
     setHTML(document.getElementById('head'), h);
@@ -234,8 +234,10 @@
   function inboxView() {
     const items = inboxItems();
     if (!items.length) return `<div class="empty"><h2>Tutto a posto</h2>Nessuna domanda, nessuna task ferma, niente da unire. Quando Claude avrà bisogno di te, comparirà qui e in una notifica di VS Code.</div>`;
+    const stopped = items.filter(x => (x.kind === 'stop' && x.act === 'resume') || x.kind === 'dstop').length;
+    const resume = stopped > 1 ? `<div class="info" style="margin-top:14px;display:flex;align-items:center;gap:10px"><span class="grow">${stopped} sessioni di Claude sono chiuse (per esempio dopo un riavvio di VS Code).</span><button class="btn small primary" data-resume-all${tipAttr('Riprendi tutte', 'Riapre ogni sessione chiusa nel suo terminale, con la conversazione di prima.')}>▶ Riprendi tutte</button></div>` : '';
     const groups = [['Domande per te', items.filter(x => x.color === 'amber')], ['Pronte', items.filter(x => x.color === 'green')], ['Ferme o con problemi', items.filter(x => x.color === 'red')]];
-    return groups.filter(g => g[1].length).map(([h, l]) => `<div class="panel" style="margin-top:14px"><h4>${h} · ${l.length}</h4>${l.map(it => inboxRow(it, true)).join('')}</div>`).join('');
+    return resume + groups.filter(g => g[1].length).map(([h, l]) => `<div class="panel" style="margin-top:14px"><h4>${h} · ${l.length}</h4>${l.map(it => inboxRow(it, true)).join('')}</div>`).join('');
   }
 
   // ---------- Panoramica di un progetto ----------
@@ -263,9 +265,10 @@
   function workCard(t) {
     const done = t.todo.filter(x => x.done).length;
     return `<div class="work" data-task="${t.id}" data-project="${esc(projOfTask(t.id).repo)}">
-      <div class="wh"><span class="dot s-run"></span><b class="grow ell">${esc(t.title)}</b><span class="pct">${t.percent}%</span></div>
+      <div class="wh"><span class="pulse ${t.live && Date.now() - t.live.lastAt < 90000 ? 'on' : ''} ${t.idleMin ? 'red' : ''}"></span><b class="grow ell">${esc(t.title)}</b><span class="pct">${t.percent}%</span></div>
       ${bar(t.percent)}
       <div class="small" style="margin-top:6px"><span class="c-blue">${esc(PHASES[t.at])}</span> · ${esc(t.now || t.state)}</div>
+      ${t.idleMin ? `<div class="small c-red" style="margin-top:4px">⚠ Nessuna attività da ${t.idleMin} min: guarda il terminale</div>` : t.live ? `<div class="small muted ell" style="margin-top:4px">${liveLine(t.live)} <span class="faint">· ${agoS(t.live.lastAt)}</span></div>` : ''}
       ${t.todo.length ? `<div class="muted small" style="margin-top:4px">${done} di ${t.todo.length} punti del piano fatti${t.todo.find(x => !x.done) ? ` · prossimo: ${esc(t.todo.find(x => !x.done).text)}` : ''}</div>` : ''}</div>`;
   }
   function emptyProject(p) {
@@ -449,7 +452,7 @@
     return `<div class="dcard ${d.id === selDraft ? 'sel' : ''}" data-draft="${d.id}" data-project="${esc(projOfDraft(d.id).repo)}">
       <div class="dh"><span class="dot" style="background:var(--${col})"></span><b class="grow ell">${esc(dtitle(d))}</b></div>
       <div class="muted small">${lab}${d.st === 'you' ? ` · ${d.questions.length ? plural(d.questions.length, 'domanda', 'domande') : plural(d.ideas.length, 'idea', 'idee')}` : ''}${t ? ` · ${t.percent}% (${esc(PHASES[t.at])})` : ''}</div>
-      ${d.spec ? `<div class="dq small c-green">✓ Specifica completa, scritta con Claude</div>` : `<div class="dq"><span${tipAttr('Qualità della bozza', `${q.score}/100, ${q.level}. Calcolata qui, senza Claude.`)}>${bar(q.score, q.score >= 85 ? 'good' : q.score >= 55 ? '' : 'weak')}</span><span class="small muted">${q.score}</span></div>`}
+      ${d.spec ? `<div class="dq small c-green">✓ Specifica completa, scritta con Claude</div>` : `<div class="dq"><span${tipAttr('Qualità della bozza', `${q.score}/100, ${q.level}. Calcolata qui, senza Claude.`)}>${bar(q.score, q.score >= 85 ? 'good' : q.score >= 55 ? '' : 'weak')}</span><span class="small muted">qualità ${q.score}</span></div>`}
       <div class="faint small">${ago(d.updated)}${d.how === 'brainstorm' ? ' · brainstorming' : ''}</div></div>`;
   }
 
@@ -873,6 +876,8 @@
       if (as && item) { const t = item.suggestions[Number(as.dataset.asugg)].text; const i = fm.suggestions.indexOf(t); if (i >= 0) fm.suggestions.splice(i, 1); else fm.suggestions.push(t); persist(); return rerenderDetailOrMain(); }
       const sf = T.closest('[data-send-form]'); if (sf) return sendForm(sf.dataset.sendForm);
     }
+    if (T.closest('[data-palette]')) return openPalette();
+    if (T.closest('[data-resume-all]')) return send('action', { action: 'resumeAll', project: '' });
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }
     const sy = T.closest('[data-say-send]'); if (sy) return saySend(sy.dataset.saySend);
     const ir = T.closest('.irow, .nrow');
@@ -935,9 +940,109 @@
     else if (m.type === 'toast') toast(m.text);
     else if (m.type === 'answersSent') { delete forms[m.key]; persist(); }
   });
+  // ---------- tavolozza dei comandi (Ctrl+K o /) e tasti rapidi ----------
+  const goTo = o => { if (o.project) selProject = o.project; if (o.task !== undefined) selTask = o.task; if (o.draft !== undefined) selDraft = o.draft; if (o.view) view = o.view; if (o.dtab) dtab = o.dtab; document.getElementById('main').__force = true; render(); };
+  function paletteItems() {
+    const items = [];
+    const ps = projects();
+    const stopped = ps.reduce((n, p) => n + p.tasks.filter(t => t.st === 'stop' && !t.alive && t.worktree).length + (p.drafts || []).filter(d => d.st === 'stop').length, 0);
+    items.push({ g: 'Azioni', label: 'Nuova specifica', hint: 'n', icon: '+', run: () => { if (!proj() && ps.length) selProject = ps[0].repo; newStudio(); } });
+    items.push({ g: 'Azioni', label: 'Da fare per te', hint: 'i', icon: '!', run: () => goTo({ project: '*', view: 'inbox' }) });
+    items.push({ g: 'Azioni', label: 'Tutti i progetti', hint: 'h', icon: '⌂', run: () => goTo({ project: '*', view: 'home' }) });
+    if (stopped) items.push({ g: 'Azioni', label: `Riprendi tutte le sessioni chiuse (${stopped})`, icon: '▶', run: () => send('action', { action: 'resumeAll', project: '' }) });
+    items.push({ g: 'Azioni', label: 'Aggiungi un progetto', icon: '+', run: () => act('addProject') });
+    const t = selTask && task(selTask);
+    if (t && view !== 'home') {
+      const tp = projOfTask(t.id).repo;
+      if (t.worktree) items.push({ g: `Task «${t.title}»`, label: 'Terminale di Claude', hint: 't', icon: '›', run: () => act('terminal', t.id, null, tp) });
+      if (t.worktree) items.push({ g: `Task «${t.title}»`, label: 'Differenze', hint: 'd', icon: '±', run: () => act('diff', t.id, null, tp) });
+      if (t.worktree) items.push({ g: `Task «${t.title}»`, label: 'Esegui i test', icon: '⚗', run: () => act('runTests', t.id, null, tp) });
+      if (t.st === 'done') items.push({ g: `Task «${t.title}»`, label: 'Unisci…', icon: '⑃', run: () => act('merge', t.id, null, tp) });
+      if (t.live) items.push({ g: `Task «${t.title}»`, label: 'Diario dal vivo', icon: '●', run: () => goTo({ dtab: 'live' }) });
+    }
+    for (const p of ps) {
+      items.push({ g: 'Progetti', label: p.name, sub: `${p.percent != null ? p.percent + '% · ' : ''}${active(p).length} task`, icon: '◫', run: () => goTo({ project: p.repo, view: 'overview' }) });
+      for (const x of active(p)) items.push({ g: 'Task', label: x.title, sub: `${p.name} · ${STLABEL[x.st]} · ${PHASES[x.at]} · ${x.percent}%`, icon: '●', col: STCOLOR[x.st], run: () => goTo({ project: p.repo, task: x.id, view: 'flow', dtab: x.st === 'you' ? 'questions' : 'summary' }) });
+      for (const d of (p.drafts || []).filter(d => d.st !== 'task')) items.push({ g: 'Specifiche', label: dtitle(d), sub: `${p.name} · ${DSTATE[d.st][0]}`, icon: '✎', col: DSTATE[d.st][1], run: () => d.st === 'draft' && !d.session ? (goTo({ project: p.repo }), editDraft(d)) : goTo({ project: p.repo, draft: d.id, view: 'draft' }) });
+    }
+    // Un gruppo per volta, nell'ordine in cui compaiono la prima volta (le task prima dei progetti).
+    const order = ['Azioni', ...new Set(items.map(x => x.g).filter(g => g.startsWith('Task «'))), 'Task', 'Specifiche', 'Progetti'];
+    return items.map((x, k) => ({ x, k })).sort((a, b) => (order.indexOf(a.x.g) - order.indexOf(b.x.g)) || a.k - b.k).map(o => o.x);
+  }
+  // Corrispondenza «a salti»: le lettere della ricerca in ordine; meglio se all'inizio di parola o di seguito.
+  function fuzzy(q, s) {
+    if (!q) return 1;
+    q = q.toLowerCase(); s = s.toLowerCase();
+    let i = 0, score = 0, prev = -2;
+    for (let j = 0; j < s.length && i < q.length; j++) {
+      if (s[j] !== q[i]) continue;
+      score += 1 + (j === prev + 1 ? 3 : 0) + (j === 0 || /[\s«·\-_/]/.test(s[j - 1]) ? 4 : 0);
+      prev = j; i++;
+    }
+    return i === q.length ? score : 0;
+  }
+  let pal = null;
+  function openPalette() {
+    const el = document.getElementById('modal');
+    pal = { q: '', i: 0, items: paletteItems() };
+    el.innerHTML = `<div class="modal-bg pal-bg"><div class="palette"><input id="palq" placeholder="Cerca una task, una specifica, un progetto o un comando…" autocomplete="off"><div id="pall" class="pall"></div><div class="palf faint small">↑↓ per scegliere · Invio per aprire · Esc per chiudere · <b>?</b> tutti i tasti</div></div></div>`;
+    el.onclick = e => { const r = e.target.closest('[data-pi]'); if (r) return pickPalette(Number(r.dataset.pi)); if (e.target.classList.contains('modal-bg')) closePalette(); };
+    const inp = document.getElementById('palq');
+    inp.addEventListener('input', () => { pal.q = inp.value; pal.i = 0; drawPalette(); });
+    inp.focus(); drawPalette();
+  }
+  function paletteList() {
+    // Il nome pesa più del resto: «carr» trova prima la task «Totale carrello», poi i suoi comandi.
+    return pal.items.map((it, k) => ({ it, k, s: Math.max(3 * fuzzy(pal.q, it.label), fuzzy(pal.q, `${it.sub || ''} ${it.g}`)) })).filter(x => x.s > 0).sort((a, b) => pal.q ? b.s - a.s : a.k - b.k).slice(0, 40);
+  }
+  function drawPalette() {
+    const list = paletteList();
+    pal.shown = list;
+    let lastG = '';
+    document.getElementById('pall').innerHTML = list.length ? list.map((x, n) => { const g = !pal.q && x.it.g !== lastG ? `<div class="palg">${esc(x.it.g)}</div>` : ''; lastG = x.it.g; return `${g}<div class="pali ${n === pal.i ? 'on' : ''}" data-pi="${n}"><span class="palic"${x.it.col ? ` style="color:var(--${x.it.col})"` : ''}>${esc(x.it.icon || '·')}</span><span class="grow ell"><b>${esc(x.it.label)}</b>${x.it.sub ? ` <span class="faint small">${esc(x.it.sub)}</span>` : ''}</span>${x.it.hint ? `<kbd>${esc(x.it.hint)}</kbd>` : ''}</div>`; }).join('') : '<div class="muted" style="padding:12px">Niente con questo nome.</div>';
+    const on = document.querySelector('.pali.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+  }
+  function pickPalette(n) { const x = pal && pal.shown[n]; closePalette(); if (x) x.it.run(); }
+  function closePalette() { document.getElementById('modal').innerHTML = ''; pal = null; }
+  function helpKeys() {
+    const K = [['Ctrl+K oppure /', 'Cerca e comanda: task, specifiche, progetti, azioni'], ['n', 'Nuova specifica'], ['i', 'Da fare per te'], ['h', 'Tutti i progetti'], ['j / k', 'Task successiva / precedente'], ['t', 'Terminale di Claude della task scelta'], ['d', 'Differenze della task scelta'], ['1 … 6', 'Schede del progetto'], ['Ctrl+Invio', 'Invia le risposte · avvia la specifica'], ['Esc', 'Chiude'], ['?', 'Questa guida']];
+    const el = document.getElementById('modal');
+    el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>Tasti rapidi</h3><table class="keys">${K.map(([k, v]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(v)}</td></tr>`).join('')}</table><div class="end"><button class="btn primary" data-modal="ok">Ho capito</button></div></div></div>`;
+    el.onclick = e => { if (e.target.closest('[data-modal]') || e.target.classList.contains('modal-bg')) el.innerHTML = ''; };
+  }
+  document.addEventListener('keydown', e => {
+    if (pal) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); pal.i = Math.min(pal.i + 1, pal.shown.length - 1); drawPalette(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); pal.i = Math.max(pal.i - 1, 0); drawPalette(); }
+      else if (e.key === 'Enter') { e.preventDefault(); pickPalette(pal.i); }
+      else if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openPalette(); return; }
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
+    if (typing || e.ctrlKey || e.metaKey || e.altKey || document.getElementById('modal').innerHTML) return;
+    const p = proj();
+    const go = k => { e.preventDefault(); k(); };
+    if (e.key === '/') return go(openPalette);
+    if (e.key === '?') return go(helpKeys);
+    if (e.key === 'n') return go(() => { if (!p && projects().length) selProject = projects()[0].repo; newStudio(); });
+    if (e.key === 'i') return go(() => goTo({ project: '*', view: 'inbox' }));
+    if (e.key === 'h') return go(() => goTo({ project: '*', view: 'home' }));
+    if (p && /^[1-6]$/.test(e.key)) return go(() => goTo({ view: TABS[Number(e.key) - 1][0] }));
+    if (p && (e.key === 'j' || e.key === 'k')) return go(() => {
+      const list = active(p); if (!list.length) return;
+      const i = list.findIndex(t => t.id === selTask);
+      const n = list[(i + (e.key === 'j' ? 1 : -1) + list.length) % list.length];
+      goTo({ task: n.id, view: ['flow', 'merge', 'prev', 'overview'].includes(view) ? view : 'flow' });
+    });
+    const t = selTask && task(selTask);
+    if (t && t.worktree && e.key === 't') return go(() => act('terminal', t.id, null, projOfTask(t.id).repo));
+    if (t && t.worktree && e.key === 'd') return go(() => act('diff', t.id, null, projOfTask(t.id).repo));
+  });
+
   send('ready', {});
   window.__maatStudio = {
     render: d => { data = d; render(); }, go: (o) => { if (o.view) view = o.view; if (o.project) selProject = o.project; if (o.task !== undefined) selTask = o.task; if (o.draft !== undefined) selDraft = o.draft; if (o.dtab) dtab = o.dtab; render(); },
-    newSpec: how => newStudio(how), studio: () => studio, setStudio: s => { studio = s; view = 'studio'; rerenderMain(); }, form: k => forms[k], hits: h => { hits = h; },
+    newSpec: how => newStudio(how), palette: q => { openPalette(); if (q) { const i = document.getElementById('palq'); i.value = q; i.dispatchEvent(new Event('input')); } }, keys: () => helpKeys(), studio: () => studio, setStudio: s => { studio = s; view = 'studio'; rerenderMain(); }, form: k => forms[k], hits: h => { hits = h; },
   };
 })();

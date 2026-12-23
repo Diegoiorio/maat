@@ -18,6 +18,7 @@ let model = { projects: [], busy: null };
 const terminals = new Map(); // id task (o «d:<id bozza>») -> Terminal
 const lastKey = new Map();   // ultimo stato registrato nella cronologia, per task e bozze
 const lastSt = new Map();    // ultimo stato visto, per le notifiche
+const idleWarned = new Set(); // task già segnalate come ferme
 const runningTests = new Set();
 let lastSim = 0, pollTimer = null, firstRefresh = true;
 const out = vscode.window.createOutputChannel('Maat Studio');
@@ -203,6 +204,26 @@ async function track(p) {
     else if (it.st === 'ready') msg = `La specifica «${it.title}» è pronta.`;
     if (msg) vscode.window.showInformationMessage(msg, btn).then(b => { if (b) openPanel(sel); });
   }
+  // Sessione ferma senza motivo apparente (spesso un permesso da dare nel terminale): un avviso per volta.
+  for (const t of p.tasks) {
+    if (!t.idleMin) { idleWarned.delete(t.id); continue; }
+    if (idleWarned.has(t.id) || firstRefresh) { idleWarned.add(t.id); continue; }
+    idleWarned.add(t.id);
+    if (!vscode.workspace.getConfiguration('maatStudio').get('notifications', true)) continue;
+    vscode.window.showWarningMessage(`«${t.title}»: nessuna attività di Claude da ${t.idleMin} minuti. Forse aspetta un permesso nel terminale.`, 'Apri il terminale').then(b => { if (b) { const term = alive(t.id); if (term) term.show(); } });
+  }
+}
+
+// Riprende tutte le sessioni chiuse: dopo un riavvio di VS Code, un clic invece di uno per task.
+async function resumeAll(repo) {
+  let n = 0;
+  for (const p of model.projects) {
+    if (repo && p.repo !== repo) continue;
+    for (const t of p.tasks) if (t.st === 'stop' && !t.alive && t.worktree && !t.merged) { launchClaude(t, { resume: true }); n++; }
+    for (const d of p.drafts || []) if (d.st === 'stop' && !d.alive) { launchDraft(p, d, { resume: true }); n++; }
+  }
+  post({ type: 'toast', text: n ? `Riprese ${n} sessioni di Claude` : 'Nessuna sessione da riprendere' });
+  return refresh();
 }
 
 function post(msg) { if (panel) panel.webview.postMessage(msg); }
@@ -319,6 +340,7 @@ async function onMessage(m) {
     case 'simulate': return busy('Simulo le unioni…', async () => {});
     case 'createTask': return startTask(m.project, { request: a.request, mode: a.mode, depth: a.depth, ...startOpts(a) });
     case 'specStart': return specStart(m.project, a);
+    case 'resumeAll': return resumeAll(m.project || null);
     case 'draftToTask': return draftToTask(m.project, a);
     case 'draftResume': { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: !alive('d:' + d.id) }); return refresh(); }
     case 'draftTerminal': { const t = alive('d:' + a.id); if (t) t.show(); else { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: true }); } return; }
