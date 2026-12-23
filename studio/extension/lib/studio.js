@@ -182,6 +182,7 @@ function summarizeTests(tail) {
 function testState(run, current, equiv = null) {
   if (!run) return 'none';
   if (Array.isArray(run.sourceChanged) && run.sourceChanged.length) return 'stale';
+  if (wrongArtifacts(run)) return 'stale';
   if (!run.tree || !current) return 'stale';
   return current === run.tree || (run.treeAfter && current === run.treeAfter) || (equiv && equiv.has(run.tree)) ? 'fresh' : 'stale';
 }
@@ -244,7 +245,7 @@ function suitesState(suites, runs, current, frozen = false, equiv = null) {
     const last = (runs || []).filter(r => runSuite(r) === s.name).slice(-1)[0] || null;
     const cfg = !last || frozen || configOk(last, s);
     const state = !last ? 'none' : frozen ? (last.tree ? 'fresh' : 'stale') : !cfg ? 'stale' : testState(last, current, equiv);
-    const why = state !== 'stale' ? null : !cfg ? 'config' : !frozen && (last.sourceChanged || []).length ? 'source' : 'code';
+    const why = state !== 'stale' ? null : !cfg ? 'config' : !frozen && ((last.sourceChanged || []).length || wrongArtifacts(last)) ? 'source' : 'code';
     return { name: s.name, command: s.command || null, kind: s.kind || null, onDemand: !!s.onDemand, enabled: s.enabled !== false, state, why, last };
   });
   const req = requiredSuites(list), done = req.filter(x => x.last);
@@ -386,12 +387,25 @@ function readCompare(mainWt, root) {
 // Artefatto dei test: un file che i test producono (report, coverage, log, cache), riconosciuto da cartella o nome.
 // Un file nuovo che non ha questa forma conta come sorgente: se compare durante i test, l'esito non vale. I file che git
 // ignora (.gitignore) non entrano mai nell'impronta: è il modo per dichiarare altri artefatti.
-const ARTIFACT_DIRS = new Set(['coverage', 'htmlcov', '.nyc_output', 'test-results', 'test-reports', 'playwright-report', 'reports', 'report', 'junit', 'allure-results', 'allure-report', '.pytest_cache', '__pycache__', '.mypy_cache', '.ruff_cache', '.tox', '.jest-cache', 'surefire-reports', 'failsafe-reports', 'test-output']);
-const ARTIFACT_FILE = /(\.(log|lcov|trx|pyc|tap)$)|(^lcov\.info$)|(^\.coverage(\..*)?$)|(^(coverage|junit|test-?results?|test-?report|report|results?)([._-][^/]*)?\.(xml|json|html|txt)$)|(^TEST-.*\.xml$)|(\.junit\.xml$)/i;
+// Cache e cartelle di report dal nome inequivocabile: valgono ovunque si trovino.
+const CACHE_DIRS = new Set(['.pytest_cache', '__pycache__', '.mypy_cache', '.ruff_cache', '.tox', '.jest-cache', '.nyc_output', 'surefire-reports', 'failsafe-reports']);
+// Cartelle di output dei test: solo alla radice del progetto (src/reports/… è codice). Quelle di report HTML possono
+// contenere anche .js; nelle altre un file di codice resta sorgente.
+const OUTPUT_DIRS = new Set(['coverage', 'htmlcov', 'test-results', 'test-reports', 'playwright-report', 'allure-results', 'allure-report', 'test-output', 'reports', 'report', 'junit']);
+const HTML_REPORT_DIRS = new Set(['coverage', 'htmlcov', 'playwright-report', 'allure-report']);
+const SOURCE_EXT = /\.(m?[jt]sx?|c[jt]s|py|go|rs|java|kts?|scala|rb|php|cs|fs|c|cc|cpp|h|hpp|swift|vue|svelte|dart|exs?|sql|sh|ps1)$/i;
+// Nomi tipici dei report: quelli specifici ovunque, quelli generici (report.json, results.xml…) solo alla radice.
+const ARTIFACT_FILE = /(\.(log|lcov|trx|pyc|tap)$)|(^lcov\.info$)|(^\.coverage(\..*)?$)|(^junit([._-][^/]*)?\.xml$)|(^TEST-.*\.xml$)|(\.junit\.xml$)/i;
+const ARTIFACT_ROOT_FILE = /^(coverage|junit|test-?results?|test-?report|report|results?)([._-][^/]*)?\.(xml|json|html|txt)$/i;
 function isTestArtifact(file) {
   const parts = String(file || '').replace(/\\/g, '/').split('/');
-  return parts.slice(0, -1).some(d => ARTIFACT_DIRS.has(d)) || ARTIFACT_FILE.test(parts[parts.length - 1]);
+  const name = parts[parts.length - 1], dirs = parts.slice(0, -1);
+  if (dirs.some(d => CACHE_DIRS.has(d))) return true;
+  if (dirs.length && OUTPUT_DIRS.has(dirs[0])) return !SOURCE_EXT.test(name) || HTML_REPORT_DIRS.has(dirs[0]);
+  return ARTIFACT_FILE.test(name) || (!dirs.length && ARTIFACT_ROOT_FILE.test(name));
 }
+// Una corsa che aveva registrato come artefatti file che non lo sono (versioni precedenti): il sorgente era cambiato.
+const wrongArtifacts = run => Array.isArray(run.artifacts) && run.artifacts.some(f => !isTestArtifact(f));
 
 module.exports = {
   isTestArtifact,

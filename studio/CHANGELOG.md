@@ -3,6 +3,24 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.14.4
+
+- **Each merge commit names its task.** Merges now end with a `Maat-Task: <id>` line. Recovering a merge that was not
+  recorded uses that id, so two tasks with the same title (even on the same base) can never take each other's merge.
+  For merges written by earlier versions, without the id: if more than one merged task has that title, «Undo merge»
+  refuses instead of guessing, and recovery does not attribute the merge to anyone.
+- **Test artifacts: a report-like folder name is not enough.** Output folders (`coverage/`, `reports/`,
+  `test-results/`…) count only at the project root, and a code file inside them (`reports/report-service.js`) stays
+  source; generic report names (`report.json`, `results.xml`) count only at the root, so `src/reports/report-service.js`
+  or a fixture under `src/` is never an artifact. Test results saved by earlier versions that recorded a source file as
+  an artifact are now «to rerun» (reason: the source changed during the tests).
+- **Token history written by versions before 0.14.2 is flagged where it may count twice.** Those versions archived
+  sessions idle for more than 120 days without remembering which ones, so an archive from them may count some
+  sessions twice. On first load, a `usage.json` with archived entries but no `archivedTotals` has those entries marked
+  (`legacyArchive`, `dup`), and the mark stays after newer archiving. A session never seen before that may already be
+  in such an archive (started more than 120 days ago, or with no known start) is still counted but marked too. The
+  numbers are not changed: the Token panel shows «≈» on the totals involved, with a note that they are indicative.
+
 ## 0.14.3
 
 - **A file changed in the same instant as the last commit, with the same size, now changes the code fingerprint.** The

@@ -14,6 +14,12 @@
 // Le sessioni ferme da più di 120 giorni escono da «sessions», ma i loro token restano in «archive», per mese, task,
 // motore e modello: i totali non calano. «archivedTotals» ricorda, per id, quanto di ogni sessione è già nell'archivio:
 // se la sessione viene riletta o ripresa, si conta solo la crescita oltre quel totale («base» nel suo riepilogo).
+// Le versioni precedenti alla 0.14.2 archiviavano senza «archivedTotals» (che nasce insieme alla prima voce
+// d'archivio): un archivio non vuoto senza «archivedTotals» è quindi stato scritto da loro, e può contare due volte
+// alcune sessioni. Al primo caricamento le sue voci si segnano «dup» e il file «legacyArchive»: restano segnate anche
+// dopo, quando «archivedTotals» compare. Con un archivio vecchio, una sessione mai vista che potrebbe esservi già
+// finita (cominciata più di 120 giorni fa, o senza inizio noto) si conta come sempre ma si segna «dup» anche lei. I
+// numeri non si toccano: il riepilogo segnala soltanto che i totali interessati sono indicativi.
 const path = require('path');
 const S = require('./studio');
 
@@ -50,12 +56,16 @@ function partsOf(rec) {
   if (rest > 0) { const k = `?|${rec.model || ''}`; parts[k] = (parts[k] || 0) + rest; approx[k] = 1; }
   return { parts, approx };
 }
+// archivio scritto da una versione precedente alla 0.14.2 (non ancora segnato): voci, ma nessun «archivedTotals»
+const legacyNow = data => !!data && !data.archivedTotals && Object.keys(data.archive || {}).length > 0;
 const daysOf = parts => { const d = {}; for (const [k, n] of Object.entries(parts)) { const [p] = splitKey(k); if (isDay(p)) d[p] = (d[p] || 0) + n; } return d; };
 
 // Aggiorna data (in memoria) con le sessioni viste adesso. Restituisce true se è cambiato qualcosa da salvare.
 function absorb(data, seen, now = Date.now()) {
   const before = JSON.stringify(data);
   data.sessions = data.sessions || {};
+  // archivio di una versione precedente alla 0.14.2: le sue voci, una volta per sempre, «possibile doppio»
+  if (legacyNow(data)) { data.legacyArchive = true; for (const e of Object.values(data.archive)) e.dup = 1; }
   const oldDay = dayKey(dayStart(now, KEEP_DAYS)), oldSession = now - KEEP_SESSION_DAYS * 86400000;
   // una parte al suo posto: i giorni troppo vecchi diventano il loro mese
   const fold = (parts, approx, k, n, a) => {
@@ -76,7 +86,10 @@ function absorb(data, seen, now = Date.now()) {
     // già nell'archivio: riletta senza crescita non si conta di nuovo; se è cresciuta, riparte dal già archiviato
     const was = data.sessions[lv.id] ? null : done[lv.id];
     if (was != null && total <= was) continue;
+    const fresh = !data.sessions[lv.id] && was == null;
     const rec = data.sessions[lv.id] || (data.sessions[lv.id] = was != null ? { key: s.key, title: s.title, total: was, base: was, days: {} } : { key: s.key, title: s.title, total: 0, days: {} });
+    // mai vista, con un archivio vecchio: forse c'era già finita (senza id noto), non si può sapere
+    if (fresh && data.legacyArchive && !(lv.started && lv.started >= oldSession)) rec.dup = 1;
     const model = lv.model || rec.model || '';
     const split = lv.split && typeof lv.split === 'object' ? lv.split : null;
     if (split && !lv.partial && !rec.base && total > 0 && total >= (rec.total || 0) && sumOf(split) === total) {
@@ -122,24 +135,28 @@ function archive(data, rec, id) {
     const e = ar[key] || (ar[key] = { n: 0 });
     e.n += n;
     if ((rec.approx || {})[k] || p === '?') e.approx = 1;
+    if (rec.dup) e.dup = 1;
   }
   (data.titles || (data.titles = {}))[rec.key] = rec.title;
 }
 
 // Il riepilogo per il pannello: totali del progetto, una riga per task (più sessioni della stessa task si sommano), le
 // suddivisioni per modello e per motore (per messaggio quando si sa; le sessioni vecchie senza motore erano di Claude
-// Code), i mesi, e per ognuno se una parte è stimata (approx: { today, week, total }).
+// Code), i mesi, e per ognuno se una parte è stimata (approx: { today, week, total }) o forse contata due volte da un
+// archivio di una versione precedente alla 0.14.2 (dup: { today, week, total }).
 function summarize(data, { now = Date.now() } = {}) {
   const today = dayKey(now), weekFrom = dayKey(dayStart(now, 6));
   const by = new Map(), byModel = new Map(), byEngine = new Map(), months = {};
-  const row = (m, k, extra) => { if (!m.has(k)) m.set(k, { key: k, total: 0, today: 0, week: 0, approx: { today: false, week: false, total: false }, ...extra }); return m.get(k); };
-  const add = (r, td, wk, tot, a) => { r.total += tot; r.today += td; r.week += wk; if (a) { r.approx.total = true; if (td) r.approx.today = true; if (wk) r.approx.week = true; } };
-  const sum = { total: 0, today: 0, week: 0, sessions: 0, archived: 0, approx: { today: false, week: false, total: false } };
-  const count = (r, engine, period, model, n, a) => {
+  const flags = () => ({ today: false, week: false, total: false });
+  const row = (m, k, extra) => { if (!m.has(k)) m.set(k, { key: k, total: 0, today: 0, week: 0, approx: flags(), dup: flags(), ...extra }); return m.get(k); };
+  const mark = (f, td, wk) => { f.total = true; if (td) f.today = true; if (wk) f.week = true; };
+  const add = (r, td, wk, tot, a, d) => { r.total += tot; r.today += td; r.week += wk; if (a) mark(r.approx, td, wk); if (d) mark(r.dup, td, wk); };
+  const sum = { total: 0, today: 0, week: 0, sessions: 0, archived: 0, approx: flags(), dup: flags() };
+  const count = (r, engine, period, model, n, a, d) => {
     const td = period === today ? n : 0, wk = isDay(period) && period >= weekFrom && period <= today ? n : 0;
-    add(r, td, wk, n, a); add(sum, td, wk, n, a);
-    add(row(byModel, model || ''), td, wk, n, a);
-    add(row(byEngine, engine || 'claude'), td, wk, n, a);
+    add(r, td, wk, n, a, d); add(sum, td, wk, n, a, d);
+    add(row(byModel, model || ''), td, wk, n, a, d);
+    add(row(byEngine, engine || 'claude'), td, wk, n, a, d);
     if (period !== '?') months[period.slice(0, 7)] = (months[period.slice(0, 7)] || 0) + n;
   };
   for (const rec of Object.values((data && data.sessions) || {})) {
@@ -147,12 +164,13 @@ function summarize(data, { now = Date.now() } = {}) {
     sum.sessions++;
     const r = row(by, rec.key, { title: rec.title, lastAt: 0 });
     if ((rec.lastAt || 0) >= r.lastAt) { r.lastAt = rec.lastAt || 0; r.title = rec.title; }
-    for (const [k, n] of Object.entries(parts)) { const [p, m] = splitKey(k); count(r, rec.engine, p, m, n, !!approx[k]); }
+    for (const [k, n] of Object.entries(parts)) { const [p, m] = splitKey(k); count(r, rec.engine, p, m, n, !!approx[k], !!rec.dup); }
   }
+  const legacy = legacyNow(data); // non ancora segnato (riepilogo senza passare da absorb): tutte le voci sono vecchie
   for (const [k, e] of Object.entries((data && data.archive) || {})) {
     const [month, key, engine, model] = k.split('\t');
     const r = row(by, key, { title: ((data.titles || {})[key]) || '', lastAt: 0 });
-    count(r, engine, month, model, e.n || 0, !!e.approx);
+    count(r, engine, month, model, e.n || 0, !!e.approx, legacy || !!e.dup);
     sum.archived += e.n || 0;
   }
   const order = (a, b) => b.week - a.week || b.total - a.total;

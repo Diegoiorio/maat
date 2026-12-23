@@ -34,6 +34,8 @@
     'Questa task è già in fase di unione o rimozione in questa finestra: aspetta che finisca.': 'This task is already being merged or removed in this window: wait for it to finish.',
     'Un\'altra finestra di VS Code sta unendo o togliendo questa task: riprova tra poco.': 'Another VS Code window is merging or removing this task: try again shortly.',
     'Il commit d\'unione registrato per «{0}» è l\'unione di «{1}»: annullarlo toglierebbe il suo lavoro. Non annullo niente.': 'The merge commit recorded for “{0}” is the merge of “{1}”: undoing it would remove that work. Nothing undone.',
+    'Il commit registrato ({0}) è l\'unione di un\'altra task: non annullo niente, per non togliere lavoro che con «{1}» non c\'entra.': 'The recorded commit ({0}) is the merge of another task: nothing undone, so as not to remove work unrelated to “{1}”.',
+    'Ci sono più task unite con il titolo «{0}» e il commit d\'unione ({1}) non dice di quale sia: non annullo niente.': 'Several merged tasks are titled “{0}” and the merge commit ({1}) does not say which one it belongs to: nothing undone.',
     'Non riesco a segnare l\'operazione come in corso ({0}): non procedo.': 'Cannot mark the operation as in progress ({0}): not proceeding.',
     'Non riesco a scrivere {0}: un\'altra finestra di VS Code lo sta scrivendo da troppo tempo. Non ho salvato niente: riprova tra poco.': 'Cannot write {0}: another VS Code window has been writing it for too long. Nothing saved: try again shortly.',
     'Unita in {0}': 'Merged into {0}',

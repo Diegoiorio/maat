@@ -375,3 +375,83 @@ test('rollback: unione dell\'altra task non registrata (registro vecchio) → la
   await assert.rejects(A.revertTask(repo, b.id), /niente da annullare/);
   assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), unioneA);
 });
+
+test('unione: il commit porta l\'id della task; con due task dello stesso titolo il recupero prende solo la propria', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'Uno', title: 'Stesso titolo' });
+  fs.writeFileSync(path.join(a.worktree, 'src', 'uno.ts'), 'export const u = 1;\n');
+  sh(a.worktree, 'add', '-A'); sh(a.worktree, 'commit', '-q', '-m', 'uno');
+  const b = await A.createTask(repo, { request: 'Due', title: 'Stesso titolo', fromTaskId: a.id });
+  assert.strictEqual(b.title, a.title);
+  await A.mergeTask(repo, a.id);
+  const unioneA = sh(repo, 'rev-parse', 'HEAD');
+  assert.match(sh(repo, 'log', '-1', '--format=%B', unioneA), new RegExp(`^Maat-Task: ${a.id}$`, 'm'));
+  // registro che non sa dell'unione di A (come se il salvataggio fosse mancato): B non se la prende, anche con lo stesso titolo
+  let reg = await M.loadRegistry(repo);
+  const ra = reg.tasks.find(x => x.id === a.id);
+  ra.merged = false; delete ra.mergeCommit; delete ra.mergedTip; delete ra.mergeBase; delete ra.emptyMerge;
+  await M.saveRegistry(repo, reg);
+  await A.mergeTask(repo, b.id);
+  assert.strictEqual((await M.loadRegistry(repo)).tasks.find(x => x.id === b.id).mergeCommit || null, null, 'B non prende l\'unione di A');
+  await assert.rejects(A.revertTask(repo, b.id), /niente da annullare/);
+  // A, riprovando, ritrova la propria unione grazie all'id, nonostante l'altra task con lo stesso titolo
+  await A.mergeTask(repo, a.id);
+  reg = await M.loadRegistry(repo);
+  assert.strictEqual(reg.tasks.find(x => x.id === a.id).mergeCommit, unioneA);
+  await A.revertTask(repo, a.id);
+  assert.ok(!fs.existsSync(path.join(repo, 'src', 'uno.ts')));
+});
+
+test('annullamento: commit che dice di essere di un\'altra task → rifiuto; commit vecchio senza id e titoli doppi → rifiuto', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'A', title: 'Titolo doppio' });
+  fs.writeFileSync(path.join(a.worktree, 'src', 'a.ts'), 'export const a = 1;\n');
+  await A.mergeTask(repo, a.id);
+  const unioneA = sh(repo, 'rev-parse', 'HEAD');
+  const b = await A.createTask(repo, { request: 'B', title: 'Altro' });
+  let reg = await M.loadRegistry(repo);
+  const ra = reg.tasks.find(x => x.id === a.id), rb = reg.tasks.find(x => x.id === b.id);
+  // B registra (per errore) l'unione di A, e A non la registra più: decide l'id nel messaggio
+  Object.assign(rb, { merged: true, mergeCommit: unioneA, mergedTip: ra.mergedTip, mergeBase: ra.mergeBase, mergedInto: ra.mergedInto, title: 'Titolo doppio' });
+  ra.merged = false; delete ra.mergeCommit;
+  await M.saveRegistry(repo, reg);
+  await assert.rejects(A.revertTask(repo, b.id), /è l'unione di un'altra task/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), unioneA);
+
+  // unione scritta da una versione precedente (senza «Maat-Task») e due task unite con lo stesso titolo
+  const { repo: r2 } = fixture();
+  const c = await A.createTask(r2, { request: 'C', title: 'Vecchio' });
+  fs.writeFileSync(path.join(c.worktree, 'src', 'c.ts'), 'export const c = 1;\n');
+  sh(c.worktree, 'add', '-A'); sh(c.worktree, 'commit', '-q', '-m', 'c');
+  const before = sh(r2, 'rev-parse', 'HEAD'), tip = sh(r2, 'rev-parse', c.branch);
+  sh(r2, 'merge', '-q', '--no-ff', '-m', 'Maat: Vecchio', c.branch);
+  const vecchia = sh(r2, 'rev-parse', 'HEAD');
+  const d = await A.createTask(r2, { request: 'D', title: 'Vecchio' });
+  reg = await M.loadRegistry(r2);
+  const rc = reg.tasks.find(x => x.id === c.id), rd = reg.tasks.find(x => x.id === d.id);
+  Object.assign(rc, { merged: true, mergeCommit: vecchia, mergedTip: tip, mergeBase: before, mergedInto: 'main' });
+  Object.assign(rd, { merged: true, emptyMerge: true, mergedInto: 'main' });
+  await M.saveRegistry(r2, reg);
+  await assert.rejects(A.revertTask(r2, c.id), /più task unite con il titolo «Vecchio»/);
+  assert.strictEqual(sh(r2, 'rev-parse', 'HEAD'), vecchia);
+  // senza l'altra task con lo stesso titolo, l'unione vecchia resta annullabile come prima
+  reg = await M.loadRegistry(r2);
+  reg.tasks.find(x => x.id === d.id).title = 'Diverso';
+  await M.saveRegistry(r2, reg);
+  await A.revertTask(r2, c.id);
+  assert.ok(!fs.existsSync(path.join(r2, 'src', 'c.ts')));
+});
+
+test('recupero di un\'unione vecchia (senza id) con due task dello stesso titolo: ambigua, non la prende nessuna', async () => {
+  const { repo } = fixture();
+  const c = await A.createTask(repo, { request: 'C', title: 'Gemella' });
+  fs.writeFileSync(path.join(c.worktree, 'src', 'g.ts'), 'export const g = 1;\n');
+  sh(c.worktree, 'add', '-A'); sh(c.worktree, 'commit', '-q', '-m', 'g');
+  await A.createTask(repo, { request: 'D', title: 'Gemella' });
+  sh(repo, 'merge', '-q', '--no-ff', '-m', 'Maat: Gemella', c.branch); // unione di una versione precedente, mai annotata
+  const vecchia = sh(repo, 'rev-parse', 'HEAD');
+  await A.mergeTask(repo, c.id);
+  assert.strictEqual((await M.loadRegistry(repo)).tasks.find(x => x.id === c.id).mergeCommit || null, null, 'non si attribuisce un\'unione ambigua');
+  await assert.rejects(A.revertTask(repo, c.id), /niente da annullare/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), vecchia);
+});

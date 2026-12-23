@@ -209,6 +209,13 @@ async function withMainLock(repoIn, what, fn) {
   };
   try { return await fn({ merge }); } finally { main.release(); }
 }
+// Identità della task nel commit d'unione: la riga «Maat-Task: <id>» in fondo al messaggio (unioni dalla 0.14.4).
+const TASK_TRAILER = 'Maat-Task';
+async function mergeIdentity(repo, commit) {
+  const msg = (await G.git(repo, ['log', '-1', '--format=%B', commit])).stdout;
+  const m = new RegExp(`^${TASK_TRAILER}: (\\S+)\\s*$`, 'm').exec(msg);
+  return { subject: msg.split('\n')[0].trim(), taskId: m ? m[1] : null };
+}
 async function mergeTaskNow(repoIn, id) {
   const c = await mergeCheck(repoIn, id);
   if (c.problems.length) throw new UserError(c.problems.join(' '));
@@ -222,7 +229,7 @@ async function mergeTaskNow(repoIn, id) {
   // non porta niente (già contenuta), git non crea commit e non si registra niente da annullare.
   const before = await G.revParse(repo, 'HEAD');
   const tip = await G.revParse(repo, t.branch);
-  await G.git(repo, ['merge', '--no-ff', '-m', `Maat: ${t.title}`, ...refs, t.branch]);
+  await G.git(repo, ['merge', '--no-ff', '-m', `Maat: ${t.title}`, ...refs, '-m', `${TASK_TRAILER}: ${id}`, t.branch]);
   const reg = await M.loadRegistry(repo);
   const r = reg.tasks.find(x => x.id === id);
   const commit = await G.revParse(repo, 'HEAD');
@@ -233,13 +240,15 @@ async function mergeTaskNow(repoIn, id) {
     // nessun commit nuovo: la task è già contenuta. Se è perché un'unione precedente di questa stessa cima non era stata
     // annotata (registro bloccato), la si ritrova nella storia: secondo genitore = cima esatta della task.
     const lines = (await G.git(repo, ['rev-list', '--merges', '--parents', '-n', '200', 'HEAD'])).stdout.trim().split('\n');
-    // Solo se è davvero sua: messaggio «Maat: titolo» di questa task e nessun'altra task che lo registra già (una task
-    // nata dal ramo di un'altra, senza modifiche proprie, ha la stessa cima ma l'unione non è sua).
+    // Solo se è davvero sua (una task nata dal ramo di un'altra, senza modifiche proprie, ha la stessa cima ma l'unione
+    // non è sua): la riga «Maat-Task: id» del messaggio con l'id di questa task. Le unioni scritte prima di quella riga
+    // si riconoscono dal titolo solo se nessun'altra task ha lo stesso titolo e nessuna le registra già.
     const claimed = new Set(reg.tasks.filter(x => x.id !== id && x.mergeCommit).map(x => x.mergeCommit));
+    const sameTitle = reg.tasks.some(x => x.id !== id && x.title === t.title);
     for (const x of lines.map(l => l.trim().split(/\s+/)).filter(x => x.length === 3 && x[2] === tip)) {
       if (claimed.has(x[0])) continue;
-      const subj = (await G.git(repo, ['log', '-1', '--format=%s', x[0]])).stdout.trim();
-      if (subj === `Maat: ${t.title}`) { own = true; mc = x[0]; mb = x[1]; break; }
+      const { subject: subj, taskId } = await mergeIdentity(repo, x[0]);
+      if (taskId ? taskId === id : !sameTitle && subj === `Maat: ${t.title}`) { own = true; mc = x[0]; mb = x[1]; break; }
     }
   }
   r.merged = true; r.mergedAt = Date.now(); r.mergeCommit = mc; r.mergedInto = base;
@@ -286,13 +295,17 @@ async function revertTask(repoIn, id) {
   // Deve essere proprio l'unione di questa task: due genitori, il secondo la cima della task (registri nuovi) oppure,
   // nei registri vecchi senza la cima, il messaggio «Maat: titolo» che Maat Studio scrive unendo.
   const parents = (await G.git(repo, ['rev-list', '--parents', '-n', '1', r.mergeCommit])).stdout.trim().split(/\s+/).slice(1);
-  const subject = (await G.git(repo, ['log', '-1', '--format=%s', r.mergeCommit])).stdout.trim();
+  const { subject, taskId } = await mergeIdentity(repo, r.mergeCommit);
   const own = parents.length === 2 && (r.mergedTip ? parents[1] === r.mergedTip && (!r.mergeBase || parents[0] === r.mergeBase) : subject === `Maat: ${r.title}`);
   if (!own) throw new UserError(L('Il commit registrato ({0}) non è l\'unione di «{1}»: non annullo niente, per non togliere lavoro che con la task non c\'entra.', r.mergeCommit.slice(0, 8), r.title));
   // Registri scritti dalle versioni precedenti: lo stesso commit d'unione può risultare di due task (una nata dal ramo
   // dell'altra). È di quella il cui titolo è nel messaggio; se non si capisce, non si annulla niente.
   const others = reg.tasks.filter(x => x.id !== id && x.mergeCommit === r.mergeCommit && !x.reverted);
   if (others.length && (subject !== `Maat: ${r.title}` || others.some(x => subject === `Maat: ${x.title}`))) throw new UserError(L('Il commit d\'unione registrato per «{0}» è l\'unione di «{1}»: annullarlo toglierebbe il suo lavoro. Non annullo niente.', r.title, others[0].title));
+  // dalla 0.14.4 il commit dice di quale task è: se è di un'altra, non si tocca
+  if (taskId && taskId !== r.id) throw new UserError(L('Il commit registrato ({0}) è l\'unione di un\'altra task: non annullo niente, per non togliere lavoro che con «{1}» non c\'entra.', r.mergeCommit.slice(0, 8), r.title));
+  // commit scritto prima: se più task unite hanno lo stesso titolo, non si può dire di quale sia
+  if (!taskId && reg.tasks.some(x => x.id !== r.id && x.title === r.title && x.merged)) throw new UserError(L('Ci sono più task unite con il titolo «{0}» e il commit d\'unione ({1}) non dice di quale sia: non annullo niente.', r.title, r.mergeCommit.slice(0, 8)));
   const before = await G.revParse(repo, 'HEAD');
   const run = await G.git(repo, ['revert', '--no-edit', '-m', '1', r.mergeCommit], { allowFail: true });
   if (run.code !== 0) {

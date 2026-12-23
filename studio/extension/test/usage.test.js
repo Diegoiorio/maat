@@ -214,3 +214,82 @@ test('usage.json di una versione precedente, senza «archivedTotals»: funziona 
   assert.strictEqual(US.summarize(data, { now: D(23, 18) }).total, 1120);
   assert.strictEqual(US.absorb(data, US.sessionsOf(proj(1000, D(23, 9))), D(23, 11)), false);
 });
+// Archivi delle versioni precedenti alla 0.14.2 (senza «archivedTotals»): possibili doppi conteggi segnalati, mai
+// corretti a stima.
+const legacyFile = () => ({
+  sessions: {},
+  archive: { ['2026-01\tt:v\tclaude\tclaude-opus-5-5']: { n: 70 }, ['2026-02\tt:w\tcodex\tgpt-5-codex']: { n: 30, approx: 1 } },
+  titles: { 't:v': 'Vecchia', 't:w': 'Altra' },
+});
+const recent = (id, total, at) => ({ tasks: [{ id: 'n', title: 'Nuova', live: { id, lastAt: at, started: at, model: 'claude-opus-5-5', tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, total }, split: { [`${US.dayKey(at)}|claude-opus-5-5`]: total } } }], drafts: [] });
+
+test('archivio vecchio senza «archivedTotals»: il riepilogo segnala il possibile doppio, i numeri non cambiano', () => {
+  const data = legacyFile();
+  const plain = US.summarize(data, { now: D(23) });
+  assert.deepStrictEqual([plain.total, plain.archived], [100, 100]);
+  assert.strictEqual(plain.dup.total, true, 'anche prima di passare da absorb');
+  assert.strictEqual(US.absorb(data, [], D(23)), true, 'la marcatura si salva');
+  assert.strictEqual(data.legacyArchive, true);
+  assert.ok(Object.values(data.archive).every(e => e.dup === 1));
+  const s = US.summarize(data, { now: D(23) });
+  assert.deepStrictEqual([s.total, s.archived, s.today, s.week], [100, 100, 0, 0], 'nessun numero tolto o aggiunto');
+  assert.deepStrictEqual(s.dup, { today: false, week: false, total: true });
+  assert.deepStrictEqual(s.tasks.map(r => [r.key, r.total, r.dup.total]).sort(), [['t:v', 70, true], ['t:w', 30, true]]);
+  assert.ok(s.models.every(r => r.dup.total) && s.engines.every(r => r.dup.total));
+  assert.strictEqual(s.tasks.find(r => r.key === 't:v').approx.total, false, '«dup» non è «approx»');
+  assert.strictEqual(US.absorb(data, [], D(23) + 3600000), false, 'già segnato: nulla da salvare');
+});
+
+test('archivio vecchio: il segnale resta dopo una nuova archiviazione, che invece non è segnata', () => {
+  const data = legacyFile();
+  US.absorb(data, [], D(23));
+  // una sessione nota da prima (già nel file) si ferma da più di 120 giorni: nasce «archivedTotals»
+  data.sessions.s5 = { key: 't:z', title: 'Zeta', total: 40, lastAt: OLD, engine: 'claude', model: 'claude-opus-5-5', parts: { [`${US.dayKey(OLD).slice(0, 7)}|claude-opus-5-5`]: 40 }, approx: {}, days: {} };
+  US.absorb(data, [], D(23));
+  assert.deepStrictEqual(data.archivedTotals, { s5: 40 });
+  const again = JSON.parse(JSON.stringify(data)); // riletto dal file
+  US.absorb(again, [], D(24));
+  const s = US.summarize(again, { now: D(24) });
+  assert.strictEqual(s.total, 140);
+  assert.strictEqual(s.dup.total, true, 'il segnale resta anche con «archivedTotals»');
+  assert.deepStrictEqual(s.tasks.map(r => [r.key, r.dup.total]).sort(), [['t:v', true], ['t:w', true], ['t:z', false]]);
+});
+
+test('usage.json nuovo (con «archivedTotals», o senza archivio): nessun segnale di doppio', () => {
+  const data = { sessions: {} };
+  US.absorb(data, US.sessionsOf(proj(1000, OLD + 86400000, { split: oldSplit })), D(23));
+  US.absorb(data, US.sessionsOf(recent('s2', 300, D(23, 9))), D(23, 10));
+  US.absorb(data, US.sessionsOf(proj(1000, OLD + 86400000)), D(23, 11));
+  assert.strictEqual(data.legacyArchive, undefined);
+  let s = US.summarize(data, { now: D(23, 18) });
+  assert.deepStrictEqual([s.total, s.dup.total], [1300, false]);
+  assert.ok(s.tasks.every(r => !r.dup.total));
+  const empty = { sessions: {} };
+  US.absorb(empty, US.sessionsOf(proj(500, D(23, 9))), D(23, 10));
+  s = US.summarize(empty, { now: D(23, 18) });
+  assert.deepStrictEqual([s.total, s.dup.total, empty.legacyArchive], [500, false, undefined]);
+  // un archivio vuoto senza «archivedTotals» non è un archivio vecchio
+  const none = { sessions: {}, archive: {} };
+  US.absorb(none, US.sessionsOf(proj(500, D(23, 9))), D(23, 10));
+  assert.deepStrictEqual([US.summarize(none, { now: D(23, 18) }).dup.total, none.legacyArchive], [false, undefined]);
+});
+
+test('archivio vecchio e sessione riletta mai vista: contata come sempre e segnata; una sessione nuova no', () => {
+  const data = legacyFile();
+  // cominciata 150 giorni fa, non è fra le attive né in «archivedTotals»: forse era già nell'archivio vecchio
+  US.absorb(data, US.sessionsOf(proj(1000, D(23, 9))), D(23, 10));
+  assert.strictEqual(data.sessions.s1.dup, 1);
+  // cominciata oggi: non può essere stata archiviata
+  US.absorb(data, US.sessionsOf(recent('s2', 300, D(23, 9))), D(23, 10));
+  assert.strictEqual(data.sessions.s2.dup, undefined);
+  const s = US.summarize(data, { now: D(23, 18) });
+  assert.strictEqual(s.total, 1400, 'contata, nessun numero tolto');
+  assert.deepStrictEqual(s.tasks.map(r => [r.key, r.total, r.dup.total]).sort(), [['t:a', 1000, true], ['t:n', 300, false], ['t:v', 70, true], ['t:w', 30, true]]);
+  assert.strictEqual(s.dup.today, true, 'la sessione segnata ha token oggi');
+  // e il segno la segue nell'archivio, quando si ferma di nuovo
+  const later = D(23) + 130 * 86400000;
+  US.absorb(data, [], later);
+  const a = US.summarize(data, { now: later });
+  assert.strictEqual(a.total, 1400);
+  assert.deepStrictEqual(a.tasks.map(r => [r.key, r.dup.total]).sort(), [['t:a', true], ['t:n', false], ['t:v', true], ['t:w', true]]);
+});

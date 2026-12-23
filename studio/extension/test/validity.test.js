@@ -344,3 +344,38 @@ test('runTests: un sorgente nuovo creato durante i test invalida l\'esito; il re
     assert.strictEqual(by('Sporca').suites[0].why, 'source');
   } finally { close(); }
 });
+
+test('artefatti: una cartella col nome di un report non basta, dentro il sorgente o per un file di codice', () => {
+  for (const f of ['src/reports/report-service.js', 'reports/report-service.js', 'src/coverage/coverage.ts', 'lib/test-results/parser.py',
+    'src/fixtures/results.json', 'src/report.json', 'junit/Helper.java', 'app/report/index.ts', 'src/reports/template.html', 'docs/coverage/notes.md'])
+    assert.strictEqual(S.isTestArtifact(f), false, f);
+  for (const f of ['coverage/lcov-report/prettify.js', 'playwright-report/trace/app.js', 'reports/junit-1.xml', 'reports/summary.html',
+    'pkg/.pytest_cache/v/cache/nodeids', 'module/target/surefire-reports/TEST-a.xml', 'src/out/junit.xml', 'logs/test.log'])
+    assert.strictEqual(S.isTestArtifact(f), true, f);
+});
+
+test('esiti vecchi con un sorgente registrato come artefatto: da rifare, anche se il codice è identico', () => {
+  const su = [{ name: S.DEFAULT_SUITE || 'Test', command: 'node t.js', enabled: true, onDemand: false }];
+  const run = { suite: su[0].name, ok: true, tree: 'T0', treeAfter: 'T1', artifacts: ['coverage/lcov.info', 'src/reports/report-service.js'], config: S.suiteKey(su[0]) };
+  assert.strictEqual(S.testState(run, 'T1'), 'stale', 'la corsa aveva cambiato il sorgente');
+  assert.strictEqual(S.testState(run, 'T0'), 'stale');
+  const v = S.suitesState(su, [run], 'T1');
+  assert.strictEqual(v.suites[0].state, 'stale');
+  assert.strictEqual(v.suites[0].why, 'source');
+  const buona = { ...run, artifacts: ['coverage/lcov.info'] };
+  assert.strictEqual(S.testState(buona, 'T1'), 'fresh', 'con soli artefatti veri resta valida');
+});
+
+test('taskTestState: un sorgente preso per artefatto da un\'altra suite non tiene valido l\'esito di questa', async () => {
+  const { repo } = repoWith({ 'a.js': 'uno\n' });
+  const su = [{ name: 'A', command: 'a', enabled: true, onDemand: false }, { name: 'B', command: 'b', enabled: true, onDemand: false }];
+  fs.writeFileSync(path.join(repo, 'helper.js'), 'export const h = 1;\n');
+  const t0 = await G.contentTree(repo);
+  const runs = [
+    { suite: 'A', ok: true, tree: t0, treeAfter: null, artifacts: [], config: S.suiteKey(su[0]) },
+    { suite: 'B', ok: true, tree: t0, treeAfter: null, artifacts: ['helper.js'], config: S.suiteKey(su[1]) },
+  ];
+  fs.writeFileSync(path.join(repo, 'helper.js'), 'export const h = 2;\n');
+  const v = await M.taskTestState(repo, su, runs);
+  assert.strictEqual(v.suites[0].state, 'stale', 'il sorgente cambiato fa decadere anche la suite A');
+});
