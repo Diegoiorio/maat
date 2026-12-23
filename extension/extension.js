@@ -694,7 +694,7 @@ async function doMerge(p, t) {
   const tests = last ? (last.ok ? `Ultimi test: verdi (${new Date(last.at).toLocaleTimeString()}). ` : 'ATTENZIONE: gli ultimi test eseguiti erano rossi. ') : '';
   const ok = await vscode.window.showWarningMessage(
     `Unire «${t.title}» in ${c.base}?`,
-    { modal: true, detail: `${n} file, +${t.adds || 0} −${t.dels || 0} righe. ${tests}${c.dirty ? 'Le modifiche della task vengono prima salvate in un commit sul suo ramo. ' : ''}Poi: git merge --no-ff ${t.branch} nella cartella principale. La simulazione dice che è pulita.` },
+    { modal: true, detail: `${n} file, +${t.adds || 0} −${t.dels || 0} righe. ${(t.outOfPlan || []).length ? `Fuori dal piano: ${t.outOfPlan.join(', ')}. ` : ''}${tests}${c.dirty ? 'Le modifiche della task vengono prima salvate in un commit sul suo ramo. ' : ''}Poi: git merge --no-ff ${t.branch} nella cartella principale. La simulazione dice che è pulita.` },
     'Unisci');
   if (!ok) return;
   const r = await busy('Unisco…', () => A.mergeTask(p.repo, t.id));

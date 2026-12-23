@@ -62,7 +62,7 @@ async function events(repo, list) {
   w(coupon.worktree, 'src/cart/Cart.vue', '<template><div>Carrello e coupon</div></template>\n');
   w(coupon.worktree, 'src/cart/coupon.ts', 'export const valid = c => /^[A-Z0-9]{6}$/.test(c);\nexport const used = new Set();\nexport function apply(c, customer) {\n  if (used.has(customer + c)) throw new Error("già usato");\n  used.add(customer + c);\n}\n');
   w(coupon.worktree, 'src/cart/coupon.test.ts', 'test("una volta sola", () => {});\ntest("10%", () => {});\n');
-  A.writeStatus(coupon.worktree, { step: 'review', state: 'running', note: 'Il revisore indipendente legge coupon.ts', now: 'Il revisore sta leggendo coupon.ts (2 di 4 file)', progress: 68,
+  A.writeStatus(coupon.worktree, { step: 'review', state: 'running', note: 'Il revisore indipendente legge coupon.ts', now: 'Il revisore sta leggendo coupon.ts (2 di 4 file)', progress: 68, files: ['src/cart/coupon.ts', 'src/cart/coupon.test.ts', 'src/cart/total.ts'],
     todo: [{ text: 'Tabella degli usi per cliente', done: true }, { text: 'Controllo nel carrello', done: true }, { text: 'Messaggio «Hai già usato questo coupon»', done: true }, { text: 'Test: uso doppio, coupon scaduto', done: true }],
     tests: { passed: 14, failed: 0, note: 'vitest, parte carrello' } });
   await S.saveTestRun(repo, coupon.id, { ok: true, code: 0, ms: 8400, command: 'npm test', at: now - 22 * MIN, passed: 14, failed: 0, tail: ' ✓ src/cart/coupon.test.ts (6)\n ✓ src/cart/total.test.ts (8)\n\n Test Files  2 passed (2)\n      Tests  14 passed (14)' });

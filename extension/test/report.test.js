@@ -16,7 +16,7 @@ test('resoconto: unite oggi, fatte, al lavoro, risposte, ferme, specifiche, tota
     tasks: [
       T({ title: 'CSV', st: 'merged', mergedAt: new Date(2026, 11, 23, 11, 5).getTime(), adds: 40, dels: 3 }),
       T({ title: 'Vecchia', st: 'merged', mergedAt: new Date(2026, 11, 20).getTime() }),
-      T({ title: 'Coupon', st: 'done', at: 4, summary: 'Sconto 10%,\nuna volta per cliente.', testRuns: [{ ok: true, passed: 14 }] }),
+      T({ title: 'Coupon', st: 'done', at: 4, summary: 'Sconto 10%,\nuna volta per cliente.', testRuns: [{ ok: true, passed: 14 }], outOfPlan: ['src/x.ts'] }),
       T({ title: 'IVA', st: 'run', at: 3, percent: 84, now: 'Controllo il totale', todo: [{ done: true }, { done: false }], live: { tokens: { total: 120000 } } }),
       T({ title: 'SMS', idleMin: 9 }),
       T({ title: 'PayPal', st: 'you', at: 0, questions: [{ text: 'Rimborsi parziali?' }, { text: 'Valuta?' }] }),
@@ -31,7 +31,7 @@ test('resoconto: unite oggi, fatte, al lavoro, risposte, ferme, specifiche, tota
   assert.match(md, /Tempo: Claude ha lavorato 1 h · ha aspettato te 8 h \(la più lunga: PayPal, 8 h, ancora aperta\)/);
   assert.match(md, /- CSV · alle 11:05 · \+40 −3 righe/);
   assert.ok(!md.includes('Vecchia'), 'solo le unite da oggi');
-  assert.match(md, /- Coupon · test verdi \(14 passati\)\n  Sconto 10%, una volta per cliente\./);
+  assert.match(md, /- Coupon · test verdi \(14 passati\) · 1 file fuori dal piano\n  Sconto 10%, una volta per cliente\./);
   assert.match(md, /- IVA · Prova reale · 84% · piano 1\/2\n  Adesso: Controllo il totale/);
   assert.match(md, /- SMS · Codice e test · 30%\n  ⚠ nessuna attività da 9 min/);
   assert.match(md, /- PayPal · Piano\n  Rimborsi parziali\? \(e altre 1\)/);

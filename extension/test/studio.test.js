@@ -80,6 +80,24 @@ test('task da una specifica: file fuori da git, argomenti di Claude, righe e com
   const p2 = await M.collectProject(repo, { alive: new Set([t.id]), simulateMerges: false, prev: p });
   assert.deepStrictEqual(p2.tasks[0].commits, x.commits);
   assert.strictEqual(p2.tasks[0].files.find(f => f.file === 'src/a.ts').add, 2);
+  assert.deepStrictEqual(x.outOfPlan, [], 'senza elenco di file nel piano non si dice niente');
+
+  // il piano elenca csv.ts: a.ts, cambiato, è fuori dal piano
+  fs.writeFileSync(path.join(t.worktree, '.maat', 'status.json'), JSON.stringify({ step: 'code', state: 'running', files: ['src/csv.ts', 'docs/'] }));
+  const p3 = await M.collectProject(repo, { alive: new Set([t.id]) });
+  assert.deepStrictEqual(p3.tasks[0].outOfPlan, ['src/a.ts']);
+});
+
+test('file fuori dal piano: cartelle, barre rovesciate, file previsti e .maat esclusi', () => {
+  const F = (...l) => l.map(f => typeof f === 'string' ? { file: f } : f);
+  assert.deepStrictEqual(M.outOfPlan(F('src/a.ts', 'src/b.ts'), ['src/a.ts']), ['src/b.ts']);
+  assert.deepStrictEqual(M.outOfPlan(F('src/cart/x.ts', 'src/cartella.ts'), ['src/cart/']), ['src/cartella.ts'], 'la cartella vale solo con la barra');
+  assert.deepStrictEqual(M.outOfPlan(F('src/a.ts'), ['src/a']), ['src/a.ts'], 'senza barra non è un prefisso');
+  assert.deepStrictEqual(M.outOfPlan(F('src/a.ts'), ['./src\\a.ts']), [], 'percorso scritto alla Windows o con ./');
+  assert.deepStrictEqual(M.outOfPlan(F({ file: 'docs/x.md', planned: true }, '.maat/status.json'), ['src/a.ts']), []);
+  assert.deepStrictEqual(M.outOfPlan(F('a'), []), []);
+  assert.deepStrictEqual(M.outOfPlan(F('a'), 'non è un elenco'), []);
+  assert.deepStrictEqual(M.outOfPlan(F('a'), [null, 3, ' ']), [], 'voci non valide: come senza piano');
 });
 
 test('bozze: salvataggio, stati dalla sessione di Claude, risposte scritte e stato rimesso al lavoro', async () => {

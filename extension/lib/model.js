@@ -169,6 +169,15 @@ async function simulate(repo, base, ordered) {
 // ---------- percentuale di completamento ----------
 // Peso delle fasi: piano 15, codice e test 45, revisione 20, prova reale 15, registro 5.
 const PHASE_START = [0, 15, 60, 80, 95], PHASE_WEIGHT = [15, 45, 20, 15, 5];
+// File cambiati che il piano non prevedeva. Una voce del piano che finisce con «/» vale per tutta la cartella.
+// Senza piano (nessun elenco di file nello stato) non si dice niente.
+function outOfPlan(files, planned) {
+  const plan = (Array.isArray(planned) ? planned : []).filter(p => typeof p === 'string' && p.trim()).map(p => p.trim().replace(/\\/g, '/').replace(/^\.\//, ''));
+  if (!plan.length) return [];
+  const inPlan = f => plan.some(p => p === f || (p.endsWith('/') && f.startsWith(p)));
+  return files.filter(f => !f.planned && !f.file.startsWith('.maat/') && !inPlan(f.file.replace(/\\/g, '/'))).map(f => f.file);
+}
+
 function percent(t) {
   if (t.st === 'merged' || t.st === 'done') return 100;
   if (t.st === 'block') return 0;
@@ -264,6 +273,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     t.percent = percent(t);
     t.events = events.filter(e => e.task === r.id).slice(-60);
     t.phaseTimes = phaseTimes(t.events);
+    t.outOfPlan = outOfPlan(files, s.files);
     t.adds = files.reduce((n, f) => n + (f.add || 0), 0);
     t.dels = files.reduce((n, f) => n + (f.del || 0), 0);
     tasks.push(t);
@@ -326,5 +336,5 @@ function predictOverlap(request, tasks) {
 
 module.exports = {
   STEPS, loadRegistry, saveRegistry, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder,
-  simulate, snapshotCommit, collectProject, slug, titleFrom, predictOverlap, percent, projectPercent, phaseTimes,
+  simulate, snapshotCommit, collectProject, slug, titleFrom, predictOverlap, percent, projectPercent, phaseTimes, outOfPlan,
 };

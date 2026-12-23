@@ -38,7 +38,7 @@ function report(projects, { now = Date.now(), since = null } = {}) {
     }
     const sec = (title, list, line) => { if (list.length) out.push(`**${title}**`, '', ...list.map(line), ''); };
     sec('Unite', merged, t => `- ${t.title} · alle ${hm(t.mergedAt)}${t.adds || t.dels ? ` · +${t.adds || 0} −${t.dels || 0} righe` : ''}`);
-    sec('Fatte, da unire', done, t => `- ${t.title}${lastTest(t) ? ` · ${lastTest(t)}` : ''}${t.summary ? `\n  ${one(t.summary)}` : ''}`);
+    sec('Fatte, da unire', done, t => `- ${t.title}${lastTest(t) ? ` · ${lastTest(t)}` : ''}${(t.outOfPlan || []).length ? ` · ${t.outOfPlan.length} file fuori dal piano` : ''}${t.summary ? `\n  ${one(t.summary)}` : ''}`);
     sec('Al lavoro', run, t => {
       const d = (t.todo || []).filter(x => x.done).length;
       return `- ${t.title} · ${PHASES[t.at]} · ${t.percent}%${t.todo && t.todo.length ? ` · piano ${d}/${t.todo.length}` : ''}${t.now ? `\n  Adesso: ${one(t.now)}` : ''}${t.idleMin ? `\n  ⚠ nessuna attività da ${t.idleMin} min` : ''}`;
