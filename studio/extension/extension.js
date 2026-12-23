@@ -1253,33 +1253,37 @@ async function mergeAll(repo, { tested = false, together = false } = {}) {
     return mergeAll(repo, { tested: true, together: true });
   }
   if (needTogether && !waived) return; // senza prova insieme verde si unisce solo dopo la deroga esplicita
-  // riverifica subito prima di unire: la prova insieme e gli esiti di cui ci si fida devono valere adesso
-  if (togetherOk) {
-    const now = await C.combinedState(p.repo, p.base, go, S.requiredSuites(await M.suitesNow(p.repo))).catch(() => ({}));
-    if (!(now.state === 'fresh' && now.last && now.last.ok)) {
-      vscode.window.showWarningMessage(L('Non unisco: dopo la prova insieme sono cambiati il codice, il ramo o le suite. Rifai la prova insieme.'));
-      await refresh();
-      return;
-    }
-  }
-  if (needTogether && waived) await S.logEvent(p.repo, { type: 'tests', title: 'Prova insieme', ok: false, waiver: true, text: `Deroga: unione di ${go.length} task senza prova insieme verde (${go.map(t => `«${t.title}»`).join(', ')})` });
   const done = [];
-  // il ramo principale resta preso per tutta la sequenza: nessun'altra unione o annullamento si infila in mezzo
+  let stale = false;
+  // il ramo principale resta preso per tutta la sequenza: nessun'altra unione o annullamento si infila in mezzo.
+  // Le riverifiche finali (prova insieme, esito di ogni task) si fanno qui dentro, sotto i lucchetti dell'unione.
   await A.withMainLock(p.repo, 'all', async ({ merge }) => {
+    if (togetherOk) {
+      const now = await C.combinedState(p.repo, p.base, go, S.requiredSuites(await M.suitesNow(p.repo))).catch(() => ({}));
+      if (!(now.state === 'fresh' && now.last && now.last.ok)) {
+        vscode.window.showWarningMessage(L('Non unisco: dopo la prova insieme sono cambiati il codice, il ramo o le suite. Rifai la prova insieme.'));
+        stale = true;
+        return;
+      }
+    }
+    if (needTogether && waived) await S.logEvent(p.repo, { type: 'tests', title: 'Prova insieme', ok: false, waiver: true, text: `Deroga: unione di ${go.length} task senza prova insieme verde (${go.map(t => `«${t.title}»`).join(', ')})` });
     for (const t of go) {
       const c = await A.mergeCheck(p.repo, t.id);
       if (c.problems.length) {
         vscode.window.showWarningMessage(L('Mi sono fermato a «{0}»: {1}', t.title, c.problems.join(' ')) + (done.length ? L(' Unite: {0}.', done.map(x => x.title).join(', ')) : ''));
         break;
       }
-      if (hasTests(p) && t.worktree && fresh(t) && !(await testsStillFresh(p, t))) {
-        vscode.window.showWarningMessage(L('Mi sono fermato a «{0}»: dopo gli ultimi test il codice o le suite sono cambiati, quell\'esito non vale più.', t.title) + (done.length ? L(' Unite: {0}.', done.map(x => x.title).join(', ')) : ''));
+      // riverifica dell'esito dentro anche il lucchetto della task: i suoi test non possono ripartire nel frattempo
+      const check = hasTests(p) && t.worktree && fresh(t) ? async () => (await testsStillFresh(p, t)) ? null : L('Mi sono fermato a «{0}»: dopo gli ultimi test il codice o le suite sono cambiati, quell\'esito non vale più.', t.title) : null;
+      try { await busy(L('Unisco «{0}»…', t.title), () => merge(t.id, check)); } catch (e) {
+        if (!e.stale) throw e;
+        vscode.window.showWarningMessage(e.message + (done.length ? L(' Unite: {0}.', done.map(x => x.title).join(', ')) : ''));
         break;
       }
-      await busy(L('Unisco «{0}»…', t.title), () => merge(t.id));
       done.push(t);
     }
   });
+  if (stale) { await refresh(); return; }
   await refresh({ simulate: true });
   if (!done.length) return;
   const B_CLEAN = L('Togli worktree e rami');
@@ -1950,18 +1954,19 @@ async function runTests(p, t, only = null) {
       const r = await S.runCommand(t.worktree, s.command, { onData: x => out.append(x) });
       const after = await G.contentTree(t.worktree).catch(() => null);
       // artefatti già noti, di qualunque suite di questa task: i test possono riscriverli o toglierli
-      const known = new Set((await S.testRuns(p.repo, t.id)).flatMap(x => Array.isArray(x.artifacts) ? x.artifacts : []));
+      const known = new Set((await S.testRuns(p.repo, t.id)).flatMap(x => Array.isArray(x.artifacts) ? x.artifacts : []).filter(S.isTestArtifact));
       if (tree && after && after !== tree) {
         const ch = await G.treeChanges(t.worktree, tree, after);
-        // artefatto: un file che prima della corsa non c'era (report, coverage) e che git non traccia, o uno già noto
-        // come artefatto. Tutto il resto (un file tracciato, o un file nuovo della task che c'era già) è sorgente: la corsa
-        // ha cambiato il codice che provava, quindi l'esito non vale e va rifatto.
+        // artefatto: un file con la forma di un report dei test (S.isTestArtifact: coverage/, *.log, junit*.xml…), che git
+        // non traccia e che prima della corsa non c'era o era già noto come artefatto. Tutto il resto (un file tracciato, un
+        // file nuovo della task che c'era già, un sorgente nuovo) è sorgente: la corsa ha cambiato il codice che provava,
+        // quindi l'esito non vale e va rifatto.
         const tracked = new Set(await G.trackedFiles(t.worktree, Infinity).catch(() => []));
-        const isArtifact = c => known.has(c.file) || (c.status === 'A' && !tracked.has(c.file));
+        const isArtifact = c => S.isTestArtifact(c.file) && !tracked.has(c.file) && (c.status === 'A' || known.has(c.file));
         sourceChanged = ch.filter(c => !isArtifact(c)).map(c => c.file).slice(0, 20);
         artifacts = [...new Set([...known, ...ch.filter(isArtifact).map(c => c.file)])].slice(0, 500);
         if (!sourceChanged.length) treeAfter = after;
-        else out.appendLine(L('─── Attenzione: durante i test sono cambiati dei file del sorgente ({0}): l\'esito non vale, i test vanno rifatti.', sourceChanged.slice(0, 5).join(', ')));
+        else out.appendLine(L('─── Attenzione: durante i test sono cambiati dei file del sorgente ({0}): l\'esito non vale, i test vanno rifatti.', sourceChanged.slice(0, 5).join(', ')) + ' ' + L('Se sono file prodotti dai test, aggiungili al .gitignore del progetto.'));
       } else artifacts = [...known].slice(0, 500);
       const sum = S.summarizeTests(r.tail);
       await S.saveTestRun(p.repo, t.id, { ...r, ...sum, tail: r.tail.slice(-6000), tree, treeAfter, artifacts, sourceChanged, config: S.suiteKey(s), suite: s.name });
@@ -2049,14 +2054,16 @@ async function doMerge(p, t, extra = '') {
     { modal: true, detail: L('{0} file, +{1} −{2} righe. ', n, t.adds || 0, t.dels || 0) + ((t.outOfPlan || []).length ? L('Fuori dal piano: {0}. ', t.outOfPlan.join(', ')) : '') + tests + (c.dirty ? L('Le modifiche della task vengono prima salvate in un commit sul suo ramo. ') : '') + L('Poi: git merge --no-ff {0} nella cartella principale. La simulazione dice che è pulita.', t.branch) + (extra ? `\n\n${extra}` : '') },
     L('Unisci'));
   if (!ok) return;
-  // l'unione si fida di un esito «di questo codice»: lo si riverifica adesso (codice e suite com'erano all'ultimo
-  // aggiornamento possono essere cambiati, anche mentre la conferma era aperta)
-  if (hasTests(p) && t.worktree && t.testState === 'fresh' && !(await testsStillFresh(p, t))) {
-    vscode.window.showWarningMessage(L('Non unisco «{0}»: dopo gli ultimi test il codice o le suite sono cambiati, quell\'esito non vale più. Rifai i test.', t.title));
+  // l'unione si fida di un esito «di questo codice»: lo si riverifica sotto i lucchetti dell'unione, subito prima di
+  // unire (codice e suite possono essere cambiati, anche mentre la conferma era aperta)
+  const check = hasTests(p) && t.worktree && t.testState === 'fresh' ? async () => (await testsStillFresh(p, t)) ? null : L('Non unisco «{0}»: dopo gli ultimi test il codice o le suite sono cambiati, quell\'esito non vale più. Rifai i test.', t.title) : null;
+  let r;
+  try { r = await busy(L('Unisco…'), () => A.mergeTask(p.repo, t.id, check)); } catch (e) {
+    if (!e.stale) throw e;
+    vscode.window.showWarningMessage(e.message);
     await refresh();
     return;
   }
-  const r = await busy(L('Unisco…'), () => A.mergeTask(p.repo, t.id));
   const term = terminals.get(t.id);
   const B_CLEAN = L('Togli worktree e ramo');
   const next = await vscode.window.showInformationMessage(L('«{0}» è unita in {1} ({2}).', t.title, r.base, r.commit.slice(0, 8)), B_CLEAN, L('Più tardi'));

@@ -301,6 +301,7 @@
     // test
     'La task non ha ancora un worktree.': 'The task doesn’t have a worktree yet.',
     'I test sono già in corso': 'Tests are already running',
+    'Se sono file prodotti dai test, aggiungili al .gitignore del progetto.': 'If they are files produced by the tests, add them to the project\'s .gitignore.',
     'Non lancio i test di «{0}»: la task si sta unendo o togliendo in questa finestra. Aspetta che finisca.': 'Not running the tests of “{0}”: the task is being merged or removed in this window. Wait for it to finish.',
     'Non lancio i test di «{0}»: un\'altra finestra di VS Code sta unendo o togliendo questa task. Riprova tra poco.': 'Not running the tests of “{0}”: another VS Code window is merging or removing this task. Try again shortly.',
     "I test di «{0}» sono già in corso in un'altra finestra di VS Code": 'Tests for “{0}” are already running in another VS Code window',

@@ -3,6 +3,20 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.14.2
+
+- **A task started from another task's branch never owns that task's merge.** If it brings no changes of its own, its
+  merge is recorded as empty and «Undo merge» has nothing to undo; it no longer reverts the other task's work. When
+  recovering a merge that was not recorded, Maat Studio takes only a merge with this task's own message that no other
+  task already records. Registries written by earlier versions with the same merge commit on two tasks: undo refuses
+  for the task the commit does not belong to.
+- **A new source file created while the tests run makes the result stale.** Only files shaped like test output
+  (`coverage/`, `test-results/`, `htmlcov/`, `*.log`, `junit*.xml`, `report*.html`, `.coverage`…) count as test
+  artifacts; any other new file is a source change and the tests must be rerun. Test outputs with other names can be
+  declared in the project's `.gitignore`. The last checks before merging (each task's result, the combined test) now
+  run inside the merge locks, right before git merges.
+- **Token usage of an archived session is counted once.** Sessions idle for more than 120 days move to the archive; if one is read again (its transcript still exists, in one or more windows) or resumed, only the tokens beyond what was already archived are added, instead of counting the whole session again. `usage.json` now remembers, per archived session, its archived total; files written by earlier versions keep working.
+
 ## 0.14.1
 
 - **«Undo merge» undoes only the merge commit the task created.** The merge records its commit only when it really is the merge of that task (parents: the branch before the merge and the task's tip); a merge that brought no changes is recorded as such and «Undo merge» says there is nothing to undo, instead of reverting an unrelated commit.

@@ -311,3 +311,67 @@ test('rollback: registro vecchio con un commit che non è l\'unione della task �
   assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), unioneB);
   assert.ok(fs.existsSync(path.join(repo, 'src', 'b.ts')));
 });
+
+test('rollback: una task nata dal ramo di un\'altra, senza modifiche proprie, non si prende l\'unione dell\'altra', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'Lavoro di base' });
+  fs.writeFileSync(path.join(a.worktree, 'src', 'base.ts'), 'export const base = 1;\n');
+  sh(a.worktree, 'add', '-A'); sh(a.worktree, 'commit', '-q', '-m', 'base');
+  const b = await A.createTask(repo, { request: 'Sopra la base', fromTaskId: a.id });
+  await A.mergeTask(repo, a.id);
+  const unioneA = sh(repo, 'rev-parse', 'HEAD');
+  await A.mergeTask(repo, b.id);
+  let reg = await M.loadRegistry(repo);
+  const ra = reg.tasks.find(x => x.id === a.id), rb = reg.tasks.find(x => x.id === b.id);
+  assert.strictEqual(ra.mergeCommit, unioneA);
+  assert.strictEqual(rb.mergeCommit || null, null, 'B non registra l\'unione di A');
+  assert.strictEqual(rb.emptyMerge, true);
+  await assert.rejects(A.revertTask(repo, b.id), /nessuna modifica.*niente da annullare/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), unioneA, 'niente annullato');
+  assert.ok(fs.existsSync(path.join(repo, 'src', 'base.ts')), 'il lavoro di A resta');
+  // registro scritto da una versione precedente: B con lo stesso commit d'unione di A → rifiuto, niente toccato
+  rb.mergeCommit = unioneA; rb.mergedTip = ra.mergedTip; rb.mergeBase = ra.mergeBase; rb.emptyMerge = false;
+  await M.saveRegistry(repo, reg);
+  await assert.rejects(A.revertTask(repo, b.id), /è l'unione di «Lavoro di base»/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), unioneA);
+  assert.ok(fs.existsSync(path.join(repo, 'src', 'base.ts')));
+  // l'annullamento di A, che è sua, funziona
+  await A.revertTask(repo, a.id);
+  assert.ok(!fs.existsSync(path.join(repo, 'src', 'base.ts')));
+  reg = await M.loadRegistry(repo);
+  assert.strictEqual(reg.tasks.find(x => x.id === a.id).reverted, true);
+});
+
+test('rollback: se si unisce prima la task nata dal ramo dell\'altra, l\'unione è sua e l\'altra non la registra due volte', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'Primo lavoro' });
+  fs.writeFileSync(path.join(a.worktree, 'src', 'primo.ts'), 'export const p = 1;\n');
+  sh(a.worktree, 'add', '-A'); sh(a.worktree, 'commit', '-q', '-m', 'primo');
+  const b = await A.createTask(repo, { request: 'Secondo lavoro', fromTaskId: a.id });
+  await A.mergeTask(repo, b.id);
+  const unioneB = sh(repo, 'rev-parse', 'HEAD');
+  await A.mergeTask(repo, a.id);
+  const reg = await M.loadRegistry(repo);
+  assert.strictEqual(reg.tasks.find(x => x.id === b.id).mergeCommit, unioneB);
+  assert.strictEqual(reg.tasks.find(x => x.id === a.id).mergeCommit || null, null, 'A non registra l\'unione di B');
+  await assert.rejects(A.revertTask(repo, a.id), /niente da annullare/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), unioneB);
+});
+
+test('rollback: unione dell\'altra task non registrata (registro vecchio) → la task nata dal suo ramo non se la prende', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'Base vecchia' });
+  fs.writeFileSync(path.join(a.worktree, 'src', 'vecchia.ts'), 'export const v = 1;\n');
+  sh(a.worktree, 'add', '-A'); sh(a.worktree, 'commit', '-q', '-m', 'vecchia');
+  const b = await A.createTask(repo, { request: 'Figlia', fromTaskId: a.id });
+  await A.mergeTask(repo, a.id);
+  const unioneA = sh(repo, 'rev-parse', 'HEAD');
+  const reg = await M.loadRegistry(repo);
+  const ra = reg.tasks.find(x => x.id === a.id);
+  delete ra.mergeCommit; delete ra.mergedTip; delete ra.mergeBase; delete ra.emptyMerge; // come le versioni precedenti
+  await M.saveRegistry(repo, reg);
+  await A.mergeTask(repo, b.id);
+  assert.strictEqual((await M.loadRegistry(repo)).tasks.find(x => x.id === b.id).mergeCommit || null, null);
+  await assert.rejects(A.revertTask(repo, b.id), /niente da annullare/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), unioneA);
+});

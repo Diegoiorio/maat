@@ -12,7 +12,8 @@
 // - altrimenti (trascritto letto solo in coda): la crescita del totale va nel giorno dell'ultima attività, esatta se
 //   anche l'ultima attività di prima era di quel giorno, stimata se no.
 // Le sessioni ferme da più di 120 giorni escono da «sessions», ma i loro token restano in «archive», per mese, task,
-// motore e modello: i totali non calano.
+// motore e modello: i totali non calano. «archivedTotals» ricorda, per id, quanto di ogni sessione è già nell'archivio:
+// se la sessione viene riletta o ripresa, si conta solo la crescita oltre quel totale («base» nel suo riepilogo).
 const path = require('path');
 const S = require('./studio');
 
@@ -45,7 +46,7 @@ function partsOf(rec) {
     const diff = (+n || 0) - (byDay[d] || 0);
     if (diff > 0) { const k = `${d}|${rec.model || ''}`; parts[k] = (parts[k] || 0) + diff; approx[k] = 1; }
   }
-  const rest = (rec.total || 0) - sumOf(parts);
+  const rest = (rec.total || 0) - (rec.base || 0) - sumOf(parts);
   if (rest > 0) { const k = `?|${rec.model || ''}`; parts[k] = (parts[k] || 0) + rest; approx[k] = 1; }
   return { parts, approx };
 }
@@ -69,12 +70,16 @@ function absorb(data, seen, now = Date.now()) {
     for (const [k, n] of Object.entries(parts)) if (n > 0) fold(P, A, k, n, !!approx[k]);
     rec.parts = P; rec.approx = A; rec.days = daysOf(P);
   };
+  const done = data.archivedTotals || {};
   for (const s of seen) {
     const lv = s.live, tk = lv.tokens, total = tk.total || 0;
-    const rec = data.sessions[lv.id] || (data.sessions[lv.id] = { key: s.key, title: s.title, total: 0, days: {} });
+    // già nell'archivio: riletta senza crescita non si conta di nuovo; se è cresciuta, riparte dal già archiviato
+    const was = data.sessions[lv.id] ? null : done[lv.id];
+    if (was != null && total <= was) continue;
+    const rec = data.sessions[lv.id] || (data.sessions[lv.id] = was != null ? { key: s.key, title: s.title, total: was, base: was, days: {} } : { key: s.key, title: s.title, total: 0, days: {} });
     const model = lv.model || rec.model || '';
     const split = lv.split && typeof lv.split === 'object' ? lv.split : null;
-    if (split && !lv.partial && total > 0 && total >= (rec.total || 0) && sumOf(split) === total) {
+    if (split && !lv.partial && !rec.base && total > 0 && total >= (rec.total || 0) && sumOf(split) === total) {
       // i messaggi, ognuno nel suo giorno e con il suo modello: si riscrive tutto, esatto
       settle(rec, split, {});
     } else {
@@ -99,14 +104,16 @@ function absorb(data, seen, now = Date.now()) {
   for (const [id, rec] of Object.entries(data.sessions)) {
     const { parts, approx } = partsOf(rec);
     settle(rec, parts, approx);
-    if ((rec.lastAt || 0) < oldSession) { archive(data, rec); delete data.sessions[id]; }
+    if ((rec.lastAt || 0) < oldSession) { archive(data, rec, id); delete data.sessions[id]; }
   }
   return JSON.stringify(data) !== before;
 }
 
 // Una sessione ferma da troppo: i suoi token per mese, task, motore e modello, che non si tolgono più.
-function archive(data, rec) {
+function archive(data, rec, id) {
   const ar = data.archive || (data.archive = {});
+  const done = data.archivedTotals || (data.archivedTotals = {});
+  done[id] = Math.max(done[id] || 0, rec.total || 0);
   const engine = rec.engine || 'claude';
   for (const [k, n] of Object.entries(rec.parts || {})) {
     const [p, m] = splitKey(k);

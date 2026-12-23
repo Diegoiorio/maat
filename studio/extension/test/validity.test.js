@@ -87,21 +87,21 @@ test('taskTestState: gli artefatti dei test non fanno decadere l\'esito (anche c
   fs.writeFileSync(path.join(repo, 'nuovo.js'), 'sorgente nuovo non ancora in git\n');
   const su = [{ name: 'A', command: 'a', enabled: true, onDemand: false }, { name: 'B', command: 'b', enabled: true, onDemand: false }];
   const t0 = await G.contentTree(repo);
-  fs.writeFileSync(path.join(repo, 'rep-a.txt'), '1'); // creato dalla suite A
+  fs.writeFileSync(path.join(repo, 'report-a.txt'), '1'); // creato dalla suite A
   const t1 = await G.contentTree(repo);
-  fs.writeFileSync(path.join(repo, 'rep-b.txt'), '2'); // creato dalla suite B
+  fs.writeFileSync(path.join(repo, 'report-b.txt'), '2'); // creato dalla suite B
   const t2 = await G.contentTree(repo);
   const runs = [
-    { suite: 'A', ok: true, tree: t0, treeAfter: t1, artifacts: ['rep-a.txt'], config: S.suiteKey(su[0]) },
-    { suite: 'B', ok: true, tree: t1, treeAfter: t2, artifacts: ['rep-a.txt', 'rep-b.txt'], config: S.suiteKey(su[1]) },
+    { suite: 'A', ok: true, tree: t0, treeAfter: t1, artifacts: ['report-a.txt'], config: S.suiteKey(su[0]) },
+    { suite: 'B', ok: true, tree: t1, treeAfter: t2, artifacts: ['report-a.txt', 'report-b.txt'], config: S.suiteKey(su[1]) },
   ];
   let v = await M.taskTestState(repo, su, runs);
   assert.deepStrictEqual(v.suites.map(x => x.state), ['fresh', 'fresh'], 'l\'artefatto di B non fa scadere A');
   assert.strictEqual(v.state, 'fresh');
-  fs.unlinkSync(path.join(repo, 'rep-a.txt'));
+  fs.unlinkSync(path.join(repo, 'report-a.txt'));
   v = await M.taskTestState(repo, su, runs);
   assert.strictEqual(v.state, 'fresh', 'tolto un artefatto: il codice è lo stesso');
-  fs.writeFileSync(path.join(repo, 'rep-b.txt'), 'riscritto');
+  fs.writeFileSync(path.join(repo, 'report-b.txt'), 'riscritto');
   assert.strictEqual((await M.taskTestState(repo, su, runs)).state, 'fresh', 'artefatto riscritto');
   fs.writeFileSync(path.join(repo, 'altro.txt'), 'file nuovo che nessun test ha creato');
   assert.strictEqual((await M.taskTestState(repo, su, runs)).state, 'stale', 'un file nuovo non registrato come artefatto è sorgente');
@@ -111,7 +111,7 @@ test('taskTestState: gli artefatti dei test non fanno decadere l\'esito (anche c
 });
 
 test('runTests: due suite con i loro report restano fresche; il comando cambiato le fa rifare; i test che toccano il sorgente vanno rifatti', async () => {
-  const mk = n => `require('fs').writeFileSync('rep-${n}.txt', String(Date.now())); console.log('1 passed');\n`;
+  const mk = n => `require('fs').writeFileSync('report-${n}.txt', String(Date.now())); console.log('1 passed');\n`;
   // tocca il sorgente: un file tracciato o il file nuovo della task, se c'è il segnale
   const toc = "const fs = require('fs'); if (fs.existsSync('tocca-dati')) fs.appendFileSync('dati.txt', 'x\\n'); if (fs.existsSync('tocca-nuovo')) fs.appendFileSync('nuovo.js', '//x\\n'); console.log('1 passed');\n";
   const { repo } = repoWith({ 'u.js': mk('u'), 'l.js': mk('l'), 't.js': toc, 'dati.txt': 'dati\n' });
@@ -299,5 +299,48 @@ test('Unisci tutte: senza prova insieme verde non unisce senza deroga; suite cam
     await f.send({ type: 'action', action: 'mergeAll', project: repo });
     await sleep(50);
     assert.ok(f.shown.some(m => /Le suite di verifica sono cambiate dopo la prova insieme: va rifatta/.test(m)), f.shown.join('\n'));
+  } finally { close(); }
+});
+
+test('artefatti: si riconoscono dalla forma (report, coverage, log); un sorgente nuovo non è un artefatto', () => {
+  for (const f of ['coverage/lcov.info', 'coverage/index.html', 'htmlcov/a.html', 'test-results/x.xml', 'junit.xml', 'reports/junit-1.xml',
+    'report.html', 'report-u.txt', 'results.json', 'TEST-com.Foo.xml', 'app.log', '.coverage', 'src/__pycache__/m.cpython-312.pyc', 'playwright-report/index.html'])
+    assert.strictEqual(S.isTestArtifact(f), true, f);
+  for (const f of ['src/nuovo.ts', 'helper.js', 'nuovo.py', 'test/nuovo.test.js', 'report.js', 'src/report.ts', 'README.md', 'dati.txt', '__snapshots__/a.snap'])
+    assert.strictEqual(S.isTestArtifact(f), false, f);
+});
+
+test('taskTestState: un registro vecchio che aveva preso un sorgente per artefatto non lo fa più passare', async () => {
+  const { repo } = repoWith({ 'a.js': 'uno\n' });
+  const su = [{ name: 'A', command: 'a', enabled: true, onDemand: false }];
+  const t0 = await G.contentTree(repo);
+  fs.writeFileSync(path.join(repo, 'helper.js'), 'export const h = 1;\n'); // sorgente comparso durante i test
+  const t1 = await G.contentTree(repo);
+  const runs = [{ suite: 'A', ok: true, tree: t0, treeAfter: t1, artifacts: ['helper.js'], config: S.suiteKey(su[0]) }];
+  fs.writeFileSync(path.join(repo, 'helper.js'), 'export const h = 2;\n');
+  assert.strictEqual((await M.taskTestState(repo, su, runs)).state, 'stale', 'il sorgente cambiato fa decadere anche se registrato come artefatto');
+});
+
+test('runTests: un sorgente nuovo creato durante i test invalida l\'esito; il report creato insieme resta un artefatto', async () => {
+  const cmd = "const fs = require('fs'); fs.mkdirSync('coverage', { recursive: true }); fs.writeFileSync('coverage/lcov.info', String(Date.now())); if (fs.existsSync('crea-sorgente')) fs.writeFileSync('helper.js', 'module.exports = 1;\\n'); console.log('1 passed');\n";
+  const { repo } = repoWith({ 't.js': cmd });
+  await S.saveSettings(repo, { testCommand: 'node t.js' });
+  const { f, refresh, close } = boot(repo);
+  try {
+    await f.vscode._cmds['maatStudio.open']();
+    await f.send({ type: 'ready' });
+    await refresh();
+    const ok = await newTask(f, refresh, repo, 'Pulita', { 'pulita.js': '// p\n' });
+    const ko = await newTask(f, refresh, repo, 'Sporca', { 'crea-sorgente': '1\n' });
+    for (const x of [ok, ko]) await f.send({ type: 'action', action: 'runTests', project: repo, id: x.id });
+    await refresh();
+    const by = s => last(f).projects[0].tasks.find(x => x.title === s);
+    const rOk = (await S.testRuns(repo, ok.id)).pop(), rKo = (await S.testRuns(repo, ko.id)).pop();
+    assert.deepStrictEqual(rOk.sourceChanged, []); assert.ok(rOk.artifacts.includes('coverage/lcov.info'));
+    assert.strictEqual(by('Pulita').testState, 'fresh', 'solo il report: l\'esito vale');
+    assert.deepStrictEqual(rKo.sourceChanged, ['helper.js'], 'il sorgente nuovo non è un artefatto');
+    assert.ok(!rKo.artifacts.includes('helper.js'));
+    assert.strictEqual(by('Sporca').testState, 'stale');
+    assert.strictEqual(by('Sporca').suites[0].why, 'source');
   } finally { close(); }
 });

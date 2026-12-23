@@ -509,7 +509,7 @@ async function taskTestState(wt, suites, runs, frozen = false) {
   if (!runs.length || frozen || !wt) return S.suitesState(suites, runs, null, frozen || !wt);
   const current = await G.contentTree(wt).catch(() => null);
   const equiv = new Set();
-  const arts = new Set(runs.flatMap(r => Array.isArray(r.artifacts) ? r.artifacts : []));
+  const arts = new Set(runs.flatMap(r => Array.isArray(r.artifacts) ? r.artifacts : []).filter(S.isTestArtifact));
   if (current && arts.size) {
     const trees = new Set(runs.map(r => r.tree).filter(x => x && x !== current));
     for (const tr of trees) {

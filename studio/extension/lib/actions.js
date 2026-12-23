@@ -176,8 +176,10 @@ async function mergeCheck(repoIn, id) {
 }
 
 // Unisce la task nel ramo principale. Salva prima in un commit le modifiche della task, se ce ne sono.
-async function mergeTask(repoIn, id) {
-  return withMainLock(repoIn, id, ({ merge }) => merge(id));
+// check (facoltativo): riverifica finale chiamata sotto i lucchetti, subito prima di unire; se restituisce un testo non si
+// unisce niente e si lancia un UserError con stale = true.
+async function mergeTask(repoIn, id, check = null) {
+  return withMainLock(repoIn, id, ({ merge }) => merge(id, check));
 }
 
 // Esclusioni (tabella in model.js, claimBusy): niente parte senza il suo segnale scritto, e nessuna è rientrante.
@@ -197,9 +199,13 @@ async function holdBusy(repo, key, what) {
 async function withMainLock(repoIn, what, fn) {
   const repo = await mainWorktree(repoIn);
   const main = await holdBusy(repo, 'merge', what);
-  const merge = async (id) => {
+  const merge = async (id, check = null) => {
     const t = await holdBusy(repo, `task-${id}`, id);
-    try { return await mergeTaskNow(repoIn, id); } finally { t.release(); }
+    try {
+      const why = check ? await check() : null;
+      if (why) { const e = new UserError(why); e.stale = true; throw e; }
+      return await mergeTaskNow(repoIn, id);
+    } finally { t.release(); }
   };
   try { return await fn({ merge }); } finally { main.release(); }
 }
@@ -227,8 +233,14 @@ async function mergeTaskNow(repoIn, id) {
     // nessun commit nuovo: la task è già contenuta. Se è perché un'unione precedente di questa stessa cima non era stata
     // annotata (registro bloccato), la si ritrova nella storia: secondo genitore = cima esatta della task.
     const lines = (await G.git(repo, ['rev-list', '--merges', '--parents', '-n', '200', 'HEAD'])).stdout.trim().split('\n');
-    const hit = lines.map(l => l.trim().split(/\s+/)).find(x => x.length === 3 && x[2] === tip);
-    if (hit) { own = true; mc = hit[0]; mb = hit[1]; }
+    // Solo se è davvero sua: messaggio «Maat: titolo» di questa task e nessun'altra task che lo registra già (una task
+    // nata dal ramo di un'altra, senza modifiche proprie, ha la stessa cima ma l'unione non è sua).
+    const claimed = new Set(reg.tasks.filter(x => x.id !== id && x.mergeCommit).map(x => x.mergeCommit));
+    for (const x of lines.map(l => l.trim().split(/\s+/)).filter(x => x.length === 3 && x[2] === tip)) {
+      if (claimed.has(x[0])) continue;
+      const subj = (await G.git(repo, ['log', '-1', '--format=%s', x[0]])).stdout.trim();
+      if (subj === `Maat: ${t.title}`) { own = true; mc = x[0]; mb = x[1]; break; }
+    }
   }
   r.merged = true; r.mergedAt = Date.now(); r.mergeCommit = mc; r.mergedInto = base;
   r.mergeBase = mb; r.mergedTip = tip; r.emptyMerge = !own;
@@ -277,6 +289,10 @@ async function revertTask(repoIn, id) {
   const subject = (await G.git(repo, ['log', '-1', '--format=%s', r.mergeCommit])).stdout.trim();
   const own = parents.length === 2 && (r.mergedTip ? parents[1] === r.mergedTip && (!r.mergeBase || parents[0] === r.mergeBase) : subject === `Maat: ${r.title}`);
   if (!own) throw new UserError(L('Il commit registrato ({0}) non è l\'unione di «{1}»: non annullo niente, per non togliere lavoro che con la task non c\'entra.', r.mergeCommit.slice(0, 8), r.title));
+  // Registri scritti dalle versioni precedenti: lo stesso commit d'unione può risultare di due task (una nata dal ramo
+  // dell'altra). È di quella il cui titolo è nel messaggio; se non si capisce, non si annulla niente.
+  const others = reg.tasks.filter(x => x.id !== id && x.mergeCommit === r.mergeCommit && !x.reverted);
+  if (others.length && (subject !== `Maat: ${r.title}` || others.some(x => subject === `Maat: ${x.title}`))) throw new UserError(L('Il commit d\'unione registrato per «{0}» è l\'unione di «{1}»: annullarlo toglierebbe il suo lavoro. Non annullo niente.', r.title, others[0].title));
   const before = await G.revParse(repo, 'HEAD');
   const run = await G.git(repo, ['revert', '--no-edit', '-m', '1', r.mergeCommit], { allowFail: true });
   if (run.code !== 0) {

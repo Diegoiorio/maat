@@ -383,7 +383,18 @@ function readCompare(mainWt, root) {
   return { pick: m ? Number(m[1]) : null, text: text.slice(0, 20000), at };
 }
 
+// Artefatto dei test: un file che i test producono (report, coverage, log, cache), riconosciuto da cartella o nome.
+// Un file nuovo che non ha questa forma conta come sorgente: se compare durante i test, l'esito non vale. I file che git
+// ignora (.gitignore) non entrano mai nell'impronta: è il modo per dichiarare altri artefatti.
+const ARTIFACT_DIRS = new Set(['coverage', 'htmlcov', '.nyc_output', 'test-results', 'test-reports', 'playwright-report', 'reports', 'report', 'junit', 'allure-results', 'allure-report', '.pytest_cache', '__pycache__', '.mypy_cache', '.ruff_cache', '.tox', '.jest-cache', 'surefire-reports', 'failsafe-reports', 'test-output']);
+const ARTIFACT_FILE = /(\.(log|lcov|trx|pyc|tap)$)|(^lcov\.info$)|(^\.coverage(\..*)?$)|(^(coverage|junit|test-?results?|test-?report|report|results?)([._-][^/]*)?\.(xml|json|html|txt)$)|(^TEST-.*\.xml$)|(\.junit\.xml$)/i;
+function isTestArtifact(file) {
+  const parts = String(file || '').replace(/\\/g, '/').split('/');
+  return parts.slice(0, -1).some(d => ARTIFACT_DIRS.has(d)) || ARTIFACT_FILE.test(parts[parts.length - 1]);
+}
+
 module.exports = {
+  isTestArtifact,
   withFileLock, updateJson, pidAlive,
   compareRel, compareFile, comparePrompt, readCompare,
   home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testState, combinedKey, suiteKey, suitesKey, configOk, testRuns, saveTestRun,

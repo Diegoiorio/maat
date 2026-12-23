@@ -142,3 +142,75 @@ test('dal trascritto al file: i token della task restano dopo l\'unione, quando 
   assert.strictEqual(s.week, 2500);
   assert.strictEqual(s.tasks[0].total, 2450);
 });
+
+// Una sessione archiviata (ferma da più di 120 giorni) che viene riletta o ripresa: il già archiviato non si conta mai
+// una seconda volta.
+const OLD = D(23) - 150 * 86400000;
+const oldSplit = { [`${US.dayKey(OLD)}|claude-opus-5-5`]: 800, [`${US.dayKey(OLD + 86400000)}|claude-haiku-5-5`]: 200 };
+const proj = (total, lastAt, extra = {}) => ({ tasks: [{ id: 'a', title: 'Coupon', live: { id: 's1', lastAt, started: OLD, model: 'claude-opus-5-5', tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, total }, ...extra } }], drafts: [] });
+
+test('sessione archiviata e riletta identica: i totali non cambiano, anche riletta più volte', () => {
+  const data = { sessions: {} };
+  US.absorb(data, US.sessionsOf(proj(1000, OLD + 86400000, { split: oldSplit })), D(23));
+  assert.deepStrictEqual(Object.keys(data.sessions), [], 'ferma da 150 giorni: subito nell\'archivio');
+  assert.deepStrictEqual(data.archivedTotals, { s1: 1000 });
+  assert.strictEqual(US.summarize(data, { now: D(23) }).total, 1000);
+  for (let i = 0; i < 3; i++) {
+    assert.strictEqual(US.absorb(data, US.sessionsOf(proj(1000, OLD + 86400000, { split: oldSplit })), D(23) + i * 3600000), false, 'riletta: nulla da salvare');
+    // anche letta solo in coda (totale più basso)
+    assert.strictEqual(US.absorb(data, US.sessionsOf(proj(300, OLD + 86400000, { partial: true })), D(23)), false);
+  }
+  const s = US.summarize(data, { now: D(23) });
+  assert.deepStrictEqual([s.total, s.archived, s.sessions], [1000, 1000, 0]);
+  assert.deepStrictEqual(s.models.map(r => [r.key, r.total]), [['claude-opus-5-5', 800], ['claude-haiku-5-5', 200]]);
+});
+
+test('sessione archiviata che riprende: si conta solo la crescita, una volta, e torna nell\'archivio senza doppioni', () => {
+  const data = { sessions: {} };
+  US.absorb(data, US.sessionsOf(proj(1000, OLD + 86400000, { split: oldSplit })), D(23));
+  // ripresa oggi: il trascritto (letto tutto) ha 1500 token, 1000 già archiviati
+  const grown = { ...oldSplit, '2026-12-23|claude-opus-5-5': 500 };
+  assert.strictEqual(US.absorb(data, US.sessionsOf(proj(1500, D(23, 9), { split: grown })), D(23, 10)), true);
+  assert.deepStrictEqual(data.sessions.s1.days, { '2026-12-23': 500 }, 'solo la crescita, nel giorno dell\'attività');
+  let s = US.summarize(data, { now: D(23, 18) });
+  assert.deepStrictEqual([s.total, s.today, s.week], [1500, 500, 500]);
+  // riletta ancora (un'altra finestra): nessun doppio
+  assert.strictEqual(US.absorb(data, US.sessionsOf(proj(1500, D(23, 9), { split: grown })), D(23, 11)), false);
+  US.absorb(data, US.sessionsOf(proj(1600, D(23, 12))), D(23, 13));
+  s = US.summarize(data, { now: D(23, 18) });
+  assert.deepStrictEqual([s.total, s.today], [1600, 600]);
+  // ferma di nuovo da più di 120 giorni: torna nell'archivio con il totale nuovo, i totali non cambiano
+  const later = D(23) + 130 * 86400000;
+  US.absorb(data, [], later);
+  assert.deepStrictEqual(Object.keys(data.sessions), []);
+  assert.deepStrictEqual(data.archivedTotals, { s1: 1600 });
+  assert.strictEqual(US.summarize(data, { now: later }).total, 1600);
+  assert.strictEqual(US.absorb(data, US.sessionsOf(proj(1600, D(23, 12))), later), false, 'riletta dopo il secondo archivio: nulla');
+  assert.strictEqual(US.summarize(data, { now: later }).total, 1600);
+});
+
+test('due finestre che rileggono una sessione archiviata dallo stesso file: contata una volta', async () => {
+  const repo = path.join(root, 'archivio');
+  fs.mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '-q', repo]);
+  const p = proj(1000, OLD + 86400000, { split: oldSplit });
+  for (let i = 0; i < 4; i++) assert.strictEqual((await US.track(repo, p, { now: D(23) + i })).total, 1000, 'finestra ' + (i % 2 ? 'B' : 'A'));
+  const grown = proj(1300, D(23, 9));
+  for (let i = 0; i < 4; i++) assert.strictEqual((await US.track(repo, grown, { now: D(23, 10) + i })).total, 1300);
+  const f = JSON.parse(fs.readFileSync(path.join(repo, '.git', 'maat-studio', 'usage.json'), 'utf8'));
+  assert.deepStrictEqual(f.archivedTotals, { s1: 1000 });
+  assert.strictEqual(f.sessions.s1.base, 1000);
+});
+
+test('usage.json di una versione precedente, senza «archivedTotals»: funziona e da lì ricorda le sessioni archiviate', () => {
+  const data = {
+    sessions: { s9: { key: 't:b', title: 'B', total: 50, lastAt: OLD, model: 'claude-opus-5-5', parts: { [`${US.dayKey(OLD).slice(0, 7)}|claude-opus-5-5`]: 50 }, approx: {}, days: {} } },
+    archive: { ['2026-01\tt:v\tclaude\tclaude-opus-5-5']: { n: 70 } },
+    titles: { 't:v': 'Vecchia' },
+  };
+  assert.strictEqual(US.summarize(data, { now: D(23) }).total, 120);
+  assert.strictEqual(US.absorb(data, US.sessionsOf(proj(1000, D(23, 9))), D(23, 10)), true);
+  assert.deepStrictEqual(data.archivedTotals, { s9: 50 });
+  assert.strictEqual(US.summarize(data, { now: D(23, 18) }).total, 1120);
+  assert.strictEqual(US.absorb(data, US.sessionsOf(proj(1000, D(23, 9))), D(23, 11)), false);
+});

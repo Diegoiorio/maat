@@ -233,3 +233,21 @@ test('unione fatta in git ma registro bloccato: lo dice; riprovando si annota l\
   await A.revertTask(repo, a.id);
   assert.ok(!fs.existsSync(path.join(repo, 'src', 'a.ts')), 'annullabile');
 });
+
+test('riverifica finale dentro i lucchetti dell\'unione: se non vale non unisce; se vale unisce', async () => {
+  const { repo } = fixture();
+  const { a } = await twoTasks(repo);
+  const head = sh(repo, 'rev-parse', 'HEAD');
+  let seen = null;
+  const check = async () => {
+    seen = ['merge', `task-${a.id}`].map(k => fs.existsSync(path.join(busyDir(repo), `${k}.json`)));
+    return 'esito scaduto';
+  };
+  await assert.rejects(A.mergeTask(repo, a.id, check), e => e.stale === true && /esito scaduto/.test(e.message));
+  assert.deepStrictEqual(seen, [true, true], 'la riverifica gira con il ramo principale e la task presi');
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), head, 'niente unito');
+  assert.ok(!(await M.loadRegistry(repo)).tasks.find(x => x.id === a.id).merged);
+  assert.ok(!fs.existsSync(path.join(busyDir(repo), 'merge.json')), 'lucchetti rilasciati');
+  await A.mergeTask(repo, a.id, async () => null);
+  assert.strictEqual((await M.loadRegistry(repo)).tasks.find(x => x.id === a.id).merged, true);
+});
