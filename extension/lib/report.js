@@ -1,6 +1,7 @@
 'use strict';
 // Il resoconto in markdown: cosa è stato fatto, cosa è in corso, cosa aspetta. Per una riunione o un passaggio di
 // consegne. Funzione pura sul modello del pannello.
+const DAY = require('../media/day');
 const PHASES = ['Piano', 'Codice e test', 'Revisione', 'Prova reale', 'Fatta'];
 
 const hm = ms => new Date(ms).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
@@ -30,6 +31,11 @@ function report(projects, { now = Date.now(), since = null } = {}) {
     nMerged += merged.length; nOpen += tasks.filter(t => t.st !== 'merged').length; nYou += you.length + drafts.filter(d => d.st === 'you').length;
     if (!merged.length && !done.length && !run.length && !you.length && !stop.length && !drafts.length) continue;
     out.push(`## ${p.name}${p.percent != null ? ` · ${p.percent}%` : ''}`, '');
+    const D = DAY.lanes(p.events || [], { now, since: start });
+    if (D.totals.work || D.totals.you) {
+      const W = D.longestWait;
+      out.push(`Tempo: Claude ha lavorato ${DAY.dur(D.totals.work)} · ha aspettato te ${DAY.dur(D.totals.you)}${W && W.ms >= 5 * 60000 ? ` (la più lunga: ${W.title}, ${DAY.dur(W.ms)}${W.open ? ', ancora aperta' : ''})` : ''}`, '');
+    }
     const sec = (title, list, line) => { if (list.length) out.push(`**${title}**`, '', ...list.map(line), ''); };
     sec('Unite', merged, t => `- ${t.title} · alle ${hm(t.mergedAt)}${t.adds || t.dels ? ` · +${t.adds || 0} −${t.dels || 0} righe` : ''}`);
     sec('Fatte, da unire', done, t => `- ${t.title}${lastTest(t) ? ` · ${lastTest(t)}` : ''}${t.summary ? `\n  ${one(t.summary)}` : ''}`);

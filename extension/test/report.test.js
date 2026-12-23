@@ -9,6 +9,10 @@ test('resoconto: unite oggi, fatte, al lavoro, risposte, ferme, specifiche, tota
   const T = (o) => ({ title: 'T', st: 'run', at: 1, percent: 30, todo: [], testRuns: [], questions: [], ...o });
   const p = {
     name: 'negozio', percent: 52,
+    events: [
+      { at: new Date(2026, 11, 23, 9, 0).getTime(), type: 'status', task: 'p', title: 'PayPal', step: 'plan', state: 'running' },
+      { at: new Date(2026, 11, 23, 10, 0).getTime(), type: 'status', task: 'p', title: 'PayPal', step: 'plan', state: 'waiting' },
+    ],
     tasks: [
       T({ title: 'CSV', st: 'merged', mergedAt: new Date(2026, 11, 23, 11, 5).getTime(), adds: 40, dels: 3 }),
       T({ title: 'Vecchia', st: 'merged', mergedAt: new Date(2026, 11, 20).getTime() }),
@@ -24,6 +28,7 @@ test('resoconto: unite oggi, fatte, al lavoro, risposte, ferme, specifiche, tota
   assert.match(md, /^# Resoconto · mercoledì 23 dicembre/);
   assert.match(md, /1 unite · 5 aperte · 2 aspettano una risposta · 125 k token/);
   assert.match(md, /## negozio · 52%/);
+  assert.match(md, /Tempo: Claude ha lavorato 1 h · ha aspettato te 8 h \(la più lunga: PayPal, 8 h, ancora aperta\)/);
   assert.match(md, /- CSV · alle 11:05 · \+40 −3 righe/);
   assert.ok(!md.includes('Vecchia'), 'solo le unite da oggi');
   assert.match(md, /- Coupon · test verdi \(14 passati\)\n  Sconto 10%, una volta per cliente\./);

@@ -191,7 +191,7 @@ async function events(repo, list) {
 <link rel="stylesheet" href="../extension/media/panel.css"></head><body>
 <div id="app"></div><div id="tip"></div><div id="modal"></div><div id="toast"></div>
 <script>window.__DATA = ${JSON.stringify(data).replace(/</g, '\\u003c')};</script>
-<script src="../extension/media/md.js"></script><script src="../extension/media/specq.js"></script><script src="../extension/media/panel.js"></script>
+<script src="../extension/media/md.js"></script><script src="../extension/media/specq.js"></script><script src="../extension/media/day.js"></script><script src="../extension/media/panel.js"></script>
 <script>
 const q = new URLSearchParams(location.search);
 const d = window.__DATA, p = d.projects[0];

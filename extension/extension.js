@@ -312,6 +312,7 @@ function html(webview) {
 <div id="app"></div><div id="tip"></div><div id="modal"></div><div id="toast"></div>
 <script nonce="${nonce}" src="${u('md.js')}"></script>
 <script nonce="${nonce}" src="${u('specq.js')}"></script>
+<script nonce="${nonce}" src="${u('day.js')}"></script>
 <script nonce="${nonce}" src="${u('panel.js')}"></script></body></html>`;
 }
 

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage: m => (window.__sent = window.__sent || []).push(m), getState: () => null, setState: () => {} };
-  const Q = window.MaatSpecQ, MD = window.MaatMd;
+  const Q = window.MaatSpecQ, MD = window.MaatMd, DAY = window.MaatDay;
   const PHASES = ['Piano', 'Codice e test', 'Revisione', 'Prova reale', 'Fatta'];
   const PHASE_HELP = [
     'Mezza pagina: cosa cambia, cosa può rompersi, come sapremo che funziona. Si ferma solo se c\'è una scelta da fare o se la modifica è delicata.',
@@ -224,6 +224,7 @@
         <div><b>${mergedToday}</b><span>unite oggi</span></div></div>${nextMove(inbox)}</div>
       <div class="cols2 home2"><div class="stack">${nowPanel(ps)}<div class="panel"><h4>Da fare per te${inbox.length ? ` · ${inbox.length}` : ''}</h4>${inbox.length ? inbox.slice(0, 6).map(it => inboxRow(it, true)).join('') + (inbox.length > 6 ? `<button class="btn small" data-nav="inbox">Tutte (${inbox.length})</button>` : '') : '<div class="calm">Niente da fare: Claude non aspetta nessuna risposta.</div>'}</div></div>
         <div class="panel scrolly"><h4>Attività recente</h4>${events.length ? timeline(events, true) : '<div class="muted">Ancora nulla.</div>'}</div></div>
+      ${dayChart(ps.flatMap(p => (p.events || []).map(e => ({ ...e, project: p.repo }))), { quiet: true, names: Object.fromEntries(ps.map(p => [p.repo, p.name])) })}
       <h3 class="sect">Progetti</h3><div class="pgrid">${ps.map(projectCard).join('')}</div>`;
   }
   // «Adesso»: cosa fa in questo momento ogni sessione di Claude, in tutti i progetti.
@@ -321,10 +322,37 @@
       return `${head}<li class="ev c-${evClass(e)}" ${link} ${e.p ? `data-project="${esc(e.p.repo)}"` : ''}><span class="et">${new Date(e.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</span><span class="ei">${EV_ICON[e.type] || '·'}</span><div class="grow"><b>${esc(e.title || '')}</b>${showProject && e.p ? ` <span class="faint small">· ${esc(e.p.name)}</span>` : ''}<div class="muted small">${esc(evText(e))}</div></div></li>`;
     }).join('')}</ul>`;
   }
+  // ---------- La giornata: dove è andato il tempo, task per task ----------
+  function dayChart(events, opts) {
+    const o = opts || {};
+    const D = DAY.lanes(events, { now: Date.now() });
+    if (!D.lanes.length) return o.quiet ? '' : `<div class="panel day"><h4>La giornata</h4><div class="muted">Oggi non è ancora successo nulla. Qui vedrai, task per task, quando Claude ha lavorato e quando ha aspettato te.</div></div>`;
+    const span = D.to - D.from, x = t => ((t - D.from) / span * 100).toFixed(2);
+    const hm = t => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+    const KL = { work: 'Claude lavora', you: 'Aspetta te', stop: 'Ferma' };
+    const T = D.totals, W = D.longestWait;
+    const sum = `<div class="dsum">
+      <span${tipAttr('Lavoro di Claude', 'Somma, su tutte le task di oggi, del tempo in cui Claude lavorava (piano, codice, revisione, prova).')}><i class="sw k-work"></i><b>${DAY.dur(T.work)}</b> di lavoro</span>
+      <span${tipAttr('Attesa per te', 'Tempo in cui una task era ferma su una tua risposta. È spesso il collo di bottiglia: rispondere prima accorcia la giornata più di qualunque modello.')}><i class="sw k-you"></i><b>${DAY.dur(T.you)}</b> ad aspettare te</span>
+      ${T.stop ? `<span${tipAttr('Ferma', 'Tempo in cui una task era ferma per un problema.')}><i class="sw k-stop"></i><b>${DAY.dur(T.stop)}</b> ferme</span>` : ''}
+      ${W && W.ms >= 5 * 60000 ? `<span class="faint">attesa più lunga: <a class="tlink" ${W.task ? `data-task="${W.task}"` : `data-draft="${W.draft}"`}>${esc(W.title)}</a>, ${DAY.dur(W.ms)}${W.open ? ' e continua' : ''}</span>` : ''}
+    </div>`;
+    const axis = `<div class="drow axis"><div></div><div class="dtrack">${DAY.ticks(D.from, D.to).filter(t => (D.to - t) / span > 0.07).map(t => `<span class="tick" style="left:${x(t)}%">${hm(t)}</span>`).join('')}<span class="tick now" style="left:100%">adesso</span></div><div></div></div>`;
+    const rows = D.lanes.map(L => {
+      const segs = L.segs.map(s => `<span class="seg k-${s.kind} st-${esc(s.step)}" style="left:${x(s.from)}%;width:${Math.max(0.4, x(s.to) - x(s.from))}%"${tipAttr(`${KL[s.kind]} · ${DAY.STEP_LABEL[s.step] || s.step || ''}`, `${hm(s.from)}–${hm(s.to)} · ${DAY.dur(s.to - s.from)}${s.note ? ` · ${s.note}` : ''}`)}></span>`).join('');
+      const MK = { green: ['●', 'Test verdi'], red: ['●', 'Test rossi'], done: ['✓', 'Fatta'], merged: ['◆', 'Unita'], removed: ['×', 'Tolta'] };
+      const marks = L.marks.map(m => `<span class="mk ${m.kind}" style="left:${x(m.at)}%"${tipAttr(MK[m.kind][1], hm(m.at))}>${MK[m.kind][0]}</span>`).join('');
+      const link = L.task ? `data-task="${L.task}"` : `data-draft="${L.draft}"`;
+      const pn = L.project && o.names ? o.names[L.project] : '';
+      return `<div class="drow"><a class="dname" ${link}${L.project ? ` data-project="${esc(L.project)}"` : ''} title="${esc(L.title)}${pn ? ` · ${esc(pn)}` : ''}">${L.draft ? '✎ ' : ''}${esc(L.title)}${pn ? ` <span class="faint small">· ${esc(pn)}</span>` : ''}</a><div class="dtrack">${segs}${marks}</div><div class="dtot faint small">${[L.totals.work >= 60000 ? DAY.dur(L.totals.work) : '', L.totals.you >= 60000 ? `<span class="c-amber">${DAY.dur(L.totals.you)}</span>` : ''].filter(Boolean).join(' · ')}</div></div>`;
+    }).join('');
+    const legend = `<div class="dlegend faint small"><span><i class="sw k-work st-plan"></i>piano</span><span><i class="sw k-work st-code"></i>codice</span><span><i class="sw k-work st-review"></i>revisione e prova</span><span><i class="sw k-you"></i>aspetta te</span><span><i class="sw k-stop"></i>ferma</span><span>● test · ✓ fatta · ◆ unita</span></div>`;
+    return `<div class="panel day"><h4>La giornata <span class="qi"${tipAttr('La giornata', 'Una riga per task o specifica toccata oggi. Le barre mostrano quando Claude lavorava e quando aspettava te. Passa sopra una barra per i dettagli, clicca un nome per aprirlo.')}>?</span></h4>${sum}<div class="dchart">${axis}${rows}</div>${legend}</div>`;
+  }
   function activityView(p) {
     const F = [['all', 'Tutto'], ['status', 'Fasi'], ['answer', 'Risposte'], ['tests', 'Test'], ['merged', 'Unioni'], ['spec', 'Specifiche']];
     const ev = [...(p.events || [])].reverse().filter(e => actFilter === 'all' || e.type === actFilter || (actFilter === 'merged' && (e.type === 'removed' || e.type === 'created' || e.type === 'started')));
-    return `<div class="chips" style="margin-top:12px">${F.map(([k, l]) => `<button class="chip btnchip ${actFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div>
+    return `${dayChart(p.events || [])}<div class="chips" style="margin-top:12px">${F.map(([k, l]) => `<button class="chip btnchip ${actFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div>
       <div class="panel" style="margin-top:12px">${ev.length ? timeline(ev.map(e => ({ ...e })), false) : '<div class="muted">Niente da mostrare con questo filtro.</div>'}</div>`;
   }
 
