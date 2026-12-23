@@ -245,7 +245,14 @@ async function track(p) {
     const sel = it.kind === 'task' ? { project: p.repo, task: it.key } : { project: p.repo, draft: it.key.slice(2), view: 'specs' };
     let msg = null, btn = 'Apri';
     if (it.st === 'you') { msg = it.kind === 'task' ? `«${it.title}» aspetta una tua risposta.` : `Claude ha delle domande sulla specifica «${it.title}».`; btn = 'Rispondi'; }
-    else if (it.st === 'done') msg = `«${it.title}» è fatta: pronta da unire.`;
+    else if (it.st === 'done') {
+      const t = it.kind === 'task' && p.tasks.find(x => x.id === it.key);
+      if (t && t.altState === 'choose') {
+        const ready = p.tasks.filter(x => x.id === t.id || (t.alts || []).includes(x.id)).filter(x => x.st === 'done').length;
+        msg = ready > 1 ? `«${it.title}» è fatta: ${ready} proposte pronte da confrontare.` : `«${it.title}» è fatta. ${(t.alts || []).length > 1 ? 'Le altre proposte lavorano' : 'L\'altra proposta lavora'} ancora: puoi aspettare o tenere questa.`;
+        btn = 'Confronta';
+      } else msg = `«${it.title}» è fatta: pronta da unire.`;
+    }
     else if (it.st === 'ready') msg = `La specifica «${it.title}» è pronta.`;
     if (msg) vscode.window.showInformationMessage(msg, btn).then(b => { if (b) openPanel(sel); });
     // Task appena fatta: i test partono da soli, così prima di unirla sai già se sono verdi.

@@ -89,6 +89,8 @@ test('proposte: fuori dall\'ordine e dai file in comune; Tieni questa unisce e s
     const ov = p.links.filter(l => l.kind === 'overlap');
     assert.ok(ov.length >= 1 && ov.every(l => [l.a, l.b].includes(byTitle('IVA').id)), `nessuna sovrapposizione fra proposte: ${JSON.stringify(ov)}`);
     assert.ok(!f.shown.some(m => /«Coupon» e «Coupon · proposta 2»/.test(m)), 'nessun avviso fra proposte');
+    assert.ok(f.shown.some(m => /2 proposte pronte da confrontare/.test(m)), `notifica di confronto: ${JSON.stringify(f.shown)}`);
+    assert.ok(!f.shown.some(m => /Coupon.*pronta da unire/.test(m)), 'una proposta non è «pronta da unire»');
 
     // Tieni la seconda: unisci, più tardi, scarta l'altra
     answers.push('Unisci', 'Più tardi', 'Scarta');
