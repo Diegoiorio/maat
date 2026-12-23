@@ -404,11 +404,13 @@
   // ---------- Unioni ----------
   function mergeView(p) {
     const ordered = p.order.map(id => p.tasks.find(t => t.id === id)).filter(Boolean);
-    const list = ordered.length ? ordered.map(t => {
+    const list = ordered.length ? ordered.map((t, i) => {
       const s = p.sim[t.id] || { kind: 'none', text: '' };
+      // Con chi si scontra: le task che vengono prima nell'ordine e toccano gli stessi file.
+      const rivals = s.kind === 'ko' && s.files ? ordered.slice(0, i).filter(o => o.files.some(f => !f.planned && s.files.includes(f.file))) : [];
       const cls = { ok: 'ok', ko: 'ko', wait: 'wait', none: '', err: 'ko' }[s.kind];
       const icon = { ok: '✓', ko: '⚠', wait: '❙❙', none: '●', err: '✕' }[s.kind];
-      return `<li><b>${esc(t.title)}</b> <span class="muted small">· ${esc(STLABEL[t.st])} · ${t.percent}%</span><div class="res ${cls}">${icon} ${esc(s.text)}${s.files ? `: <span class="mono">${s.files.map(esc).join(', ')}</span>` : ''}</div>
+      return `<li><b>${esc(t.title)}</b> <span class="muted small">· ${esc(STLABEL[t.st])} · ${t.percent}%</span><div class="res ${cls}">${icon} ${esc(s.text)}${s.files ? `: <span class="mono">${s.files.map(esc).join(', ')}</span>` : ''}${rivals.length ? `<div class="small" style="margin-top:3px">con ${rivals.map(o => `<a class="tlink" data-task="${o.id}">«${esc(o.title)}»</a>`).join(', ')}, che va unita prima. Dopo quell'unione, Claude può portare dentro le modifiche e risolvere.</div>` : ''}</div>
         ${t.st === 'done' && s.kind === 'ok' ? `<button class="btn small primary" style="margin-top:7px" data-act="merge" data-id="${t.id}">Unisci…</button>` : ''}
         ${s.kind === 'ko' ? `<button class="btn small" style="margin-top:7px" data-act="askResolve" data-id="${t.id}"${tipAttr('Chiedi a Claude', 'Scrive nel terminale della task di portare dentro il ramo principale, risolvere i conflitti e rifare i test.')}>Chiedi a Claude di risolvere</button>` : ''}</li>`;
     }).join('') : '<li style="list-style:none;padding-left:10px;color:var(--muted)">Nessuna task da unire.</li>';
@@ -600,7 +602,7 @@
     const answered = qs.filter(q => { const a = fm.answers[q.id] || {}; return a.decide || (a.choice && a.choice.length) || (a.text && a.text.trim()); }).length;
     const ideas = target === 'draft' ? item.ideas || [] : [];
     const sugg = target === 'draft' ? item.suggestions || [] : [];
-    const head = `<div class="ahead"><div class="grow"><b>${qs.length ? (ideas.length ? 'Claude propone delle strade e ha delle domande' : 'Claude ha delle domande') : ideas.length ? 'Claude propone delle strade' : 'Claude aspetta una tua risposta'}</b>${item.status && item.status.note ? `<div class="muted small">${esc(item.status.note)}</div>` : ''}</div>${qs.length ? `<span class="cnt"${tipAttr('Risposte date', 'Le domande senza risposta le decide Claude, con la scelta che consiglia.')}>${answered} di ${qs.length}${bar(qs.length ? 100 * answered / qs.length : 0, 'sm')}</span>` : ''}</div>`;
+    const head = `<div class="ahead"><div class="grow"><b>${qs.length ? (ideas.length ? 'Claude propone delle strade e ha delle domande' : 'Claude ha delle domande') : ideas.length ? 'Claude propone delle strade' : 'Claude aspetta una tua risposta'}</b>${item.status && item.status.note ? `<div class="muted small">${esc(item.status.note)}</div>` : ''}</div>${qs.some(q => q.options.some(o => o.recommended)) || ideas.some(x => x.recommended) ? `<button class="btn small" data-accept-rec${tipAttr('Accetta le consigliate', 'Sceglie l\'opzione consigliata in ogni domanda ancora senza risposta, e l\'idea consigliata. Poi puoi cambiare quello che vuoi.')}>✓ Accetta le consigliate</button>` : ''}${qs.length ? `<span class="cnt"${tipAttr('Risposte date', 'Le domande senza risposta le decide Claude, con la scelta che consiglia.')}>${answered} di ${qs.length}${bar(qs.length ? 100 * answered / qs.length : 0, 'sm')}</span>` : ''}</div>`;
     const ideaHtml = ideas.length ? `<h4>Strade possibili <span class="faint">· scegline una o più</span></h4><div class="ideas">${ideas.map((x, i) => `<div class="idea ${fm.ideas.includes(x.title) ? 'on' : ''}" data-idea="${i}"><div class="it"><span class="cbx">${fm.ideas.includes(x.title) ? '✓' : ''}</span><b class="grow">${esc(x.title)}</b>${x.recommended ? '<span class="rec">consigliata</span>' : ''}</div><div class="small">${esc(x.detail)}</div>${x.pros ? `<div class="small c-green">+ ${esc(x.pros)}</div>` : ''}${x.cons ? `<div class="small c-red">− ${esc(x.cons)}</div>` : ''}</div>`).join('')}</div>` : '';
     const qHtml = qs.map((q, i) => {
       const a = fm.answers[q.id] || {};
@@ -897,6 +899,16 @@
       const as = T.closest('[data-asugg]');
       if (as && item) { const t = item.suggestions[Number(as.dataset.asugg)].text; const i = fm.suggestions.indexOf(t); if (i >= 0) fm.suggestions.splice(i, 1); else fm.suggestions.push(t); persist(); return rerenderDetailOrMain(); }
       const sf = T.closest('[data-send-form]'); if (sf) return sendForm(sf.dataset.sendForm);
+      if (T.closest('[data-accept-rec]') && item) {
+        for (const q of item.questions) {
+          const a = fm.answers[q.id] = fm.answers[q.id] || {};
+          if (a.decide || (a.choice && a.choice.length) || (a.text && a.text.trim())) continue; // le risposte date restano
+          const rec = q.options.filter(o => o.recommended).map(o => o.label);
+          if (rec.length) a.choice = q.multi ? rec : [rec[0]];
+        }
+        if (!fm.ideas.length) fm.ideas = (item.ideas || []).filter(x => x.recommended).map(x => x.title);
+        persist(); toast('Scelte le consigliate: controlla e invia'); return rerenderDetailOrMain();
+      }
     }
     if (T.closest('[data-spreview]') && studio) { studio.preview = !studio.preview; persist(); return rerenderMain(); }
     if (T.closest('[data-report]')) return send('action', { action: 'report', project: proj() ? proj().repo : '' });

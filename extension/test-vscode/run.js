@@ -86,6 +86,12 @@ exports.run = async function () {
     check(run && run.ok && run.passed === 3, `test eseguiti con cmd: ${run && JSON.stringify({ ok: run.ok, passed: run.passed, code: run.code })}`);
     const types = new Set(m.projects[0].events.map(e => e.type));
     check(['created', 'spec', 'tests', 'status'].every(x => types.has(x)), `cronologia: ${[...types].join(',')}`);
+    // 0.3: resoconto in un documento markdown nuovo
+    check(cmds.includes('maatStudio.report'), 'comando maatStudio.report');
+    await vscode.commands.executeCommand('maatStudio.report');
+    await sleep(800);
+    const rep = vscode.window.visibleTextEditors.map(e => e.document).find(d => d.isUntitled && d.languageId === 'markdown');
+    check(rep && /^# Resoconto/.test(rep.getText()) && rep.getText().includes('Coupon una volta sola'), `resoconto aperto: ${rep ? rep.getText().split('\n').slice(0, 3).join(' / ') : 'nessuno'}`);
     const kids2 = await T.treeProvider.getChildren((await T.treeProvider.getChildren())[0]);
     check(kids2.some(k => /%/.test(k.description)), `albero con percentuali: ${kids2.map(k => k.description).join(' | ')}`);
   } catch (e) { log.push('FAIL eccezione: ' + (e.stack || e.message)); }

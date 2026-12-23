@@ -503,3 +503,7 @@ kbd { font-family: var(--vscode-editor-font-family, Consolas, monospace); font-s
 .nmt { font-size: 14px; font-weight: 700; }
 .nextmove .btn { align-self: flex-start; margin-top: 6px; }
 @media (max-width: 1350px) { .nextmove { width: 240px; } }
+a.tlink { color: var(--blue); cursor: pointer; text-decoration: none; }
+a.tlink:hover { text-decoration: underline; }
+.aform > .end { position: sticky; bottom: 0; background: var(--bg2); padding: 10px 0; margin-bottom: -10px; z-index: 2; border-top: 1px solid var(--line); }
+.ahead { gap: 10px; }
