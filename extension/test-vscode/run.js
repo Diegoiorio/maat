@@ -86,6 +86,9 @@ exports.run = async function () {
     check(run && run.ok && run.passed === 3, `test eseguiti con cmd: ${run && JSON.stringify({ ok: run.ok, passed: run.passed, code: run.code })}`);
     const types = new Set(m.projects[0].events.map(e => e.type));
     check(['created', 'spec', 'tests', 'status'].every(x => types.has(x)), `cronologia: ${[...types].join(',')}`);
+    // 0.3.1: ambiente controllato (Claude Code finto con Maat per l'utente: nessun errore)
+    const env = m.projects[0].env;
+    check(Array.isArray(env) && !env.some(e => e.level === 'error'), `ambiente senza errori: ${JSON.stringify((env || []).map(e => e.key))}`);
     // 0.3: resoconto in un documento markdown nuovo
     check(cmds.includes('maatStudio.report'), 'comando maatStudio.report');
     await vscode.commands.executeCommand('maatStudio.report');
