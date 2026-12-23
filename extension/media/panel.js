@@ -504,9 +504,10 @@
     return `<div class="studio">
       <div class="seditor">
         <div class="shead"><h2>${s.id ? 'Modifica la specifica' : 'Nuova specifica'} <span class="faint">in ${esc(p.name)}</span></h2>
+          <button class="btn small ${s.preview ? 'on' : ''}" data-spreview${tipAttr('Anteprima', 'Il testo esatto che riceverà Claude, composto dai campi.')}>${s.preview ? '✎ Torna a scrivere' : '◉ Anteprima'}</button>
           <div class="seg"><button class="${s.kind === 'guided' ? 'on' : ''}" data-kind="guided"${tipAttr('Con la guida', 'Un campo per ogni parte di una buona specifica.')}>Con la guida</button><button class="${s.kind === 'free' ? 'on' : ''}" data-kind="free"${tipAttr('Testo libero', 'Tutto in un testo. Il controllo di qualità resta attivo.')}>Testo libero</button></div></div>
         ${s.kind === 'guided' ? `<div class="chips tpl"><span class="faint small">Parti da un modello:</span>${tpl}</div>` : ''}
-        <div class="fields">${editor}</div>
+        ${s.preview ? `<div class="info small" style="margin-bottom:10px">Questo è il testo che riceve Claude. Le domande e la specifica completa partono da qui.</div><div class="panel md specprev">${MD.render(Q.compose(s, { depth: s.depth, mode: how === 'brainstorm' ? 'brainstorm' : 'questions' }))}</div>` : `<div class="fields">${editor}</div>`}
       </div>
       <div class="sside">
         <div class="panel qpanel"><div class="qhead">${ring(q.score, 64, 6, qcol)}<div><b>Qualità ${esc(q.level)}</b><div class="muted small">${q.words} parole · calcolata qui, senza Claude</div></div></div>
@@ -519,7 +520,8 @@
           ${how === 'task' ? `<div class="seg small" style="margin-top:10px"><button class="${s.mode !== 'free' ? 'on' : ''}" data-mode="change"${tipAttr('Maat completo', 'Piano, codice e test, revisione indipendente, prova reale, registro.')}>Maat completo</button><button class="${s.mode === 'free' ? 'on' : ''}" data-mode="free"${tipAttr('Claude libero', 'Senza piano Maat: la revisione la lanci tu quando vuoi.')}>Claude libero</button></div>` : ''}
           ${how === 'task' && byTask.length ? `<div class="check"><b style="color:var(--orange)">⚠ Probabile sovrapposizione</b><br>Potrebbe toccare ${hits.slice(0, 3).map(h => `<span class="mono">${esc(h.file)}</span>`).join(', ')}, già ${byTask.length > 1 ? 'in altre task' : `in «${esc(byTask[0].title)}»`}.
             <div class="btnrow" style="margin-top:8px"><button class="btn small ${s.start === 'wait' ? 'on' : ''}" data-start="wait"${tipAttr('Aspetta che finisca', 'La task resta in attesa e parte da sola quando l\'altra è unita.')}>Aspetta</button><button class="btn small ${s.start === 'from' ? 'on' : ''}" data-start="from"${tipAttr('Parti dal suo ramo', 'Il worktree parte dal ramo dell\'altra task.')}>Parti dal suo ramo</button><button class="btn small ${s.start === 'go' ? 'on' : ''}" data-start="go"${tipAttr('Parti comunque', 'Dal ramo principale. Potresti avere conflitti all\'unione.')}>Parti comunque</button></div></div>` : ''}
-          <div class="end"><button class="btn" data-act="closeStudio">${s.id ? 'Chiudi' : 'Annulla'}</button><span class="faint small grow" style="text-align:right">${s.id ? 'Salvata' : 'Salvataggio automatico'} · Ctrl+Invio</span><button class="btn primary" data-act="studioGo">${{ questions: 'Fammi le domande', brainstorm: 'Avvia il brainstorming', task: byTask.length && s.start === 'wait' ? 'Metti in attesa' : 'Crea worktree e avvia' }[how]} →</button></div></div>
+        </div>
+        <div class="sfoot"><div class="end"><button class="btn" data-act="closeStudio">${s.id ? 'Chiudi' : 'Annulla'}</button><span class="grow" style="text-align:right"${tipAttr(s.id ? 'Bozza salvata' : 'Salvataggio automatico', 'La bozza si salva mentre scrivi. Ctrl+Invio avvia.')}><kbd>Ctrl+Invio</kbd></span><button class="btn primary" data-act="studioGo">${{ questions: 'Fammi le domande', brainstorm: 'Avvia il brainstorming', task: byTask.length && s.start === 'wait' ? 'Metti in attesa' : 'Crea worktree e avvia' }[how]} →</button></div></div>
       </div></div>`;
   }
   function whereSuggestions(p, where) {
@@ -876,6 +878,7 @@
       if (as && item) { const t = item.suggestions[Number(as.dataset.asugg)].text; const i = fm.suggestions.indexOf(t); if (i >= 0) fm.suggestions.splice(i, 1); else fm.suggestions.push(t); persist(); return rerenderDetailOrMain(); }
       const sf = T.closest('[data-send-form]'); if (sf) return sendForm(sf.dataset.sendForm);
     }
+    if (T.closest('[data-spreview]') && studio) { studio.preview = !studio.preview; persist(); return rerenderMain(); }
     if (T.closest('[data-palette]')) return openPalette();
     if (T.closest('[data-resume-all]')) return send('action', { action: 'resumeAll', project: '' });
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }

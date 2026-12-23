@@ -483,3 +483,11 @@ kbd { font-family: var(--vscode-editor-font-family, Consolas, monospace); font-s
 .keys { width: 100%; border-collapse: collapse; margin-top: 12px; }
 .keys td { padding: 5px 6px; border-bottom: 1px solid var(--line); }
 .keys td:first-child { width: 150px; white-space: nowrap; }
+
+/* studio: azione sempre visibile, anteprima */
+.sside { padding-bottom: 0; }
+.sfoot { position: sticky; bottom: 0; margin-top: auto; background: var(--bg2); border-top: 1px solid var(--line); padding: 12px 0 14px; z-index: 2; }
+.sfoot .end { margin: 0; }
+.shead { gap: 10px; }
+.shead .btn.on { border-color: var(--blue); color: var(--blue); }
+.specprev { background: var(--bg); line-height: 1.6; }
