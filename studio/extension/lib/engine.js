@@ -85,7 +85,14 @@ function parseAuth(id, r) {
     if (r.code > 0) return { known: true, loggedIn: false, method: '' }; // risponde, ma non dice di avere un accesso
     return { known: false };
   }
-  try { const j = JSON.parse(r.out.trim().split('\n').pop()); return { known: true, loggedIn: !!j.loggedIn, method: j.authMethod || '' }; } catch { return { known: false }; }
+  // JSON su una riga (versioni vecchie) o su più righe (dalla 2.1.3xx): l'intero testo, poi l'ultima riga, poi il blocco {…}
+  const out = String(r.out || '').trim();
+  const tries = [out, out.split('\n').pop(), (out.match(/\{[\s\S]*\}/) || [''])[0]];
+  for (const t of tries) { try { const j = JSON.parse(t); if (j && typeof j === 'object' && 'loggedIn' in j) return { known: true, loggedIn: !!j.loggedIn, method: j.authMethod || '' }; } catch { /* prossimo */ } }
+  const m = out.match(/"loggedIn"\s*:\s*(true|false)/);
+  if (m) { const am = out.match(/"authMethod"\s*:\s*"([^"]*)"/); return { known: true, loggedIn: m[1] === 'true', method: am ? am[1] : '' }; }
+  if (/not logged in|please run .*login/i.test(`${out}\n${r.err || ''}`)) return { known: true, loggedIn: false, method: '' };
+  return { known: false };
 }
 
 // Installare Maat «per te».

@@ -13,6 +13,12 @@ Maat Studio is versioned separately from Maat; its releases are tagged `studio-v
   chosen engine stops working and the other is ready, the other is used and the panel says so. A task or draft is only
   resumed with the engine it started with; if that one is gone, the panel says so and offers to configure it again.
 - An engine whose program is gone no longer counts as ready because of an old successful sign-in.
+- **Claude's microphone** works with Claude Code 2.1.3xx: it no longer passes `--no-session-persistence`, which now only
+  works with `--print` and made the session exit with code 1. If the microphone terminal still closes with an error
+  right away, the panel says why and offers a way out: *Accedi a Claude* when the sign-in is missing, otherwise
+  *Riprova*, *Usa la dettatura di VS Code* or *Apri il registro*.
+- The Claude sign-in is read correctly again: Claude Code 2.1.3xx prints `auth status` as multi-line JSON, which left
+  the step on *da verificare*. *Ricontrolla* now checks the right engine and says what it found.
 
 ## 0.12.0
 

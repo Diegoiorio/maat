@@ -226,7 +226,8 @@ test('Microfono di Claude nei campi: sessione dedicata, aggancio che passa il te
     assert.ok(term, 'sessione del microfono avviata');
     assert.strictEqual(path.resolve(term.creationOptions.cwd), path.resolve(repo), 'nella cartella del progetto, già fidata');
     const args = term.creationOptions.shellArgs;
-    assert.deepStrictEqual(args.slice(2), ['--setting-sources', 'user', '--strict-mcp-config', '--no-session-persistence']);
+    assert.deepStrictEqual(args.slice(2), ['--setting-sources', 'user', '--strict-mcp-config']);
+    assert.ok(!args.includes('--no-session-persistence'), 'dalla 2.1.3xx vale solo con --print: la sessione uscirebbe con codice 1');
     assert.ok(!args.includes('--bare'), '--bare spegnerebbe gli agganci');
     const cfg = JSON.parse(fs.readFileSync(args[1], 'utf8'));
     assert.deepStrictEqual(cfg.voice, { enabled: true, mode: 'hold', autoSubmit: true });
@@ -257,5 +258,14 @@ test('Microfono di Claude nei campi: sessione dedicata, aggancio che passa il te
     await until(() => f.executed.some(a => a[0] === 'clipboard' && a[1] === 'detto senza campo'));
     assert.strictEqual(dictated().length, 3);
     assert.ok(!f.shown.some(s => String(s).startsWith('ERRORE')), f.shown.join('\n'));
+
+    // il microfono si chiude con un errore appena aperto: si dice perché e si offre la via d'uscita
+    term.exitStatus = { code: 0 }; f.vscode.window.onDidCloseTerminal.fire(term); // chiusura normale: niente avvisi
+    const n0 = f.shown.length;
+    await f.send({ type: 'action', action: 'dictate', project: '', arg: { sel: '[data-f="goal"]', label: 'Obiettivo', text: '', project: repo } });
+    const t2 = f.terminals.filter(t => t.creationOptions.name === 'Maat · Microfono di Claude').pop();
+    assert.notStrictEqual(t2, term, 'sessione nuova');
+    t2.exitStatus = { code: 1 }; f.vscode.window.onDidCloseTerminal.fire(t2);
+    await until(() => f.shown.slice(n0).some(x => /Il microfono di Claude non è partito/.test(x)));
   } finally { done(); delete process.env.MAAT_STUDIO_VOICE_DIR; }
 });

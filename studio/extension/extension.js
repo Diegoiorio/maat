@@ -295,7 +295,7 @@ async function voice(project, a) {
 // Si apre un editor accanto con il testo del campo, si avvia la dettatura; «Inserisci» rimanda il testo al campo.
 let dictation = null, dictItem = null;
 async function dictate(a) {
-  let engine = vscode.workspace.getConfiguration('maatStudio').get('dictation', 'claude');
+  let engine = a.engine === 'vscode' ? 'vscode' : vscode.workspace.getConfiguration('maatStudio').get('dictation', 'claude');
   // con Codex come motore il microfono di Claude serve solo se Claude Code c'è; altrimenti la dettatura di VS Code
   if (engine === 'claude' && currentEngine() === 'codex' && !(path.isAbsolute(claudeExecutable()) && fs.existsSync(claudeExecutable()))) engine = 'vscode';
   if (engine !== 'vscode') return claudeDictate(a);
@@ -375,7 +375,26 @@ function writeVoiceFiles() {
   });
   return { dir, out, settings };
 }
-function micArgs(settings) { return ['--settings', settings, '--setting-sources', 'user', '--strict-mcp-config', '--no-session-persistence']; }
+// Niente --no-session-persistence: dalla 2.1.3xx vale solo con --print e una sessione normale esce con codice 1.
+function micArgs(settings) { return ['--settings', settings, '--setting-sources', 'user', '--strict-mcp-config']; }
+// Se il terminale del microfono si chiude con un errore appena aperto, si capisce perché e si offre la via d'uscita.
+let micStartedAt = 0, micLast = null;
+async function micFailed(code) {
+  if (micItem) micItem.hide();
+  stopWatchSaid();
+  const exe = claudeExecutable();
+  const a = await authStatus(exe, 'claude').catch(() => ({ known: false }));
+  if (a.known) AU.claude = { c: a, asking: false, unk: 0 };
+  const noLogin = a.known && !a.loggedIn;
+  const opts = noLogin ? ['Accedi a Claude', 'Usa la dettatura di VS Code'] : ['Riprova', 'Usa la dettatura di VS Code', 'Apri il registro'];
+  const why = noLogin ? 'manca l\'accesso a Claude (account claude.ai).' : !path.isAbsolute(exe) || fs.existsSync(exe) ? `Claude Code è uscito con il codice ${code}.` : 'non trovo il programma di Claude Code.';
+  out.appendLine(`[microfono] il terminale si è chiuso con il codice ${code}; ${why} (${exe})`);
+  const pick = await vscode.window.showWarningMessage(`Il microfono di Claude non è partito: ${why}`, { modal: false }, ...opts);
+  if (pick === 'Accedi a Claude') { openTerminal('login', 'Maat · Accesso a Claude', require('os').homedir(), N.loginArgs('claude'), {}, exe); post({ type: 'toast', text: 'Accedi nel browser che si apre, poi premi di nuovo 🎙.', ms: 9000 }); }
+  else if (pick === 'Riprova' && micLast) return claudeDictate(micLast);
+  else if (pick === 'Usa la dettatura di VS Code' && micLast) return dictate({ ...micLast, engine: 'vscode' });
+  else if (pick === 'Apri il registro') out.show(true);
+}
 
 function readSaid(out) {
   let raw; try { raw = fs.readFileSync(out, 'utf8'); } catch { return null; }
@@ -402,6 +421,7 @@ function watchSaid(out) {
 function stopWatchSaid() { if (micWatching) { fs.unwatchFile(micWatching); micWatching = ''; } }
 
 async function claudeDictate(a) {
+  micLast = a;
   const label = String(a.label || 'Testo').slice(0, 60);
   const files = writeVoiceFiles();
   watchSaid(files.out);
@@ -411,7 +431,7 @@ async function claudeDictate(a) {
     const p = findProject(a.project) || model.projects[0];
     const cwd = p ? p.repo : (vscode.workspace.workspaceFolders || [])[0] ? vscode.workspace.workspaceFolders[0].uri.fsPath : require('os').homedir();
     term = openTerminal(VOICE_KEY, 'Maat · Microfono di Claude', cwd, micArgs(files.settings), { MAAT_STUDIO_VOICE_OUT: files.out }, claudeExecutable());
-    fresh = true;
+    fresh = true; micStartedAt = Date.now();
   }
   term.show(false);
   if (!micItem) { micItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100); micItem.command = 'maatStudio.micStop'; }
@@ -911,7 +931,15 @@ async function onMessage(m) {
     case 'gitPush': return gitSync(m.project, 'push');
     case 'gitPull': return gitSync(m.project, 'pull');
     case 'copy': await vscode.env.clipboard.writeText(String(a.text || '')); post({ type: 'toast', text: 'Copiato: incollalo in un terminale' }); return;
-    case 'envRecheck': E._reset(); resetAuth(); codexMaat = null; return refresh();
+    case 'envRecheck': {
+      E._reset(); codexMaat = null;
+      const id = a && (a.engine === 'codex' || a.engine === 'claude') ? a.engine : currentEngine();
+      AU[id] = { c: null, asking: true, unk: 0 };
+      const r = await authStatus(agentExe(id), id).catch(() => ({ known: false }));
+      AU[id] = r.known ? { c: r, asking: false, unk: 0 } : { c: null, asking: false, unk: Date.now() };
+      post({ type: 'toast', text: !r.known ? `Non riesco ancora a leggere l'accesso da ${engLabel(id)}: lo verifico quando configuri.` : r.loggedIn ? `Accesso a ${engLabel(id)} verificato${r.method ? ` (${r.method})` : ''}.` : `${engLabel(id)}: nessun accesso. Usa «Configura».`, ms: 6000 });
+      return refresh();
+    }
     case 'setup': return setupAll(m.project, a && a.engine);
     case 'setEngine': {
       const id = (a && a.engine) === 'codex' ? 'codex' : 'claude';
@@ -1395,7 +1423,14 @@ function activate(context) {
     vscode.commands.registerCommand('maatStudio.setup', () => setupAll((model.projects[0] || {}).repo).catch(showError)),
     { dispose: stopWatchSaid },
     vscode.commands.registerCommand('maatStudio.refresh', () => refresh({ simulate: true })),
-    vscode.window.onDidCloseTerminal(term => { for (const [id, t] of terminals) if (t === term) { terminals.delete(id); refresh(); } }),
+    vscode.window.onDidCloseTerminal(term => {
+      for (const [id, t] of terminals) if (t === term) {
+        terminals.delete(id);
+        const code = term.exitStatus && term.exitStatus.code;
+        if (id === VOICE_KEY && code && Date.now() - micStartedAt < 20000) micFailed(code).catch(e => out.appendLine(e.message));
+        refresh();
+      }
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => refresh({ simulate: true })),
     { dispose: () => pollTimer && clearInterval(pollTimer) },
   );

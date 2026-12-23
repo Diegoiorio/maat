@@ -69,3 +69,12 @@ test('il programma dentro l\'estensione VS Code: Claude in resources/native-bina
   const c = put('anthropic.claude-code-2.1.0', 'resources', 'native-binary', exe('claude'));
   assert.strictEqual(N.bundledBinary('claude', dir), c);
 });
+
+test('accesso a Claude: JSON su più righe (2.1.353), su una riga, testo', () => {
+  const N = require('../lib/engine');
+  const multi = '{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "apiProvider": "firstParty"\n}\n';
+  assert.deepStrictEqual(N.parseAuth('claude', { code: 0, out: multi, err: '' }), { known: true, loggedIn: true, method: 'claude.ai' });
+  assert.deepStrictEqual(N.parseAuth('claude', { code: 0, out: 'avviso\n{"loggedIn":false,"authMethod":"none"}', err: '' }), { known: true, loggedIn: false, method: 'none' });
+  assert.deepStrictEqual(N.parseAuth('claude', { code: 1, out: '', err: 'Not logged in. Please run claude auth login' }), { known: true, loggedIn: false, method: '' });
+  assert.deepStrictEqual(N.parseAuth('claude', { code: 0, out: 'Benvenuto!', err: '' }), { known: false });
+});
