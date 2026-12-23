@@ -2,7 +2,7 @@
   "name": "maat-studio",
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "publisher": "diegoiorio",
   "license": "MIT",
   "preview": true,
@@ -190,6 +190,18 @@
           "enumDescriptions": ["Il microfono di Claude Code, in una sessione dedicata che passa il testo al campo senza farlo leggere al modello", "La dettatura di VS Code (sul PC), in un editor accanto"],
           "default": "claude",
           "description": "Con quale microfono dettare nei campi di Maat Studio (il 🎙 nell'angolo del campo)."
+        },
+        "maatStudio.engine": {
+          "type": "string",
+          "enum": ["claude", "codex"],
+          "enumDescriptions": ["Claude Code (Anthropic)", "Codex (OpenAI), in beta: serve Maat 2.2.0 o successivo"],
+          "default": "claude",
+          "description": "L'agente che lavora nelle sessioni delle task e delle specifiche. Si sceglie anche dalla pagina Benvenuto."
+        },
+        "maatStudio.codexPath": {
+          "type": "string",
+          "default": "",
+          "description": "Percorso del programma codex, se non è quello dell'estensione Codex né quello nel PATH."
         },
         "maatStudio.updates": {
           "type": "boolean",

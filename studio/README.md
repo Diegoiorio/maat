@@ -31,7 +31,8 @@ Without the script: download the `.vsix` from the [Releases](https://github.com/
 
 - VS Code 1.85 or later, Git 2.38 or later.
 - Claude Code (the VS Code extension) with a Claude account; the Claude microphone needs a claude.ai sign-in.
-- Maat 2.1.0 or later.
+- Maat 2.1.0 or later; with **Codex** as the engine (beta, `maatStudio.engine`), Maat 2.2.0 or later and the Codex CLI
+  with a ChatGPT sign-in.
 
 ## Beta status
 

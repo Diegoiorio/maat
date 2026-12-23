@@ -676,3 +676,4 @@ a.tlink:hover { text-decoration: underline; }
 .wnote { margin-top: 8px; } .werr { margin-top: 12px; border-color: rgba(248,81,73,.55); }
 .wmanual { margin-top: 18px; } .wmanual summary { cursor: pointer; color: var(--muted); }
 .wlater { text-align: center; margin-top: 10px; }
+.wengine { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 14px; }

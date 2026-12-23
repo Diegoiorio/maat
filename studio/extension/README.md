@@ -14,6 +14,12 @@ In alternativa: scarica il `.vsix` dalle [Releases](https://github.com/Diegoiori
 Maat Studio guarda se c'è una versione nuova e propone «Aggiorna» (si spegne con `maatStudio.updates`; a mano:
 «Maat Studio: Cerca aggiornamenti»).
 
+**Claude Code o Codex.** Nella pagina Benvenuto scegli con quale agente lavori (impostazione `maatStudio.engine`).
+Con **Codex** (beta) le task e le specifiche girano nella CLI di Codex con le skill di Maat 2.2.0; «Prepara tutto»
+installa l'estensione Codex, apre l'accesso con l'account ChatGPT e installa Maat in Codex. Differenze: le specifiche
+riprendono l'ultima sessione della cartella (Codex non permette di sceglierla all'avvio), il microfono nei campi è la
+dettatura di VS Code se Claude Code non c'è, e la guardia di Maat su Codex ferma i comandi rischiosi invece di chiedere.
+
 **Per cominciare basta installare l'estensione.** Al primo avvio si apre la pagina **Benvenuto**: tre passi (Claude
 Code, accesso a Claude, Maat) che si controllano da soli e un solo pulsante, **✦ Prepara tutto**. L'unica cosa che fai tu
 è l'accesso nel browser con il tuo account claude.ai; il resto lo fa l'estensione, saltando quello che c'è già. Se

@@ -1011,8 +1011,8 @@
     // il controllo vero vince: un passo fatto non resta «in corso» per un avviso rimasto indietro
     const state = (k, done) => done === true || live(k).state === 'ok' ? 'ok' : live(k).state === 'run' ? 'run' : done === false ? 'todo' : 'unk';
     const steps = [
-      ['claude', 'Claude Code', st.claude, 'Il motore: lavora nel terminale di VS Code.', 'Lo installo dalle estensioni di VS Code.'],
-      ['login', 'Accesso a Claude', st.login, st.login && st.method && st.method !== 'claude.ai' ? `Fatto con «${st.method}»: per il microfono di Claude serve l'account claude.ai.` : 'Con il tuo account claude.ai: è l\'unica cosa che fai tu, nel browser.', 'Apro il browser e aspetto che tu finisca.'],
+      ['claude', st.engineLabel || 'Claude Code', st.claude, 'Il motore: lavora nel terminale di VS Code.', 'Lo installo dalle estensioni di VS Code.'],
+      ['login', st.loginTitle || 'Accesso a Claude', st.login, st.engine !== 'codex' && st.login && st.method && st.method !== 'claude.ai' ? `Fatto con «${st.method}»: per il microfono di Claude serve l'account claude.ai.` : `Con il tuo account ${st.account || 'claude.ai'}: è l'unica cosa che fai tu, nel browser.`, 'Apro il browser e aspetto che tu finisca.'],
       ['maat', `Maat ${st.maatMin || ''}`, st.maat, st.maat ? `Installato (${st.maatVersion}), per tutti i tuoi progetti.` : st.maatVersion ? `Hai la ${st.maatVersion}: la aggiorno.` : 'Il metodo: piano, revisione indipendente, prova reale.', 'Lo installo per te: nessun file del progetto cambia.'],
     ];
     const ico = { ok: '✓', run: '<span class="spin"></span>', todo: '', unk: '' };
@@ -1022,10 +1022,12 @@
     const main = allOk
       ? `<button class="btn primary big-cta" data-act="newSpec">Scrivi la prima specifica →</button><div class="small muted wnote">Tutto pronto. Puoi anche dettarla: clic in un campo, poi 🎙.</div>`
       : `<button class="btn primary big-cta" data-act="setup"${setupRunning ? ' disabled' : ''}>${setupRunning ? '<span class="spin"></span> Preparo…' : '✦ Prepara tutto'}</button><div class="small muted wnote">Ti chiedo solo l'accesso nel browser. Il resto lo faccio io, saltando quello che c'è già.</div>`;
-    return `<div class="welcome"><div class="wsteps">${cards}${proj}</div>
+    const eng = st.engine === 'codex' ? 'codex' : 'claude';
+    const pickEngine = `<div class="wengine small"><span class="muted">Con quale agente lavori?</span><div class="seg">${[['claude', 'Claude Code'], ['codex', 'Codex (beta)']].map(([k, l]) => `<button class="${k === eng ? 'on' : ''}" data-act="setEngine" data-engine="${k}"${setupRunning ? ' disabled' : ''}>${l}</button>`).join('')}</div></div>`;
+    return `<div class="welcome">${pickEngine}<div class="wsteps">${cards}${proj}</div>
       ${setupError ? `<div class="info small werr">${esc(setupError)}</div>` : ''}
       <div class="wcta">${main}</div>
-      ${allOk ? '' : `<details class="small wmanual"><summary>Preferisco farlo a mano</summary><div class="muted">In un terminale, dopo aver installato Claude Code e fatto l'accesso (claude auth login):</div>${['claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v' + (st.maatMin || '2.1.0') + ' --scope user', 'claude plugin install maat@maat --scope user'].map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">Copia</button></div>`).join('')}</details><div class="wlater"><button class="btn small ghost" data-act="welcomeLater">Più tardi</button></div>`}
+      ${allOk ? '' : `<details class="small wmanual"><summary>Preferisco farlo a mano</summary><div class="muted">In un terminale, dopo aver installato ${esc(st.engineLabel || 'Claude Code')} e fatto l'accesso (${eng === 'codex' ? 'codex login' : 'claude auth login'}):</div>${(st.install || ['claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v' + (st.maatMin || '2.1.0') + ' --scope user', 'claude plugin install maat@maat --scope user']).map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">Copia</button></div>`).join('')}</details><div class="wlater"><button class="btn small ghost" data-act="welcomeLater">Più tardi</button></div>`}
     </div>`;
   }
 
@@ -1252,6 +1254,7 @@
       const action = a.dataset.act, id = a.dataset.id, arg = a.dataset.arg;
       if (action === 'select') { selTask = id; const pp = projOfTask(id); if (pp) selProject = pp.repo; if (a.dataset.tab) dtab = a.dataset.tab; if (a.dataset.view) view = a.dataset.view; else if (!['flow', 'merge', 'prev', 'overview'].includes(view)) view = 'flow'; document.getElementById('detail').__force = true; return render(); }
       if (action === 'setup') { setupRunning = true; setupLive = {}; setupError = ''; act('setup', null, null, proj() ? proj().repo : (projects()[0] || {}).repo || ''); document.getElementById('main').__force = true; return render(); }
+      if (action === 'setEngine') { setupLive = {}; setupError = ''; act('setEngine', null, { engine: a.dataset.engine }, ''); return; }
       if (action === 'welcomeLater') { act('welcomeLater', null, null, ''); view = 'home'; return render(); }
       if (action === 'newSpec') return newStudio(a.dataset.how);
       if (action === 'closeStudio') { const id0 = studio && studio.id; studio = null; if (id0) { selDraft = id0; view = 'draft'; } else view = 'specs'; return render(); }

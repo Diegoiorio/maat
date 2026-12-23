@@ -61,7 +61,7 @@ function fakeVscode(repo, answers) {
       workspaceFolders: [{ uri: Uri.file(repo) }],
       textDocuments: [],
       openTextDocument: async o => mkDoc(String((o && o.content) || '')),
-      getConfiguration: () => ({ get: (k, d) => k === 'claudePath' ? (vscode._config.claudePath !== undefined ? vscode._config.claudePath : 'claude-finto') : k in vscode._config ? vscode._config[k] : d }),
+      getConfiguration: () => ({ update: async (k, v) => { vscode._config[k] = v; }, get: (k, d) => k === 'claudePath' ? (vscode._config.claudePath !== undefined ? vscode._config.claudePath : 'claude-finto') : k in vscode._config ? vscode._config[k] : d }),
       registerTextDocumentContentProvider: () => ({ dispose() {} }),
       createFileSystemWatcher: () => ({ onDidChange() {}, onDidCreate() {}, dispose() {} }),
       onDidChangeWorkspaceFolders: () => ({ dispose() {} }),

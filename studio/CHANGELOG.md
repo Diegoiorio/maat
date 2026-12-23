@@ -3,6 +3,12 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.12.0
+
+- **Codex** as an alternative engine (beta): choose Claude Code or Codex on the welcome page (`maatStudio.engine`). Tasks
+  and specs run in the Codex CLI with Maat's skills (Maat 2.2.0); *Prepara tutto* installs the Codex extension, opens
+  the ChatGPT sign-in and installs Maat in Codex. Claude Code stays the default and is unchanged.
+
 ## 0.11.0
 
 - One-command install: `install.ps1` (Windows) and `install.sh` (macOS, Linux). They find VS Code even when `code` is

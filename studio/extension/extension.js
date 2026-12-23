@@ -11,6 +11,7 @@ const S = require('./lib/studio');
 const R = require('./lib/report');
 const E = require('./lib/env');
 const U = require('./lib/update');
+const N = require('./lib/engine');
 const Q = require('./media/specq');
 
 const PROJECTS_KEY = 'maatStudio.projects';
@@ -98,11 +99,48 @@ async function warnOverlaps(p) {
 
 // Controllo dell'ambiente: Maat, git, claude, comando dei test. Solo letture.
 async function envChecks(p) {
-  const maat = E.maatFor(p.repo);
+  const id = currentEngine(), en = N.engine(id);
+  const maat = maatFor(p.repo);
   const committed = maat.scope === 'project' ? await E.maatCommitted(p.repo, p.base, G.git) : undefined;
-  const cp = claudeExecutable();
+  const cp = agentExe();
   if (!authCache && E.claudeFound(cp) !== false) refreshAuth();
-  return E.checks({ maat, maatCommitted: committed, git: await E.gitVersion(), claude: { path: cp, found: E.claudeFound(cp) }, auth: authCache, testCommand: p.testCommand });
+  const engine = { id, label: en.label, maatMin: en.maatMin, install: N.installCopy(id, E.MAAT_SOURCE) };
+  return E.checks({ maat, maatCommitted: committed, git: await E.gitVersion(), claude: { path: cp, found: E.claudeFound(cp) }, auth: authCache, testCommand: p.testCommand, engine });
+}
+
+// Il motore delle sessioni: Claude Code (predefinito) o Codex, dall'impostazione maatStudio.engine.
+function currentEngine() { return vscode.workspace.getConfiguration('maatStudio').get('engine', 'claude') === 'codex' ? 'codex' : 'claude'; }
+function agentExe(id = currentEngine()) { return id === 'codex' ? codexExecutable() : claudeExecutable(); }
+function onPath(names) {
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) for (const n of names) { if (dir && fs.existsSync(path.join(dir, n))) return path.join(dir, n); }
+  return null;
+}
+function codexExecutable() {
+  const cfg = vscode.workspace.getConfiguration('maatStudio').get('codexPath');
+  if (cfg) return cfg;
+  const ext = vscode.extensions.getExtension('openai.chatgpt');
+  const extDir = process.env.MAAT_STUDIO_VSCODE_EXT_DIR || path.join(require('os').homedir(), '.vscode', 'extensions');
+  const own = (ext && N.bundledBinary('codex', path.dirname(ext.extensionPath))) || N.bundledBinary('codex', extDir);
+  if (own) return own;
+  if (process.platform === 'win32') return onPath(['codex.exe', 'codex.cmd']) || 'codex.exe';
+  return 'codex';
+}
+// Maat per un progetto: per Claude Code dal suo elenco dei plugin; per Codex da «codex plugin list», letto in background.
+let codexMaat = null, codexMaatAsking = false;
+function maatFor(repo) {
+  if (currentEngine() !== 'codex') return E.maatFor(repo);
+  if (!codexMaat) refreshCodexMaat();
+  return codexMaat || {};
+}
+function refreshCodexMaat() {
+  if (codexMaatAsking) return Promise.resolve();
+  codexMaatAsking = true;
+  return runClaude(codexExecutable(), N.listArgs(), 30000).then(r => {
+    codexMaatAsking = false;
+    const was = JSON.stringify(codexMaat);
+    codexMaat = r.ok ? N.parseMaatList(r.out) : {};
+    if (JSON.stringify(codexMaat) !== was) refresh();
+  }, () => { codexMaatAsking = false; });
 }
 
 // ---------------- Claude nei terminali ----------------
@@ -137,25 +175,24 @@ function runClaude(exe, args, timeout = 180000) {
     });
   });
 }
-async function authStatus(exe) {
-  const r = await runClaude(exe, ['auth', 'status', '--json'], 30000);
-  try { const j = JSON.parse(r.out.trim().split('\n').pop()); return { known: true, loggedIn: !!j.loggedIn, method: j.authMethod || '' }; } catch { return { known: false }; }
+async function authStatus(exe, id = currentEngine()) {
+  return N.parseAuth(id, await runClaude(exe, N.authArgs(id), 30000));
 }
 let authCache = null, authAsking = false;
 function refreshAuth() {
   if (authAsking) return;
   authAsking = true;
-  authStatus(claudeExecutable()).then(a => { authAsking = false; const was = JSON.stringify(authCache); authCache = a.known ? a : null; if (JSON.stringify(authCache) !== was) refresh(); }, () => { authAsking = false; });
+  authStatus(agentExe()).then(a => { authAsking = false; const was = JSON.stringify(authCache); authCache = a.known ? a : null; if (JSON.stringify(authCache) !== was) refresh(); }, () => { authAsking = false; });
 }
 
-function openTerminal(key, name, cwd, args, env = {}) {
+function openTerminal(key, name, cwd, args, env = {}, exe = agentExe()) {
   const term = vscode.window.createTerminal({
-    name, cwd, shellPath: claudeExecutable(), shellArgs: args,
+    name, cwd, shellPath: exe, shellArgs: args,
     env: { MAAT_STUDIO_TASK: key, ...env }, iconPath: new vscode.ThemeIcon('hubot'), isTransient: false,
   });
   terminals.set(key, term);
   term.show();
-  out.appendLine(`[${new Date().toLocaleTimeString()}] ${name}: claude ${args.join(' ')} in ${cwd}`);
+  out.appendLine(`[${new Date().toLocaleTimeString()}] ${name}: ${path.basename(exe)} ${args.join(' ')} in ${cwd}`);
   return term;
 }
 
@@ -165,16 +202,15 @@ function alive(key) { const t = terminals.get(key); return t && t.exitStatus ===
 function launchClaude(t, { resume = false, say = null } = {}) {
   const old = alive(t.id);
   if (old) { old.show(); return old; }
-  return openTerminal(t.id, `Maat · ${t.title}`, t.worktree, resume ? ['--continue', ...(say ? [say] : [])] : A.claudeArgs(t));
+  const id = currentEngine();
+  return openTerminal(t.id, `Maat · ${t.title}`, t.worktree, resume ? N.resumeArgs(id, say) : N.taskArgs(id, A.claudeArgs(t)));
 }
 
 // Le bozze girano tutte nella cartella principale, dove l'utente usa anche Claude per conto suo:
 // ognuna ha la sua sessione (--session-id), e si riprende quella (--resume), non «l'ultima della cartella».
 function draftArgs(p, d, { resume = false, say = null } = {}) {
   const rel = path.relative(p.repo, path.join(S.draftWorkDir(p.repo, d.id), 'brief.md')).split(path.sep).join('/');
-  const extra = say ? [say] : [];
-  if (resume) return d.sessionId ? ['--resume', d.sessionId, ...extra] : ['--continue', ...extra];
-  return d.sessionId ? ['--session-id', d.sessionId, `/maat:spec ${rel}`] : [`/maat:spec ${rel}`];
+  return N.draftArgs(currentEngine(), { rel, sessionId: d.sessionId, resume, say });
 }
 
 function launchDraft(p, d, opts = {}) {
@@ -210,6 +246,10 @@ async function voice(project, a) {
     cwd = t.worktree;
   }
   term.show(false);
+  if (currentEngine() === 'codex') {
+    post({ type: 'toast', text: 'In Codex il microfono è /voice (o F8), se la tua versione lo ha. Altrimenti detta nei campi del pannello con 🎙.', ms: 9000 });
+    return refresh();
+  }
   const v = E.voiceSettings(cwd);
   if (v.enabled) { post({ type: 'toast', text: voiceHint(v), ms: 9000 }); return refresh(); }
   await refresh();
@@ -224,7 +264,9 @@ async function voice(project, a) {
 // Si apre un editor accanto con il testo del campo, si avvia la dettatura; «Inserisci» rimanda il testo al campo.
 let dictation = null, dictItem = null;
 async function dictate(a) {
-  const engine = vscode.workspace.getConfiguration('maatStudio').get('dictation', 'claude');
+  let engine = vscode.workspace.getConfiguration('maatStudio').get('dictation', 'claude');
+  // con Codex come motore il microfono di Claude serve solo se Claude Code c'è; altrimenti la dettatura di VS Code
+  if (engine === 'claude' && currentEngine() === 'codex' && !(path.isAbsolute(claudeExecutable()) && fs.existsSync(claudeExecutable()))) engine = 'vscode';
   if (engine !== 'vscode') return claudeDictate(a);
   if (dictation) await finishDictation(false);
   const label = String(a.label || 'Testo').slice(0, 60);
@@ -337,7 +379,7 @@ async function claudeDictate(a) {
   if (!term) {
     const p = findProject(a.project) || model.projects[0];
     const cwd = p ? p.repo : (vscode.workspace.workspaceFolders || [])[0] ? vscode.workspace.workspaceFolders[0].uri.fsPath : require('os').homedir();
-    term = openTerminal(VOICE_KEY, 'Maat · Microfono di Claude', cwd, micArgs(files.settings), { MAAT_STUDIO_VOICE_OUT: files.out });
+    term = openTerminal(VOICE_KEY, 'Maat · Microfono di Claude', cwd, micArgs(files.settings), { MAAT_STUDIO_VOICE_OUT: files.out }, claudeExecutable());
     fresh = true;
   }
   term.show(false);
@@ -350,13 +392,14 @@ function micStop() { micTarget = null; if (micItem) micItem.hide(); post({ type:
 
 // I tre passi per cominciare: true fatto, false da fare, null non ancora noto (l'accesso si legge in background).
 function setupState(projects) {
-  const exe = claudeExecutable();
+  const id = currentEngine(), en = N.engine(id);
+  const exe = agentExe(id);
   const claude = authCache ? true : path.isAbsolute(exe) ? fs.existsSync(exe) : null;
   const login = authCache ? !!authCache.loggedIn : claude === false ? false : null;
-  const m = E.maatFor(projects[0] ? projects[0].repo : '');
-  const maat = !!m.version && E.cmpVer(m.version, E.MAAT_MIN) >= 0;
+  const m = maatFor(projects[0] ? projects[0].repo : '');
+  const maat = !!m.version && E.cmpVer(m.version, en.maatMin) >= 0;
   const project = projects.length > 0;
-  return { claude, login, maat, maatVersion: m.version || '', maatMin: E.MAAT_MIN, project, method: authCache ? authCache.method : '', ready: claude === true && login === true && maat && project };
+  return { engine: id, engineLabel: en.label, account: en.account, loginTitle: en.loginTitle, install: N.installCopy(id, E.MAAT_SOURCE), claude, login, maat, maatVersion: m.version || '', maatMin: en.maatMin, project, method: authCache ? authCache.method : '', ready: claude === true && login === true && maat && project };
 }
 // Al primo avvio, se manca qualcosa, la pagina «Benvenuto» si apre da sola: una volta per sessione, mai dopo «Più tardi».
 let welcomeDone = false;
@@ -416,7 +459,7 @@ function waitLogin(exe, token, ms = 10 * 60000) {
     const t0 = Date.now();
     const tick = async () => {
       if (token && token.isCancellationRequested) return resolve(null);
-      const a = await authStatus(exe);
+      const a = await authStatus(exe, currentEngine());
       if (a.known && a.loggedIn) return resolve(a);
       if (Date.now() - t0 > ms) return resolve(null);
       setTimeout(tick, every);
@@ -428,25 +471,26 @@ async function setupAll(repo) {
   const p = findProject(repo) || model.projects[0];
   const done = [];
   const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Maat Studio · Prepara tutto', cancellable: true }, async (prog, token) => {
-    // 1. Claude Code
+    // 1. Il motore: Claude Code o Codex, con la sua estensione di VS Code
+    const id = currentEngine(), en = N.engine(id);
     const step = (k, state, text) => post({ type: 'setupStep', step: k, state, text: text || '' });
-    let exe = claudeExecutable();
+    let exe = agentExe(id);
     step('claude', 'run');
     if (!await claudeWorks(exe)) {
-      prog.report({ message: 'installo Claude Code…' });
-      try { await vscode.commands.executeCommand('workbench.extensions.installExtension', 'anthropic.claude-code'); } catch (e) { return { error: `Non sono riuscito a installare Claude Code (${e.message}). Installalo dalle estensioni di VS Code, poi premi di nuovo «Prepara tutto».` }; }
-      exe = claudeExecutable();
-      if (!await claudeWorks(exe)) return { error: 'Claude Code è installato, ma non trovo ancora claude: ricarica la finestra di VS Code e premi di nuovo «Prepara tutto».' };
-      done.push('Claude Code installato');
+      prog.report({ message: `installo ${en.label}…` });
+      try { await vscode.commands.executeCommand('workbench.extensions.installExtension', en.ext); } catch (e) { return { error: `Non sono riuscito a installare ${en.label} (${e.message}). Installalo dalle estensioni di VS Code, poi premi di nuovo «Prepara tutto».` }; }
+      exe = agentExe(id);
+      if (!await claudeWorks(exe)) return { error: id === 'codex' ? 'L\'estensione Codex è installata, ma non trovo il programma codex: installa la CLI di Codex (vedi la sua documentazione) o indica il percorso in maatStudio.codexPath, poi premi di nuovo «Prepara tutto».' : 'Claude Code è installato, ma non trovo ancora claude: ricarica la finestra di VS Code e premi di nuovo «Prepara tutto».' };
+      done.push(`${en.label} installato`);
     }
     step('claude', 'ok');
     // 2. Accesso
     step('login', 'run');
-    let au = await authStatus(exe);
+    let au = await authStatus(exe, id);
     if (!au.known || !au.loggedIn) {
       step('login', 'run', 'Accedi nel browser che si è aperto, poi torna qui');
-      prog.report({ message: 'accedi a Claude nel browser che si apre, poi torna qui…' });
-      openTerminal('login', 'Maat · Accesso a Claude', p ? p.repo : require('os').homedir(), ['auth', 'login', '--claudeai']);
+      prog.report({ message: `accedi con l'account ${en.account} nel browser che si apre, poi torna qui…` });
+      openTerminal('login', `Maat · ${en.loginTitle}`, p ? p.repo : require('os').homedir(), N.loginArgs(id), {}, exe);
       au = await waitLogin(exe, token);
       if (!au) return { error: token.isCancellationRequested ? 'Interrotto: l\'accesso non è stato fatto.' : 'L\'accesso non è arrivato entro 10 minuti: premi di nuovo «Prepara tutto».' };
       const t = alive('login'); if (t) t.dispose();
@@ -456,18 +500,21 @@ async function setupAll(repo) {
     step('login', 'ok');
     step('maat', 'run');
     // 3. Maat
-    const need = r => { const m = E.maatFor(r); return !m.version || E.cmpVer(m.version, E.MAAT_MIN) < 0; };
+    const need = r => { const m = maatFor(r); return !m.version || E.cmpVer(m.version, en.maatMin) < 0; };
     const repoOf = p ? p.repo : '';
+    if (id === 'codex') { codexMaat = null; await refreshCodexMaat(); }
     if (need(p ? p.repo : '')) {
-      prog.report({ message: `installo Maat ${E.MAAT_MIN}…` });
-      const mk = await runClaude(exe, ['plugin', 'marketplace', 'add', E.MAAT_SOURCE, '--scope', 'user', '--json']);
-      const ins = await runClaude(exe, ['plugin', 'install', 'maat@maat', '--scope', 'user', '--json']);
+      prog.report({ message: `installo Maat ${en.maatMin}…` });
+      const [mkArgs, insArgs] = N.installMaat(id, E.MAAT_SOURCE);
+      const mk = await runClaude(exe, mkArgs);
+      const ins = await runClaude(exe, insArgs);
       E._reset();
+      if (id === 'codex') { codexMaat = null; await refreshCodexMaat(); }
       if (need(repoOf)) {
         const why = (ins.err || ins.out || mk.err || mk.out).trim().split('\n').slice(-2).join(' ');
         return { error: `Maat non risulta installato (${why || 'nessun messaggio'}). Prova i comandi a mano dall'avviso «Prima di cominciare».` };
       }
-      done.push(`Maat ${E.maatFor(repoOf).version} installato`);
+      done.push(`Maat ${maatFor(repoOf).version} installato`);
     }
     step('maat', 'ok');
     return { ok: true };
@@ -475,7 +522,7 @@ async function setupAll(repo) {
   E._reset();
   await refresh();
   if (result.error) { post({ type: 'setupStep', step: 'error', state: 'err', text: result.error }); vscode.window.showWarningMessage(result.error); return; }
-  const mic = authCache && authCache.method && authCache.method !== 'claude.ai' ? ' Il microfono di Claude chiede l\'account claude.ai.' : '';
+  const mic = currentEngine() === 'claude' && authCache && authCache.method && authCache.method !== 'claude.ai' ? ' Il microfono di Claude chiede l\'account claude.ai.' : '';
   post({ type: 'toast', text: (done.length ? `Pronto: ${done.join(' · ')}.` : 'Era già tutto pronto.') + mic, ms: 7000 });
 }
 
@@ -810,8 +857,15 @@ async function onMessage(m) {
     case 'dictate': return dictate(a);
     case 'setTestCommand': return setTestCommand(m.project);
     case 'copy': await vscode.env.clipboard.writeText(String(a.text || '')); post({ type: 'toast', text: 'Copiato: incollalo in un terminale' }); return;
-    case 'envRecheck': E._reset(); authCache = null; return refresh();
+    case 'envRecheck': E._reset(); authCache = null; codexMaat = null; return refresh();
     case 'setup': return setupAll(m.project);
+    case 'setEngine': {
+      const id = (a && a.engine) === 'codex' ? 'codex' : 'claude';
+      await vscode.workspace.getConfiguration('maatStudio').update('engine', id, vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : true);
+      authCache = null; codexMaat = null; E._reset();
+      post({ type: 'toast', text: `Motore: ${N.engine(id).label}. Le task nuove partono con questo; quelle aperte restano dove sono.` });
+      return refresh();
+    }
     case 'welcomeLater': await ctx.globalState.update('maatStudio.welcomeLater', true); return;
   }
   const { p, t } = findTask(m.project, m.id);
@@ -884,7 +938,7 @@ async function onMessage(m) {
     case 'review': {
       A.writeStatus(t.worktree, { ...(t.status || {}), step: 'review', state: 'running', note: 'Revisione indipendente in corso' });
       const term = launchClaude(t, { resume: !terminals.get(t.id) });
-      term.sendText('/maat:review', true);
+      term.sendText(N.prompt(currentEngine(), '/maat:review'), true);
       return refresh();
     }
     case 'markDone': A.writeStatus(t.worktree, { step: 'done', state: 'done', note: 'Segnata fatta a mano' }); return refresh({ simulate: true });
