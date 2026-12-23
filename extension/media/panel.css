@@ -633,6 +633,7 @@ a.tlink:hover { text-decoration: underline; }
 .focus-end { text-align: center; }
 .fbody:has(> .aform) { background: none; border: 0; padding: 0; }
 
+#side [role="button"]:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 /* Revisione UX 0.5: niente testi che spingono fuori le colonne, badge su una riga, numeri a griglia quando stringe */
 .mini .grow, .row .grow { min-width: 0; }
 .ikind { white-space: nowrap; }

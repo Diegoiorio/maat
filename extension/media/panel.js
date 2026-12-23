@@ -190,6 +190,7 @@
   function waitingSince(it) {
     const x = it.task ? task(it.task) : draft(it.draft);
     if (!x) return null;
+    if (it.kind === 'idle' && x.idleMin) return Date.now() - x.idleMin * 60000; // come «ferma da N min»
     const want = { question: 'waiting', dquestion: 'waiting', merge: 'done', dready: 'done', stop: 'stopped' }[it.kind];
     const ev = [...(x.events || [])].reverse().find(e => e.type === 'status' && (e.state === want || (want === 'done' && e.step === 'done')));
     return ev ? ev.at : x.updated || x.created || null;
@@ -229,6 +230,8 @@
     }).join('');
     h += `<button class="btn small add" data-act="addProject"${tipAttr('Aggiungi progetto', 'Scegli la cartella di un repository git. Le sue task compariranno qui.')}>+ Progetto</button>`;
     setHTML(document.getElementById('side'), h);
+    // Raggiungibili con Tab e attivabili con Invio, come pulsanti.
+    for (const el of document.querySelectorAll('#side .row, #side .nav')) { el.tabIndex = 0; el.setAttribute('role', 'button'); }
   }
 
   // ---------- intestazione ----------
@@ -1009,6 +1012,7 @@
   function rerenderDetailOrMain() { document.getElementById('main').__force = true; document.getElementById('detail').__force = true; render(); }
 
   document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && e.target && e.target.getAttribute && e.target.getAttribute('role') === 'button' && e.target.tagName !== 'BUTTON') { e.preventDefault(); e.target.click(); return; }
     if (e.key === 'Escape') { if (document.getElementById('modal').innerHTML) { document.getElementById('modal').innerHTML = ''; return; } }
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       if (view === 'studio' && studio) { e.preventDefault(); studioGo(); return; }
