@@ -16,9 +16,20 @@ Maat Studio guarda se c'è una versione nuova e propone «Aggiorna» (si spegne 
 
 **Claude Code o Codex.** Nella pagina Benvenuto scegli con quale agente lavori (impostazione `maatStudio.engine`).
 Con **Codex** (beta) le task e le specifiche girano nella CLI di Codex con le skill di Maat 2.2.0; «Configura automaticamente»
-installa l'estensione Codex, apre l'accesso con l'account ChatGPT e installa Maat in Codex. Differenze: le specifiche
-riprendono l'ultima sessione della cartella (Codex non permette di sceglierla all'avvio), il microfono nei campi è la
+installa l'estensione Codex, apre l'accesso con l'account ChatGPT e installa Maat in Codex. Sessioni, attività e token
+di Codex si leggono dai suoi file locali (vedi «Sessioni di Codex»). Differenze: il microfono nei campi è la
 dettatura di VS Code se Claude Code non c'è, e la guardia di Maat su Codex ferma i comandi rischiosi invece di chiedere.
+
+**Lingua.** L'interfaccia è in inglese; in Configurazione scegli «Italiano» (impostazione `maatStudio.language`).
+
+**Installato a mano?** «↻ Ricontrolla» in Configurazione (o il comando «Maat Studio: Ricontrolla l'installazione»)
+rilegge programma, accesso e Maat e dice cosa risulta; da lì cambi anche il motore in uso con «Usa questo».
+
+**Claude Code nativo o Maat Assurance.** Le task partono per default con **Claude Code** com'è, ognuna nella sua
+cartella e nel suo ramo: a fine turno il pannello dice che tocca a te (rivedi, chiedi altro o «Segna fatta»), e Maat non
+serve. **Maat Assurance** aggiunge piano, revisione indipendente, prova reale e registro: la scegli per una task quando
+la crei, o come predefinita in Configurazione (impostazione `maatStudio.taskMode`). Le specifiche guidate (domande,
+brainstorming) usano Maat.
 
 **Per cominciare basta installare l'estensione.** Al primo avvio si apre la pagina **Benvenuto**: tre passi (Claude
 Code, accesso a Claude, Maat) che si controllano da soli e un solo pulsante, **✦ Configura automaticamente**. L'unica cosa che fai tu
@@ -44,7 +55,9 @@ nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimand
   e scegliere le idee. Si invia con **Invia a Claude** o Ctrl+Invio.
 - **Ogni task ha:**
   - un suo ramo, un suo worktree e un terminale con Claude e `/maat:change`;
-  - la percentuale di completamento, la fase e il punto del piano su cui lavora adesso;
+  - la percentuale di completamento, la fase e il punto del piano su cui lavora adesso. La barra dice da dove viene il
+    numero: **piena** se è osservato (voci del piano spuntate, valore scritto da Maat, task fatta), **tratteggiata e
+    con «≈»** se è stimato dalla fase. In Claude Code nativo senza piano non c'è percentuale: c'è l'ultima attività;
   - i file toccati con le righe +/−, i commit, i test (con lo storico) e la cronologia.
 - **Più progetti insieme.** La pagina **Tutti i progetti** mostra la percentuale di ogni progetto, «Da fare per te» e
   l'attività recente.
@@ -80,9 +93,13 @@ nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimand
 - **Voce in ogni campo.** Nell'angolo di ogni campo c'è 🎙: clic, parla, clic di nuovo (o Invio) e il testo arriva nel
   campo, in coda a quello che c'è. Esc annulla. Mentre ascolta il campo pulsa in rosso, mentre trascrive è azzurro.
   Il microfono si sceglie in Configurazione («🎙 Microfono nei campi», impostazione `maatStudio.dictation`):
-  - **Automatico** (predefinito): segue il motore in uso. Claude → microfono di Claude, Codex → OpenAI; se non si può, la
+  - **Dal vivo** (predefinito se c'è Chrome o Edge): una finestrella «Microfono di Maat» ascolta con il riconoscimento
+    vocale del browser e il testo compare nel campo mentre parli (grigio finché è provvisorio). La finestrella si apre
+    una volta e si riusa; Fine o Invio chiude, Esc rimette il campo com'era. Parla con Maat Studio solo in locale
+    (127.0.0.1, con una chiave casuale) e ha un profilo suo, dove resta il permesso del microfono. Gratuita.
+  - **Automatico**: dal vivo se c'è un browser; altrimenti segue il motore in uso. Claude → microfono di Claude, Codex → OpenAI; se non si può, la
     dettatura di Windows (altrove quella di VS Code), e il pannello dice perché.
-  - **Claude**: la dettatura di Claude Code, pilotata in una sessione nascosta (modalità *tap*). Un aggancio (hook
+  - **Claude**: la dettatura di Claude Code, pilotata in una sessione nascosta (modalità *tap*); niente parole dal vivo, Claude Code le mostra solo nel suo terminale. Un aggancio (hook
     `UserPromptSubmit`) passa il testo a Maat Studio e blocca il messaggio: il modello non lo legge, nessun token.
     Serve l'accesso con l'account claude.ai.
   - **OpenAI**: registra sul PC e trascrive con `gpt-transcribe` usando la tua chiave API, conservata nel portachiavi di
@@ -109,6 +126,9 @@ nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimand
   - **Riprendi tutte** riapre insieme le sessioni chiuse;
   - **Unisci tutte le pronte** unisce le task fatte nell'ordine proposto, salta quelle con i test rossi e si ferma al
     primo problema;
+  - **Prova insieme** unisce le task pronte in una cartella temporanea ed esegue lì i test: trova i problemi che
+    nascono solo dall'unione, anche senza conflitti, senza toccare il ramo principale né le task. «Unisci tutte» la
+    propone prima di unire due o più task, e con i test rossi insieme non unisce nulla;
   - i test partono da soli quando una task è fatta (`maatStudio.autoTests`);
   - **Anteprima** nello studio mostra il testo esatto che riceverà Claude.
 
@@ -131,13 +151,66 @@ nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimand
 4. La specifica scritta da Claude si rilegge, e si ritocca nell'editor se serve. Poi **Fanne una task**.
 5. **Test** esegue il comando dei test del progetto nel worktree della task. Il comando si riconosce da solo (npm,
    pytest, go, cargo, maven, gradle…) o si sceglie nelle impostazioni del progetto.
+   - **Più suite di verifica**: dal pulsante del comando si aggiungono altre suite (frontend, backend, integrazione,
+     end-to-end, build…), proposte dai file del progetto con il motivo (script `test`, `test:e2e`, `build` di
+     package.json, pytest, go test, cargo test…) o scritte a mano; clic su una suite per rinominarla, cambiarne il
+     comando, disattivarla o toglierla. Senza suite aggiunte vale il solo comando dei test, come prima.
+   - Ogni suite ha il suo esito, legato al codice provato: nella task una chip per suite (✓ verde, ✕ rossa, ↻ da rifare,
+     ○ non eseguita); clic sulla chip per eseguire solo quella. La task è verde solo se tutte le suite che decidono
+     sono verdi su questo codice.
+   - Una suite lunga (end-to-end) si può segnare **solo a richiesta**: non parte da sola e non blocca l'unione, ma si
+     vede che non è stata eseguita. La prova insieme esegue le stesse suite sul codice unito.
 6. Quando una task è **fatta**, premi **Unisci…**:
    - prima controlla la cartella principale e simula l'unione;
    - poi chiede conferma;
    - salva in un commit le modifiche della task e fa `git merge --no-ff` nel ramo principale.
 
+### Issue di GitHub
+
+Se il progetto ha un remote su GitHub, accanto a **Ricevi** e **Invia** c'è **# Issue** (anche in **Cerca**, Ctrl+K):
+elenca le Issue aperte (fino a 50) e fa una task da quella che scegli, con la modalità predefinita. Titolo e corpo
+diventano la richiesta; il titolo della task comincia con `#N` e i commit dell'unione dicono `Refs #N`. L'Issue non si
+chiude né si modifica.
+
+Dopo la Issue si sceglie **Task subito** (la prima scelta) oppure **Specifica prima**: in quel caso nasce una bozza di
+specifica con il titolo e il testo della Issue, che completi tu o fai completare a Claude come le altre. Quando la bozza
+diventa una task, il riferimento alla Issue passa alla task (quindi `Refs #N` all'unione).
+
+**Pull request collegate.** Nel dettaglio di una task (o di una bozza) nata da una Issue c'è la riga «Issue #N · PR
+collegate»: col clic Maat Studio chiede a GitHub le PR che citano la Issue (la sua cronologia, eventi
+«cross-referenced») e, se il ramo della task è pubblicato sul remote, quelle aperte da quel ramo. Ognuna compare come
+«PR #M (aperta / unita / chiusa)»; i link si aprono nel browser. Nelle task senza Issue di un progetto GitHub la riga
+mostra solo le PR del ramo. GitHub si interroga solo a richiesta (il risultato resta valido un minuto), mai a ogni
+aggiornamento del pannello; se non risponde, la riga lo dice e offre «Riprova».
+
+Le Issue si leggono con la CLI `gh`, se c'è ed è autenticata; altrimenti con l'API pubblica di GitHub, usando il token
+che git ha già salvato per github.com (helper di credenziali), se c'è. Il token non si mostra e non si salva. Senza
+token funziona solo per i repository pubblici, entro il limite di richieste di GitHub.
+
 Se chiudi VS Code mentre Claude aspetta, le risposte non si perdono. Al prossimo invio Maat Studio riapre la sessione
 giusta e Claude le legge. Ogni specifica ha la sua sessione di Claude.
+
+### Token
+
+Nella **Panoramica** di un progetto il riquadro **Token** mostra i token usati oggi, negli ultimi 7 giorni e in tutto,
+le task (e specifiche) che ne hanno usati di più, e due righe **per modello** e **per motore** (Claude Code / Codex).
+I numeri vengono dai file locali delle sessioni: i trascritti di Claude Code e i file `rollout-*.jsonl` di Codex
+(ingresso, generati, letture in cache; per Codex il ragionamento è dentro i generati). Un riepilogo per sessione, con
+motore e modello, resta in `usage.json`, anche dopo l'unione della task o se il trascritto sparisce. Nessun prezzo: con
+un abbonamento il costo non dipende dai token. Una sessione già avviata quando Maat Studio la vede per la prima volta
+conta tutta nel giorno della sua ultima attività; da lì in poi la crescita va nel giorno in cui si vede. Una sessione
+conta tutta sotto l'ultimo modello usato.
+
+### Sessioni di Codex
+
+Codex salva ogni sessione in `~/.codex/sessions/AAAA/MM/GG/rollout-*.jsonl` (o sotto `$CODEX_HOME`); la prima riga dice
+l'id e la cartella di lavoro. Maat Studio guarda le cartelle degli ultimi 14 giorni e prende, per ogni task, la sessione
+più recente nata nel suo worktree; la annota in `.maat/studio/codex-session.json` della task, così la ritrova anche
+dopo. «Riprendi» apre `codex resume <id>` di quella sessione; per le specifiche, la sessione della cartella principale
+che nomina il brief della bozza. Solo se non se ne trova nessuna si usa `codex resume --last` (l'ultima sessione di
+Codex, anche di un altro progetto) e lo si scrive nel canale «Maat Studio». Dallo stesso file vengono la scheda
+**Dal vivo** (comandi, file modificati, piano di Codex), i token e il modello. Il formato del file è interno a Codex:
+le righe che non si capiscono si saltano.
 
 ## Dove scrive
 
@@ -146,7 +219,8 @@ giusta e Claude le legge. Ogni specifica ha la sua sessione di Claude.
   - `drafts/`: le bozze;
   - `activity.jsonl`: la cronologia;
   - `tests/`: gli ultimi esiti dei test;
-  - `settings.json`: il comando dei test e le regole del progetto.
+  - `usage.json`: i token di ogni sessione, per giorno (ultimi 31 giorni);
+  - `settings.json`: il comando dei test (o le suite, `testSuites`) e le regole del progetto.
 - In `.maat/status.json` e `.maat/studio/`, in ogni worktree: lo stato scritto da Maat, la specifica e le risposte. Sono
   esclusi da git tramite `info/exclude`, senza toccare `.gitignore`.
 - I worktree stanno accanto alla cartella del progetto: `<progetto>-<nome-task>`.

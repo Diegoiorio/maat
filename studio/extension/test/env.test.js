@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Controllo dell'ambiente: Maat installato e in che versione, ambito, git, claude, comando dei test.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -44,8 +45,8 @@ test('controlli: cosa manca, dal più grave, con il comando per sistemarlo', () 
   const none = E.checks({ ...ok, maat: { version: null, others: [{}] } });
   assert.deepStrictEqual(keys(none), ['error:maat']);
   assert.match(none[0].text, /solo per un'altra cartella/);
-  assert.deepStrictEqual(none[0].copy, ['claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.1.0 --scope user', 'claude plugin install maat@maat --scope user'], 'prima scelta: per te');
-  assert.deepStrictEqual(none[0].team, ['claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.1.0 --scope project', 'claude plugin install maat@maat --scope project'], 'alternativa: per il team');
+  assert.deepStrictEqual(none[0].copy, ['claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.2.0 --scope user', 'claude plugin install maat@maat --scope user'], 'prima scelta: per te');
+  assert.deepStrictEqual(none[0].team, ['claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.2.0 --scope project', 'claude plugin install maat@maat --scope project'], 'alternativa: per il team');
   assert.deepStrictEqual(keys(E.checks({ ...ok, maat: { version: '1.10.0', scope: 'user' } })), ['error:maat-old']);
   assert.deepStrictEqual(keys(E.checks({ ...ok, maat: { version: '2.0.2', scope: 'user' } })), ['warn:maat-old']);
   assert.deepStrictEqual(keys(E.checks({ ...ok, maat: { version: '2.1.0', scope: 'project' }, maatCommitted: true })), []);

@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Seconda proposta: stessa richiesta in un worktree suo; fuori dall'ordine di unione e dai file in comune;
 // «Tieni questa» unisce la scelta e scarta le altre; una proposta superata compare come da scartare.
 const test = require('node:test');
@@ -8,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const Module = require('module');
 const { execFileSync } = require('child_process');
-const { fakeVscode } = require('./helpers');
+const { fakeVscode, taskArgs } = require('./helpers');
 const A = require('../lib/actions');
 const M = require('../lib/model');
 const S = require('../lib/studio');
@@ -75,7 +76,7 @@ test('proposte: fuori dall\'ordine e dai file in comune; Tieni questa unisce e s
     assert.ok(byTitle('Coupon · proposta 1'), 'anche la prima si chiama «proposta 1»');
     assert.ok(two, 'creata la seconda proposta');
     const term = f.terminals.find(t => t.creationOptions.name === 'Maat · Coupon · proposta 2');
-    assert.ok(term && /^\/maat:change Coupon — /.test(term.creationOptions.shellArgs[0]), 'Claude avviato con la nota');
+    assert.ok(term && /^\/maat:change Coupon — /.test(taskArgs(term.creationOptions.shellArgs)[0]), 'Claude avviato con la nota');
     await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'IVA', mode: 'change', start: 'go' } });
     // stesse modifiche allo stesso file: per due proposte è normale, per un'altra task no
     for (const t of [one, two, byTitle('IVA')]) fs.writeFileSync(path.join(t.worktree, 'cart.js'), `${t.title}\n`);

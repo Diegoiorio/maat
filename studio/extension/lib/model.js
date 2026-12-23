@@ -5,6 +5,9 @@ const path = require('path');
 const G = require('./git');
 const S = require('./studio');
 const SS = require('./sessions');
+const CX = require('./codex');
+const { L } = require('../media/i18n');
+const L_ = L; // dove una variabile locale si chiama L (la sessione dal vivo)
 
 const STEPS = ['plan', 'code', 'review', 'try', 'done'];
 const STATE_MAP = { running: 'run', waiting: 'you', stopped: 'stop', done: 'done' };
@@ -12,17 +15,105 @@ const STATE_MAP = { running: 'run', waiting: 'you', stopped: 'stop', done: 'done
 // ---------- registro delle task (nella cartella git comune, quindi uguale per tutti i worktree) ----------
 async function registryPath(repo) { return path.join(await G.commonDir(repo), 'maat-studio', 'tasks.json'); }
 
-async function loadRegistry(repo) {
-  try { const j = JSON.parse(fs.readFileSync(await registryPath(repo), 'utf8')); return Array.isArray(j.tasks) ? j : { tasks: [] }; }
+// Più finestre di VS Code (e più azioni nella stessa) leggono e riscrivono il registro: ognuna salva solo quello che ha
+// cambiato lei. Al salvataggio, sotto un lucchetto breve, si rilegge il file e si fonde a tre vie (come l'avevo letto,
+// come l'ho cambiato, come è adesso): campi cambiati da me → i miei; gli altri → quelli del file; task aggiunte da altri
+// restano; quelle tolte da me o da altri spariscono.
+function readRegistryFile(p) {
+  try { const j = JSON.parse(fs.readFileSync(p, 'utf8')); return Array.isArray(j.tasks) ? j : { tasks: [] }; }
   catch { return { tasks: [] }; }
+}
+const snapshot = reg => new Map(reg.tasks.map(t => [t.id, JSON.stringify(t)]));
+function remember(reg) { Object.defineProperty(reg, '_base', { value: snapshot(reg), enumerable: false, writable: true, configurable: true }); return reg; }
+
+async function loadRegistry(repo) { return remember(readRegistryFile(await registryPath(repo))); }
+
+function mergeRegistry(reg, disk) {
+  const base = reg._base || new Map();
+  const diskById = new Map(disk.tasks.map(t => [t.id, t]));
+  const mine = new Set(reg.tasks.map(t => t.id));
+  const kept = [];
+  for (const t of reg.tasks) {
+    const b = base.has(t.id) ? JSON.parse(base.get(t.id)) : null;
+    const d = diskById.get(t.id);
+    if (b && !d) continue; // tolta da un'altra finestra
+    if (b && d) {
+      for (const k of new Set([...Object.keys(d), ...Object.keys(b), ...Object.keys(t)])) {
+        const changedByMe = JSON.stringify(t[k]) !== JSON.stringify(b[k]);
+        if (!changedByMe) { if (k in d) t[k] = d[k]; else delete t[k]; }
+      }
+    }
+    kept.push(t);
+  }
+  // aggiunte da altri dopo la mia lettura (non le ho mai viste, quindi non le ho tolte io)
+  for (const d of disk.tasks) if (!mine.has(d.id) && !base.has(d.id)) kept.push(d);
+  reg.tasks.splice(0, reg.tasks.length, ...kept);
+  return reg;
+}
+
+// Lucchetto con una cartella (mkdir è atomico anche su Windows); scade da solo se chi lo teneva è sparito.
+function withFileLock(lock, fn, { waitMs = 4000, staleMs = 15000 } = {}) {
+  const until = Date.now() + waitMs;
+  let held = false;
+  for (;;) {
+    try { fs.mkdirSync(lock); held = true; break; } catch (e) {
+      if (e.code !== 'EEXIST') break; // cartella non creabile: si procede senza
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > staleMs) { fs.rmdirSync(lock); continue; } } catch { continue; }
+      if (Date.now() > until) break; // meglio salvare che bloccare il pannello
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try { return fn(); } finally { if (held) { try { fs.rmdirSync(lock); } catch { /* già tolto */ } } }
+}
+
+// Operazioni lunghe visibili a tutte le finestre di VS Code (test, prova insieme, unioni): un file per operazione con il
+// processo che la fa. Vale finché quel processo è vivo (e al massimo qualche ora, per un riavvio con lo stesso pid).
+const BUSY_MAX_MS = 3 * 60 * 60 * 1000;
+async function busyDir(repo) { return path.join(await G.commonDir(repo), 'maat-studio', 'busy'); }
+const busyFile = (dir, key) => path.join(dir, `${String(key).replace(/[^\w.-]/g, '_')}.json`);
+function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+function busyValid(j) { return j && j.pid && Date.now() - (j.at || 0) < BUSY_MAX_MS && pidAlive(j.pid); }
+// Restituisce { ok: true, release } oppure { ok: false, by } se la fa già un'altra finestra.
+async function claimBusy(repo, key, what = '') {
+  const dir = await busyDir(repo);
+  fs.mkdirSync(dir, { recursive: true });
+  const f = busyFile(dir, key);
+  const mine = { pid: process.pid, at: Date.now(), what };
+  for (let i = 0; i < 2; i++) {
+    try { fs.writeFileSync(f, JSON.stringify(mine), { flag: 'wx' }); return { ok: true, release: () => { try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (j.pid === process.pid && j.at === mine.at) fs.unlinkSync(f); } catch { /* già tolto */ } } }; }
+    catch (e) {
+      if (e.code !== 'EEXIST') return { ok: true, release: () => {} }; // non scrivibile: si procede come prima
+      let j = null; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* a metà scrittura o rotto */ }
+      if (busyValid(j) && j.pid !== process.pid) return { ok: false, by: j };
+      try { fs.unlinkSync(f); } catch { /* tolto da altri */ }
+    }
+  }
+  return { ok: false, by: null };
+}
+// Le operazioni in corso in altre finestre (le chiavi), per il pannello.
+async function busyElsewhere(repo) {
+  const out = [];
+  try {
+    const dir = await busyDir(repo);
+    for (const n of fs.readdirSync(dir)) {
+      if (!n.endsWith('.json')) continue;
+      let j = null; try { j = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); } catch { continue; }
+      if (busyValid(j) && j.pid !== process.pid) out.push(n.slice(0, -5));
+    }
+  } catch { /* nessuna */ }
+  return out;
 }
 
 async function saveRegistry(repo, reg) {
   const p = await registryPath(repo);
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  const tmp = p + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(reg, null, 2));
-  fs.renameSync(tmp, p);
+  withFileLock(p + '.lock', () => {
+    mergeRegistry(reg, readRegistryFile(p));
+    const tmp = `${p}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(reg, null, 2));
+    fs.renameSync(tmp, p);
+    remember(reg);
+  });
 }
 
 // Esclude i file di lavoro di Maat Studio da git, per tutti i worktree, senza toccare .gitignore.
@@ -78,28 +169,44 @@ function derivePhases({ status, record, alive, waitingFor, merged }) {
 
 function stateText(t) {
   const s = t.status || {};
-  if (t.st === 'merged') return 'Unita in ' + t.base;
-  if (t.st === 'block' && t.startError) return `Non è partita: ${t.startError}`;
-  if (t.st === 'block') return `Aspetta che sia unita «${t.waitingForTitle}»`;
-  if (t.st === 'done') return 'Fatta · pronta da unire';
-  if (t.st === 'stop' && !t.alive && !(s.state === 'stopped')) return 'Sessione di Claude chiusa';
+  if (t.st === 'merged') return L('Unita in {0}', t.base);
+  if (t.st === 'block' && t.startError) return L('Non è partita: {0}', t.startError);
+  if (t.st === 'block') return L('Aspetta che sia unita «{0}»', t.waitingForTitle);
+  if (t.st === 'done') return L('Fatta · pronta da unire');
+  if (t.st === 'stop' && !t.alive && !(s.state === 'stopped')) return L('Sessione di Claude chiusa');
   if (s.note) return s.note;
-  return { run: 'Claude sta lavorando', you: 'Aspetta la tua risposta', stop: 'Ferma' }[t.st] || '';
+  return { run: L('Claude sta lavorando'), you: L('Aspetta la tua risposta'), stop: L('Ferma') }[t.st] || '';
 }
 
 // ---------- la sessione di Claude dal suo trascritto ----------
-function safeLive(cwd, sessionId) { try { return SS.read(cwd, { sessionId }); } catch { return null; } }
+function safeLive(cwd, sessionId, file = null) { try { return SS.read(cwd, { sessionId, file }); } catch { return null; } }
+// Codex: la sessione trovata per cartella (e annotata nella cartella della task), nella stessa forma.
+function codexLive(wt) { try { return CX.read(wt, { store: CX.taskStore(wt) }); } catch { return null; } }
+// Scritti dagli agganci di Claude Code nella cartella della task (fuori da git): la sessione all'avvio (con il percorso
+// del trascritto) e l'ultima attività (ora e strumento). Non dipendono dal formato interno del trascritto.
+function hookInfo(wt) {
+  if (!wt) return { session: null, activity: null };
+  const rd = f => { try { return JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', f), 'utf8')); } catch { return null; } };
+  return { session: rd('session.json'), activity: rd('activity.json') };
+}
 
 const IDLE_MS = 6 * 60 * 1000;
 // Cosa sta facendo adesso (se Claude non l'ha scritto nello stato) e se la sessione sembra ferma.
 function liveExtras(t) {
-  const L = t.live;
+  const L = t.live, act = t.activity;
   t.idleMin = 0;
-  if (!L) return;
-  const lastAct = [...L.feed].reverse().find(x => x.kind !== 'say' && x.kind !== 'you');
-  if (!t.now && t.st === 'run' && lastAct) t.now = `${lastAct.verb}${lastAct.text ? ' ' + lastAct.text : ''}`;
-  if (!t.todo.length && L.todos && L.todos.length) t.todo = L.todos.map(x => ({ text: x.text, done: x.done }));
-  if (t.st === 'run' && t.alive && L.lastAt && Date.now() - L.lastAt > IDLE_MS) t.idleMin = Math.round((Date.now() - L.lastAt) / 60000);
+  // l'ultima attività: la più recente fra trascritto e aggancio (se il trascritto non si legge, basta l'aggancio)
+  const lastAt = Math.max((L && L.lastAt) || 0, (act && act.at) || 0) || null;
+  t.lastAt = lastAt;
+  if (L) {
+    const lastAct = [...L.feed].reverse().find(x => x.kind !== 'say' && x.kind !== 'you');
+    // il trascritto vale solo se il formato si capisce e non è più vecchio dell'ultimo aggancio
+    const fresh = L.format !== 'unknown' && !(act && act.at > (L.lastAt || 0));
+    if (!t.now && t.st === 'run' && lastAct && fresh) t.now = `${lastAct.verb}${lastAct.text ? ' ' + lastAct.text : ''}`;
+    if (!t.todo.length && L.todos && L.todos.length) t.todo = L.todos.map(x => ({ text: x.text, done: x.done }));
+  }
+  if (!t.now && t.st === 'run' && act && act.tool && Date.now() - act.at < IDLE_MS) t.now = L_('Sta usando {0}', act.tool);
+  if (t.st === 'run' && t.alive && lastAt && Date.now() - lastAt > IDLE_MS) t.idleMin = Math.round((Date.now() - lastAt) / 60000);
 }
 
 // ---------- file in comune ----------
@@ -151,18 +258,18 @@ async function simulate(repo, base, ordered) {
   let cur = await G.revParse(repo, base);
   const results = {};
   for (const t of ordered) {
-    if (t.st === 'block') { results[t.id] = { kind: 'wait', text: `Partirà dopo «${t.waitingForTitle}»` }; continue; }
-    if (!t.files.some(f => !f.planned)) { results[t.id] = { kind: 'none', text: 'Ancora nessuna modifica' }; continue; }
+    if (t.st === 'block') { results[t.id] = { kind: 'wait', text: L('Partirà dopo «{0}»', t.waitingForTitle) }; continue; }
+    if (!t.files.some(f => !f.planned)) { results[t.id] = { kind: 'none', text: L('Ancora nessuna modifica') }; continue; }
     try {
       const snap = await snapshotCommit(t);
       const sim = await G.simulateMerge(repo, cur, snap);
       if (sim.clean) {
         cur = await G.tempCommit(repo, sim.tree, [cur, snap]);
-        results[t.id] = { kind: 'ok', text: t.st === 'done' ? 'Unione pulita' : 'Per ora unione pulita' };
+        results[t.id] = { kind: 'ok', text: t.st === 'done' ? L('Unione pulita') : L('Per ora unione pulita') };
       } else {
-        results[t.id] = { kind: 'ko', text: 'Conflitto', files: sim.conflicts };
+        results[t.id] = { kind: 'ko', text: L('Conflitto'), files: sim.conflicts };
       }
-    } catch (e) { results[t.id] = { kind: 'err', text: 'Simulazione non riuscita: ' + e.message.split('\n')[0] }; }
+    } catch (e) { results[t.id] = { kind: 'err', text: L('Simulazione non riuscita: {0}', e.message.split('\n')[0]) }; }
   }
   return results;
 }
@@ -179,21 +286,50 @@ function outOfPlan(files, planned) {
   return files.filter(f => !f.planned && !f.file.startsWith('.maat/') && !inPlan(f.file.replace(/\\/g, '/'))).map(f => f.file);
 }
 
+// Il piano della task: quello dello stato o, se manca, quello del trascritto (TodoWrite), già in t.todo.
+function planOf(t) {
+  const s = t.status || {};
+  const src = Array.isArray(t.todo) && t.todo.length ? t.todo : Array.isArray(s.todo) ? s.todo : [];
+  return src.filter(x => x && typeof x === 'object');
+}
+
 function percent(t) {
   if (t.st === 'merged' || t.st === 'done') return 100;
   if (t.st === 'block') return 0;
   const at = Math.max(0, Math.min(4, t.at || 0)), s = t.status || {};
   let inner = t.st === 'run' ? 0.25 : 0.5;
-  const todo = Array.isArray(s.todo) ? s.todo.filter(x => x && typeof x === 'object') : [];
+  const todo = planOf(t);
+  // nativa: niente fasi vere, conta solo il piano (senza piano il numero è una stima, vedi progressOf)
+  if (t.mode === 'free' && todo.length) return Math.min(99, Math.round(100 * todo.filter(x => x.done).length / todo.length));
   if (at === 1 && todo.length) inner = todo.filter(x => x.done).length / todo.length;
   let v = PHASE_START[at] + PHASE_WEIGHT[at] * inner;
   if (typeof s.progress === 'number' && isFinite(s.progress)) v = Math.max(PHASE_START[at], Math.min(PHASE_START[at] + PHASE_WEIGHT[at], s.progress));
   return Math.round(Math.max(0, Math.min(99, v)));
 }
 
+// Da dove viene il numero. Osservato: unita/fatta, piano (voci spuntate), valore scritto da Maat. Stimato: dalla fase.
+// Nativa senza piano: nessuna percentuale (pct null), il pannello mostra l'ultima attività.
+const PHASE_LABEL = () => [L('Piano'), L('Codice e test'), L('Revisione'), L('Prova reale'), L('Fatta')];
+function progressOf(t) {
+  const pct = typeof t.percent === 'number' ? t.percent : percent(t);
+  if (t.st === 'merged' || t.st === 'done') return { pct: 100, basis: 'final', estimated: false, label: L('Fatta') };
+  if (t.st === 'block') return { pct: 0, basis: 'blocked', estimated: false, label: L('In attesa di un\'altra task') };
+  const plan = planOf(t), done = plan.filter(x => x.done).length, total = plan.length;
+  const at = Math.max(0, Math.min(4, t.at || 0)), s = t.status || {};
+  if (t.mode === 'free') {
+    if (total) return { pct, basis: 'plan', estimated: false, done, total, label: L('{0} di {1} passi del piano', done, total) };
+    return { pct: null, basis: 'activity', estimated: true, label: L('Nessun piano: nessuna percentuale') };
+  }
+  if (typeof s.progress === 'number' && isFinite(s.progress)) return { pct, basis: 'declared', estimated: false, label: L('Valore scritto da Maat, fase {0}', PHASE_LABEL()[at]) };
+  if (at === 1 && total) return { pct, basis: 'plan', estimated: false, done, total, label: L('{0} di {1} passi del piano', done, total) };
+  return { pct, basis: 'phase', estimated: true, label: L('Stima dalla fase {0}', PHASE_LABEL()[at]) };
+}
+
 function projectPercent(tasks) {
-  if (!tasks.length) return null;
-  return Math.round(tasks.reduce((n, t) => n + t.percent, 0) / tasks.length);
+  // le task senza percentuale (native senza piano) non entrano nella media
+  const known = tasks.filter(t => !(t.progress && t.progress.pct == null));
+  if (!known.length) return null;
+  return Math.round(known.reduce((n, t) => n + t.percent, 0) / known.length);
 }
 
 // Tempo passato in ogni fase, dalla cronologia degli stati.
@@ -219,6 +355,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   const byPath = new Map(wts.map(w => [path.normalize(w.path).toLowerCase(), w]));
   const events = await S.readEvents(repo);
   const settings = await S.loadSettings(repo);
+  const suites = S.testSuites(settings, S.detectTestCommand(mainWt));
   const prevTask = id => prev && prev.tasks ? prev.tasks.find(x => x.id === id) : null;
   const tasks = [];
   for (const r of reg.tasks) {
@@ -253,7 +390,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     const s = status || {};
     const t = {
       id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, mode: r.mode, depth: r.depth || null,
-      hasSpec: !!r.hasSpec, altOf: r.altOf || null, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
+      hasSpec: !!r.hasSpec, altOf: r.altOf || null, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, issue: r.issue || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
       base, status, record, alive: alive.has(r.id), waitingFor, files, filesKey, commits, spec,
       preview: s.preview || r.preview || null, delicate: s.delicate || null,
       now: typeof s.now === 'string' ? s.now : null,
@@ -262,9 +399,14 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       summary: typeof s.summary === 'string' ? s.summary : null,
       questions: S.questionsOf(status),
       testRuns: await S.testRuns(repo, r.id),
-      live: wt && !r.merged ? safeLive(r.worktree) : null,
+      ...(() => { const h = wt && !r.merged ? hookInfo(r.worktree) : { session: null, activity: null }; return { activity: h.activity, sessionId: r.sessionId || (wt && !r.merged && h.session && /^[\w-]{8,80}$/.test(String(h.session.session_id || '')) ? h.session.session_id : null), live: wt && !r.merged ? safeLive(r.worktree, r.sessionId || null, h.session && h.session.transcript_path) : null }; })(),
+      ...(() => { if (r.engine !== 'codex' || !wt || r.merged) return {}; const lv = codexLive(r.worktree); return { live: lv, sessionId: lv && lv.id ? lv.id : null }; })(),
       ...d,
     };
+    // l'esito dei test vale per il codice provato: se la cartella è cambiata dopo, decade (per ogni suite)
+    const frozen = !!r.merged || !wt;
+    const sv = S.suitesState(suites, t.testRuns, t.testRuns.length && !frozen ? await G.contentTree(r.worktree).catch(() => null) : null, frozen);
+    t.testState = sv.state; t.lastTest = sv.last; t.suites = sv.suites;
     liveExtras(t);
     t.recordText = null;
     if (record) { try { t.recordText = fs.readFileSync(record, 'utf8').slice(0, 30000); } catch { /* sparito */ } }
@@ -272,6 +414,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     t.startError = r.startError || null;
     t.state = stateText(t);
     t.percent = percent(t);
+    t.progress = progressOf(t);
     t.events = events.filter(e => e.task === r.id).slice(-60);
     t.phaseTimes = phaseTimes(t.events);
     t.outOfPlan = outOfPlan(files, s.files);
@@ -293,7 +436,9 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       note: typeof s.note === 'string' ? s.note : null,
       events: events.filter(e => e.draft === dr.id).slice(-40),
       // Solo con l'id: nella cartella principale ci sono anche le sessioni dell'utente.
-      live: dr.sessionId && ds.st !== 'task' ? safeLive(mainWt, dr.sessionId) : null,
+      live: dr.sessionId && ds.st !== 'task' ? safeLive(mainWt, dr.sessionId)
+        // Codex: la sessione della cartella principale che nomina il brief della bozza
+        : dr.engine === 'codex' && ds.st !== 'task' ? (() => { try { return CX.read(mainWt, { contains: `drafts/${dr.id}/brief.md`, store: path.join(S.draftWorkDir(mainWt, dr.id), 'codex-session.json') }); } catch { return null; } })() : null,
     });
   }
   // Proposte della stessa richiesta: ognuna conosce le altre (anche quelle unite).
@@ -311,19 +456,40 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     t.supersededBy = won ? won.title.replace(/ · proposta \d+$/, '') + (won.altOf ? (won.title.match(/ · proposta \d+$/) || [''])[0] : ' · proposta 1') : null;
     // la prima, accanto alle altre, si chiama anche lei «proposta 1»: nomi coerenti in tutte le viste
     if (sib.length && !t.altOf && !/ · proposta \d+$/.test(t.title)) t.title += ' · proposta 1';
-    if (t.altState === 'choose' && t.st === 'done') t.state = `Fatta · una di ${sib.length + 1} proposte, da scegliere`;
-    if (t.altState === 'superseded') t.state = `Superata: è stata unita «${t.supersededBy}»`;
+    if (t.altState === 'choose' && t.st === 'done') t.state = L('Fatta · una di {0} proposte, da scegliere', sib.length + 1);
+    if (t.altState === 'superseded') t.state = L('Superata: è stata unita «{0}»', t.supersededBy);
   }
   const links = overlaps(tasks);
   const ordered = mergeOrder(tasks);
   const sim = simulateMerges ? await simulate(repo, base, ordered) : {};
-  const testCommand = settings.testCommand || S.detectTestCommand(mainWt);
+  // il comando «principale» (il primo che decide), per chi controlla solo se i test ci sono
+  const testCommand = (S.requiredSuites(suites)[0] || suites.find(x => x.enabled) || {}).command || null;
+  const combined = await combinedOf(repo, base, ordered);
   const sync = await G.syncState(mainWt).catch(() => null);
+  if (sync && sync.remote) sync.github = !!(await require('./issues').remoteRepo(mainWt, sync.remote).catch(() => null)); // pulsante «Issue»
   return {
     repo, name: path.basename(repo), base, tasks, drafts, links, order: ordered.map(t => t.id), sim,
-    percent: projectPercent(tasks), events: events.slice(-120), testCommand, testCommandAuto: !settings.testCommand,
-    rules: typeof settings.rules === 'string' ? settings.rules : '', sync,
+    percent: projectPercent(tasks), events: events.slice(-120), testCommand, testCommandAuto: !settings.testCommand && !(Array.isArray(settings.testSuites) && settings.testSuites.length), testSuites: suites,
+    rules: typeof settings.rules === 'string' ? settings.rules : '', sync, combined,
   };
+}
+
+// La prova insieme delle task pronte: vale finché il ramo principale e il contenuto di ognuna restano quelli provati.
+async function combinedOf(repo, base, ordered) {
+  const ready = ordered.filter(t => t.st === 'done' && t.worktree && !t.merged);
+  const last = S.readJson(path.join(await S.home(repo), 'tests', 'insieme.json'), null);
+  if (ready.length < 2 && !last) return { state: 'none', ready: ready.length };
+  let state = 'none';
+  if (last && ready.length >= 2) {
+    try {
+      const baseSha = await G.revParse(repo, base);
+      const parts = [];
+      for (const t of ready) parts.push({ id: t.id, tree: await G.contentTree(t.worktree) });
+      state = S.combinedKey(baseSha, parts) === last.key ? 'fresh' : 'stale';
+    } catch { state = 'stale'; }
+  }
+  const brief = last ? { ok: !!last.ok, at: last.at, ms: last.ms, passed: last.passed ?? null, failed: last.failed ?? null, titles: (last.tasks || []).map(x => x.title), suites: (last.suites || []).map(x => ({ name: x.name, ok: !!x.ok, passed: x.passed ?? null, failed: x.failed ?? null })), stoppedAt: last.stoppedAt || null, conflicts: last.conflicts || [], tail: String(last.tail || '').split('\n').slice(-30).join('\n') } : null;
+  return { state, ready: ready.length, last: brief };
 }
 
 // ---------- utilità per creare task ----------
@@ -355,6 +521,6 @@ function predictOverlap(request, tasks) {
 }
 
 module.exports = {
-  STEPS, loadRegistry, saveRegistry, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder,
-  simulate, snapshotCommit, collectProject, slug, titleFrom, predictOverlap, percent, projectPercent, phaseTimes, outOfPlan,
+  STEPS, loadRegistry, saveRegistry, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder,
+  simulate, snapshotCommit, collectProject, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, outOfPlan,
 };

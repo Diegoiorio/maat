@@ -6,6 +6,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { L } = require('../media/i18n');
 
 const FEED_MAX = 60;
 const READ_CHUNK = 4 * 1024 * 1024; // al primo giro di un trascritto lungo si legge solo la coda
@@ -72,15 +73,15 @@ function toolItem(cwd, c) {
   const i = c.input || {};
   switch (c.name) {
     case 'Edit': case 'MultiEdit': case 'Write': case 'NotebookEdit':
-      return { kind: 'edit', text: rel(cwd, i.file_path || i.notebook_path), file: rel(cwd, i.file_path || i.notebook_path), verb: c.name === 'Write' ? 'Scrive' : 'Modifica' };
-    case 'Read': return { kind: 'read', text: rel(cwd, i.file_path), file: rel(cwd, i.file_path), verb: 'Legge' };
-    case 'Bash': case 'PowerShell': return { kind: 'run', text: clip(i.description || i.command, 140), cmd: clip(i.command, 300), verb: 'Esegue' };
-    case 'Grep': case 'Glob': return { kind: 'search', text: clip(i.pattern, 100), verb: 'Cerca' };
-    case 'TodoWrite': return { kind: 'plan', text: '', verb: 'Aggiorna il piano' };
-    case 'Task': case 'Agent': return { kind: 'agent', text: clip(i.description || i.prompt, 120), verb: 'Delega a un agente' };
-    case 'WebFetch': case 'WebSearch': return { kind: 'web', text: clip(i.url || i.query, 120), verb: 'Cerca sul web' };
-    case 'Skill': return { kind: 'skill', text: clip(i.skill || i.name, 80), verb: 'Usa la skill' };
-    default: return { kind: 'tool', text: clip(c.name, 80), verb: 'Usa' };
+      return { kind: 'edit', text: rel(cwd, i.file_path || i.notebook_path), file: rel(cwd, i.file_path || i.notebook_path), verb: c.name === 'Write' ? L('Scrive') : L('verbo\u0004Modifica') };
+    case 'Read': return { kind: 'read', text: rel(cwd, i.file_path), file: rel(cwd, i.file_path), verb: L('Legge') };
+    case 'Bash': case 'PowerShell': return { kind: 'run', text: clip(i.description || i.command, 140), cmd: clip(i.command, 300), verb: L('Esegue') };
+    case 'Grep': case 'Glob': return { kind: 'search', text: clip(i.pattern, 100), verb: L('verbo\u0004Cerca') };
+    case 'TodoWrite': return { kind: 'plan', text: '', verb: L('Aggiorna il piano') };
+    case 'Task': case 'Agent': return { kind: 'agent', text: clip(i.description || i.prompt, 120), verb: L('Delega a un agente') };
+    case 'WebFetch': case 'WebSearch': return { kind: 'web', text: clip(i.url || i.query, 120), verb: L('Cerca sul web') };
+    case 'Skill': return { kind: 'skill', text: clip(i.skill || i.name, 80), verb: L('Usa la skill') };
+    default: return { kind: 'tool', text: clip(c.name, 80), verb: L('Usa') };
   }
 }
 
@@ -130,7 +131,7 @@ function absorb(st, cwd, j) {
     const content = j.message.content;
     if (typeof content === 'string' || (Array.isArray(content) && content.some(c => c.type === 'text'))) {
       const txt = typeof content === 'string' ? content : content.filter(c => c.type === 'text').map(c => c.text).join(' ');
-      if (txt && !/^<(command|local-command|system)/.test(txt.trim())) push(st, { at, kind: 'you', verb: 'Tu', text: clip(txt, 200) });
+      if (txt && !/^<(command|local-command|system)/.test(txt.trim())) push(st, { at, kind: 'you', verb: L('Tu'), text: clip(txt, 200) });
       st.waitingUser = false;
     }
     if (Array.isArray(content)) for (const c of content) if (c.type === 'tool_result' && c.is_error) st.errors++;
@@ -156,8 +157,11 @@ function update(st, cwd) {
     if (start > 0 && st.offset === 0) lines.shift(); // la prima riga della coda è tagliata
     for (const l of lines) {
       if (!l.trim()) continue;
-      let j; try { j = JSON.parse(l); } catch { continue; }
-      absorb(st, cwd, j);
+      st.lines = (st.lines || 0) + 1;
+      const seen = ok => { (st.recent = st.recent || []).push(ok); if (st.recent.length > 40) st.recent.shift(); };
+      // il formato del trascritto è interno a Claude Code: una riga che non si capisce si salta, non ferma il resto
+      let j; try { j = JSON.parse(l); } catch { st.bad = (st.bad || 0) + 1; seen(false); continue; }
+      try { absorb(st, cwd, j); seen(true); } catch { st.bad = (st.bad || 0) + 1; seen(false); }
     }
   } finally { fs.closeSync(fd); }
   st.offset = size;
@@ -165,8 +169,9 @@ function update(st, cwd) {
 }
 
 // Il riassunto della sessione più recente nella cartella (o di quella indicata), per il pannello.
-function read(cwd, { sessionId = null } = {}) {
-  const file = latestFile(sessionDir(cwd), sessionId);
+// file: il percorso esatto del trascritto, se un aggancio di Claude Code l'ha annotato (vale più della cartella dedotta).
+function read(cwd, { sessionId = null, file: known = null } = {}) {
+  const file = known && fs.existsSync(known) ? known : latestFile(sessionDir(cwd), sessionId);
   if (!file) return null;
   let st = cache.get(file);
   if (!st) { st = emptyState(file); cache.set(file, st); }
@@ -186,6 +191,8 @@ function read(cwd, { sessionId = null } = {}) {
     lastSay: st.lastSay,
     endTurn: st.waitingUser,
     partial: !!st.partial,
+    // sulle ultime righe: un formato che cambia a metà di una sessione lunga si nota subito
+    format: (st.recent || []).length >= 20 && st.recent.filter(x => !x).length * 2 > st.recent.length ? 'unknown' : 'ok',
   };
 }
 

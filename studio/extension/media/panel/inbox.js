@@ -1,0 +1,63 @@
+// Pannello di Maat Studio — le cose che aspettano te, in tutti i progetti, e da quando aspettano.
+'use strict';
+  // ---------- cose che aspettano te, in tutti i progetti ----------
+  function inboxItems(only) {
+    const out = [];
+    for (const p of projects()) {
+      if (only && p.repo !== only) continue;
+      const chose = new Set();
+      for (const t of p.tasks) {
+        const lastRun = ('lastTest' in t ? t.lastTest : (t.testRuns || []).slice(-1)[0]);
+        if (t.altState === 'superseded') { out.push({ p, kind: 'superseded', pri: 2, title: t.title, text: L('Superata: è stata unita «{0}». Questa proposta si può scartare', t.supersededBy), task: t.id, btn: L('Scarta…'), act: 'remove', color: 'red' }); continue; }
+        if (t.st === 'done' && t.altState === 'choose') {
+          const root = t.altOf || t.id;
+          if (!chose.has(root)) { chose.add(root); out.push({ p, kind: 'choose', pri: 0.5, title: t.title.replace(/ · proposta \d+$/, ''), text: L('{0} proposte per la stessa richiesta: confrontale e tieni la migliore', t.alts.length + 1), task: t.id, btn: L('Confronta'), color: 'green' }); }
+          continue;
+        }
+        if (t.st === 'you') out.push({ p, kind: 'question', pri: 0, title: t.title, text: t.questions.length ? `${plural(t.questions.length, L('domanda'), L('domande'))}: ${t.questions[0].text}` : L('Aspetta una tua risposta nel terminale'), task: t.id, btn: L('Rispondi'), color: 'amber' });
+        else if (t.idleMin) out.push({ p, kind: 'idle', pri: 1, title: t.title, text: L('Nessuna attività da {0} min: forse aspetta un permesso nel terminale', t.idleMin), task: t.id, btn: L('Terminale'), act: 'terminal', color: 'red' });
+        else if (t.st === 'stop') out.push({ p, kind: 'stop', pri: 2, title: t.title, text: t.state, task: t.id, btn: t.alive ? L('Vedi') : L('Riprendi'), act: t.alive ? 'terminal' : 'resume', color: 'red' });
+        else if (t.st === 'done') out.push({ p, kind: 'merge', pri: 1, title: t.title, text: L('Pronta da unire · {0}', (p.sim[t.id] || {}).text || L('simulazione in corso')), task: t.id, btn: L('Unisci…'), act: 'merge', color: 'green' });
+        if (lastRun && t.st !== 'merged' && t.testState === 'stale' && t.st === 'done') out.push({ p, kind: 'tests', pri: 1.5, title: t.title, text: L('Test da rifare: il codice è cambiato dopo l\'ultima esecuzione ({0}, {1})', lastRun.ok ? L('verdi') : L('rossi'), ago(lastRun.at)), task: t.id, btn: L('Esegui i test'), act: 'runTests', color: 'amber' });
+        else if (lastRun && !lastRun.ok && t.st !== 'merged' && t.testState !== 'stale') out.push({ p, kind: 'tests', pri: 1, title: t.title, text: L('Test rossi {0}', ago(lastRun.at)), task: t.id, btn: L('Dettagli'), color: 'red' });
+      }
+      for (const e of (p.env || []).filter(x => x.level === 'error')) out.push({ p, kind: 'env', pri: -1, title: L('{0} in {1}', e.short || e.title, p.name), text: `${e.title}. ${e.text}`, btn: L('Sistema'), color: 'red' });
+      for (const d of p.drafts || []) {
+        if (d.st === 'you') out.push({ p, kind: 'dquestion', pri: 0, title: dtitle(d), text: d.ideas.length && !d.questions.length ? L('{0} da scegliere', plural(d.ideas.length, L('idea'), L('idee'))) : L('{0} sulla specifica', plural(d.questions.length, L('domanda'), L('domande'))), draft: d.id, btn: L('Rispondi'), color: 'amber' });
+        else if (d.st === 'ready') out.push({ p, kind: 'dready', pri: 1, title: dtitle(d), text: L('Specifica pronta: rileggila e falla diventare una task'), draft: d.id, btn: L('Apri'), color: 'green' });
+        else if (d.st === 'stop') out.push({ p, kind: 'dstop', pri: 2, title: dtitle(d), text: L('La sessione di Claude si è chiusa'), draft: d.id, btn: L('Riprendi'), color: 'red' });
+      }
+    }
+    // Un solo ordine per tutte le viste, uguale ai gruppi di «Da fare per te»: ambiente, domande, pronte, problemi.
+    // Dentro il gruppo: urgenza, poi chi aspetta da più tempo.
+    const rank = it => it.kind === 'env' ? 0 : ({ amber: 1, green: 2, red: 3 })[it.color] || 3;
+    for (const it of out) it.since = waitingSince(it);
+    return out.sort((a, b) => rank(a) - rank(b) || a.pri - b.pri || (a.since || Infinity) - (b.since || Infinity));
+  }
+  // Da quando aspetta: l'ultimo passaggio nello stato attuale, dalla cronologia.
+  function waitingSince(it) {
+    const x = it.task ? task(it.task) : draft(it.draft);
+    if (!x) return null;
+    if (it.kind === 'idle' && x.idleMin) return Date.now() - x.idleMin * 60000; // come «ferma da N min»
+    const want = { question: 'waiting', dquestion: 'waiting', merge: 'done', dready: 'done', stop: 'stopped' }[it.kind];
+    const ev = [...(x.events || [])].reverse().find(e => e.type === 'status' && (e.state === want || (want === 'done' && e.step === 'done')));
+    return ev ? ev.at : x.updated || x.created || null;
+  }
+  function nextMove(items) {
+    const it = items[0];
+    if (!it) return `<div class="nextmove calm-nm"><div class="nmk">${L('Prossima mossa')}</div><div class="nmt">${L('Niente da fare per te')}</div><div class="muted small">${L('Claude lavora da solo: quando servi, arriva una notifica.')}</div></div>`;
+    const why = { question: L('Claude è fermo finché non rispondi'), dquestion: L('La specifica non va avanti senza le tue risposte'), merge: L('È pronta: unirla libera la strada alle altre'), dready: L('Rileggila e falla diventare una task'), stop: L('La sessione è ferma'), idle: L('Forse aspetta un permesso nel terminale'), tests: L('I test sono rossi'), dstop: L('La sessione è ferma'), env: L('Senza Maat le task non avanzano di fase') }[it.kind] || '';
+    return `<div class="nextmove k-${it.color}" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
+      <div class="nmk">${L('Prossima mossa')}${items.length > 1 ? ` <span class="faint">· ${L('poi altre {0}', items.length - 1)} · <a class="tlink" data-focus>${L('una alla volta')}</a></span>` : ''}</div>
+      <div class="nmt ell">${esc(it.title)}</div>
+      <div class="small muted">${esc(why)}${it.since ? ` · ${L('da {0}', dur(Date.now() - it.since))}` : ''}</div>
+      <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"` : `data-open="1"`}>${esc(it.btn)} →</button></div>`;
+  }
+  const KIND_LABEL = { env: 'Ambiente', idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica', choose: 'Da scegliere', superseded: 'Da scartare' };
+  function inboxRow(it, showProject) {
+    return `<div class="irow" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
+      <span class="ikind k-${it.color}">${L(KIND_LABEL[it.kind])}</span>
+      <div class="grow"><b>${esc(it.title)}</b>${showProject ? ` <span class="faint">· ${esc(it.p.name)}</span>` : ''}<div class="muted small ell">${esc(it.text)}</div></div>
+      <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"` : `data-open="1"`}>${esc(it.btn)}</button></div>`;
+  }
+

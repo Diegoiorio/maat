@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Le differenze fra Claude Code e Codex: argomenti, accesso, installazione e riconoscimento di Maat.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -16,7 +17,8 @@ test('comandi di Maat: in Claude Code invariati, in Codex le skill per nome', ()
 });
 
 test('avvio e ripresa: --continue / --session-id per Claude, resume --last per Codex', () => {
-  assert.deepStrictEqual(N.resumeArgs('claude', 'ciao'), ['--continue', 'ciao']);
+  assert.deepStrictEqual(N.resumeArgs('claude', 'ciao'), ['--continue', 'ciao'], 'task vecchie senza sessione nota');
+  assert.deepStrictEqual(N.resumeArgs('claude', 'ciao', 's-1'), ['--resume', 's-1', 'ciao']);
   assert.deepStrictEqual(N.resumeArgs('codex', 'ciao'), ['resume', '--last', 'ciao']);
   assert.deepStrictEqual(N.resumeArgs('codex'), ['resume', '--last']);
   const d = { rel: '.maat/studio/drafts/a/brief.md', sessionId: 'u-1' };

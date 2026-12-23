@@ -3,9 +3,9 @@
 const { execFile } = require('child_process');
 const path = require('path');
 
-function git(cwd, args, { allowFail = false, input } = {}) {
+function git(cwd, args, { allowFail = false, input, env } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', args, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+    const child = execFile('git', args, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true, ...(env ? { env: { ...process.env, ...env } } : {}) }, (err, stdout, stderr) => {
       const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
       if (err && !allowFail) {
         const e = new Error(`git ${args.join(' ')}: ${(stderr || err.message).trim()}`);
@@ -18,7 +18,7 @@ function git(cwd, args, { allowFail = false, input } = {}) {
   });
 }
 
-async function out(cwd, args) { return (await git(cwd, args)).stdout.trim(); }
+async function out(cwd, args, o) { return (await git(cwd, args, o)).stdout.trim(); }
 
 async function isRepo(dir) {
   const r = await git(dir, ['rev-parse', '--show-toplevel'], { allowFail: true });
@@ -111,6 +111,29 @@ async function tempCommit(repo, tree, parents) {
   return out(repo, args);
 }
 
+// L'impronta del contenuto della cartella di lavoro: l'albero git di tutti i file come sono ora, compresi quelli nuovi
+// non ancora in git (rispettando .gitignore) e senza .maat/ (lo stato che Maat scrive mentre lavora). Due cartelle con
+// gli stessi file danno la stessa impronta; un file cambiato la cambia. Usa una copia dell'indice: quello vero non si tocca.
+async function contentTree(wt) {
+  const fs = require('fs'), os = require('os'), crypto = require('crypto');
+  const idx = path.resolve(wt, await out(wt, ['rev-parse', '--git-path', 'index']));
+  const tmp = path.join(os.tmpdir(), `maat-studio-indice-${crypto.randomBytes(6).toString('hex')}`);
+  try {
+    try { fs.copyFileSync(idx, tmp); } catch { /* repository senza indice: si parte da vuoto */ }
+    const env = { GIT_INDEX_FILE: tmp };
+    await git(wt, ['add', '-A', '--', '.', ':(exclude).maat'], { env });
+    await git(wt, ['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--', '.maat'], { env });
+    return await out(wt, ['write-tree'], { env });
+  } finally { try { fs.unlinkSync(tmp); } catch { /* già tolto */ } }
+}
+
+// Cosa è cambiato fra due impronte: [{ status, file }] (A aggiunto, M modificato, D tolto…).
+async function treeChanges(repo, a, b) {
+  if (!a || !b || a === b) return [];
+  const r = await git(repo, ['diff-tree', '-r', '--no-renames', '--name-status', a, b], { allowFail: true });
+  return r.stdout.split(/\r?\n/).filter(Boolean).map(l => { const [status, ...f] = l.split('\t'); return { status, file: f.join('\t') }; });
+}
+
 async function revParse(repo, ref) { return out(repo, ['rev-parse', ref]); }
 
 // Righe aggiunte e tolte per file, dal punto di partenza alla cartella di lavoro (commit + modifiche non committate).
@@ -167,4 +190,4 @@ async function syncState(repo) {
   return { branch, upstream, remote: upstream ? upstream.split('/')[0] : remotes[0] || null, ahead, behind, remotes };
 }
 
-module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, revParse, lineStats, commits, trackedFiles, syncState };
+module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, treeChanges, revParse, lineStats, commits, trackedFiles, syncState };

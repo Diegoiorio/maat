@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Il microfono dei campi: quale fornitore si usa (segue il motore, con la riserva), e il percorso di OpenAI per intero
 // con un registratore finto e un server finto in locale: nessuna chiamata vera, nessun microfono vero.
 const test = require('node:test');
@@ -154,4 +155,96 @@ test('Automatico con Codex: OpenAI se c\'è la chiave, altrimenti la riserva; re
     assert.ok(f.shown.some(m => /registratore|si è fermato subito|non c'è/.test(m)), f.shown.join('\n'));
     assert.strictEqual(f.posted.filter(m => m.type === 'micState').pop().state, null, 'nessun campo resta «in ascolto»');
   } finally { done(); delete process.env.OPENAI_API_KEY; delete process.env.MAAT_STUDIO_VOICE_DIR; delete process.env.MAAT_STUDIO_REC_CMD; }
+});
+
+// Una pagina finta al posto della finestrella: legge i comandi (SSE) e manda il testo come farebbe il browser.
+function fakePage(url) {
+  const u = new URL(url), k = u.searchParams.get('k'), cmds = [];
+  const req = http.get(`http://127.0.0.1:${u.port}/events?k=${k}`, res => { let b = ''; res.on('data', d => { b += d; let i; while ((i = b.indexOf('\n\n')) >= 0) { const ev = b.slice(0, i); b = b.slice(i + 2); const m = ev.match(/^data: (.*)$/m); if (m) cmds.push(JSON.parse(m[1])); } }); });
+  const post = o => new Promise(res => { const r = http.request(`http://127.0.0.1:${u.port}/t?k=${k}`, { method: 'POST', headers: { 'content-type': 'application/json' } }, x => { x.resume(); x.on('end', res); }); r.end(JSON.stringify(o)); });
+  return { cmds, post, close: () => req.destroy(), port: u.port, k };
+}
+
+test('Dal vivo: la finestrella si apre una volta, il testo compare nel campo mentre parli, Fine lo conferma, Esc lo toglie', async () => {
+  const { root, repo, f, done } = boot('live');
+  const argsFile = path.join(root, 'browser-args.txt');
+  const br = path.join(root, 'browser.sh');
+  fs.writeFileSync(br, `#!/bin/sh\nprintf '%s\\n' "$@" >> "${argsFile}"\n`, { mode: 0o755 });
+  process.env.MAAT_STUDIO_BROWSER = br;
+  process.env.MAAT_STUDIO_VOICE_DIR = path.join(root, 'voce');
+  process.env.MAAT_STUDIO_LIVE_WAIT_MS = '3000';
+  const live = () => f.posted.filter(m => m.type === 'dictLive');
+  const states = () => f.posted.filter(m => m.type === 'micState');
+  const click = sel => f.send({ type: 'action', action: 'dictate', project: '', arg: { sel, label: 'Titolo', text: '', project: repo } });
+  let page = null;
+  try {
+    await f.vscode._cmds['maatStudio.open']();
+    await f.send({ type: 'ready' });
+    await f.vscode._cmds['maatStudio.refresh']();
+    assert.strictEqual(last(f).setup.dictation.id, 'browser', 'in automatico, con un browser: dal vivo');
+
+    const p1 = click('[data-f="title"]');
+    await until(() => fs.existsSync(argsFile) && /--app=/.test(fs.readFileSync(argsFile, 'utf8')));
+    const args = fs.readFileSync(argsFile, 'utf8').trim().split('\n');
+    const url = args.find(a => a.startsWith('--app=')).slice(6);
+    assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/\?k=[0-9a-f]{32}$/, 'solo in locale, con una chiave');
+    assert.ok(args.some(a => a.startsWith('--user-data-dir=')), 'profilo suo: il permesso del microfono resta lì');
+    // senza chiave il server non risponde
+    const status = await new Promise(res => http.get(url.replace(/k=.*/, 'k=sbagliata'), r => { r.resume(); res(r.statusCode); }));
+    assert.strictEqual(status, 403);
+    const html = await new Promise(res => http.get(url, r => { let b = ''; r.on('data', d => { b += d; }); r.on('end', () => res(b)); }));
+    assert.match(html, /webkitSpeechRecognition/); assert.match(html, /interimResults = true/);
+    page = fakePage(url);
+    await p1;
+    await until(() => page.cmds.some(c => c.cmd === 'start'));
+    assert.strictEqual(page.cmds[0].label, 'Titolo');
+    assert.strictEqual(states().pop().state, 'starting');
+    await page.post({ state: 'listening' });
+    await until(() => states().pop().state === 'listening');
+
+    // parole provvisorie, poi definitive: arrivano al campo mentre si parla
+    await page.post({ text: 'il coupon', interim: true });
+    await page.post({ text: 'il coupon vale una', interim: true });
+    await until(() => live().length === 2);
+    assert.deepStrictEqual(live()[1], { type: 'dictLive', sel: '[data-f="title"]', text: 'il coupon vale una', interim: true, done: false });
+    // secondo clic: Fine → la pagina chiude e manda il testo definitivo
+    await click('[data-f="title"]');
+    await until(() => page.cmds.some(c => c.cmd === 'stop'));
+    assert.strictEqual(states().pop().state, 'working');
+    await page.post({ text: 'Il coupon vale una volta sola', done: true });
+    await until(() => live().some(m => m.done));
+    assert.deepStrictEqual(live().pop(), { type: 'dictLive', sel: '[data-f="title"]', text: 'Il coupon vale una volta sola', interim: false, done: true });
+    assert.strictEqual(states().pop().state, null);
+
+    // seconda volta: la finestrella è già aperta, non se ne apre un'altra
+    await click('[data-f="goal"]');
+    await new Promise(r => setTimeout(r, 400)); // un secondo browser avrebbe avuto il tempo di scrivere
+    assert.strictEqual(fs.readFileSync(argsFile, 'utf8').split('--app=').length - 1, 1, 'una sola finestrella');
+    await until(() => page.cmds.filter(c => c.cmd === 'start').length === 2);
+    await page.post({ state: 'listening' });
+    await page.post({ text: 'da togliere', interim: true });
+    await f.send({ type: 'action', action: 'dictateCancel', project: '', arg: null });
+    await until(() => page.cmds.some(c => c.cmd === 'cancel'));
+    assert.deepStrictEqual(live().pop(), { type: 'dictLive', sel: '[data-f="goal"]', cancel: true }, 'il campo torna com\'era');
+    assert.strictEqual(states().pop().state, null);
+
+    // il browser non può ascoltare (permesso): lo dice e offre la riserva
+    await click('[data-f="goal"]');
+    await until(() => page.cmds.filter(c => c.cmd === 'start').length === 3);
+    await page.post({ error: 'il browser non ha il permesso del microfono' });
+    await until(() => f.shown.some(m => /Dal vivo non riuscita: il browser non ha il permesso del microfono/.test(m)));
+    assert.strictEqual(states().pop().state, null);
+    assert.ok(!f.shown.some(s => String(s).startsWith('ERRORE')), f.shown.join('\n'));
+  } finally {
+    if (page) page.close();
+    done();
+    for (const k of ['MAAT_STUDIO_VOICE_DIR', 'MAAT_STUDIO_LIVE_WAIT_MS']) delete process.env[k];
+    process.env.MAAT_STUDIO_BROWSER = '';
+  }
+});
+
+test('Dal vivo senza browser: in automatico non si sceglie; scelto a mano va in riserva', () => {
+  assert.strictEqual(V.pickDictation({ browserOk: false, engine: 'claude' }).id, 'claude');
+  assert.strictEqual(V.pickDictation({ setting: 'browser', browserOk: false, platform: 'win32' }).id, 'windows');
+  assert.strictEqual(V.pickDictation({ setting: 'auto', browserOk: true, engine: 'codex', openaiKey: true }).id, 'browser', 'dal vivo prima di tutto');
 });

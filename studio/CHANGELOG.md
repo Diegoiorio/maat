@@ -5,19 +5,100 @@ Maat Studio is versioned separately from Maat; its releases are tagged `studio-v
 
 ## 0.14.0
 
+- **Maat installs the latest release (2.2.0)**, not the minimum. If Claude Code already has a «maat» marketplace pointing elsewhere (e.g. a local copy), Configurazione and «Check again» say so: adding Maat from GitHub cannot work while that name is taken. The manual commands start with removing it, and automatic setup replaces it only after you confirm.
+- **Safer «Undo merge»**: it refuses, changing nothing, if a git operation is in progress, the main folder is not on the branch the task was merged into, or the merge commit is missing or no longer in that branch's history.
+- **Codex on par with Claude Code for sessions, activity and tokens**: each Codex task is matched to its own session by
+  reading Codex's local `rollout-*.jsonl` files (`~/.codex/sessions`, or `$CODEX_HOME`; last 14 day folders) and
+  picking the newest one whose working folder is the task's worktree; the id is noted in the task folder
+  (`.maat/studio/codex-session.json`). Resume now runs `codex resume <id>` instead of `codex resume --last`, which could
+  reopen a session of another project; specs resume the main-folder session that mentions their brief. `--last` is
+  only the declared last resort (logged in the «Maat Studio» output). The same file feeds the task's live view
+  (commands, edited files, Codex's plan), tokens, context and model. Codex's format is internal: unreadable lines are
+  skipped.
+- **Token dashboard by model and engine**: each session's summary in `usage.json` now records its engine (Claude Code
+  or Codex) and model, and the «Tokens» box adds compact «by model» and «by engine» rows (today, 7 days, overall in the
+  tooltip). Codex sessions are counted too.
+- **Several check suites per project**: besides the single test command, a project can have more suites (frontend,
+  backend, integration, end-to-end, build…), managed from the test command button: suites detected from the project
+  files are offered with the reason (`test`, `test:e2e` and `build` scripts of package.json, pytest, go test, cargo
+  test…), or written by hand; a suite can be renamed, changed, disabled or removed. Each suite has its own result,
+  bound to the code it tested (fresh or to rerun); a task is green only when every deciding suite is green on its
+  current code, and the task shows one chip per suite (click to run just that one). Long suites can be marked
+  **on demand only**: they do not run by themselves or block merges, but you can see they were not run. «Try
+  together» runs the same suites on the combined code. Projects without suites keep their single test command.
+- **Token dashboard**: a «Tokens» box in a project's Overview shows the tokens used today, in the last 7 days and overall, and the tasks and specs that used the most. Counts come from Claude Code's local transcripts (input, output, cache reads and writes, delegated agents included); a per-session summary is kept in `usage.json`, so the numbers stay after a task is merged or its transcript is gone. Tokens only, no prices.
+- **Observed vs. estimated progress**: each task now says where its percentage comes from. A solid bar means observed
+  (plan steps ticked, e.g. «3 of 5 plan steps», a value written by Maat, or done/merged); a striped bar with «≈» means
+  estimated from the phase. Native Claude Code tasks without a plan show no made-up percentage, just the last
+  activity; their plan from TodoWrite, when there is one, drives the percentage. Tasks without a percentage are left
+  out of the project average.
+- **Tasks from GitHub issues**: for a project with a GitHub remote, «# Issues» (next to Pull/Push, and in Search)
+  lists the open issues and turns the one you pick into a task with the default mode: title and body become the
+  request, the task title starts with `#N` and the merge commits say `Refs #N`. Issues are only read, never closed or
+  changed. They are read with the `gh` CLI when it is installed and signed in, otherwise with GitHub's public REST API,
+  using the token git already stores for github.com (credential helper), if any; the token is never shown or saved.
+  After picking the issue you choose «Task now» (default) or «Specification first»: a draft specification with the
+  issue title and text, which keeps the issue reference and hands it to the task it becomes (`Refs #N` at merge).
+  **Linked pull requests**: task and draft details show «Issue #N · Linked PRs»; on click Maat Studio asks GitHub for
+  the PRs that mention the issue (its timeline) and, if the task branch is published, those opened from that branch,
+  shown as «PR #M (open/merged/closed)» with links. Fetched only on request, cached for a minute; errors are shown
+  in the row with «Retry».
+- **Sturdier with new Claude Code versions**: what a task is doing now comes from Claude Code's documented hooks (session start with the exact transcript path, last tool used) instead of guessing the transcript folder. If the transcript format changes, unreadable lines are skipped, the panel notices from the latest lines and falls back to the hooks («Using Bash») instead of showing stale activity. Same Italian text, different meaning (a «Stop» button vs a «Stopped» state) now has one consistent English translation.
+- **English by default, Italian on request**: the panel, messages, dialogs, environment checks, the report and the
+  microphone window are in English unless you pick «Italiano» in Configurazione (setting `maatStudio.language`).
+  Commands and settings in VS Code's own lists follow VS Code's display language (`package.nls*.json`). What Maat
+  Studio sends to Claude or Codex, commit messages and the spec markdown stay as they were.
+- **«↻ Check again»** on every engine in Configurazione and as a command («Maat Studio: Check the installation»):
+  after installing Claude Code, Codex or Maat by hand, it re-reads program, sign-in and Maat and says what it found.
+  Programs installed after VS Code started (~/.local/bin, npm, Homebrew, bun, volta) are now found too.
+- **Switch engine from Configurazione**: «Use this» is always there (also by clicking the engine's header); an engine
+  that is not ready offers to be set up.
+- **Claude Code native is the default task mode**; **Maat Assurance** (plan, independent review, real run, record)
+  is optional, per task («Claude Code» / «Maat Assurance» when creating it) or as the default in Configurazione
+  (setting `maatStudio.taskMode`, `native` or `maat`). Native tasks start without the Maat plugin. Two Claude Code
+  hooks, passed with `--settings` only to that session, keep the panel informed: at the end of each turn the task shows
+  *tocca a te* (review, ask more, or «Segna fatta»); a new message puts it back to work. A task marked done stays done
+  at the end of a turn. Guided specs (questions, brainstorming) still use Maat.
+- **Native mode with Codex** too: the request goes to Codex as written (no Maat skill), and Codex's `notify`, passed with
+  `-c` only to that session, marks the end of each turn. Codex has no "new message" event, so the task goes back to
+  work when you write to it from the panel.
+- **Several VS Code windows on the same project**: the task registry is saved with a short lock and a three-way merge
+  (as read, as changed, as it is now), so a window no longer overwrites what another one changed (a task created,
+  the engine recorded, a preview URL); removals are respected. This also fixes the same race inside one window.
+  Tests, «Prova insieme» and merges in progress are recorded per process: other windows show them as running, refuse
+  to start them twice, and show «un'altra finestra sta unendo» near *Unisci tutte*. A record expires when its process is gone.
 - **A real microphone in every field**: click 🎙, speak, click again (or press Enter) and the text lands in the field.
   Esc cancels. The field pulses red while listening and turns blue while transcribing; the status bar says the same.
-- **Three providers, chosen in Configurazione** (block «🎙 Microfono nei campi», setting `maatStudio.dictation`):
-  - **Claude**: Claude Code's own dictation, driven in *tap* mode inside a hidden session. No terminal to hold keys in;
+- **Live dictation («Dal vivo»)**, the default when Chrome or Edge is installed: a small «Microfono di Maat» window
+  listens with the browser's speech recognition and the words appear in the field *while you speak* (interim words
+  greyed, then final). The window opens once and is reused; Fine/Enter ends, Esc restores the field as it was. It
+  talks to Maat Studio through a local server on 127.0.0.1 with a random key; its own browser profile keeps the
+  microphone permission.
+- **More providers, chosen in Configurazione** (block «🎙 Microfono nei campi», setting `maatStudio.dictation`):
+  - **Claude**: Claude Code's own dictation, driven in *tap* mode inside a hidden session (no live words: Claude Code shows them only in its own terminal). No terminal to hold keys in;
     the dictated text goes to the field and is never sent to the model (no tokens). Needs a claude.ai sign-in.
   - **OpenAI**: records on your computer and sends the audio to `gpt-transcribe` with your API key, kept in VS Code's
     secret storage (or `OPENAI_API_KEY`). Recording uses Windows' own audio API; elsewhere sox, arecord or ffmpeg.
   - **Windows**: presses Win+H for you, so Windows dictation types straight into the field. Free; the fallback on Windows.
   - VS Code dictation (editor beside the panel) stays available.
-- **Automatic by default**: follows the default engine (Claude → Claude's microphone, Codex → OpenAI). If that one
+- **Automatic**: live dictation when a browser is available; otherwise it follows the default engine (Claude → Claude's microphone, Codex → OpenAI). If that one
   cannot be used, it falls back to Windows dictation (VS Code dictation elsewhere) and says why. A failure offers
   «Riprova», the fallback, or changing the key.
 - If the hidden Claude session stops on a question at start-up, its window is shown instead of waiting silently.
+- **Test results are tied to the code they tested.** Each run stores a fingerprint of the task folder (every file,
+  untracked ones included, `.gitignore` respected, Maat's own `.maat/` state excluded). If a file changes afterwards,
+  the result is shown as *da rifare* everywhere (card, merge check, inbox) and no longer counts. Files the tests create
+  or rewrite (reports, coverage) do not invalidate it; a code change during the run does.
+- **Merging asks for fresh tests**: with an outdated or missing result, *Unisci* offers to run the tests first and
+  merges only if they are green. *Unisci tutte* can run the outdated ones and then skips those that turn red.
+- **Prova insieme** (test on the combined code): the ready tasks are merged in the proposed order on temporary
+  commits, checked out in a temporary folder (dependency folders such as `node_modules` or `.venv` linked, never
+  copied or deleted) and the test command runs there. It finds regressions that only appear when tasks meet, even
+  without a git conflict; a conflict stops it at the task that does not fit. Neither the main branch nor the tasks are
+  touched. The result (panel «Insieme», under the merge order) holds while the main branch and every task's content
+  stay the same, in the same order; otherwise it is shown as *da rifare*. *Unisci tutte* offers «Prova insieme, poi
+  unisci» when two or more tasks are about to be merged and there is no green combined result for that code; if
+  together they are red, nothing is merged.
 
 ## 0.13.0
 

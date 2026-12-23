@@ -3,6 +3,8 @@
 (function (root) {
   'use strict';
 
+  // testi dell'interfaccia: L di media/i18n.js (nel pannello window.MaatI18n, in node require)
+  const L = (s, ...a) => (typeof window !== 'undefined' && window.MaatI18n ? window.MaatI18n : require('./i18n')).L(s, ...a);
   const MIN = 60000;
   const STEP_LABEL = { read: 'Lettura', ideas: 'Idee', questions: 'Domande', write: 'Scrittura', plan: 'Piano', code: 'Codice', review: 'Revisione', try: 'Prova', done: 'Fatta' };
 
@@ -72,10 +74,10 @@
 
   function dur(ms) {
     const m = Math.round(ms / MIN);
-    if (m < 1) return 'meno di 1 min';
-    if (m < 60) return `${m} min`;
+    if (m < 1) return L('meno di 1 min');
+    if (m < 60) return L('{0} min', m);
     const h = Math.floor(m / 60), r = m % 60;
-    return r ? `${h} h ${r} min` : `${h} h`;
+    return r ? L('{0} h {1} min', h, r) : L('{0} h', h);
   }
 
   // Tacche dell'asse orario: ogni ora, o ogni mezz'ora se la finestra è corta.

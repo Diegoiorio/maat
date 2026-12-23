@@ -4,6 +4,7 @@
 const fs = require('fs');
 const https = require('https');
 const { fileURLToPath } = require('url');
+const { L } = require('../media/i18n');
 
 const RELEASES_URL = 'https://api.github.com/repos/Diegoiorio/maat/releases?per_page=30';
 const TAG = /^studio-v(\d+\.\d+\.\d+)$/;
@@ -34,10 +35,10 @@ function get(url, hops = 5) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { headers: { 'User-Agent': 'maat-studio', Accept: 'application/vnd.github+json, application/octet-stream' }, timeout: 20000 }, res => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops > 0) { res.resume(); return resolve(get(new URL(res.headers.location, url).toString(), hops - 1)); }
-      if (res.statusCode !== 200) { res.resume(); return reject(new Error(`GitHub ha risposto ${res.statusCode}`)); }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error(L('GitHub ha risposto {0}', res.statusCode))); }
       const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve(Buffer.concat(chunks))); res.on('error', reject);
     });
-    req.on('timeout', () => req.destroy(new Error('GitHub non risponde')));
+    req.on('timeout', () => req.destroy(new Error(L('GitHub non risponde'))));
     req.on('error', reject);
   });
 }
@@ -48,7 +49,7 @@ async function latest(current, url = process.env.MAAT_STUDIO_RELEASES_URL || REL
 
 async function download(url, dest) {
   const buf = await get(url);
-  if (buf.length < 4 || buf.readUInt32LE(0) !== 0x04034b50) throw new Error('il file scaricato non è un pacchetto .vsix');
+  if (buf.length < 4 || buf.readUInt32LE(0) !== 0x04034b50) throw new Error(L('il file scaricato non è un pacchetto .vsix'));
   fs.writeFileSync(dest, buf);
   return dest;
 }

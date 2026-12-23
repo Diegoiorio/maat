@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Il giro delle specifiche con un VS Code finto: idea → domande di Claude → risposte → specifica → task → test.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -7,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const Module = require('module');
 const { execFileSync } = require('child_process');
-const { fakeVscode } = require('./helpers');
+const { fakeVscode, taskArgs } = require('./helpers');
 const S = require('../lib/studio');
 
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -40,7 +41,7 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     let env = last(f).projects[0].env.map(e => `${e.level}:${e.key}`);
     assert.deepStrictEqual(env, ['error:maat', 'warn:tests']);
     answers.push('Mostrami come installarlo');
-    await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Prova senza Maat' } });
+    await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Prova senza Maat', mode: 'change' } });
     assert.strictEqual(f.terminals.length, 0, 'senza Maat non parte, se non lo chiedi');
     assert.strictEqual(f.posted.filter(m => m.type === 'model').pop().select.view, 'overview', 'porta alla scheda con i comandi');
     fs.mkdirSync(path.join(claudeHome, 'plugins'));
@@ -114,10 +115,10 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     await refresh();
     assert.strictEqual(last(f).projects[0].drafts[0].st, 'ready');
     assert.ok(f.shown.some(s => /specifica «Coupon una volta sola» è pronta/.test(s)));
-    await f.send({ type: 'action', action: 'draftToTask', project: repo, arg: { id: saved.id, depth: 'minimal' } });
+    await f.send({ type: 'action', action: 'draftToTask', project: repo, arg: { id: saved.id, depth: 'minimal', mode: 'change' } });
     assert.strictEqual(f.terminals.length, 3);
     const tt = f.terminals[2];
-    assert.deepStrictEqual(tt.creationOptions.shellArgs, ['/maat:change .maat/studio/spec.md']);
+    assert.deepStrictEqual(taskArgs(tt.creationOptions.shellArgs), ['/maat:change .maat/studio/spec.md']);
     const wt = tt.creationOptions.cwd;
     assert.strictEqual(fs.readFileSync(path.join(wt, '.maat', 'studio', 'spec.md'), 'utf8'), fs.readFileSync(path.join(dir, 'spec.md'), 'utf8'));
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'status.json'), 'utf8')).depth, 'minimal');
@@ -161,7 +162,7 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     // 7. «Avvia subito la task» da testo libero
     await f.send({ type: 'action', action: 'specStart', project: repo, arg: { draft: { kind: 'free', fields: {}, free: '# Esporta CSV\n\nObiettivo: dare gli ordini al commercialista.' }, how: 'task', depth: 'medium', mode: 'change' } });
     assert.strictEqual(f.terminals.length, 4);
-    assert.deepStrictEqual(f.terminals[3].creationOptions.shellArgs, ['/maat:change .maat/studio/spec.md']);
+    assert.deepStrictEqual(taskArgs(f.terminals[3].creationOptions.shellArgs), ['/maat:change .maat/studio/spec.md']);
     p = last(f).projects[0];
     const t2 = p.tasks.find(x => x.title === 'Esporta CSV');
     assert.ok(t2, 'task con il titolo della specifica');
@@ -183,7 +184,7 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     const n0 = f.terminals.length;
     await f.send({ type: 'action', action: 'resumeAll', project: '' });
     assert.strictEqual(f.terminals.length, n0 + 1, 'una sola sessione da riprendere');
-    assert.deepStrictEqual(f.terminals[n0].creationOptions.shellArgs, ['--continue']);
+    assert.deepStrictEqual(taskArgs(f.terminals[n0].creationOptions.shellArgs), ['--resume', (a => a[a.indexOf('--session-id') + 1])(tt.creationOptions.shellArgs)], 'la sessione della task, non l\'ultima della cartella');
     assert.strictEqual(f.terminals[n0].creationOptions.cwd, wt);
     await f.send({ type: 'action', action: 'resumeAll', project: '' });
     assert.strictEqual(f.terminals.length, n0 + 1, 'una sessione già aperta non si riapre');

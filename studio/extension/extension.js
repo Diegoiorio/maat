@@ -13,7 +13,22 @@ const E = require('./lib/env');
 const U = require('./lib/update');
 const N = require('./lib/engine');
 const V = require('./lib/voice');
+const LM = require('./lib/livemic');
+const C = require('./lib/combine');
+const GI = require('./lib/issues');
+const CX = require('./lib/codex');
 const Q = require('./media/specq');
+const I = require('./media/i18n');
+const L = I.L;
+// Lingua dell'interfaccia: inglese (predefinita) o italiano, dall'impostazione maatStudio.language.
+function uiLang() { return vscode.workspace.getConfiguration('maatStudio').get('language', 'en') === 'it' ? 'it' : 'en'; }
+async function setLanguage(id) {
+  const v = id === 'it' ? 'it' : 'en';
+  await vscode.workspace.getConfiguration('maatStudio').update('language', v, vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : true);
+  I.setLang(v);
+  post({ type: 'toast', text: v === 'it' ? 'Lingua: italiano.' : 'Language: English.', ms: 4000 });
+  return refresh();
+}
 
 const PROJECTS_KEY = 'maatStudio.projects';
 const BASE_SCHEME = 'maat-base';
@@ -49,10 +64,10 @@ async function projectList() {
 }
 
 async function addProject() {
-  const pick = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, openLabel: 'Aggiungi a Maat Studio', title: 'Cartella di un repository git' });
+  const pick = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, openLabel: L('Aggiungi a Maat Studio'), title: L('Cartella di un repository git') });
   if (!pick || !pick.length) return;
   const top = await G.isRepo(pick[0].fsPath);
-  if (!top) { vscode.window.showErrorMessage('Questa cartella non è un repository git.'); return; }
+  if (!top) { vscode.window.showErrorMessage(L('Questa cartella non è un repository git.')); return; }
   const main = await A.mainWorktree(top);
   const list = ctx.globalState.get(PROJECTS_KEY, []);
   if (!list.some(p => path.normalize(p).toLowerCase() === path.normalize(main).toLowerCase())) list.push(main);
@@ -80,19 +95,22 @@ async function warnOverlaps(p) {
     if (!a || !b) continue;
     const [older, newer] = (a.created || 0) <= (b.created || 0) ? [a, b] : [b, a];
     const fl = l.real || l.files;
+    // files va anche nel messaggio per Claude (in italiano); filesUi è la versione per l'avviso
     const files = fl.length > 3 ? `${fl.slice(0, 3).join(', ')} e altri ${fl.length - 3}` : fl.join(', ');
-    vscode.window.showWarningMessage(`«${older.title}» e «${newer.title}» modificano lo stesso file: ${files}.`, 'Metti in fila', 'Avvisa Claude', 'Vedi le unioni').then(async b2 => {
+    const filesUi = fl.length > 3 ? L('{0} e altri {1}', fl.slice(0, 3).join(', '), fl.length - 3) : fl.join(', ');
+    const B_QUEUE = L('Metti in fila'), B_TELL = L('Avvisa Claude'), B_MERGES = L('Vedi le unioni');
+    vscode.window.showWarningMessage(L('«{0}» e «{1}» modificano lo stesso file: {2}.', older.title, newer.title, filesUi), B_QUEUE, B_TELL, B_MERGES).then(async b2 => {
       try {
-        if (b2 === 'Metti in fila') {
+        if (b2 === B_QUEUE) {
           await A.setWaiting(p.repo, newer.id, older.id);
-          post({ type: 'toast', text: `«${newer.title}» si unirà dopo «${older.title}»` });
+          post({ type: 'toast', text: L('«{0}» si unirà dopo «{1}»', newer.title, older.title) });
           await refresh({ simulate: true });
-        } else if (b2 === 'Avvisa Claude') {
+        } else if (b2 === B_TELL) {
           const term = alive(newer.id);
-          if (!term) { vscode.window.showInformationMessage(`La sessione di «${newer.title}» è chiusa: riprendila per avvisare Claude.`); return; }
+          if (!term) { vscode.window.showInformationMessage(L('La sessione di «{0}» è chiusa: riprendila per avvisare Claude.', newer.title)); return; }
           term.sendText(`Nota da Maat Studio: anche la task «${older.title}» (ramo ${older.branch}) sta modificando ${files}. Tieni le modifiche a questi file piccole e mirate, così l'unione resta semplice.`, true);
           await S.logEvent(p.repo, { type: 'answer', task: newer.id, title: newer.title, text: `Avvisato: file in comune con «${older.title}»` });
-        } else if (b2 === 'Vedi le unioni') await refresh({ select: { project: p.repo, view: 'merge' } });
+        } else if (b2 === B_MERGES) await refresh({ select: { project: p.repo, view: 'merge' } });
       } catch (e) { vscode.window.showErrorMessage(e.message); }
     });
   }
@@ -105,7 +123,7 @@ async function envChecks(p) {
   const committed = maat.scope === 'project' ? await E.maatCommitted(p.repo, p.base, G.git) : undefined;
   const cp = agentExe();
   if (!AU[id].c && E.claudeFound(cp) !== false && Date.now() - AU[id].unk > 5 * 60000) refreshAuth(id);
-  const engine = { id, label: en.label, maatMin: en.maatMin, install: N.installCopy(id, E.MAAT_SOURCE) };
+  const engine = { id, label: en.label, maatMin: en.maatMin, install: N.installCopy(id, E.MAAT_SOURCE, !!maatConflict(id)) };
   return E.checks({ maat, maatCommitted: committed, git: await E.gitVersion(), claude: { path: cp, found: E.claudeFound(cp) }, auth: AU[id].c, testCommand: p.testCommand, engine });
 }
 
@@ -122,13 +140,27 @@ const engLabel = id => N.engine(id).label;
 // Una task o una bozza si riprende solo con il suo motore: se ora non è pronto lo dice e offre di configurarlo.
 async function engineGate(id, what, repo) {
   if (READY[id] !== false) return true;
-  const go = await vscode.window.showWarningMessage(`${what} è nata con ${engLabel(id)}, che ora non è pronto (manca il programma o l'accesso).`, { modal: true, detail: `Una sessione di ${engLabel(id)} non si riprende con un altro motore. Configuralo di nuovo e riprova.` }, `Configura ${engLabel(id)}`);
+  const go = await vscode.window.showWarningMessage(L('{0} è nata con {1}, che ora non è pronto (manca il programma o l\'accesso).', what, engLabel(id)), { modal: true, detail: L('Una sessione di {0} non si riprende con un altro motore. Configuralo di nuovo e riprova.', engLabel(id)) }, L('Configura {0}', engLabel(id)));
   if (go) await setupAll(repo, id);
   return false;
 }
 function agentExe(id = currentEngine()) { return id === 'codex' ? codexExecutable() : claudeExecutable(); }
 function onPath(names) {
   for (const dir of String(process.env.PATH || '').split(path.delimiter)) for (const n of names) { if (dir && fs.existsSync(path.join(dir, n))) return path.join(dir, n); }
+  return null;
+}
+// Installati a mano dal terminale: il PATH di VS Code è quello di quando è partito, quindi si guardano anche le cartelle
+// dove li mettono gli installatori più comuni (installer nativo, npm, Homebrew, bun, volta).
+function knownCliDirs() {
+  if (process.env.MAAT_STUDIO_NO_PATH_PROBE) return [];
+  const h = require('os').homedir();
+  if (process.platform === 'win32') return [path.join(h, '.local', 'bin'), path.join(process.env.APPDATA || path.join(h, 'AppData', 'Roaming'), 'npm'), path.join(h, '.bun', 'bin'), path.join(h, 'AppData', 'Local', 'Volta', 'bin')];
+  return [path.join(h, '.local', 'bin'), path.join(h, '.claude', 'local'), '/opt/homebrew/bin', '/usr/local/bin', path.join(h, '.npm-global', 'bin'), path.join(h, '.bun', 'bin'), path.join(h, '.volta', 'bin')];
+}
+function findCli(names) {
+  const p = onPath(names);
+  if (p) return p;
+  for (const d of knownCliDirs()) for (const n of names) { const f = path.join(d, n); if (fs.existsSync(f)) return f; }
   return null;
 }
 function codexExecutable() {
@@ -138,11 +170,13 @@ function codexExecutable() {
   const extDir = process.env.MAAT_STUDIO_VSCODE_EXT_DIR || path.join(require('os').homedir(), '.vscode', 'extensions');
   const own = (ext && N.bundledBinary('codex', path.dirname(ext.extensionPath))) || N.bundledBinary('codex', extDir);
   if (own) return own;
-  if (process.platform === 'win32') return onPath(['codex.exe', 'codex.cmd']) || 'codex.exe';
-  return 'codex';
+  if (process.platform === 'win32') return findCli(['codex.exe', 'codex.cmd']) || 'codex.exe';
+  return findCli(['codex']) || 'codex';
 }
 // Maat per un progetto: per Claude Code dal suo elenco dei plugin; per Codex da «codex plugin list», letto in background.
 let codexMaat = null, codexMaatAsking = false;
+// Un marketplace «maat» di Claude Code che punta altrove (copia locale, altro repository): '' se non c'è o è quello giusto.
+function maatConflict(id) { if (id !== 'claude') return ''; const m = E.maatMarketplace(); return m && !m.ours ? (m.where || m.kind || '?') : ''; }
 function maatFor(repo, id = currentEngine()) {
   if (id !== 'codex') return E.maatFor(repo);
   if (!codexMaat) refreshCodexMaat();
@@ -173,7 +207,7 @@ function claudeExecutable() {
   // Appena installata, l'estensione Claude Code non risulta finché la finestra non si ricarica: la cerco sul disco.
   const own = installedClaudeBinary();
   if (own) return own;
-  return process.platform === 'win32' ? 'claude.exe' : 'claude';
+  return findCli(process.platform === 'win32' ? ['claude.exe'] : ['claude']) || (process.platform === 'win32' ? 'claude.exe' : 'claude');
 }
 function installedClaudeBinary() {
   const dir = process.env.MAAT_STUDIO_VSCODE_EXT_DIR || path.join(require('os').homedir(), '.vscode', 'extensions');
@@ -230,14 +264,108 @@ function launchClaude(t, { resume = false, say = null } = {}) {
   // ogni task resta con il motore con cui è nata: una sessione di Claude non si riprende con Codex, né il contrario
   const id = t.engine || (resume ? 'claude' : currentEngine());
   if (!t.engine) A.setEngine(t.worktree || t.repo || '', t.id, id).catch(() => {});
-  return openTerminal(t.id, `Maat · ${t.title}${id !== currentEngine() ? ` (${N.engine(id).label})` : ''}`, t.worktree, resume ? N.resumeArgs(id, say) : N.taskArgs(id, A.claudeArgs(t)), {}, agentExe(id));
+  // Claude Code: la sessione della task la sceglie Maat Studio all'avvio e la ricorda, così «Riprendi» riapre quella
+  // giusta anche se nella cartella ce ne sono altre (task vecchie senza: l'aggancio SessionStart, poi l'ultima).
+  let sid = null;
+  if (id === 'claude') {
+    if (resume) sid = t.sessionId || null;
+    else { sid = crypto.randomUUID(); A.setSession(t.worktree || t.repo || '', t.id, sid).catch(() => {}); }
+  }
+  const args = resume ? N.resumeArgs(id, say, id === 'codex' ? (t.worktree ? codexResumeId(t.worktree, { store: CX.taskStore(t.worktree) }) : null) : sid) : [...(sid ? ['--session-id', sid] : []), ...N.taskArgs(id, A.claudeArgs(t))];
+  // Agganci (interfaccia pubblica di Claude Code, invece dei dettagli interni): per ogni task con Claude, all'avvio
+  // il percorso esatto del trascritto e, dopo ogni strumento, l'ora e lo strumento. In modalità nativa anche lo stato:
+  // fine turno e messaggio nuovo. Codex, solo in modalità nativa: «notify» a fine turno.
+  const native = t.mode === 'free';
+  let nat = null;
+  if (t.worktree && (id === 'claude' || native)) { try { nat = nativeHooks({ native }); } catch (e) { out.appendLine(L('Agganci per lo stato non scritti: {0}', e.message)); } }
+  const pre = !nat ? [] : id === 'codex' ? ['-c', `notify=${JSON.stringify(nat.notify)}`] : ['--settings', nat.settings];
+  return openTerminal(t.id, `${t.mode === 'free' ? N.engine(id).short : 'Maat'} · ${t.title}${id !== currentEngine() ? ` (${N.engine(id).label})` : ''}`, t.worktree, [...pre, ...args], nat ? { MAAT_STUDIO_WT: t.worktree } : {}, agentExe(id));
+}
+
+// Modalità delle nuove task: Claude Code nativo (predefinito) o Maat Assurance (piano, revisione, prova, registro).
+function taskMode() { return vscode.workspace.getConfiguration('maatStudio').get('taskMode', 'native') === 'maat' ? 'change' : 'free'; }
+
+// Agganci per le task native: a fine turno lo stato diventa «tocca a te», quando scrivi torna «al lavoro».
+// Lo stato «fatta» (Segna fatta) non lo cancella la fine di un turno, solo un messaggio nuovo.
+// Claude Code passa l'evento su stdin (secondo argomento «hook»: si legge); Codex aggiunge un argomento JSON e stdin
+// non va letto, altrimenti lo script resterebbe ad aspettare.
+const NATIVE_WAIT = 'Ha finito il turno: rivedi, chiedi altro o segna la task come fatta';
+function nativeHooks({ native = true } = {}) {
+  const dir = process.env.MAAT_STUDIO_NATIVE_DIR || path.join(require('os').tmpdir(), 'maat-studio-nativo');
+  fs.mkdirSync(dir, { recursive: true });
+  let shell, cmd, notify;
+  if (process.platform === 'win32') {
+    const ps1 = path.join(dir, 'stato.ps1');
+    fs.writeFileSync(ps1, [
+      'param([string]$state, [string]$how)',
+      '$wt = $env:MAAT_STUDIO_WT; if (-not $wt) { exit 0 }',
+      'if ($state -eq "session" -or $state -eq "activity") {',
+      '  $raw = [Console]::In.ReadToEnd(); $s = Join-Path (Join-Path $wt ".maat") "studio"; New-Item -ItemType Directory -Force -Path $s | Out-Null',
+      '  if ($state -eq "session") { $o = $raw; $g = Join-Path $s "session.json" }',
+      '  else { $tool = ""; try { $tool = [string](($raw | ConvertFrom-Json).tool_name) } catch {}; $o = \'{"at":\' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + \',"tool":"\' + ($tool -replace "[^\\w.:-]", "") + \'"}\'; $g = Join-Path $s "activity.json" }',
+      '  [System.IO.File]::WriteAllText($g + ".tmp", $o, (New-Object System.Text.UTF8Encoding($false))); Move-Item -LiteralPath ($g + ".tmp") -Destination $g -Force; exit 0',
+      '}',
+      'if ($how -eq "hook") { $null = [Console]::In.ReadToEnd() }',
+      '$d = Join-Path $wt ".maat"; $f = Join-Path $d "status.json"',
+      'if ($state -eq "waiting" -and (Test-Path -LiteralPath $f) -and ((Get-Content -Raw -LiteralPath $f) -match \'"state":\\s*"done"\')) { exit 0 }',
+      'New-Item -ItemType Directory -Force -Path $d | Out-Null',
+      `$note = if ($state -eq "waiting") { "${NATIVE_WAIT}" } else { "Al lavoro" }`,
+      '$j = \'{"step":"code","state":"\' + $state + \'","note":"\' + $note + \'","native":true,"updated":"\' + (Get-Date).ToUniversalTime().ToString("o") + \'"}\'',
+      '[System.IO.File]::WriteAllText($f + ".tmp", $j, (New-Object System.Text.UTF8Encoding($false))); Move-Item -LiteralPath ($f + ".tmp") -Destination $f -Force',
+      '',
+    ].join('\r\n'));
+    shell = 'powershell';
+    cmd = st => `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${ps1}" ${st} hook`;
+    notify = ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1, 'waiting'];
+  } else {
+    const sh = path.join(dir, 'stato.sh');
+    fs.writeFileSync(sh, [
+      '#!/bin/sh',
+      '[ -n "$MAAT_STUDIO_WT" ] || exit 0',
+      'if [ "$1" = session ] || [ "$1" = activity ]; then',
+      '  s="$MAAT_STUDIO_WT/.maat/studio"; mkdir -p "$s"',
+      '  if [ "$1" = session ]; then cat > "$s/session.json.tmp" && mv -f "$s/session.json.tmp" "$s/session.json"',
+      '  else t=$(cat | grep -o \'"tool_name" *: *"[A-Za-z0-9_.:-]*"\' | sed -n \'1s/.*"\\([^"]*\\)"$/\\1/p\'); printf \'{"at":%s000,"tool":"%s"}\\n\' "$(date +%s)" "$t" > "$s/activity.json.tmp" && mv -f "$s/activity.json.tmp" "$s/activity.json"; fi',
+      '  exit 0',
+      'fi',
+      'if [ "$2" = hook ]; then cat > /dev/null; fi',
+      'd="$MAAT_STUDIO_WT/.maat"; f="$d/status.json"',
+      'if [ "$1" = waiting ] && grep -q \'"state": *"done"\' "$f" 2>/dev/null; then exit 0; fi',
+      'mkdir -p "$d"',
+      `if [ "$1" = waiting ]; then n='${NATIVE_WAIT}'; else n='Al lavoro'; fi`,
+      'printf \'{"step":"code","state":"%s","note":"%s","native":true,"updated":"%s"}\\n\' "$1" "$n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$f.tmp" && mv -f "$f.tmp" "$f"',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    shell = 'bash';
+    cmd = st => `sh "${sh}" ${st} hook`;
+    notify = ['sh', sh, 'waiting'];
+  }
+  const settings = path.join(dir, native ? 'impostazioni.json' : 'impostazioni-maat.json');
+  const hook = st => [{ hooks: [{ type: 'command', shell, command: cmd(st), timeout: 15 }] }];
+  S.writeJson(settings, {
+    hooks: {
+      SessionStart: hook('session'),
+      PostToolUse: hook('activity'),
+      ...(native ? { Stop: hook('waiting'), UserPromptSubmit: hook('running') } : {}),
+    },
+  });
+  return { settings, notify };
 }
 
 // Le bozze girano tutte nella cartella principale, dove l'utente usa anche Claude per conto suo:
 // ognuna ha la sua sessione (--session-id), e si riprende quella (--resume), non «l'ultima della cartella».
 function draftArgs(p, d, { resume = false, say = null } = {}) {
   const rel = path.relative(p.repo, path.join(S.draftWorkDir(p.repo, d.id), 'brief.md')).split(path.sep).join('/');
-  return N.draftArgs(draftEngine(d), { rel, sessionId: d.sessionId, resume, say });
+  const id = draftEngine(d);
+  const codexId = id === 'codex' && resume ? codexResumeId(p.repo, { contains: rel, store: path.join(S.draftWorkDir(p.repo, d.id), 'codex-session.json') }) : null;
+  return N.draftArgs(id, { rel, sessionId: d.sessionId, resume, say, codexId });
+}
+
+// La sessione di Codex da riprendere, trovata per cartella (lib/codex.js); se non c'è, «--last» e lo si scrive nel registro.
+function codexResumeId(cwd, opts) {
+  const s = CX.findSession(cwd, opts);
+  if (!s) out.appendLine(L('Codex: nessuna sessione trovata per {0}, riprendo l\'ultima di Codex (--last).', cwd));
+  return s ? s.id : null;
 }
 
 // la bozza resta con il motore con cui è partita la sessione (le bozze di prima erano tutte di Claude)
@@ -247,17 +375,17 @@ function launchDraft(p, d, opts = {}) {
   const key = 'd:' + d.id;
   const old = alive(key);
   if (old) { old.show(); return old; }
-  if (opts.resume && READY[draftEngine(d)] === false) { engineGate(draftEngine(d), `La specifica «${Q.titleOf(d) || 'bozza'}»`, p.repo); return null; }
-  return openTerminal(key, `Maat · specifica · ${Q.titleOf(d) || 'bozza'}`, p.repo, draftArgs(p, d, opts), {}, agentExe(draftEngine(d)));
+  if (opts.resume && READY[draftEngine(d)] === false) { engineGate(draftEngine(d), L('La specifica «{0}»', Q.titleOf(d) || L('bozza')), p.repo); return null; }
+  return openTerminal(key, L('Maat · specifica · {0}', Q.titleOf(d) || L('bozza')), p.repo, draftArgs(p, d, opts), {}, agentExe(draftEngine(d)));
 }
 
 // Parla invece di scrivere: il microfono è quello di Claude Code (/voice), che vive nella sua sessione.
 // Il pannello porta il cursore nel terminale giusto e dice quale tasto tenere premuto; se il microfono è spento,
 // offre di accenderlo con /voice hold (lo accende Claude Code, nelle sue impostazioni).
 function voiceHint(v) {
-  const how = v.mode === 'tap' ? 'premi Spazio per iniziare a parlare e di nuovo per inviare' : 'tieni premuto Spazio mentre parli, rilascia e premi Invio';
-  const lang = v.language ? '' : ' (Claude detta in inglese finché non imposti la lingua: /config → language)';
-  return `Parla con Claude: nel terminale ${how}.${lang}`;
+  const how = v.mode === 'tap' ? L('premi Spazio per iniziare a parlare e di nuovo per inviare') : L('tieni premuto Spazio mentre parli, rilascia e premi Invio');
+  const lang = v.language ? '' : L(' (Claude detta in inglese finché non imposti la lingua: /config → language)');
+  return L('Parla con Claude: nel terminale {0}.{1}', how, lang);
 }
 
 async function voice(project, a) {
@@ -266,27 +394,28 @@ async function voice(project, a) {
   let term, cwd;
   if (a.kind === 'draft') {
     const d = p.drafts.find(x => x.id === a.id);
-    if (!d) throw new A.UserError('La bozza non esiste più');
+    if (!d) throw new A.UserError(L('La bozza non esiste più'));
     term = alive('d:' + d.id) || launchDraft(p, d, { resume: true });
     cwd = p.repo;
   } else {
     const t = p.tasks.find(x => x.id === a.id);
-    if (!t) throw new A.UserError('La task non esiste più');
-    if (t.merged || !t.worktree) throw new A.UserError('La task è chiusa: non c\'è una sessione di Claude con cui parlare.');
+    if (!t) throw new A.UserError(L('La task non esiste più'));
+    if (t.merged || !t.worktree) throw new A.UserError(L('La task è chiusa: non c\'è una sessione di Claude con cui parlare.'));
     term = alive(t.id) || launchClaude(t, { resume: true });
     cwd = t.worktree;
   }
   if (!term) return; // motore non pronto: lo ha già detto engineGate
   term.show(false);
   if (currentEngine() === 'codex') {
-    post({ type: 'toast', text: 'In Codex il microfono è /voice (o F8), se la tua versione lo ha. Altrimenti detta nei campi del pannello con 🎙.', ms: 9000 });
+    post({ type: 'toast', text: L('In Codex il microfono è /voice (o F8), se la tua versione lo ha. Altrimenti detta nei campi del pannello con 🎙.'), ms: 9000 });
     return refresh();
   }
   const v = E.voiceSettings(cwd);
   if (v.enabled) { post({ type: 'toast', text: voiceHint(v), ms: 9000 }); return refresh(); }
   await refresh();
-  const b = await vscode.window.showInformationMessage('Il microfono di Claude è spento. Accenderlo? Claude Code lo ricorderà anche per le prossime sessioni (serve l\'accesso con l\'account claude.ai).', 'Accendi il microfono', 'Più tardi');
-  if (b !== 'Accendi il microfono') return;
+  const B_ON = L('Accendi il microfono');
+  const b = await vscode.window.showInformationMessage(L('Il microfono di Claude è spento. Accenderlo? Claude Code lo ricorderà anche per le prossime sessioni (serve l\'accesso con l\'account claude.ai).'), B_ON, L('Più tardi'));
+  if (b !== B_ON) return;
   term.show(false);
   term.sendText('/voice hold', true);
   post({ type: 'toast', text: voiceHint({ ...v, enabled: true, mode: 'hold' }), ms: 9000 });
@@ -313,13 +442,15 @@ function claudeMicOk() {
   return c ? true : null;
 }
 function dictSetting() { return vscode.workspace.getConfiguration('maatStudio').get('dictation', 'auto'); }
-function dictChoice() { return V.pickDictation({ setting: dictSetting(), engine: currentEngine(), claudeOk: claudeMicOk(), openaiKey: keyCache }); }
+let browserPath = null;
+function browserExe() { if (browserPath === null) browserPath = LM.findBrowser(); return browserPath; }
+function dictChoice() { return V.pickDictation({ setting: dictSetting(), engine: currentEngine(), claudeOk: claudeMicOk(), openaiKey: keyCache, browserOk: !!browserExe() }); }
 function voiceState(state, msg) {
   const v = voiceSess;
   post({ type: 'micState', sel: v && state ? v.sel : null, state: state || null, provider: v ? v.id : null });
   if (!voiceItem) { voiceItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100); voiceItem.command = 'maatStudio.dictateStop'; }
-  if (state === 'listening') { voiceItem.text = `$(record) Ascolto (${V.DICTATION[v.id].label}) · clic per finire`; voiceItem.tooltip = `Detti in «${v.label}». Clic qui, sul 🎙 o Invio nel campo: finisci.`; voiceItem.show(); }
-  else if (state) { voiceItem.text = `$(sync~spin) ${state === 'starting' ? 'Accendo il microfono…' : 'Trascrivo…'}`; voiceItem.tooltip = ''; voiceItem.show(); }
+  if (state === 'listening') { voiceItem.text = L('$(record) Ascolto ({0}) · clic per finire', V.DICTATION[v.id].label); voiceItem.tooltip = L('Detti in «{0}». Clic qui, sul 🎙 o Invio nel campo: finisci.', v.label); voiceItem.show(); }
+  else if (state) { voiceItem.text = `$(sync~spin) ${state === 'starting' ? L('Accendo il microfono…') : L('Trascrivo…')}`; voiceItem.tooltip = ''; voiceItem.show(); }
   else voiceItem.hide();
   if (msg) post({ type: 'toast', text: msg, ms: 7000 });
 }
@@ -334,6 +465,7 @@ async function dictate(a) {
   await refreshKey();
   const id = a.engine || dictChoice().id;
   if (id === 'vscode') return vscodeDictate(a);
+  if (id === 'browser') return browserDictate(a);
   if (id === 'windows') return windowsDictate(a);
   if (id === 'openai') return openaiDictate(a);
   return claudeDictate(a);
@@ -342,6 +474,7 @@ async function dictateStop() {
   const v = voiceSess;
   if (!v || v.state !== 'listening') return;
   if (v.id === 'claude') return claudeStop(v);
+  if (v.id === 'browser') { v.state = 'working'; voiceState('working'); live && live.send({ cmd: 'stop' }); v.timer = setTimeout(() => { if (voiceSess === v) voiceEnd(); }, 8000); return; }
   if (v.id === 'openai') return openaiStop(v);
 }
 async function dictateCancel(quiet) {
@@ -349,37 +482,67 @@ async function dictateCancel(quiet) {
   if (!v) return;
   if (v.id === 'claude') { const term = alive(VOICE_KEY); if (term) term.sendText('\x1b', false); micTarget = null; }
   if (v.rec) v.rec.cancel();
-  voiceEnd(quiet ? null : 'Dettatura annullata');
+  if (v.id === 'browser') { if (live) live.send({ cmd: 'cancel' }); post({ type: 'dictLive', sel: v.sel, cancel: true }); }
+  voiceEnd(quiet ? null : L('Dettatura annullata'));
 }
 // Quando un fornitore non va: si dice perché e si offre la riserva.
 async function voiceFailed(a, id, why) {
   voiceEnd();
   const spare = dictChoice().spare;
   out.appendLine(`[voce] ${V.DICTATION[id].label}: ${why}`);
-  const opts = id === 'openai' && /chiave/.test(why) ? ['Imposta la chiave', `Usa ${V.DICTATION[spare].label}`] : ['Riprova', `Usa ${V.DICTATION[spare].label}`, 'Scegli il microfono'];
-  const pick = await vscode.window.showWarningMessage(`Dettatura con ${V.DICTATION[id].label} non riuscita: ${why}.`, ...opts);
-  if (pick === 'Riprova') return dictate({ ...a, engine: id });
-  if (pick === 'Imposta la chiave') { if (await setOpenAIKey()) return dictate({ ...a, engine: 'openai' }); return; }
-  if (pick === 'Scegli il microfono') return openPanel({ project: '*', view: 'welcome' });
-  if (pick && pick.startsWith('Usa ')) return dictate({ ...a, engine: spare });
+  const B_KEY = L('Imposta la chiave'), B_USE = L('Usa {0}', V.DICTATION[spare].label), B_RETRY = L('Riprova'), B_PICK = L('Scegli il microfono');
+  // il motivo viene da lib/voice.js: in italiano «chiave», in inglese «API key»
+  const opts = id === 'openai' && /chiave|API key/i.test(why) ? [B_KEY, B_USE] : [B_RETRY, B_USE, B_PICK];
+  const pick = await vscode.window.showWarningMessage(L('Dettatura con {0} non riuscita: {1}.', V.DICTATION[id].label, why), ...opts);
+  if (pick === B_RETRY) return dictate({ ...a, engine: id });
+  if (pick === B_KEY) { if (await setOpenAIKey()) return dictate({ ...a, engine: 'openai' }); return; }
+  if (pick === B_PICK) return openPanel({ project: '*', view: 'welcome' });
+  if (pick === B_USE) return dictate({ ...a, engine: spare });
 }
 
 async function setOpenAIKey() {
-  if (!ctx || !ctx.secrets) { vscode.window.showWarningMessage('Questa versione di VS Code non conserva segreti: imposta la variabile d\'ambiente OPENAI_API_KEY.'); return false; }
-  const k = await vscode.window.showInputBox({ title: 'Chiave API di OpenAI', prompt: 'Serve per la trascrizione (gpt-transcribe). La crei su platform.openai.com/api-keys. Resta nel portachiavi di VS Code, non nei file. Vuoto: la tolgo.', password: true, ignoreFocusOut: true, placeHolder: 'sk-…' });
+  if (!ctx || !ctx.secrets) { vscode.window.showWarningMessage(L('Questa versione di VS Code non conserva segreti: imposta la variabile d\'ambiente OPENAI_API_KEY.')); return false; }
+  const k = await vscode.window.showInputBox({ title: L('Chiave API di OpenAI'), prompt: L('Serve per la trascrizione (gpt-transcribe). La crei su platform.openai.com/api-keys. Resta nel portachiavi di VS Code, non nei file. Vuoto: la tolgo.'), password: true, ignoreFocusOut: true, placeHolder: 'sk-…' });
   if (k === undefined) return false;
-  if (!k.trim()) { await ctx.secrets.delete(OPENAI_SECRET); await refreshKey(); post({ type: 'toast', text: 'Chiave di OpenAI tolta' }); return false; }
+  if (!k.trim()) { await ctx.secrets.delete(OPENAI_SECRET); await refreshKey(); post({ type: 'toast', text: L('Chiave di OpenAI tolta') }); return false; }
   await ctx.secrets.store(OPENAI_SECRET, k.trim());
   await refreshKey();
-  post({ type: 'toast', text: 'Chiave di OpenAI salvata nel portachiavi di VS Code' });
+  post({ type: 'toast', text: L('Chiave di OpenAI salvata nel portachiavi di VS Code') });
   return true;
 }
+// «Ricontrolla»: dopo un'installazione fatta a mano dal terminale. Rilegge programma, accesso e plugin dei motori e dice
+// cosa risulta, passo per passo.
+async function recheck(ids = ['claude', 'codex']) {
+  E._reset(); codexMaat = null;
+  await Promise.all(ids.map(async id => {
+    AU[id] = { c: null, asking: true, unk: 0 };
+    const r = await authStatus(agentExe(id), id).catch(() => ({ known: false }));
+    AU[id] = r.known ? { c: r, asking: false, unk: 0 } : { c: null, asking: false, unk: Date.now() };
+  }));
+  if (ids.includes('codex')) await refreshCodexMaat().catch(() => {});
+  const projects = (model && model.projects) || [];
+  const mark = v => (v === true ? '✓' : v === false ? '✗' : '?');
+  const lines = ids.map(id => {
+    const e = engineState(id, projects);
+    return `${e.label}: ${L('programma')} ${mark(e.claude)} · ${L('accesso')} ${mark(e.login)} · Maat${e.maatVersion ? ` ${e.maatVersion}` : ''} ${mark(e.maat)}${e.ready ? ` — ${L('pronto')}` : ''}${e.maatConflict ? ` — ${L('il marketplace «maat» di Claude Code punta a {0}, non a GitHub: va sostituito (vedi Configurazione)', e.maatConflict)}` : ''}`;
+  });
+  out.appendLine(`─── ${L('Ricontrolla')}: ${lines.join(' | ')}`);
+  await refresh();
+  post({ type: 'toast', text: lines.join('\n'), ms: 9000 });
+  return lines;
+}
+async function setTaskMode(id) {
+  const v = id === 'maat' ? 'maat' : 'native';
+  await vscode.workspace.getConfiguration('maatStudio').update('taskMode', v, vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : true);
+  post({ type: 'toast', text: v === 'maat' ? L('Le nuove task partono con Maat Assurance.') : L('Le nuove task partono con Claude Code nativo.'), ms: 5000 });
+  return refresh();
+}
 async function setDictation(id) {
-  const ok = ['auto', 'claude', 'openai', 'windows', 'vscode'].includes(id) ? id : 'auto';
+  const ok = ['auto', 'browser', 'claude', 'openai', 'windows', 'vscode'].includes(id) ? id : 'auto';
   if (ok === 'openai' && !(await refreshKey()) && !(await setOpenAIKey())) return;
   await vscode.workspace.getConfiguration('maatStudio').update('dictation', ok, vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : true);
   const c = dictChoice();
-  post({ type: 'toast', text: `Microfono: ${c.label} (${c.why}).`, ms: 6000 });
+  post({ type: 'toast', text: L('Microfono: {0} ({1}).', c.label, c.why), ms: 6000 });
   return refresh();
 }
 
@@ -389,7 +552,7 @@ function voiceLang() { return String((vscode.env && vscode.env.language) || 'it'
 async function openaiDictate(a) {
   const key = await openaiKey();
   if (!key) { if (!(await setOpenAIKey())) return; return openaiDictate(a); }
-  const label = String(a.label || 'Testo').slice(0, 60);
+  const label = String(a.label || L('Testo')).slice(0, 60);
   voiceSess = { id: 'openai', sel: a.sel, label, state: 'starting', a };
   voiceState('starting');
   const file = path.join(voiceDir(), `voce-${Date.now()}.wav`);
@@ -398,7 +561,7 @@ async function openaiDictate(a) {
   voiceSess.file = file; voiceSess.state = 'listening';
   // al massimo cinque minuti per volta
   voiceSess.timer = setTimeout(() => dictateStop().catch(showError), 5 * 60000);
-  voiceState('listening', `Parla: scrivo in «${label}». Clic di nuovo sul 🎙 (o Invio) per finire.`);
+  voiceState('listening', L('Parla: scrivo in «{0}». Clic di nuovo sul 🎙 (o Invio) per finire.', label));
 }
 async function openaiStop(v) {
   v.state = 'working'; clearTimeout(v.timer); voiceState('working');
@@ -409,7 +572,7 @@ async function openaiStop(v) {
     try { fs.unlinkSync(file); } catch { /* già tolto */ }
     if (voiceSess !== v) return; // annullata nel frattempo
     voiceEnd();
-    if (!text) { post({ type: 'toast', text: 'Non ho sentito parole: riprova un po\' più vicino al microfono', ms: 6000 }); return; }
+    if (!text) { post({ type: 'toast', text: L('Non ho sentito parole: riprova un po\' più vicino al microfono'), ms: 6000 }); return; }
     if (panel) panel.reveal(undefined, true);
     post({ type: 'dictated', sel: v.sel, text, append: true });
   } catch (e) { try { fs.unlinkSync(v.file); } catch { /* non c'era */ } if (voiceSess === v) return voiceFailed(v.a, 'openai', e.message); }
@@ -423,26 +586,64 @@ async function windowsDictate(a) {
     const r = await h.ask('winh', 5000);
     if (r !== 'OK winh') throw new Error(r);
   } catch (e) { return voiceFailed(a, 'windows', e.message); }
-  post({ type: 'toast', text: `Dettatura di Windows: parla, scrive in «${String(a.label || 'Testo').slice(0, 40)}». Per chiuderla: di nuovo 🎙 o Win+H.`, ms: 7000 });
+  post({ type: 'toast', text: L('Dettatura di Windows: parla, scrive in «{0}». Per chiuderla: di nuovo 🎙 o Win+H.', String(a.label || L('Testo')).slice(0, 40)), ms: 7000 });
+}
+
+// Dal vivo: la finestrella del browser ascolta e manda il testo mentre parli; il campo lo mostra subito.
+let live = null;
+function liveMsg(m) {
+  const v = voiceSess && voiceSess.id === 'browser' ? voiceSess : null;
+  if (!v) return;
+  if (m.state === 'listening') { if (v.state === 'starting') { v.state = 'listening'; voiceState('listening', L('Parla: il testo compare in «{0}». 🎙 di nuovo, Invio o «Fine» per finire.', v.label)); } return; }
+  if (m.error) { post({ type: 'dictLive', sel: v.sel, cancel: true }); return voiceFailed(v.a, 'browser', m.error); }
+  if (m.cancelled) { post({ type: 'dictLive', sel: v.sel, cancel: true }); return voiceEnd(L('Dettatura annullata')); }
+  if (typeof m.text === 'string') {
+    post({ type: 'dictLive', sel: v.sel, text: m.text, interim: !!m.interim, done: !!m.done });
+    if (m.done) { voiceEnd(m.text ? null : L('Non ho sentito parole: riprova')); if (panel) panel.reveal(undefined, true); }
+  }
+}
+async function browserDictate(a) {
+  const exe = browserExe();
+  if (!exe) return voiceFailed(a, 'browser', L('non trovo Chrome né Edge'));
+  const label = String(a.label || L('Testo')).slice(0, 60);
+  voiceSess = { id: 'browser', sel: a.sel, label, state: 'starting', a };
+  const mine = voiceSess;
+  voiceState('starting');
+  try {
+    if (!live) live = LM.createLiveMic({ lang: vscode.env && vscode.env.language && vscode.env.language.length > 2 ? vscode.env.language : (voiceLang() === 'en' ? 'en-US' : `${voiceLang()}-${voiceLang().toUpperCase()}`), onMsg: liveMsg, log: l => out.appendLine(l) });
+    await live.listen();
+    if (!live.connected()) {
+      live.open(exe, path.join(voiceDir(), 'finestrella'));
+      if (!(await live.waitConnected(Number(process.env.MAAT_STUDIO_LIVE_WAIT_MS) || 20000))) {
+        if (voiceSess === mine) return voiceFailed(a, 'browser', L('la finestrella non si è aperta'));
+        return;
+      }
+    }
+  } catch (e) { return voiceFailed(a, 'browser', e.message); }
+  if (voiceSess !== mine) return;
+  live.send({ cmd: 'start', label });
+  // se il browser non dice «ascolto» entro poco, qualcosa non va (permesso, rete)
+  mine.timer = setTimeout(() => { if (voiceSess === mine && mine.state === 'starting') voiceFailed(a, 'browser', L('la finestrella non riesce ad ascoltare')); }, Number(process.env.MAAT_STUDIO_LIVE_WAIT_MS) || 15000);
 }
 
 async function vscodeDictate(a) {
   if (dictation) await finishDictation(false);
-  const label = String(a.label || 'Testo').slice(0, 60);
+  const label = String(a.label || L('Testo')).slice(0, 60);
   const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: String(a.text || '') });
   const ed = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: false });
   const last = doc.lineAt(Math.max(0, doc.lineCount - 1)).range.end;
   ed.selection = new vscode.Selection(last, last);
   dictation = { doc, sel: a.sel, label };
   if (!dictItem) { dictItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100); dictItem.command = 'maatStudio.dictationDone'; }
-  dictItem.text = `$(check) Inserisci in «${label}»`; dictItem.tooltip = 'Rimanda il testo dettato al campo di Maat Studio'; dictItem.show();
+  dictItem.text = L('$(check) Inserisci in «{0}»', label); dictItem.tooltip = L('Rimanda il testo dettato al campo di Maat Studio'); dictItem.show();
   let started = true;
   try { await vscode.commands.executeCommand('workbench.action.editorDictation.start'); } catch { started = false; }
   const msg = started
-    ? `Detta «${label}»: parla (anche tenendo premuto Ctrl+Alt+V), correggi se serve, poi «Inserisci».`
-    : `La dettatura di VS Code non è partita (servono le funzioni AI di VS Code accese). Puoi scrivere qui o usare Win+H, poi «Inserisci».`;
+    ? L('Detta «{0}»: parla (anche tenendo premuto Ctrl+Alt+V), correggi se serve, poi «Inserisci».', label)
+    : L('La dettatura di VS Code non è partita (servono le funzioni AI di VS Code accese). Puoi scrivere qui o usare Win+H, poi «Inserisci».');
   const mine = dictation;
-  vscode.window.showInformationMessage(msg, 'Inserisci', 'Annulla').then(b => { if (dictation === mine && b) return finishDictation(b === 'Inserisci'); });
+  const B_INS = L('Inserisci');
+  vscode.window.showInformationMessage(msg, B_INS, L('Annulla')).then(b => { if (dictation === mine && b) return finishDictation(b === B_INS); });
 }
 
 async function finishDictation(insert) {
@@ -503,7 +704,7 @@ function writeVoiceFiles() {
   const settings = path.join(dir, 'impostazioni.json');
   S.writeJson(settings, {
     // «tap»: uno Spazio accende, un altro spegne e invia. Lo Spazio lo manda Maat Studio: il terminale resta nascosto.
-    voice: { enabled: true, mode: 'tap', autoSubmit: true },
+    voice: { enabled: true, mode: 'tap', autoSubmit: false },
     hooks: {
       UserPromptSubmit: [{ hooks: [{ type: 'command', shell, command, timeout: 15 }] }],
       SessionStart: [{ hooks: [{ type: 'command', shell, command: readyCmd, timeout: 15 }] }],
@@ -524,14 +725,15 @@ async function micFailed(code) {
   const a = await authStatus(exe, 'claude').catch(() => ({ known: false }));
   if (a.known) AU.claude = { c: a, asking: false, unk: 0 };
   const noLogin = a.known && !a.loggedIn;
-  const opts = noLogin ? ['Accedi a Claude', `Usa ${spare}`] : ['Riprova', `Usa ${spare}`, 'Apri il registro'];
-  const why = noLogin ? 'manca l\'accesso a Claude (account claude.ai).' : !path.isAbsolute(exe) || fs.existsSync(exe) ? `Claude Code è uscito con il codice ${code}.` : 'non trovo il programma di Claude Code.';
-  out.appendLine(`[microfono] il terminale si è chiuso con il codice ${code}; ${why} (${exe})`);
-  const pick = await vscode.window.showWarningMessage(`Il microfono di Claude non è partito: ${why}`, { modal: false }, ...opts);
-  if (pick === 'Accedi a Claude') { openTerminal('login', 'Maat · Accesso a Claude', require('os').homedir(), N.loginArgs('claude'), {}, exe); post({ type: 'toast', text: 'Accedi nel browser che si apre, poi premi di nuovo 🎙.', ms: 9000 }); }
-  else if (pick === 'Riprova' && micLast) return claudeDictate(micLast);
-  else if (pick === `Usa ${spare}` && micLast) return dictate({ ...micLast, engine: dictChoice().spare });
-  else if (pick === 'Apri il registro') out.show(true);
+  const B_LOGIN = L('Accedi a Claude'), B_USE = L('Usa {0}', spare), B_RETRY = L('Riprova'), B_LOG = L('Apri il registro');
+  const opts = noLogin ? [B_LOGIN, B_USE] : [B_RETRY, B_USE, B_LOG];
+  const why = noLogin ? L('manca l\'accesso a Claude (account claude.ai).') : !path.isAbsolute(exe) || fs.existsSync(exe) ? L('Claude Code è uscito con il codice {0}.', code) : L('non trovo il programma di Claude Code.');
+  out.appendLine(L('[microfono] il terminale si è chiuso con il codice {0}; {1} ({2})', code, why, exe));
+  const pick = await vscode.window.showWarningMessage(L('Il microfono di Claude non è partito: {0}', why), { modal: false }, ...opts);
+  if (pick === B_LOGIN) { openTerminal('login', L('Maat · Accesso a Claude'), require('os').homedir(), N.loginArgs('claude'), {}, exe); post({ type: 'toast', text: L('Accedi nel browser che si apre, poi premi di nuovo 🎙.'), ms: 9000 }); }
+  else if (pick === B_RETRY && micLast) return claudeDictate(micLast);
+  else if (pick === B_USE && micLast) return dictate({ ...micLast, engine: dictChoice().spare });
+  else if (pick === B_LOG) out.show(true);
 }
 
 function readSaid(out) {
@@ -548,7 +750,7 @@ function onSaid(out) {
     post({ type: 'dictated', sel: micTarget.sel, text, append: true });
   } else {
     vscode.env.clipboard.writeText(text);
-    post({ type: 'toast', text: `Detto: «${text.slice(0, 60)}» (copiato negli appunti: scegli un campo con 🎙)`, ms: 6000 });
+    post({ type: 'toast', text: L('Detto: «{0}» (copiato negli appunti: scegli un campo con 🎙)', text.slice(0, 60)), ms: 6000 });
   }
 }
 function watchSaid(out) {
@@ -570,7 +772,7 @@ const micReadyMs = () => Number(process.env.MAAT_STUDIO_MIC_READY_MS) || 25000;
 const micSettleMs = () => process.env.MAAT_STUDIO_MIC_READY_MS ? 0 : 1200;
 async function claudeDictate(a) {
   micLast = a;
-  const label = String(a.label || 'Testo').slice(0, 60);
+  const label = String(a.label || L('Testo')).slice(0, 60);
   const files = writeVoiceFiles();
   watchSaid(files.out);
   micTarget = { sel: a.sel, label };
@@ -578,18 +780,18 @@ async function claudeDictate(a) {
   const mine = voiceSess;
   let term = alive(VOICE_KEY);
   if (!term) {
-    voiceState('starting', 'Accendo il microfono di Claude…');
+    voiceState('starting', L('Accendo il microfono di Claude…'));
     try { fs.unlinkSync(files.ready); } catch { /* non c'era */ }
     const p = findProject(a.project) || model.projects[0];
     const cwd = p ? p.repo : (vscode.workspace.workspaceFolders || [])[0] ? vscode.workspace.workspaceFolders[0].uri.fsPath : require('os').homedir();
-    term = openTerminal(VOICE_KEY, 'Maat · Microfono di Claude', cwd, micArgs(files.settings), { MAAT_STUDIO_VOICE_OUT: files.out, MAAT_STUDIO_VOICE_READY: files.ready }, claudeExecutable(), { hide: true });
+    term = openTerminal(VOICE_KEY, L('Maat · Microfono di Claude'), cwd, micArgs(files.settings), { MAAT_STUDIO_VOICE_OUT: files.out, MAAT_STUDIO_VOICE_READY: files.ready }, claudeExecutable(), { hide: true });
     micStartedAt = Date.now();
     const ok = await waitFile(files.ready, micReadyMs());
     if (voiceSess !== mine) return;
     if (!ok) {
       // qualcosa la ferma (un avviso, una domanda): si mostra la sua finestra invece di aspettare a vuoto
       voiceEnd();
-      if (alive(VOICE_KEY)) { term.show(false); post({ type: 'toast', text: 'Il microfono di Claude non risponde: ti mostro la sua finestra per vedere cosa chiede.', ms: 9000 }); }
+      if (alive(VOICE_KEY)) { term.show(false); post({ type: 'toast', text: L('Il microfono di Claude non risponde: ti mostro la sua finestra per vedere cosa chiede.'), ms: 9000 }); }
       return;
     }
     if (micSettleMs()) await new Promise(r => setTimeout(r, micSettleMs()));
@@ -597,8 +799,8 @@ async function claudeDictate(a) {
   }
   term.sendText(' ', false);
   mine.state = 'listening';
-  mine.timer = setTimeout(() => { if (voiceSess === mine) voiceEnd('Il microfono di Claude si è fermato da solo (un minuto senza parole).'); }, 10 * 60000);
-  voiceState('listening', `Parla: scrivo in «${label}». Clic di nuovo sul 🎙 (o Invio) per finire.`);
+  mine.timer = setTimeout(() => { if (voiceSess === mine) voiceEnd(L('Il microfono di Claude si è fermato da solo (un minuto senza parole).')); }, 10 * 60000);
+  voiceState('listening', L('Parla: scrivo in «{0}». Clic di nuovo sul 🎙 (o Invio) per finire.', label));
 }
 // Fine: lo Spazio spegne e invia (con almeno tre parole); con meno, Invio. Il testo arriva dall'aggancio.
 const micEnterMs = () => Number(process.env.MAAT_STUDIO_MIC_ENTER_MS) || 3500;
@@ -613,8 +815,9 @@ async function claudeStop(v) {
     v.timer = setTimeout(async () => {
       if (voiceSess !== v) return;
       voiceEnd();
-      const pick = await vscode.window.showWarningMessage('Il microfono di Claude non mi ha passato niente: forse non ha sentito parole.', 'Riprova', 'Mostra il microfono di Claude');
-      if (pick === 'Riprova') return dictate(v.a);
+      const B_RETRY = L('Riprova');
+      const pick = await vscode.window.showWarningMessage(L('Il microfono di Claude non mi ha passato niente: forse non ha sentito parole.'), B_RETRY, L('Mostra il microfono di Claude'));
+      if (pick === B_RETRY) return dictate(v.a);
       if (pick) { const t = alive(VOICE_KEY); if (t) t.show(false); }
     }, 3 * micEnterMs());
   }, micEnterMs());
@@ -636,7 +839,8 @@ function engineState(id, projects) {
   const loginCheck = A0.c || found === false ? 'done' : A0.unk && !A0.asking ? 'unknown' : 'checking';
   const ready = found === true && login === true && maat;
   READY[id] = ready ? true : found === false || login === false || (login === true && m.version !== undefined && !maat && found === true && E.cmpVer(m.version || '0', en.maatMin) < 0 && !!m.version) ? false : null;
-  return { id, label: en.label, account: en.account, loginTitle: en.loginTitle, install: N.installCopy(id, E.MAAT_SOURCE), claude: found, login, loginCheck, maat, maatVersion: m.version || '', maatMin: en.maatMin, method: A0.c ? A0.c.method : '', ready };
+  const conflict = maat ? '' : maatConflict(id);
+  return { id, label: en.label, account: en.account, loginTitle: en.loginTitle, install: N.installCopy(id, E.MAAT_SOURCE, !!conflict), maatConflict: conflict, maatLatest: id === 'codex' ? en.maatMin : E.MAAT_LATEST, claude: found, login, loginCheck, maat, maatVersion: m.version || '', maatMin: en.maatMin, method: A0.c ? A0.c.method : '', ready };
 }
 let lastEngine = null;
 function setupState(projects) {
@@ -644,13 +848,13 @@ function setupState(projects) {
   const id = currentEngine();
   // il motore in uso è cambiato da solo (lo scelto non è più pronto): si dice, una volta
   const pair = `${chosenEngine()}>${id}`;
-  if (id !== chosenEngine() && lastEngine !== pair) post({ type: 'toast', text: `${engLabel(chosenEngine())} non è pronto: uso ${engLabel(id)}. Lo cambi da Configurazione.`, ms: 9000 });
+  if (id !== chosenEngine() && lastEngine !== pair) post({ type: 'toast', text: L('{0} non è pronto: uso {1}. Lo cambi da Configurazione.', engLabel(chosenEngine()), engLabel(id)), ms: 9000 });
   lastEngine = pair;
   const s0 = engines[id], project = projects.length > 0;
   const needChoice = engines.claude.ready && engines.codex.ready && !(ctx && ctx.globalState.get('maatStudio.engineChosen', false));
   const dc = dictChoice();
   const dictationInfo = { setting: dictSetting(), id: dc.id, label: dc.label, why: dc.why, spare: dc.spare, hasKey: keyCache, windows: process.platform === 'win32' };
-  return { dictation: dictationInfo, loginCheck: s0.loginCheck, engine: id, engineLabel: s0.label, account: s0.account, loginTitle: s0.loginTitle, install: s0.install, claude: s0.claude, login: s0.login, maat: s0.maat, maatVersion: s0.maatVersion, maatMin: s0.maatMin, project, method: s0.method, ready: s0.ready && project, engines, needChoice };
+  return { lang: uiLang(), taskMode: taskMode(), dictation: dictationInfo, loginCheck: s0.loginCheck, engine: id, engineLabel: s0.label, account: s0.account, loginTitle: s0.loginTitle, install: s0.install, claude: s0.claude, login: s0.login, maat: s0.maat, maatVersion: s0.maatVersion, maatMin: s0.maatMin, project, method: s0.method, ready: s0.ready && project, engines, needChoice };
 }
 // Al primo avvio, se manca qualcosa, la pagina «Benvenuto» si apre da sola: una volta per sessione, mai dopo «Più tardi».
 let welcomeDone = false;
@@ -680,22 +884,24 @@ async function checkUpdate(manual = false) {
   const mine = myVersion();
   let up;
   try { up = await U.latest(mine); } catch (e) {
-    out.appendLine('Aggiornamenti: ' + e.message);
-    if (manual) vscode.window.showWarningMessage(`Non riesco a controllare gli aggiornamenti: ${e.message}.`);
+    out.appendLine(L('Aggiornamenti: {0}', e.message));
+    if (manual) vscode.window.showWarningMessage(L('Non riesco a controllare gli aggiornamenti: {0}.', e.message));
     return;
   }
-  if (!up) { if (manual) vscode.window.showInformationMessage(`Maat Studio è aggiornato (${mine}).`); return; }
+  if (!up) { if (manual) vscode.window.showInformationMessage(L('Maat Studio è aggiornato ({0}).', mine)); return; }
   if (!manual && ctx.globalState.get('maatStudio.updateSkip', '') === up.version) return;
-  const pick = await vscode.window.showInformationMessage(`È uscita Maat Studio ${up.version} (tu hai la ${mine}).`, 'Aggiorna', 'Novità', 'Non ora');
-  if (pick === 'Novità') { if (up.page) vscode.env.openExternal(vscode.Uri.parse(up.page)); return; }
-  if (pick !== 'Aggiorna') { if (pick === 'Non ora') await ctx.globalState.update('maatStudio.updateSkip', up.version); return; }
+  const B_UPDATE = L('Aggiorna'), B_NEWS = L('Novità'), B_NOTNOW = L('Non ora');
+  const pick = await vscode.window.showInformationMessage(L('È uscita Maat Studio {0} (tu hai la {1}).', up.version, mine), B_UPDATE, B_NEWS, B_NOTNOW);
+  if (pick === B_NEWS) { if (up.page) vscode.env.openExternal(vscode.Uri.parse(up.page)); return; }
+  if (pick !== B_UPDATE) { if (pick === B_NOTNOW) await ctx.globalState.update('maatStudio.updateSkip', up.version); return; }
   try {
     const file = path.join(require('os').tmpdir(), `maat-studio-${up.version}.vsix`);
-    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Scarico Maat Studio ${up.version}…` }, () => U.download(up.url, file));
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Scarico Maat Studio {0}…', up.version) }, () => U.download(up.url, file));
     await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(file));
-    const r = await vscode.window.showInformationMessage(`Maat Studio ${up.version} è installata: ricarica la finestra per usarla.`, 'Ricarica');
-    if (r === 'Ricarica') await vscode.commands.executeCommand('workbench.action.reloadWindow');
-  } catch (e) { vscode.window.showErrorMessage(`Aggiornamento non riuscito: ${e.message}. Puoi rilanciare il comando di installazione dal README.`); }
+    const B_RELOAD = L('Ricarica');
+    const r = await vscode.window.showInformationMessage(L('Maat Studio {0} è installata: ricarica la finestra per usarla.', up.version), B_RELOAD);
+    if (r === B_RELOAD) await vscode.commands.executeCommand('workbench.action.reloadWindow');
+  } catch (e) { vscode.window.showErrorMessage(L('Aggiornamento non riuscito: {0}. Puoi rilanciare il comando di installazione dal README.', e.message)); }
 }
 
 // «Configura automaticamente»: Claude Code, l'accesso e Maat, nell'ordine, saltando quello che c'è già. L'unica cosa che fa l'utente
@@ -722,31 +928,31 @@ function waitLogin(exe, token, id, ms = 10 * 60000) {
 async function setupAll(repo, engineIn) {
   const p = findProject(repo) || model.projects[0];
   const done = [];
-  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Maat Studio · Configura automaticamente', cancellable: true }, async (prog, token) => {
+  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Maat Studio · Configura automaticamente'), cancellable: true }, async (prog, token) => {
     // 1. Il motore: Claude Code o Codex, con la sua estensione di VS Code
     const id = engineIn === 'codex' || engineIn === 'claude' ? engineIn : currentEngine(), en = N.engine(id);
     const step = (k, state, text) => post({ type: 'setupStep', step: k, engine: id, state, text: text || '' });
     let exe = agentExe(id);
     step('claude', 'run');
     if (!await claudeWorks(exe)) {
-      prog.report({ message: `installo ${en.label}…` });
-      try { await vscode.commands.executeCommand('workbench.extensions.installExtension', en.ext); } catch (e) { return { error: `Non sono riuscito a installare ${en.label} (${e.message}). Installalo dalle estensioni di VS Code, poi premi di nuovo «Configura automaticamente».` }; }
+      prog.report({ message: L('installo {0}…', en.label) });
+      try { await vscode.commands.executeCommand('workbench.extensions.installExtension', en.ext); } catch (e) { return { error: L('Non sono riuscito a installare {0} ({1}). Installalo dalle estensioni di VS Code, poi premi di nuovo «Configura automaticamente».', en.label, e.message) }; }
       exe = agentExe(id);
-      if (!await claudeWorks(exe)) return { error: id === 'codex' ? 'L\'estensione Codex è installata, ma non trovo il programma codex: installa la CLI di Codex (vedi la sua documentazione) o indica il percorso in maatStudio.codexPath, poi premi di nuovo «Configura automaticamente».' : 'Claude Code è installato, ma non trovo ancora claude: ricarica la finestra di VS Code e premi di nuovo «Configura automaticamente».' };
-      done.push(`${en.label} installato`);
+      if (!await claudeWorks(exe)) return { error: id === 'codex' ? L('L\'estensione Codex è installata, ma non trovo il programma codex: installa la CLI di Codex (vedi la sua documentazione) o indica il percorso in maatStudio.codexPath, poi premi di nuovo «Configura automaticamente».') : L('Claude Code è installato, ma non trovo ancora claude: ricarica la finestra di VS Code e premi di nuovo «Configura automaticamente».') };
+      done.push(L('{0} installato', en.label));
     }
     step('claude', 'ok');
     // 2. Accesso
     step('login', 'run');
     let au = await authStatus(exe, id);
     if (!au.known || !au.loggedIn) {
-      step('login', 'run', 'Accedi nel browser che si è aperto, poi torna qui');
-      prog.report({ message: `accedi con l'account ${en.account} nel browser che si apre, poi torna qui…` });
+      step('login', 'run', L('Accedi nel browser che si è aperto, poi torna qui'));
+      prog.report({ message: L('accedi con l\'account {0} nel browser che si apre, poi torna qui…', en.account) });
       openTerminal('login', `Maat · ${en.loginTitle}`, p ? p.repo : require('os').homedir(), N.loginArgs(id), {}, exe);
       au = await waitLogin(exe, token, id);
-      if (!au) return { error: token.isCancellationRequested ? 'Interrotto: l\'accesso non è stato fatto.' : 'L\'accesso non è arrivato entro 10 minuti: premi di nuovo «Configura automaticamente».' };
+      if (!au) return { error: token.isCancellationRequested ? L('Interrotto: l\'accesso non è stato fatto.') : L('L\'accesso non è arrivato entro 10 minuti: premi di nuovo «Configura automaticamente».') };
       const t = alive('login'); if (t) t.dispose();
-      done.push('accesso fatto');
+      done.push(L('accesso fatto'));
     }
     AU[id] = { c: au, asking: false, unk: 0 };
     step('login', 'ok');
@@ -756,7 +962,14 @@ async function setupAll(repo, engineIn) {
     const repoOf = p ? p.repo : '';
     if (id === 'codex') { codexMaat = null; await refreshCodexMaat(); }
     if (need(p ? p.repo : '')) {
-      prog.report({ message: `installo Maat ${en.maatMin}…` });
+      prog.report({ message: L('installo Maat {0}…', id === 'codex' ? en.maatMin : E.MAAT_LATEST) });
+      const conflict = maatConflict(id);
+      if (conflict) {
+        // il nome «maat» è già preso da un'altra fonte: si sostituisce solo se lo dici tu (altri progetti possono usarla)
+        const ok = await vscode.window.showWarningMessage(L('Claude Code ha già un marketplace «maat» che punta a {0}. Lo sostituisco con Maat da GitHub?', conflict), { modal: true, detail: L('Il nome è unico: finché resta quello, Maat da GitHub non si installa. Togliendolo, Claude Code può disinstallare anche i plugin presi da quella fonte, per esempio nei progetti che la usano: reinstallali dopo, se ti servono.') }, L('Sostituisci'));
+        if (!ok) return { error: L('Maat non installato: il marketplace «maat» punta a {0}. Puoi sostituirlo da qui o con i comandi in «Preferisco farlo a mano».', conflict) };
+        await runClaude(exe, N.REMOVE_MAAT);
+      }
       const [mkArgs, insArgs] = N.installMaat(id, E.MAAT_SOURCE);
       const mk = await runClaude(exe, mkArgs);
       const ins = await runClaude(exe, insArgs);
@@ -764,9 +977,9 @@ async function setupAll(repo, engineIn) {
       if (id === 'codex') { codexMaat = null; await refreshCodexMaat(); }
       if (need(repoOf)) {
         const why = (ins.err || ins.out || mk.err || mk.out).trim().split('\n').slice(-2).join(' ');
-        return { error: `Maat non risulta installato (${why || 'nessun messaggio'}). Prova i comandi a mano dall'avviso «Prima di cominciare».` };
+        return { error: L('Maat non risulta installato ({0}). Prova i comandi a mano dall\'avviso «Prima di cominciare».', why || L('nessun messaggio')) };
       }
-      done.push(`Maat ${maatFor(repoOf, id).version} installato`);
+      done.push(L('Maat {0} installato', maatFor(repoOf, id).version));
     }
     step('maat', 'ok');
     return { ok: true, id };
@@ -774,9 +987,9 @@ async function setupAll(repo, engineIn) {
   E._reset();
   await refresh();
   if (result.error) { post({ type: 'setupStep', step: 'error', state: 'err', text: result.error }); vscode.window.showWarningMessage(result.error); return result; }
-  const mic = result.id === 'claude' && AU.claude.c && AU.claude.c.method && AU.claude.c.method !== 'claude.ai' ? ' Il microfono di Claude chiede l\'account claude.ai.' : '';
-  const other = result.id !== currentEngine() ? ` ${N.engine(result.id).label} è pronto; il motore in uso resta ${N.engine(currentEngine()).label}.` : '';
-  post({ type: 'toast', text: (done.length ? `Pronto: ${done.join(' · ')}.` : 'Era già tutto pronto.') + mic + other, ms: 7000 });
+  const mic = result.id === 'claude' && AU.claude.c && AU.claude.c.method && AU.claude.c.method !== 'claude.ai' ? L(' Il microfono di Claude chiede l\'account claude.ai.') : '';
+  const other = result.id !== currentEngine() ? L(' {0} è pronto; il motore in uso resta {1}.', N.engine(result.id).label, N.engine(currentEngine()).label) : '';
+  post({ type: 'toast', text: (done.length ? L('Pronto: {0}.', done.join(' · ')) : L('Era già tutto pronto.')) + mic + other, ms: 7000 });
   return result;
 }
 
@@ -830,20 +1043,25 @@ async function doRefresh({ simulate = false, select = null } = {}) {
       const p = await M.collectProject(repo, { alive: live, simulateMerges: doSim, prev });
       for (const s of started) {
         const t = p.tasks.find(x => x.id === s.id);
-        if (t) { launchClaude(t); vscode.window.showInformationMessage(`«${t.title}» è partita: la task che aspettava è stata unita.`); }
+        if (t) { launchClaude(t); vscode.window.showInformationMessage(L('«{0}» è partita: la task che aspettava è stata unita.', t.title)); }
       }
       if (!doSim && prev) p.sim = prev.sim;
       await track(p);
+      // cruscotto dei token: riepilogo per task salvato, resta anche dopo l'unione
+      p.usage = await require('./lib/usage').track(repo, p).catch(e => { out.appendLine(L('Token: {0}', e.message)); return null; });
       await warnOverlaps(p);
-      p.running = [...runningTests].filter(k => k.startsWith(p.repo + '|')).map(k => k.split('|')[1]);
-      p.env = await envChecks(p).catch(e => { out.appendLine(`Controllo dell'ambiente: ${e.message}`); return []; });
+      const elsewhere = await M.busyElsewhere(p.repo);
+      p.running = [...new Set([...[...runningTests].filter(k => k.startsWith(p.repo + '|')).map(k => k.split('|')[1]), ...elsewhere.filter(k => k.startsWith('test-')).map(k => k.slice(5)), ...elsewhere.filter(k => k === 'insieme')])];
+      p.mergingElsewhere = elsewhere.includes('merge');
+      p.env = await envChecks(p).catch(e => { out.appendLine(L('Controllo dell\'ambiente: {0}', e.message)); return []; });
       projects.push(p);
     } catch (e) {
-      out.appendLine(`Errore leggendo ${repo}: ${e.message}`);
+      out.appendLine(L('Errore leggendo {0}: {1}', repo, e.message));
       projects.push({ repo, name: path.basename(repo), base: '?', tasks: [], drafts: [], links: [], order: [], sim: {}, events: [], error: e.message });
     }
   }
   if (doSim) lastSim = Date.now();
+  for (const p of projects) for (const it of [...(p.tasks || []), ...(p.drafts || [])]) { const g = ghLinks.get(`${p.repo}|${it.id}`); if (g) it.gh = g; }
   const setup = setupState(projects);
   model = { projects, busy: null, claude: claudeExecutable(), setup };
   vscode.commands.executeCommand('setContext', 'maatStudio.ready', !!setup.ready);
@@ -876,22 +1094,22 @@ async function track(p) {
     if (firstRefresh || before === undefined || before === it.st) continue;
     if (!vscode.workspace.getConfiguration('maatStudio').get('notifications', true)) continue;
     const sel = it.kind === 'task' ? { project: p.repo, task: it.key } : { project: p.repo, draft: it.key.slice(2), view: 'specs' };
-    let msg = null, btn = 'Apri';
-    if (it.st === 'you') { msg = it.kind === 'task' ? `«${it.title}» aspetta una tua risposta.` : `Claude ha delle domande sulla specifica «${it.title}».`; btn = 'Rispondi'; }
+    let msg = null, btn = L('Apri');
+    if (it.st === 'you') { msg = it.kind === 'task' ? L('«{0}» aspetta una tua risposta.', it.title) : L('Claude ha delle domande sulla specifica «{0}».', it.title); btn = L('Rispondi'); }
     else if (it.st === 'done') {
       const t = it.kind === 'task' && p.tasks.find(x => x.id === it.key);
       if (t && t.altState === 'choose') {
         const ready = p.tasks.filter(x => x.id === t.id || (t.alts || []).includes(x.id)).filter(x => x.st === 'done').length;
-        msg = ready > 1 ? `«${it.title}» è fatta: ${ready} proposte pronte da confrontare.` : `«${it.title}» è fatta. ${(t.alts || []).length > 1 ? 'Le altre proposte lavorano' : 'L\'altra proposta lavora'} ancora: puoi aspettare o tenere questa.`;
-        btn = 'Confronta';
-      } else msg = `«${it.title}» è fatta: pronta da unire.`;
+        msg = ready > 1 ? L('«{0}» è fatta: {1} proposte pronte da confrontare.', it.title, ready) : (t.alts || []).length > 1 ? L('«{0}» è fatta. Le altre proposte lavorano ancora: puoi aspettare o tenere questa.', it.title) : L('«{0}» è fatta. L\'altra proposta lavora ancora: puoi aspettare o tenere questa.', it.title);
+        btn = L('Confronta');
+      } else msg = L('«{0}» è fatta: pronta da unire.', it.title);
     }
-    else if (it.st === 'ready') msg = `La specifica «${it.title}» è pronta.`;
+    else if (it.st === 'ready') msg = L('La specifica «{0}» è pronta.', it.title);
     if (msg) vscode.window.showInformationMessage(msg, btn).then(b => { if (b) openPanel(sel); });
     // Task appena fatta: i test partono da soli, così prima di unirla sai già se sono verdi.
-    if (it.kind === 'task' && it.st === 'done' && p.testCommand && vscode.workspace.getConfiguration('maatStudio').get('autoTests', true)) {
+    if (it.kind === 'task' && it.st === 'done' && hasTests(p) && vscode.workspace.getConfiguration('maatStudio').get('autoTests', true)) {
       const t = p.tasks.find(x => x.id === it.key);
-      if (t && t.worktree) setTimeout(() => runTests(p, t).catch(e => out.appendLine(`Test automatici: ${e.message}`)), 0);
+      if (t && t.worktree) setTimeout(() => runTests(p, t).catch(e => out.appendLine(L('Test automatici: {0}', e.message))), 0);
     }
   }
   // Sessione ferma senza motivo apparente (spesso un permesso da dare nel terminale): un avviso per volta.
@@ -900,36 +1118,95 @@ async function track(p) {
     if (idleWarned.has(t.id) || firstRefresh) { idleWarned.add(t.id); continue; }
     idleWarned.add(t.id);
     if (!vscode.workspace.getConfiguration('maatStudio').get('notifications', true)) continue;
-    vscode.window.showWarningMessage(`«${t.title}»: nessuna attività di Claude da ${t.idleMin} minuti. Forse aspetta un permesso nel terminale.`, 'Apri il terminale').then(b => { if (b) { const term = alive(t.id); if (term) term.show(); } });
+    vscode.window.showWarningMessage(L('«{0}»: nessuna attività di Claude da {1} minuti. Forse aspetta un permesso nel terminale.', t.title, t.idleMin), L('Apri il terminale')).then(b => { if (b) { const term = alive(t.id); if (term) term.show(); } });
   }
 }
 
+// Le suite che decidono se una task è verde (attive, non «solo a richiesta») e come si descrivono: il comando, se è
+// uno solo; altrimenti i nomi.
+function hasTests(p) { return S.requiredSuites(p.testSuites || []).length > 0; }
+function testsText(p) { const r = S.requiredSuites(p.testSuites || []); return r.length === 1 ? r[0].command : r.map(s => s.name).join(' + '); }
+
 // Unisce in ordine tutte le task fatte con la simulazione pulita. Si ferma al primo problema.
-async function mergeAll(repo) {
+// «Prova insieme»: le task pronte unite in ordine in una cartella temporanea e i test lì. Restituisce true se verdi.
+async function combineTest(repo, only = null) {
+  const p = findProject(repo);
+  if (!p) return false;
+  if (!hasTests(p)) { await setTestCommand(repo); return false; }
+  const ready = (only || p.order.map(id => p.tasks.find(t => t.id === id))).filter(t => t && t.st === 'done' && t.worktree);
+  if (ready.length < 2) { vscode.window.showInformationMessage(L('Per provarle insieme servono almeno due task pronte.')); return false; }
+  const k = `${p.repo}|insieme`;
+  if (runningTests.has(k)) { post({ type: 'toast', text: L('La prova insieme è già in corso') }); return false; }
+  const claim = await M.claimBusy(p.repo, 'insieme');
+  if (!claim.ok) { post({ type: 'toast', text: L('La prova insieme è già in corso in un\'altra finestra di VS Code'), ms: 6000 }); return false; }
+  runningTests.add(k);
+  post({ type: 'toast', text: L('Provo insieme {0} task: {1}', ready.length, testsText(p)) });
+  out.appendLine('\n' + L('─── Prova insieme: {0} su {1} · {2}', ready.map(t => `«${t.title}»`).join(' + '), p.base, testsText(p)));
+  let r;
+  try { r = await C.combineAndTest(p.repo, p.base, ready, S.requiredSuites(p.testSuites), { onData: s => out.append(s) }); }
+  catch (e) { showError(e); return false; }
+  finally { runningTests.delete(k); claim.release(); }
+  const conflict = r.stoppedAt && r.conflicts && r.conflicts.length;
+  await S.logEvent(p.repo, { type: 'tests', title: 'Prova insieme', ok: !!r.ok, text: conflict ? `Prova insieme: conflitto unendo «${r.stoppedAt.title}»` : `Prova insieme di ${ready.length} task: test ${r.ok ? 'verdi' : 'rossi'}${r.passed != null ? ` · ${r.passed} passati` : ''}${r.failed ? ` · ${r.failed} falliti` : ''}` });
+  out.appendLine(L('─── Prova insieme: {0}', conflict ? L('conflitto unendo «{0}» ({1})', r.stoppedAt.title, r.conflicts.join(', ')) : r.ok ? L('verdi') : L('rossi (uscita {0})', r.code)));
+  if (conflict) vscode.window.showWarningMessage(L('Prova insieme: unendo «{0}» dopo le altre c\'è un conflitto in {1}.', r.stoppedAt.title, r.conflicts.join(', ')));
+  else if (!r.ok) vscode.window.showWarningMessage(L('Insieme i test sono rossi, anche se git non vede conflitti: {0} si pestano i piedi.', ready.map(t => `«${t.title}»`).join(', ')), L('Mostra l\'uscita')).then(b => { if (b) out.show(true); });
+  else post({ type: 'toast', text: L('Insieme: test verdi ({0} task)', ready.length) });
+  await refresh();
+  return !!r.ok && !conflict;
+}
+
+async function mergeAll(repo, { tested = false, together = false } = {}) {
   const p = findProject(repo);
   if (!p) return;
   const ready = p.order.map(id => p.tasks.find(t => t.id === id)).filter(t => t && t.st === 'done');
-  const red = ready.filter(t => { const r = (t.testRuns || []).slice(-1)[0]; return r && !r.ok; });
+  const lastOf = t => t.lastTest;
+  const fresh = t => t.testState === 'fresh';
+  // rosse solo se l'esito è di questo codice; quelle con test scaduti o mai eseguiti si possono verificare adesso
+  const red = ready.filter(t => { const r = lastOf(t); return r && !r.ok && fresh(t); });
   const go = ready.filter(t => !red.includes(t));
-  if (!go.length) { vscode.window.showInformationMessage(red.length ? 'Le task pronte hanno i test rossi: nessuna da unire.' : 'Nessuna task pronta da unire.'); return; }
-  const lines = go.map((t, i) => { const r = (t.testRuns || []).slice(-1)[0]; return `${i + 1}. ${t.title} · +${t.adds || 0} −${t.dels || 0}${r ? ' · test verdi' : ' · test non eseguiti'}`; });
-  const ok = await vscode.window.showWarningMessage(`Unire ${go.length} task in ${p.base}, in quest'ordine?`, { modal: true, detail: `${lines.join('\n')}${red.length ? `\n\nSaltate perché con i test rossi: ${red.map(t => t.title).join(', ')}.` : ''}\n\nOgni unione è controllata e simulata subito prima; al primo problema mi fermo.` }, 'Unisci tutte');
-  if (!ok) return;
+  const unver = hasTests(p) ? go.filter(t => !fresh(t) && t.worktree) : [];
+  if (!go.length) { vscode.window.showInformationMessage(red.length ? L('Le task pronte hanno i test rossi: nessuna da unire.') : L('Nessuna task pronta da unire.')); return; }
+  const lines = go.map((t, i) => { const r = lastOf(t); return `${i + 1}. ${t.title} · +${t.adds || 0} −${t.dels || 0}${r && fresh(t) ? L(' · test verdi') : r ? L(' · test da rifare (il codice è cambiato)') : L(' · test non eseguiti')}`; });
+  // insieme: se le task da unire sono più di una e la prova insieme non è verde per questo codice, si propone
+  const cb = go.length >= 2 && go.every(t => t.worktree) ? await C.combinedState(p.repo, p.base, go).catch(() => ({})) : {};
+  const togetherOk = cb.state === 'fresh' && cb.last && cb.last.ok;
+  const offerTogether = hasTests(p) && go.length >= 2 && !togetherOk && !together;
+  const B_TOGETHER = L('Prova insieme, poi unisci'), B_RUN = L('Esegui i test e unisci'), B_NORUN = L('Unisci senza rifare i test'), B_ALL = L('Unisci tutte');
+  const btns = [...(offerTogether ? [B_TOGETHER] : []), ...(unver.length && !tested ? [B_RUN, B_NORUN] : [B_ALL])];
+  const togetherLine = go.length < 2 ? '' : togetherOk ? '\n\n' + L('Provate insieme: test verdi su questo codice.') : cb.state === 'fresh' && cb.last ? '\n\n' + L('ATTENZIONE: provate insieme, i test erano rossi.') : cb.last ? '\n\n' + L('La prova insieme è di un codice diverso: va rifatta.') : '';
+  const redLine = red.length ? '\n\n' + L('Saltate perché con i test rossi: {0}.', red.map(t => t.title).join(', ')) : '';
+  const runLine = unver.length && !tested ? '\n\n' + L('«{0}»: prima i test di {1}; le rosse si saltano.', B_RUN, unver.length === 1 ? L('quella da verificare') : L('quelle {0} da verificare', unver.length)) : '';
+  const pick = await vscode.window.showWarningMessage(L('Unire {0} task in {1}, in quest\'ordine?', go.length, p.base), { modal: true, detail: `${lines.join('\n')}${togetherLine}${redLine}${runLine}\n\n${L('Ogni unione è controllata e simulata subito prima; al primo problema mi fermo.')}` }, ...btns);
+  if (!pick) return;
+  if (pick === B_RUN) {
+    for (const t of unver) await runTests(p, t);
+    return mergeAll(repo, { tested: true, together });
+  }
+  if (pick === B_TOGETHER) {
+    // prima i test di ognuna (le rosse restano fuori), poi tutte insieme
+    if (!tested) for (const t of unver) await runTests(p, t);
+    const p2 = findProject(repo);
+    const keep = go.map(t => p2.tasks.find(x => x.id === t.id)).filter(t => t && t.worktree && !(t.testState === 'fresh' && t.lastTest && !t.lastTest.ok));
+    if (keep.length >= 2 && !(await combineTest(repo, keep))) return;
+    return mergeAll(repo, { tested: true, together: true });
+  }
   const done = [];
   for (const t of go) {
     const c = await A.mergeCheck(p.repo, t.id);
     if (c.problems.length) {
-      vscode.window.showWarningMessage(`Mi sono fermato a «${t.title}»: ${c.problems.join(' ')}${done.length ? ` Unite: ${done.map(x => x.title).join(', ')}.` : ''}`);
+      vscode.window.showWarningMessage(L('Mi sono fermato a «{0}»: {1}', t.title, c.problems.join(' ')) + (done.length ? L(' Unite: {0}.', done.map(x => x.title).join(', ')) : ''));
       break;
     }
-    await busy(`Unisco «${t.title}»…`, () => A.mergeTask(p.repo, t.id));
+    await busy(L('Unisco «{0}»…', t.title), () => A.mergeTask(p.repo, t.id));
     done.push(t);
   }
   await refresh({ simulate: true });
   if (!done.length) return;
-  const next = await vscode.window.showInformationMessage(`Unite in ${p.base}: ${done.map(t => `«${t.title}»`).join(', ')}.`, 'Togli worktree e rami', 'Più tardi');
-  if (next === 'Togli worktree e rami') {
-    for (const t of done) { const term = terminals.get(t.id); if (term) { term.dispose(); terminals.delete(t.id); } await busy('Tolgo i worktree…', () => A.removeTask(p.repo, t.id)); }
+  const B_CLEAN = L('Togli worktree e rami');
+  const next = await vscode.window.showInformationMessage(L('Unite in {0}: {1}.', p.base, done.map(t => `«${t.title}»`).join(', ')), B_CLEAN, L('Più tardi'));
+  if (next === B_CLEAN) {
+    for (const t of done) { const term = terminals.get(t.id); if (term) { term.dispose(); terminals.delete(t.id); } await busy(L('Tolgo i worktree…'), () => A.removeTask(p.repo, t.id)); }
     await refresh({ simulate: true });
   }
 }
@@ -950,7 +1227,7 @@ async function resumeAll(repo) {
     for (const t of p.tasks) if (t.st === 'stop' && !t.alive && t.worktree && !t.merged) { launchClaude(t, { resume: true }); n++; }
     for (const d of p.drafts || []) if (d.st === 'stop' && !d.alive) { launchDraft(p, d, { resume: true }); n++; }
   }
-  post({ type: 'toast', text: n ? `Riprese ${n} sessioni di Claude` : 'Nessuna sessione da riprendere' });
+  post({ type: 'toast', text: n ? L('Riprese {0} sessioni di Claude', n) : L('Nessuna sessione da riprendere') });
   return refresh();
 }
 
@@ -964,7 +1241,7 @@ function updateStatusBar() {
   const active = all.filter(t => t.st !== 'merged');
   const pct = active.length ? Math.round(active.reduce((n, t) => n + t.percent, 0) / active.length) : null;
   statusItem.text = `$(layers) Maat${pct !== null ? ` ${pct}%` : ''}${run ? ` $(sync~spin) ${run}` : ''}${you ? ` $(bell-dot) ${you}` : ''}`;
-  statusItem.tooltip = new vscode.MarkdownString(`**Maat Studio**\n\n${active.length} task attive${pct !== null ? `, completamento medio ${pct}%` : ''}\n\n${run} al lavoro · ${you} aspettano te\n\nClic per aprire.`);
+  statusItem.tooltip = new vscode.MarkdownString(`**Maat Studio**\n\n${L('{0} task attive', active.length)}${pct !== null ? L(', completamento medio {0}%', pct) : ''}\n\n${L('{0} al lavoro · {1} aspettano te', run, you)}\n\n${L('Clic per aprire.')}`);
   statusItem.backgroundColor = you ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
   statusItem.show();
 }
@@ -990,15 +1267,35 @@ function openPanel(select) {
 function html(webview) {
   const nonce = crypto.randomBytes(16).toString('base64');
   const u = f => webview.asWebviewUri(vscode.Uri.joinPath(ctx.extensionUri, 'media', f));
-  return `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8">
+  return `<!DOCTYPE html><html lang="${uiLang()}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data:; frame-src http://localhost:* http://127.0.0.1:* https://localhost:*;">
 <link rel="stylesheet" href="${u('panel.css')}"></head><body>
 <div id="app"></div><div id="tip"></div><div id="modal"></div><div id="toast"></div>
+<script nonce="${nonce}" src="${u('i18n/en-panel.js')}"></script>
+<script nonce="${nonce}" src="${u('i18n/en-ext.js')}"></script>
+<script nonce="${nonce}" src="${u('i18n/en-lib.js')}"></script>
+<script nonce="${nonce}" src="${u('i18n.js')}"></script>
 <script nonce="${nonce}" src="${u('md.js')}"></script>
 <script nonce="${nonce}" src="${u('specq.js')}"></script>
 <script nonce="${nonce}" src="${u('day.js')}"></script>
 <script nonce="${nonce}" src="${u('away.js')}"></script>
-<script nonce="${nonce}" src="${u('panel.js')}"></script></body></html>`;
+<script nonce="${nonce}" src="${u('panel/core.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/live.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/inbox.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/chrome.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/home.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/project.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/flow.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/specs.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/task.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/render.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/studio-save.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/setup.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/dictation.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/events.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/messages.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/palette.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/main.js')}"></script></body></html>`;
 }
 
 // ---------------- azioni dal pannello ----------------
@@ -1019,23 +1316,26 @@ async function busy(text, fn) {
 }
 
 // Prima di avviare Claude: se Maat manca, /maat:change e /maat:spec non esisterebbero. Si chiede, non si blocca.
-async function maatGate(repo) {
+async function maatGate(repo, mode = 'change') {
+  if (mode === 'free') return true; // Claude Code nativo: Maat non serve
   const p = findProject(repo);
   const e = p && (p.env || []).find(x => (x.key === 'maat' || x.key === 'maat-old') && x.level === 'error');
   if (!e) return true;
-  const b = await vscode.window.showWarningMessage(`${e.title} (${p.name})`, { modal: true, detail: `${e.text}\n\nClaude partirà lo stesso, ma senza Maat non scriverà lo stato e il pannello non vedrà le fasi.` }, 'Mostrami come installarlo', 'Avvia lo stesso');
-  if (b === 'Avvia lo stesso') return true;
-  if (b === 'Mostrami come installarlo') await refresh({ select: { project: p.repo, view: 'overview' } });
+  const B_HOW = L('Mostrami come installarlo'), B_ANYWAY = L('Avvia lo stesso');
+  const b = await vscode.window.showWarningMessage(`${e.title} (${p.name})`, { modal: true, detail: `${e.text}\n\n${L('Claude partirà lo stesso, ma senza Maat non scriverà lo stato e il pannello non vedrà le fasi.')}` }, B_HOW, B_ANYWAY);
+  if (b === B_ANYWAY) return true;
+  if (b === B_HOW) await refresh({ select: { project: p.repo, view: 'overview' } });
   return false;
 }
 
 async function startTask(repo, opts, select = true) {
-  const created = await busy('Creo il worktree…', () => A.createTask(repo, opts));
+  // modalità mancante: quella predefinita (nativa), mai il valore interno della libreria
+  const created = await busy(L('Creo il worktree…'), () => A.createTask(repo, { ...opts, mode: opts.mode === 'free' || opts.mode === 'change' ? opts.mode : taskMode() }));
   if (created.worktree) {
     const nt = findTask(repo, created.id).t || { ...created };
     launchClaude(nt);
-    post({ type: 'toast', text: `Avviata «${created.title}»` });
-  } else post({ type: 'toast', text: `«${created.title}» parte quando l'altra task è unita` });
+    post({ type: 'toast', text: L('Avviata «{0}»', created.title) });
+  } else post({ type: 'toast', text: L('«{0}» parte quando l\'altra task è unita', created.title) });
   if (select) await refresh({ select: { project: repo, task: created.id, view: 'flow' } });
   return created;
 }
@@ -1078,21 +1378,22 @@ async function onMessage(m) {
   const a = m.arg || {};
   switch (m.action) {
     case 'addProject': return addProject();
-    case 'simulate': return busy('Simulo le unioni…', async () => {});
-    case 'createTask': if (!await maatGate(m.project)) return; return startTask(m.project, { request: a.request, mode: a.mode, depth: a.depth, ...startOpts(a) });
+    case 'simulate': return busy(L('Simulo le unioni…'), async () => {});
+    case 'createTask': { const mode = a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode(); if (!await maatGate(m.project, mode)) return; return startTask(m.project, { request: a.request, mode, depth: a.depth, ...startOpts(a) }); }
     case 'specStart': if (!await maatGate(m.project)) return; return specStart(m.project, a);
     case 'resumeAll': return resumeAll(m.project || null);
     case 'report': return openReport(m.project || null);
     case 'mergeAll': return mergeAll(m.project);
+    case 'combineTest': return combineTest(m.project);
     case 'setRules': {
       const p = findProject(m.project); if (!p) return;
       const s = await S.loadSettings(p.repo);
       if (String(a.text || '').trim()) s.rules = String(a.text).trim(); else delete s.rules;
       await S.saveSettings(p.repo, s);
-      post({ type: 'toast', text: s.rules ? 'Regole salvate: valgono per le prossime specifiche' : 'Regole tolte' });
+      post({ type: 'toast', text: s.rules ? L('Regole salvate: valgono per le prossime specifiche') : L('Regole tolte') });
       return refresh();
     }
-    case 'draftToTask': if (!await maatGate(m.project)) return; return draftToTask(m.project, a);
+    case 'draftToTask': if (!await maatGate(m.project, a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode())) return; return draftToTask(m.project, a);
     case 'draftResume': { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: !alive('d:' + d.id) }); return refresh(); }
     case 'draftTerminal': { const t = alive('d:' + a.id); if (t) t.show(); else { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: true }); } return; }
     case 'draftSay': {
@@ -1112,25 +1413,22 @@ async function onMessage(m) {
     case 'dictateStop': return dictateStop();
     case 'dictateCancel': return dictateCancel();
     case 'setDictation': return setDictation(a && a.id);
+    case 'setTaskMode': return setTaskMode(a && a.id);
+    case 'setLanguage': return setLanguage(a && a.id);
     case 'setOpenAIKey': return setOpenAIKey();
     case 'setTestCommand': return setTestCommand(m.project);
     case 'gitPush': return gitSync(m.project, 'push');
     case 'gitPull': return gitSync(m.project, 'pull');
-    case 'copy': await vscode.env.clipboard.writeText(String(a.text || '')); post({ type: 'toast', text: 'Copiato: incollalo in un terminale' }); return;
-    case 'envRecheck': {
-      E._reset(); codexMaat = null;
-      const id = a && (a.engine === 'codex' || a.engine === 'claude') ? a.engine : currentEngine();
-      AU[id] = { c: null, asking: true, unk: 0 };
-      const r = await authStatus(agentExe(id), id).catch(() => ({ known: false }));
-      AU[id] = r.known ? { c: r, asking: false, unk: 0 } : { c: null, asking: false, unk: Date.now() };
-      post({ type: 'toast', text: !r.known ? `Non riesco ancora a leggere l'accesso da ${engLabel(id)}: lo verifico quando configuri.` : r.loggedIn ? `Accesso a ${engLabel(id)} verificato${r.method ? ` (${r.method})` : ''}.` : `${engLabel(id)}: nessun accesso. Usa «Configura».`, ms: 6000 });
-      return refresh();
-    }
+    case 'ghIssues': return issueToTask(m.project);
+    case 'ghLinks': return loadGhLinks(m.project, a);
+    case 'openGh': { const u = String(a.url || ''); if (/^https:\/\/github\.com\/[^\s]+$/.test(u)) await vscode.env.openExternal(vscode.Uri.parse(u)); return; }
+    case 'copy': await vscode.env.clipboard.writeText(String(a.text || '')); post({ type: 'toast', text: L('Copiato: incollalo in un terminale') }); return;
+    case 'envRecheck': return recheck(a && (a.engine === 'codex' || a.engine === 'claude') ? [a.engine] : ['claude', 'codex']);
     case 'setup': return setupAll(m.project, a && a.engine);
     case 'setEngine': {
       const id = (a && a.engine) === 'codex' ? 'codex' : 'claude';
       if (READY[id] !== true) {
-        const go = await vscode.window.showWarningMessage(`${engLabel(id)} non è ancora configurato: non posso usarlo.`, { modal: true, detail: 'Configuralo prima (estensione, accesso e Maat): poi lo imposto come motore in uso.' }, `Configura ${engLabel(id)}`);
+        const go = await vscode.window.showWarningMessage(L('{0} non è ancora configurato: non posso usarlo.', engLabel(id)), { modal: true, detail: L('Configuralo prima (estensione, accesso e Maat): poi lo imposto come motore in uso.') }, L('Configura {0}', engLabel(id)));
         if (!go) return;
         const r = await setupAll(m.project, id);
         if (!r || !r.ok) return;
@@ -1138,44 +1436,60 @@ async function onMessage(m) {
       await vscode.workspace.getConfiguration('maatStudio').update('engine', id, vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : true);
       if (ctx) await ctx.globalState.update('maatStudio.engineChosen', true);
       E._reset();
-      post({ type: 'toast', text: `Motore in uso: ${engLabel(id)}. Le task nuove partono con questo; quelle aperte restano con il loro.` });
+      post({ type: 'toast', text: L('Motore in uso: {0}. Le task nuove partono con questo; quelle aperte restano con il loro.', engLabel(id)) });
       return refresh();
     }
     case 'welcomeLater': await ctx.globalState.update('maatStudio.welcomeLater', true); return;
   }
   const { p, t } = findTask(m.project, m.id);
-  if (!t) throw new A.UserError('La task non esiste più');
+  if (!t) throw new A.UserError(L('La task non esiste più'));
   switch (m.action) {
     case 'terminal': {
       const term = alive(t.id);
       if (term) term.show();
       else {
-        const go = await vscode.window.showInformationMessage(`Il terminale di «${t.title}» è chiuso. Riaprire Claude e continuare la conversazione di prima?`, 'Riprendi');
+        const go = await vscode.window.showInformationMessage(L('Il terminale di «{0}» è chiuso. Riaprire Claude e continuare la conversazione di prima?', t.title), L('Riprendi'));
         if (go) { launchClaude(t, { resume: true }); await refresh(); }
       }
       return;
     }
     case 'resume': launchClaude(t, { resume: true }); return refresh();
+    case 'openChat': {
+      // La stessa sessione nella chat di Claude Code (microfono e testo modificabile): link pubblico dell'estensione.
+      // Due programmi sulla stessa sessione si pestano i piedi: prima si chiude il terminale della task.
+      if (!t.sessionId || (t.engine && t.engine !== 'claude')) { post({ type: 'toast', text: L('Nessuna sessione di Claude Code da aprire per «{0}».', t.title) }); return; }
+      if (!vscode.extensions.getExtension('anthropic.claude-code')) { vscode.window.showWarningMessage(L('Serve l\'estensione Claude Code per VS Code.')); return; }
+      const term = alive(t.id);
+      if (term) {
+        const ok = await vscode.window.showWarningMessage(L('Chiudo il terminale di «{0}» e continuo la stessa conversazione nella chat di Claude Code?', t.title), { modal: true, detail: L('Nella chat puoi dettare con il microfono di Claude Code e correggere il testo prima di inviarlo.') }, L('Apri nella chat'));
+        if (!ok) return;
+        term.dispose();
+        await new Promise(r => setTimeout(r, Number(process.env.MAAT_STUDIO_CHAT_WAIT || 1500)));
+      }
+      await vscode.env.openExternal(vscode.Uri.parse(`vscode://anthropic.claude-code/open?session=${encodeURIComponent(t.sessionId)}`));
+      return;
+    }
     case 'answer': {
       const term = alive(t.id);
-      if (!term) throw new A.UserError('Il terminale di Claude è chiuso: riprendi la task, poi rispondi.');
+      if (!term) throw new A.UserError(L('Il terminale di Claude è chiuso: riprendi la task, poi rispondi.'));
       term.show(); term.sendText(oneLine(m.arg), true);
       // La risposta è partita: la task torna al lavoro subito, senza aspettare che Claude riscriva lo stato.
       A.writeStatus(t.worktree, { ...(t.status || {}), state: 'running', note: 'Claude legge la tua risposta', questions: undefined, question: undefined, options: undefined });
       await S.logEvent(p.repo, { type: 'answer', task: t.id, title: t.title, text: `Risposta: ${oneLine(m.arg)}` });
-      post({ type: 'toast', text: 'Risposta inviata a Claude' });
+      post({ type: 'toast', text: L('Risposta inviata a Claude') });
       return;
     }
     case 'say': {
       const term = alive(t.id);
-      if (!term) throw new A.UserError('Il terminale di Claude è chiuso: riprendi la task, poi riprova.');
+      if (!term) throw new A.UserError(L('Il terminale di Claude è chiuso: riprendi la task, poi riprova.'));
       term.show(); term.sendText(oneLine(a.text), true);
+      if (t.mode === 'free' && t.status && t.status.native) A.writeStatus(t.worktree, { step: 'code', state: 'running', note: 'Al lavoro sul tuo messaggio', native: true });
       await S.logEvent(p.repo, { type: 'answer', task: t.id, title: t.title, text: `Messaggio a Claude: ${oneLine(a.text)}` });
-      post({ type: 'toast', text: 'Messaggio inviato a Claude' });
+      post({ type: 'toast', text: L('Messaggio inviato a Claude') });
       return;
     }
     case 'stop': {
-      const ok = await vscode.window.showWarningMessage(`Fermare Claude per «${t.title}»? Il worktree e le modifiche restano.`, { modal: true }, 'Ferma');
+      const ok = await vscode.window.showWarningMessage(L('Fermare Claude per «{0}»? Il worktree e le modifiche restano.', t.title), { modal: true }, L('azione\u0004Ferma'));
       if (ok) { const term = terminals.get(t.id); if (term) term.dispose(); terminals.delete(t.id); await refresh(); }
       return;
     }
@@ -1186,17 +1500,17 @@ async function onMessage(m) {
     case 'openFolder': return vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(t.worktree), { forceNewWindow: true });
     case 'merge': return doMerge(p, t);
     case 'revert': {
-      const ok = await vscode.window.showWarningMessage(`Annullare l'unione di «${t.title}»?`, { modal: true, detail: `Aggiungo in ${p.base} un commit che toglie le sue modifiche (git revert). La storia resta: si può rifare. Se le modifiche si intrecciano con lavori arrivati dopo, mi fermo senza cambiare niente.` }, 'Annulla l\'unione');
+      const ok = await vscode.window.showWarningMessage(L('Annullare l\'unione di «{0}»?', t.title), { modal: true, detail: L('Aggiungo in {0} un commit che toglie le sue modifiche (git revert). La storia resta: si può rifare. Se le modifiche si intrecciano con lavori arrivati dopo, mi fermo senza cambiare niente.', p.base) }, L('Annulla l\'unione'));
       if (!ok) return;
-      const r = await busy('Annullo l\'unione…', () => A.revertTask(p.repo, t.id));
-      post({ type: 'toast', text: `Unione di «${t.title}» annullata (${r.commit.slice(0, 8)}). Non è ancora inviata: usa «Invia».`, ms: 7000 });
+      const r = await busy(L('Annullo l\'unione…'), () => A.revertTask(p.repo, t.id));
+      post({ type: 'toast', text: L('Unione di «{0}» annullata ({1}). Non è ancora inviata: usa «Invia».', t.title, r.commit.slice(0, 8)), ms: 7000 });
       return;
     }
     case 'alt': {
-      if (!await maatGate(p.repo)) return;
-      const created = await busy('Preparo un\'altra proposta…', () => A.createAlternative(p.repo, t.id));
+      if (!await maatGate(p.repo, t.mode)) return;
+      const created = await busy(L('Preparo un\'altra proposta…'), () => A.createAlternative(p.repo, t.id));
       launchClaude(findTask(p.repo, created.id).t || { ...created });
-      post({ type: 'toast', text: `Avviata «${created.title}»: lavora in parallelo, poi le confronti` });
+      post({ type: 'toast', text: L('Avviata «{0}»: lavora in parallelo, poi le confronti', created.title) });
       return refresh({ select: { project: p.repo, task: created.id, view: 'flow' } });
     }
     case 'keepAlt': return keepAlt(p, t);
@@ -1204,15 +1518,15 @@ async function onMessage(m) {
     case 'askResolve': {
       const term = alive(t.id);
       const text = `Porta dentro questo ramo le modifiche di ${t.base} (git merge ${t.base}), risolvi i conflitti tenendo il comportamento di entrambe le parti, poi rifai i test.`;
-      if (!term) throw new A.UserError('Il terminale di Claude è chiuso: riprendi la task, poi riprova.');
+      if (!term) throw new A.UserError(L('Il terminale di Claude è chiuso: riprendi la task, poi riprova.'));
       term.show(); term.sendText(text, true);
       return;
     }
     case 'remove': return doRemove(p, t);
     case 'waitFor': {
       const others = p.tasks.filter(x => x.id !== t.id && x.st !== 'merged');
-      const items = [{ label: '$(close) Nessuna', id: null }, ...others.map(x => ({ label: x.title, description: x.state, id: x.id }))];
-      const pick = await vscode.window.showQuickPick(items, { title: `«${t.title}» deve aspettare…`, placeHolder: 'La task scelta va unita prima di questa' });
+      const items = [{ label: L('$(close) Nessuna'), id: null }, ...others.map(x => ({ label: x.title, description: x.state, id: x.id }))];
+      const pick = await vscode.window.showQuickPick(items, { title: L('«{0}» deve aspettare…', t.title), placeHolder: L('La task scelta va unita prima di questa') });
       if (pick) { await A.setWaiting(p.repo, t.id, pick.id); await refresh({ simulate: true }); }
       return;
     }
@@ -1226,6 +1540,7 @@ async function onMessage(m) {
     }
     case 'markDone': A.writeStatus(t.worktree, { step: 'done', state: 'done', note: 'Segnata fatta a mano' }); return refresh({ simulate: true });
     case 'runTests': return runTests(p, t);
+    case 'runSuite': return runTests(p, t, typeof m.arg === 'string' ? m.arg : null);
     case 'preview': if (!t.preview) return setPreview(p, t); return vscode.commands.executeCommand('simpleBrowser.show', t.preview);
     case 'previewInside': return vscode.commands.executeCommand('simpleBrowser.show', t.preview);
     case 'previewOutside': return vscode.env.openExternal(vscode.Uri.parse(t.preview));
@@ -1234,7 +1549,7 @@ async function onMessage(m) {
 }
 
 // Titolo di una bozza: quello della specifica scritta da Claude, se c'è.
-function draftTitle(d) { const m = d.spec && d.spec.match(/^#\s+(.+)$/m); return (m && m[1].trim()) || Q.titleOf(d) || 'Bozza senza titolo'; }
+function draftTitle(d) { const m = d.spec && d.spec.match(/^#\s+(.+)$/m); return (m && m[1].trim()) || Q.titleOf(d) || L('Bozza senza titolo'); }
 
 // Una riga sola: nel terminale di Claude un a capo invierebbe il messaggio a metà.
 function oneLine(s) { return String(s || '').replace(/\s*\r?\n\s*/g, ' ').trim(); }
@@ -1242,20 +1557,24 @@ function oneLine(s) { return String(s || '').replace(/\s*\r?\n\s*/g, ' ').trim()
 // ---------------- specifiche ----------------
 async function specStart(repo, a) {
   const p = findProject(repo);
-  if (!p) throw new A.UserError('Progetto non trovato');
+  if (!p) throw new A.UserError(L('Progetto non trovato'));
   const depth = A.DEPTHS.includes(a.depth) ? a.depth : 'medium';
   let draftIn = { ...a.draft, depth };
+  // l'Issue di GitHub d'origine resta della bozza anche se il pannello non la rimanda
+  const prevD = draftIn.id ? await S.getDraft(p.repo, draftIn.id) : null;
+  const issue = draftIn.issue || (prevD && prevD.issue) || null;
   if (a.voice) {
     const had = Q.fullText(draftIn).trim();
     draftIn = { id: draftIn.id, depth, kind: 'free', fields: { title: (draftIn.fields && draftIn.fields.title) || 'Racconto a voce' }, free: `${VOICE_BRIEF}${had ? `\n\n## Quello che ho già scritto\n\n${had}` : ''}` };
     a = { ...a, how: 'questions' };
   }
-  if (!Q.fullText(draftIn).trim()) throw new A.UserError('Scrivi almeno l\'idea, anche in una riga.');
+  if (!Q.fullText(draftIn).trim()) throw new A.UserError(L('Scrivi almeno l\'idea, anche in una riga.'));
+  if (issue) draftIn.issue = issue;
   const rules = p.rules || '';
   if (a.how === 'task') {
     const md = Q.compose(draftIn, { rules });
     const d = await S.saveDraft(p.repo, { ...draftIn, how: 'task' });
-    const created = await startTask(p.repo, { request: md, title: Q.titleOf(draftIn), spec: true, mode: a.mode === 'free' ? 'free' : 'change', depth, draftId: d.id, ...startOpts(a) }, false);
+    const created = await startTask(p.repo, { request: md, title: Q.titleOf(draftIn), spec: true, mode: a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode(), depth, draftId: d.id, issue, ...startOpts(a) }, false);
     await S.saveDraft(p.repo, { ...d, taskId: created.id });
     await S.logEvent(p.repo, { type: 'spec', draft: d.id, task: created.id, title: created.title, text: 'Specifica scritta da te: task avviata' });
     return refresh({ select: { project: p.repo, task: created.id, view: 'flow' } });
@@ -1277,26 +1596,26 @@ async function specStart(repo, a) {
     await refresh({ select: { project: p.repo, draft: d.id, view: 'draft' } });
     return voice(p.repo, { kind: 'draft', id: d.id });
   }
-  post({ type: 'toast', text: mode === 'brainstorm' ? 'Brainstorming avviato: le idee arrivano qui' : 'Claude legge e prepara le domande' });
+  post({ type: 'toast', text: mode === 'brainstorm' ? L('Brainstorming avviato: le idee arrivano qui') : L('Claude legge e prepara le domande') });
   return refresh({ select: { project: p.repo, draft: d.id, view: 'specs' } });
 }
 
 async function draftToTask(repo, a) {
   const p = findProject(repo);
   const d = p && p.drafts.find(x => x.id === a.id);
-  if (!d) throw new A.UserError('La bozza non esiste più');
+  if (!d) throw new A.UserError(L('La bozza non esiste più'));
   // La specifica si rilegge dal disco ora: l'utente può averla ritoccata nell'editor dopo l'ultimo aggiornamento.
   const specPath = path.join(S.draftWorkDir(p.repo, d.id), 'spec.md');
   const open = vscode.workspace.textDocuments.find(x => x.isDirty && path.normalize(x.uri.fsPath).toLowerCase() === path.normalize(specPath).toLowerCase());
   if (open) {
-    const ok = await vscode.window.showWarningMessage('La specifica ha modifiche non salvate nell\'editor.', { modal: true }, 'Salva e continua');
+    const ok = await vscode.window.showWarningMessage(L('La specifica ha modifiche non salvate nell\'editor.'), { modal: true }, L('Salva e continua'));
     if (!ok) return;
     await open.save();
   }
   try { d.spec = fs.readFileSync(specPath, 'utf8'); } catch { /* resta quella letta */ }
-  if (!d.spec) throw new A.UserError('La specifica non è ancora pronta.');
+  if (!d.spec) throw new A.UserError(L('La specifica non è ancora pronta.'));
   const title = (d.spec.match(/^#\s+(.+)$/m) || [])[1] || Q.titleOf(d) || 'Task';
-  const created = await startTask(p.repo, { request: d.spec, title: title.trim().slice(0, 80), spec: true, mode: a.mode === 'free' ? 'free' : 'change', depth: A.DEPTHS.includes(a.depth) ? a.depth : 'minimal', draftId: d.id, ...startOpts(a) }, false);
+  const created = await startTask(p.repo, { request: d.spec, title: title.trim().slice(0, 80), spec: true, mode: a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode(), depth: A.DEPTHS.includes(a.depth) ? a.depth : 'minimal', draftId: d.id, issue: d.issue || null, ...startOpts(a) }, false);
   await S.saveDraft(p.repo, { ...(await S.getDraft(p.repo, d.id)), taskId: created.id });
   const t = alive('d:' + d.id); if (t) { t.dispose(); terminals.delete('d:' + d.id); }
   await S.logEvent(p.repo, { type: 'spec', draft: d.id, task: created.id, title: created.title, text: 'La specifica è diventata una task' });
@@ -1307,7 +1626,7 @@ async function draftDelete(repo, id) {
   const p = findProject(repo);
   const d = p && p.drafts.find(x => x.id === id);
   if (!d) return;
-  const ok = await vscode.window.showWarningMessage(`Eliminare la bozza «${Q.titleOf(d) || 'senza titolo'}»?`, { modal: true, detail: d.taskId ? 'La task creata da questa specifica resta.' : 'Il testo, le domande e le risposte vanno persi.' }, 'Elimina');
+  const ok = await vscode.window.showWarningMessage(L('Eliminare la bozza «{0}»?', Q.titleOf(d) || L('senza titolo')), { modal: true, detail: d.taskId ? L('La task creata da questa specifica resta.') : L('Il testo, le domande e le risposte vanno persi.') }, L('Elimina'));
   if (!ok) return;
   const t = alive('d:' + id); if (t) { t.dispose(); terminals.delete('d:' + id); }
   await S.deleteDraft(p.repo, id, p.repo);
@@ -1317,17 +1636,17 @@ async function draftDelete(repo, id) {
 // Risposte dal modulo del pannello: un file di risposte e una riga nel terminale di Claude.
 async function sendAnswers(repo, a) {
   const p = findProject(repo);
-  if (!p) throw new A.UserError('Progetto non trovato');
+  if (!p) throw new A.UserError(L('Progetto non trovato'));
   let item, key, cwd, answersPath, statusPath;
   if (a.target === 'draft') {
     item = p.drafts.find(x => x.id === a.id);
-    if (!item) throw new A.UserError('La bozza non esiste più');
+    if (!item) throw new A.UserError(L('La bozza non esiste più'));
     key = 'd:' + item.id; cwd = p.repo;
     const dir = S.draftWorkDir(p.repo, item.id);
     answersPath = path.join(dir, 'answers.md'); statusPath = path.join(dir, 'status.json');
   } else {
     item = p.tasks.find(x => x.id === a.id);
-    if (!item) throw new A.UserError('La task non esiste più');
+    if (!item) throw new A.UserError(L('La task non esiste più'));
     key = item.id; cwd = item.worktree;
     answersPath = path.join(item.worktree, '.maat', 'studio', 'answers.md'); statusPath = path.join(item.worktree, '.maat', 'status.json');
   }
@@ -1342,7 +1661,7 @@ async function sendAnswers(repo, a) {
   post({ type: 'answersSent', key: `${a.target}:${a.id}` });
   const n = (item.questions || []).length;
   await S.logEvent(p.repo, { type: 'answer', ...(a.target === 'draft' ? { draft: item.id } : { task: item.id }), title: item.title || draftTitle(item), text: `Risposte inviate${n ? ` a ${n} domand${n > 1 ? 'e' : 'a'}` : ''}` });
-  post({ type: 'toast', text: 'Risposte inviate a Claude' });
+  post({ type: 'toast', text: L('Risposte inviate a Claude') });
   return refresh();
 }
 
@@ -1354,84 +1673,226 @@ async function gitSync(repo, what) {
   if (!p) return;
   const sy = p.sync || {};
   if (!sy.remote) {
-    const go = await vscode.window.showInformationMessage(`${p.name} non è collegato a un repository remoto (GitHub, GitLab…).`, { modal: true, detail: 'VS Code lo collega e lo pubblica per te: «Pubblica ramo» nel Controllo del codice sorgente.' }, 'Pubblica con VS Code');
+    const go = await vscode.window.showInformationMessage(L('{0} non è collegato a un repository remoto (GitHub, GitLab…).', p.name), { modal: true, detail: L('VS Code lo collega e lo pubblica per te: «Pubblica ramo» nel Controllo del codice sorgente.') }, L('Pubblica con VS Code'));
     if (go) await vscode.commands.executeCommand('git.publish').then(undefined, () => vscode.commands.executeCommand('workbench.view.scm'));
     return;
   }
   let cmd;
   if (what === 'push') {
     const target = sy.upstream || `${sy.remote}/${sy.branch}`;
-    const n = sy.upstream ? (sy.ahead === 1 ? '1 commit' : `${sy.ahead} commit`) : `il ramo ${sy.branch}`;
-    const ok = await vscode.window.showWarningMessage(`Inviare ${n} a ${target}?`, { modal: true, detail: `Esce da questo computer: chi ha accesso a ${sy.remote} lo vedrà.${sy.behind ? ` Attenzione: ci sono ${sy.behind} commit da ricevere, Git potrebbe rifiutare l'invio finché non li ricevi.` : ''}` }, 'Invia');
+    const n = sy.upstream ? (sy.ahead === 1 ? L('1 commit') : L('{0} commit', sy.ahead)) : L('il ramo {0}', sy.branch);
+    const ok = await vscode.window.showWarningMessage(L('Inviare {0} a {1}?', n, target), { modal: true, detail: L('Esce da questo computer: chi ha accesso a {0} lo vedrà.', sy.remote) + (sy.behind ? L(' Attenzione: ci sono {0} commit da ricevere, Git potrebbe rifiutare l\'invio finché non li ricevi.', sy.behind) : '') }, L('Invia'));
     if (!ok) return;
     cmd = sy.upstream ? 'git push' : `git push -u ${sy.remote} ${sy.branch}`;
   } else cmd = 'git pull --ff-only';
-  const term = vscode.window.createTerminal({ name: `Maat · ${what === 'push' ? 'Invia' : 'Ricevi'} · ${p.name}`, cwd: p.repo, iconPath: new vscode.ThemeIcon(what === 'push' ? 'cloud-upload' : 'cloud-download') });
+  const term = vscode.window.createTerminal({ name: `Maat · ${what === 'push' ? L('Invia') : L('Ricevi')} · ${p.name}`, cwd: p.repo, iconPath: new vscode.ThemeIcon(what === 'push' ? 'cloud-upload' : 'cloud-download') });
   term.show();
   term.sendText(cmd);
   await S.logEvent(p.repo, { type: what, text: what === 'push' ? `Invio: ${cmd}` : `Ricezione: ${cmd}` });
   setTimeout(() => refresh(), 4000);
 }
 
+// Issue di GitHub → task: si sceglie una Issue aperta e diventa la richiesta (titolo + corpo), con la modalità
+// predefinita. Il riferimento #N resta nel titolo e nei messaggi di commit (Refs #N); l'Issue non si chiude.
+async function issueToTask(repo) {
+  const p = findProject(repo);
+  if (!p) return;
+  let res;
+  try {
+    res = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Leggo le Issue di GitHub…') }, () => GI.listIssues(p.repo, { remote: (p.sync || {}).remote || undefined }));
+  } catch (e) { vscode.window.showWarningMessage(L('Issue di GitHub non disponibili per {0}: {1}', p.name, e.message)); return; }
+  if (!res.issues.length) { vscode.window.showInformationMessage(L('Nessuna Issue aperta in {0}/{1}.', res.owner, res.repo)); return; }
+  const items = res.issues.map(i => ({ label: `#${i.number} ${i.title}`, description: i.labels.join(', '), detail: i.body.replace(/\s+/g, ' ').slice(0, 140), issue: i }));
+  const pick = await vscode.window.showQuickPick(items, { title: L('Issue aperte di {0}/{1}', res.owner, res.repo), placeHolder: L('Scegli una Issue: diventa una task o una specifica'), matchOnDescription: true, matchOnDetail: true });
+  if (!pick || !pick.issue) return;
+  const i = pick.issue, issue = { number: i.number, url: i.url }, title = `#${i.number} ${i.title}`;
+  const how = await vscode.window.showQuickPick([
+    { label: L('Task subito'), description: L('consigliato'), detail: L('Titolo e testo della Issue vanno diretti alla task, con la modalità predefinita.'), how: 'task' },
+    { label: L('Specifica prima'), detail: L('Una bozza di specifica con il testo della Issue: la completi, o la fai completare a Claude, poi diventa una task.'), how: 'spec' },
+  ], { title: L('Issue #{0}: come procedere', i.number), placeHolder: L('Task subito o specifica prima?') });
+  if (!how) return;
+  if (how.how === 'spec') {
+    // Come una bozza scritta a mano, non ancora data a Claude: porta con sé l'Issue, che passa alla task.
+    const d = await S.saveDraft(p.repo, { kind: 'free', fields: { title }, free: GI.issueRequest(i), issue });
+    await S.logEvent(p.repo, { type: 'spec', draft: d.id, title, text: `Bozza dalla Issue #${i.number}` });
+    return refresh({ select: { project: p.repo, draft: d.id } });
+  }
+  const mode = taskMode();
+  if (!await maatGate(p.repo, mode)) return;
+  return startTask(p.repo, { request: GI.issueRequest(i), title, mode, issue });
+}
+
+// PR collegate all'Issue di una task o di una bozza (e al ramo pubblicato della task): solo a richiesta, con una
+// cache breve per non chiedere a GitHub a ogni clic. Il risultato resta nel modello del pannello (item.gh).
+const ghLinks = new Map();
+const GH_TTL = 60000;
+async function loadGhLinks(repo, a) {
+  const p = findProject(repo);
+  if (!p) return;
+  const item = a.kind === 'draft' ? p.drafts.find(x => x.id === a.id) : p.tasks.find(x => x.id === a.id);
+  if (!item) return;
+  const key = `${p.repo}|${item.id}`;
+  const old = ghLinks.get(key);
+  if (old && old.prs && Date.now() - old.at < GH_TTL) return refresh();
+  ghLinks.set(key, { at: Date.now(), loading: true });
+  await refresh();
+  try {
+    const r = await GI.linkedPulls(p.repo, { issue: item.issue && item.issue.number, branch: a.kind === 'draft' ? null : item.branch, remote: (p.sync || {}).remote || undefined });
+    ghLinks.set(key, { at: Date.now(), prs: r.prs, published: r.published });
+  } catch (e) {
+    ghLinks.set(key, { at: Date.now(), error: e.message });
+  }
+  return refresh();
+}
+
+// Le suite di verifica del progetto (frontend, backend, integrazione, end-to-end, build…). Con una suite sola, o
+// nessuna, si sceglie il comando dei test come prima; si può aggiungere un'altra suite. Clic su una suite: rinomina,
+// cambia il comando, attiva o disattiva, «solo a richiesta», togli.
 async function setTestCommand(repo) {
   const p = findProject(repo);
   if (!p) return;
-  const cur = p.testCommand, auto = p.testCommandAuto;
-  const found = S.testCandidates(p.repo);
-  const EXAMPLES = [['npm test', 'JavaScript/TypeScript con npm'], ['python -m pytest -q', 'Python con pytest'], ['go test ./...', 'Go'], ['cargo test', 'Rust'], ['dotnet test', '.NET'], ['pio test -e native', 'Arduino/PlatformIO, test sul PC'], ['make test', 'progetti con un Makefile']];
+  const cur = p.testSuites || [], auto = p.testCommandAuto;
+  const s0 = await S.loadSettings(p.repo);
+  const explicit = Array.isArray(s0.testSuites) && s0.testSuites.length > 0;
+  const found = S.suiteCandidates(p.repo);
+  const EXAMPLES = [['npm test', L('JavaScript/TypeScript con npm')], ['python -m pytest -q', L('Python con pytest')], ['go test ./...', 'Go'], ['cargo test', 'Rust'], ['dotnet test', '.NET'], ['pio test -e native', L('Arduino/PlatformIO, test sul PC')], ['make test', L('progetti con un Makefile')], ['npm run build', L('la build come verifica')]];
+  const KIND = { frontend: 'frontend', backend: 'backend', integration: L('integrazione'), e2e: 'end-to-end', build: 'build', other: L('altro') };
+  const descr = x => [x.kind ? KIND[x.kind] : '', x.onDemand ? L('solo a richiesta') : '', x.enabled === false ? L('disattivata') : ''].filter(Boolean).join(' · ');
   const items = [];
-  const mark = c => c === cur ? (auto ? ' ✓ in uso (riconosciuto)' : ' ✓ in uso') : '';
-  if (found.length) {
-    items.push({ label: 'Trovati in questo progetto', kind: vscode.QuickPickItemKind.Separator });
-    found.forEach((c, i) => items.push({ label: `${i === 0 ? '$(sparkle) ' : '$(beaker) '}${c.cmd}`, description: (i === 0 ? 'consigliato' : '') + mark(c.cmd), detail: `Perché: ${c.why}`, cmd: c.cmd }));
+  if (cur.length) {
+    items.push({ label: L('Suite di verifica'), kind: vscode.QuickPickItemKind.Separator });
+    for (const x of cur) items.push({ label: `$(beaker) ${x.name}`, description: [descr(x), auto ? L('riconosciuto') : ''].filter(Boolean).join(' · '), detail: x.command, suite: x.name });
   }
-  items.push({ label: found.length ? 'Altro' : 'Non ho riconosciuto comandi di test in questo progetto', kind: vscode.QuickPickItemKind.Separator });
-  items.push({ label: '$(edit) Scrivi un altro comando…', detail: 'Qualunque comando da terminale; si esegue nella cartella della task e il risultato (verde/rosso) dipende dal codice di uscita.', custom: true });
-  if (!auto) items.push({ label: '$(wand) Riconoscilo da solo', detail: 'Toglie la tua scelta: Maat Studio usa il comando che riconosce nella radice del progetto, se c\'è.', clear: true });
-  items.push({ label: 'Esempi', kind: vscode.QuickPickItemKind.Separator });
-  for (const [c, w] of EXAMPLES) if (!found.some(f => f.cmd === c)) items.push({ label: `$(lightbulb) ${c}`, description: w + mark(c), cmd: c, example: true });
-  const pick = await vscode.window.showQuickPick(items, { title: `Comando dei test di ${p.name}`, placeHolder: cur ? `Ora: ${cur}${auto ? ' (riconosciuto)' : ''}. Scegline uno o scrivine un altro` : 'Scegli il comando che esegue i test del progetto', matchOnDetail: true });
+  const news = found.filter(c => !cur.some(x => x.command === c.command));
+  if (news.length) {
+    items.push({ label: L('Trovati in questo progetto'), kind: vscode.QuickPickItemKind.Separator });
+    news.forEach((c, i) => items.push({ label: `${i === 0 && !cur.length ? '$(sparkle) ' : '$(add) '}${c.command}`, description: [i === 0 && !cur.length ? L('consigliato') : '', c.kind ? KIND[c.kind] : '', c.onDemand ? L('solo a richiesta') : ''].filter(Boolean).join(' · '), detail: L('Perché: {0}', c.why), add: c }));
+  }
+  items.push({ label: news.length ? L('Altro') : L('Non ho riconosciuto altri comandi di verifica in questo progetto'), kind: vscode.QuickPickItemKind.Separator });
+  items.push({ label: L('$(edit) Scrivi un altro comando…'), detail: L('Qualunque comando da terminale; si esegue nella cartella della task e il risultato (verde/rosso) dipende dal codice di uscita.'), custom: true });
+  if (!auto) items.push({ label: L('$(wand) Riconoscilo da solo'), detail: L('Toglie le tue scelte: Maat Studio usa il comando che riconosce nella radice del progetto, se c\'è.'), clear: true });
+  items.push({ label: L('Esempi'), kind: vscode.QuickPickItemKind.Separator });
+  for (const [c, w] of EXAMPLES) if (!found.some(f => f.command === c) && !cur.some(x => x.command === c)) items.push({ label: `$(lightbulb) ${c}`, description: w, cmd: c, example: true });
+  const pick = await vscode.window.showQuickPick(items, { title: L('Suite di verifica di {0}', p.name), placeHolder: cur.length ? L('Clic su una suite per cambiarla, oppure aggiungine una') : L('Scegli il comando che esegue i test del progetto'), matchOnDetail: true });
   if (!pick) return;
-  let v;
-  if (pick.clear) v = '';
-  else if (pick.custom || pick.example) {
-    v = await vscode.window.showInputBox({ title: `Comando dei test di ${p.name}`, prompt: 'Si esegue nella cartella della task: esce con 0 = verdi, altrimenti rossi.', value: pick.cmd || (auto ? '' : cur || ''), placeHolder: 'per esempio npm test' });
+
+  // le suite scritte nelle impostazioni (anche quella riconosciuta, così resta com'è)
+  let list = explicit ? s0.testSuites.filter(x => x && x.command).map(x => ({ ...x })) : cur.map(x => ({ name: x.name, command: x.command }));
+  const uniq = n => { let x = n, i = 2; while (list.some(s => s.name === x)) x = `${n} ${i++}`; return x; };
+  const save = async (text, legacy) => {
+    const s = await S.loadSettings(p.repo);
+    if (legacy !== undefined) { delete s.testSuites; if (legacy) s.testCommand = legacy; else delete s.testCommand; }
+    else { delete s.testCommand; if (list.length) s.testSuites = list; else delete s.testSuites; }
+    await S.saveSettings(p.repo, s);
+    post({ type: 'toast', text });
+    return refresh();
+  };
+  if (pick.clear) return save(L('Test di {0}: li riconosce Maat Studio', p.name), '');
+
+  if (pick.suite) {
+    const x = list.find(s => s.name === pick.suite);
+    if (!x) return;
+    const ops = [
+      { label: L('$(edit) Rinomina'), op: 'rename' },
+      { label: L('$(terminal) Cambia il comando'), description: x.command, op: 'command' },
+      { label: x.onDemand ? L('$(debug-start) Togli «solo a richiesta»') : L('$(clock) Solo a richiesta'), detail: x.onDemand ? L('Torna a decidere se la task è verde e parte con gli altri test.') : L('Per le suite lunghe (end-to-end): non parte da sola e non blocca l\'unione, ma si vede che non è stata eseguita.'), op: 'onDemand' },
+      { label: x.enabled === false ? L('$(check) Attiva') : L('$(circle-slash) Disattiva'), op: 'enabled' },
+      { label: L('$(trash) Togli'), op: 'remove' },
+    ];
+    const o = await vscode.window.showQuickPick(ops, { title: L('Suite «{0}» di {1}', x.name, p.name), placeHolder: x.command });
+    if (!o) return;
+    if (o.op === 'rename') {
+      const v = await vscode.window.showInputBox({ title: L('Nome della suite'), value: x.name, validateInput: v => !v.trim() ? L('Scrivi un nome') : v.trim() !== x.name && list.some(s => s.name === v.trim()) ? L('C\'è già una suite con questo nome') : null });
+      if (v === undefined || !v.trim() || list.some(s => s !== x && s.name === v.trim())) return;
+      x.name = v.trim();
+    } else if (o.op === 'command') {
+      const v = await vscode.window.showInputBox({ title: L('Comando della suite «{0}»', x.name), prompt: L('Si esegue nella cartella della task: esce con 0 = verdi, altrimenti rossi.'), value: x.command });
+      if (v === undefined || !v.trim()) return;
+      x.command = v.trim();
+    } else if (o.op === 'onDemand') { if (x.onDemand) delete x.onDemand; else x.onDemand = true; }
+    else if (o.op === 'enabled') { if (x.enabled === false) delete x.enabled; else x.enabled = false; }
+    else if (o.op === 'remove') list = list.filter(s => s !== x);
+    return save(L('Suite di verifica di {0} aggiornate', p.name));
+  }
+
+  // un comando nuovo: riconosciuto, scritto a mano o da un esempio
+  let c = pick.add;
+  if (!c) {
+    const v = await vscode.window.showInputBox({ title: L('Comando di verifica di {0}', p.name), prompt: L('Si esegue nella cartella della task: esce con 0 = verdi, altrimenti rossi.'), value: pick.cmd || '', placeHolder: L('per esempio npm test') });
     if (v === undefined || !v.trim()) return;
-  } else v = pick.cmd;
-  const s = await S.loadSettings(p.repo);
-  if (v.trim()) s.testCommand = v.trim(); else delete s.testCommand;
-  await S.saveSettings(p.repo, s);
-  post({ type: 'toast', text: v.trim() ? `Test di ${p.name}: ${v.trim()}` : `Test di ${p.name}: li riconosce Maat Studio` });
-  return refresh();
+    c = S.suiteFromCandidate({ cmd: v.trim(), why: '' });
+  }
+  // senza suite scelte e con al più un comando: si sostituisce, come prima, oppure si aggiunge una seconda suite
+  if (!explicit && list.length <= 1) {
+    let how = 'replace';
+    if (list.length) {
+      const B_REPL = L('Usalo come comando dei test'), B_ADD = L('Aggiungilo come altra suite');
+      const h = await vscode.window.showQuickPick([{ label: B_REPL, detail: L('Al posto di {0}', list[0].command), how: 'replace' }, { label: B_ADD, detail: L('Insieme a {0}: la task è verde solo se lo sono tutte', list[0].command), how: 'add' }], { title: c.command });
+      if (!h) return;
+      how = h.how;
+    }
+    if (how === 'replace') return save(L('Test di {0}: {1}', p.name, c.command), c.command);
+  }
+  const name = await vscode.window.showInputBox({ title: L('Nome della suite'), prompt: c.command, value: uniq(c.name), validateInput: v => !v.trim() ? L('Scrivi un nome') : list.some(s => s.name === v.trim()) ? L('C\'è già una suite con questo nome') : null });
+  if (name === undefined || !name.trim() || list.some(s => s.name === name.trim())) return;
+  list.push({ name: name.trim(), command: c.command, ...(c.kind ? { kind: c.kind } : {}), ...(c.onDemand ? { onDemand: true } : {}) });
+  return save(L('Suite «{0}» aggiunta a {1}', name.trim(), p.name));
 }
 
-async function runTests(p, t) {
-  if (!t.worktree) throw new A.UserError('La task non ha ancora un worktree.');
-  const cmd = p.testCommand;
-  if (!cmd) { await setTestCommand(p.repo); return; }
+// Le suite da eseguire su una task: quella scelta, oppure quelle che decidono (attive, non «solo a richiesta»); se sono
+// tutte a richiesta, il pulsante le esegue tutte. Ogni esito porta l'impronta del codice provato. true se tutte verdi.
+async function runTests(p, t, only = null) {
+  if (!t.worktree) throw new A.UserError(L('La task non ha ancora un worktree.'));
+  const all = (p.testSuites || []).filter(s => s.enabled);
+  const req = S.requiredSuites(all);
+  const list = only ? all.filter(s => s.name === only) : req.length ? req : all;
+  if (!list.length) { await setTestCommand(p.repo); return; }
+  const multi = (p.testSuites || []).length > 1 || list[0].name !== S.DEFAULT_SUITE;
+  const label = s => multi ? `${s.name}: ${s.command}` : s.command;
   const k = `${p.repo}|${t.id}`;
-  if (runningTests.has(k)) { post({ type: 'toast', text: 'I test sono già in corso' }); return; }
+  if (runningTests.has(k)) { post({ type: 'toast', text: L('I test sono già in corso') }); return; }
+  const claim = await M.claimBusy(p.repo, `test-${t.id}`, t.title);
+  if (!claim.ok) { post({ type: 'toast', text: L('I test di «{0}» sono già in corso in un\'altra finestra di VS Code', t.title), ms: 6000 }); return; }
   runningTests.add(k);
-  post({ type: 'toast', text: `Test in corso: ${cmd}` });
+  post({ type: 'toast', text: L('Test in corso: {0}', list.map(label).join(' · ')) });
   await refresh();
-  out.appendLine(`\n─── Test di «${t.title}»: ${cmd} (${t.worktree})`);
-  let r;
-  try { r = await S.runCommand(t.worktree, cmd, { onData: s => out.append(s) }); }
-  finally { runningTests.delete(k); }
-  const sum = S.summarizeTests(r.tail);
-  await S.saveTestRun(p.repo, t.id, { ...r, ...sum, tail: r.tail.slice(-6000) });
-  await S.logEvent(p.repo, { type: 'tests', task: t.id, title: t.title, ok: r.ok, text: `Test ${r.ok ? 'verdi' : 'rossi'}${sum.passed != null ? ` · ${sum.passed} passati` : ''}${sum.failed ? ` · ${sum.failed} falliti` : ''} · ${Math.round(r.ms / 1000)} s` });
-  out.appendLine(`─── Esito: ${r.ok ? 'verdi' : `rossi (uscita ${r.code})`} in ${Math.round(r.ms / 1000)} s`);
-  if (!r.ok) vscode.window.showWarningMessage(`Test rossi per «${t.title}».`, 'Mostra l\'uscita', 'Chiedi a Claude di correggere').then(b => {
-    if (b === 'Mostra l\'uscita') out.show(true);
-    if (b === 'Chiedi a Claude di correggere') { const term = alive(t.id); if (term) { term.show(); term.sendText(`I test (${cmd}) sono rossi: trova la causa, correggila e rifai i test.`, true); } }
+  const results = [];
+  try {
+    for (const s of list) {
+      out.appendLine('\n' + L('─── Test di «{0}»: {1} ({2})', t.title, label(s), t.worktree));
+      let treeAfter = null, artifacts = [];
+      // l'impronta del codice provato: l'esito vale solo finché la cartella resta così
+      const tree = await G.contentTree(t.worktree).catch(() => null);
+      const r = await S.runCommand(t.worktree, s.command, { onData: x => out.append(x) });
+      const after = await G.contentTree(t.worktree).catch(() => null);
+      if (tree && after && after !== tree) {
+        const ch = await G.treeChanges(t.worktree, tree, after);
+        // i test hanno solo creato file (report, coverage), o riscritto quelli che avevano creato le volte prima: vale anche
+        // così; se è cambiato del codice, no
+        const known = new Set(((await S.testRuns(p.repo, t.id)).filter(x => (x.suite || S.DEFAULT_SUITE) === s.name).slice(-1)[0] || {}).artifacts || []);
+        if (ch.length && ch.every(c => c.status === 'A' || known.has(c.file))) { treeAfter = after; artifacts = [...new Set([...known, ...ch.map(c => c.file)])].slice(0, 40); }
+        else out.appendLine(L('─── Attenzione: durante i test sono cambiati dei file ({0}): l\'esito vale per il codice di partenza.', ch.map(c => c.file).slice(0, 5).join(', ')));
+      }
+      const sum = S.summarizeTests(r.tail);
+      await S.saveTestRun(p.repo, t.id, { ...r, ...sum, tail: r.tail.slice(-6000), tree, treeAfter, artifacts, suite: s.name });
+      await S.logEvent(p.repo, { type: 'tests', task: t.id, title: t.title, ok: r.ok, text: `Test ${multi ? `«${s.name}» ` : ''}${r.ok ? 'verdi' : 'rossi'}${sum.passed != null ? ` · ${sum.passed} passati` : ''}${sum.failed ? ` · ${sum.failed} falliti` : ''} · ${Math.round(r.ms / 1000)} s` });
+      out.appendLine(L('─── Esito: {0} in {1} s', r.ok ? L('verdi') : L('rossi (uscita {0})', r.code), Math.round(r.ms / 1000)));
+      results.push({ s, r });
+    }
+  } finally { runningTests.delete(k); claim.release(); }
+  const bad = results.filter(x => !x.r.ok);
+  const B_OUT = L('Mostra l\'uscita'), B_FIX = L('Chiedi a Claude di correggere');
+  if (bad.length) vscode.window.showWarningMessage(multi ? L('Test rossi per «{0}»: {1}.', t.title, bad.map(x => x.s.name).join(', ')) : L('Test rossi per «{0}».', t.title), B_OUT, B_FIX).then(b => {
+    if (b === B_OUT) out.show(true);
+    if (b === B_FIX) { const term = alive(t.id); if (term) { term.show(); term.sendText(`I test (${bad.map(x => x.s.command).join(', ')}) sono rossi: trova la causa, correggila e rifai i test.`, true); } }
   });
-  else post({ type: 'toast', text: 'Test verdi' });
-  return refresh();
+  else post({ type: 'toast', text: L('Test verdi') });
+  await refresh();
+  return !bad.length;
 }
 
 async function setPreview(p, t) {
-  const url = await vscode.window.showInputBox({ title: `Anteprima di «${t.title}»`, prompt: 'Indirizzo dell\'app avviata nel worktree della task', value: t.preview || 'http://localhost:5173', validateInput: v => /^https?:\/\/\S+$/.test(v) ? null : 'Un indirizzo che inizia con http:// o https://' });
+  const url = await vscode.window.showInputBox({ title: L('Anteprima di «{0}»', t.title), prompt: L('Indirizzo dell\'app avviata nel worktree della task'), value: t.preview || 'http://localhost:5173', validateInput: v => /^https?:\/\/\S+$/.test(v) ? null : L('Un indirizzo che inizia con http:// o https://') });
   if (url === undefined) return;
   const reg = await M.loadRegistry(p.repo);
   const r = reg.tasks.find(x => x.id === t.id); if (r) { r.preview = url; await M.saveRegistry(p.repo, reg); }
@@ -1440,9 +1901,9 @@ async function setPreview(p, t) {
 
 async function pickDiff(t) {
   const files = t.files.filter(f => !f.planned);
-  if (!files.length) { vscode.window.showInformationMessage('Ancora nessun file cambiato.'); return; }
+  if (!files.length) { vscode.window.showInformationMessage(L('Ancora nessun file cambiato.')); return; }
   if (files.length === 1) return openDiff(t, files[0].file);
-  const pick = await vscode.window.showQuickPick(files.map(f => ({ label: f.file, description: `${{ M: 'modificato', A: 'aggiunto', D: 'cancellato' }[f.status] || ''}${f.add != null ? `  +${f.add} −${f.del || 0}` : ''}` })), { title: `Differenze di «${t.title}» rispetto a ${t.base}` });
+  const pick = await vscode.window.showQuickPick(files.map(f => ({ label: f.file, description: `${{ M: L('modificato'), A: L('aggiunto'), D: L('cancellato') }[f.status] || ''}${f.add != null ? `  +${f.add} −${f.del || 0}` : ''}` })), { title: L('Differenze di «{0}» rispetto a {1}', t.title, t.base) });
   if (pick) return openDiff(t, pick.label);
 }
 
@@ -1467,23 +1928,38 @@ async function doMerge(p, t, extra = '') {
   const c = await A.mergeCheck(p.repo, t.id);
   if (c.problems.length) {
     const choice = c.conflicts.length
-      ? await vscode.window.showWarningMessage(`Non posso unire «${t.title}»: ${c.problems.join(' ')}`, { modal: true }, 'Chiedi a Claude di risolvere')
-      : await vscode.window.showWarningMessage(`Non posso unire «${t.title}»: ${c.problems.join(' ')}`, { modal: true });
+      ? await vscode.window.showWarningMessage(L('Non posso unire «{0}»: {1}', t.title, c.problems.join(' ')), { modal: true }, L('Chiedi a Claude di risolvere'))
+      : await vscode.window.showWarningMessage(L('Non posso unire «{0}»: {1}', t.title, c.problems.join(' ')), { modal: true });
     if (choice) await onMessage({ type: 'action', action: 'askResolve', project: p.repo, id: t.id });
     return;
   }
   const n = t.files.filter(f => !f.planned).length;
-  const last = (t.testRuns || []).slice(-1)[0];
-  const tests = last ? (last.ok ? `Ultimi test: verdi (${new Date(last.at).toLocaleTimeString()}). ` : 'ATTENZIONE: gli ultimi test eseguiti erano rossi. ') : '';
+  const last = t.lastTest;
+  // l'esito dei test vale solo per il codice provato: scaduto o mai avuto ⇒ si propone di rifarli prima di unire
+  if (hasTests(p) && t.worktree && t.testState !== 'fresh') {
+    const todo = (t.suites || []).filter(x => x.enabled && !x.onDemand && x.state !== 'fresh').map(x => x.name);
+    const why = S.requiredSuites(p.testSuites).length > 1 ? L('suite da eseguire o da rifare su questo codice: {0}.', todo.join(', ')) : t.testState === 'stale' && last ? L('il codice è cambiato dopo gli ultimi test ({0}, {1}): quell\'esito non vale più.', last.ok ? L('verdi') : L('rossi'), new Date(last.at).toLocaleTimeString()) : L('i test non sono mai stati eseguiti su questo codice.');
+    const B_RUN = L('Esegui i test');
+    const pick = await vscode.window.showWarningMessage(L('Prima di unire «{0}»: {1}', t.title, why), { modal: true, detail: L('Li eseguo adesso nella cartella della task ({0}); se sono verdi, proseguo con l\'unione.', testsText(p)) }, B_RUN, L('Unisci senza test'));
+    if (!pick) return;
+    if (pick === B_RUN) {
+      if (!(await runTests(p, t))) return;
+      const f = findTask(p.repo, t.id);
+      if (!f.t || f.t.testState !== 'fresh') { vscode.window.showWarningMessage(L('Durante i test il codice di «{0}» è cambiato: rieseguili prima di unire.', t.title)); return; }
+      return doMerge(f.p, f.t, extra);
+    }
+  }
+  const tests = last && t.testState === 'fresh' ? (last.ok ? L('Test verdi su questo codice ({0}). ', new Date(last.at).toLocaleTimeString()) : L('ATTENZIONE: i test di questo codice sono rossi. ')) : last ? L('Test non rifatti dopo le ultime modifiche. ') : '';
   const ok = await vscode.window.showWarningMessage(
-    `Unire «${t.title}» in ${c.base}?`,
-    { modal: true, detail: `${n} file, +${t.adds || 0} −${t.dels || 0} righe. ${(t.outOfPlan || []).length ? `Fuori dal piano: ${t.outOfPlan.join(', ')}. ` : ''}${tests}${c.dirty ? 'Le modifiche della task vengono prima salvate in un commit sul suo ramo. ' : ''}Poi: git merge --no-ff ${t.branch} nella cartella principale. La simulazione dice che è pulita.${extra ? `\n\n${extra}` : ''}` },
-    'Unisci');
+    L('Unire «{0}» in {1}?', t.title, c.base),
+    { modal: true, detail: L('{0} file, +{1} −{2} righe. ', n, t.adds || 0, t.dels || 0) + ((t.outOfPlan || []).length ? L('Fuori dal piano: {0}. ', t.outOfPlan.join(', ')) : '') + tests + (c.dirty ? L('Le modifiche della task vengono prima salvate in un commit sul suo ramo. ') : '') + L('Poi: git merge --no-ff {0} nella cartella principale. La simulazione dice che è pulita.', t.branch) + (extra ? `\n\n${extra}` : '') },
+    L('Unisci'));
   if (!ok) return;
-  const r = await busy('Unisco…', () => A.mergeTask(p.repo, t.id));
+  const r = await busy(L('Unisco…'), () => A.mergeTask(p.repo, t.id));
   const term = terminals.get(t.id);
-  const next = await vscode.window.showInformationMessage(`«${t.title}» è unita in ${r.base} (${r.commit.slice(0, 8)}).`, 'Togli worktree e ramo', 'Più tardi');
-  if (next === 'Togli worktree e ramo') { if (term) { term.dispose(); terminals.delete(t.id); } await busy('Tolgo il worktree…', () => A.removeTask(p.repo, t.id)); }
+  const B_CLEAN = L('Togli worktree e ramo');
+  const next = await vscode.window.showInformationMessage(L('«{0}» è unita in {1} ({2}).', t.title, r.base, r.commit.slice(0, 8)), B_CLEAN, L('Più tardi'));
+  if (next === B_CLEAN) { if (term) { term.dispose(); terminals.delete(t.id); } await busy(L('Tolgo il worktree…'), () => A.removeTask(p.repo, t.id)); }
 }
 
 // «Fatti consigliare»: una sessione di Claude, nella cartella principale, confronta le proposte in sola lettura
@@ -1495,50 +1971,50 @@ async function compareAlts(p, t) {
   if (old) { old.show(); return; }
   if (!await maatGate(p.repo)) return;
   const group = p.tasks.filter(x => (x.altOf || x.id) === root && x.st !== 'merged' && x.worktree).sort((a, b) => a.created - b.created);
-  if (group.length < 2) { vscode.window.showInformationMessage('Servono almeno due proposte ancora aperte da confrontare.'); return; }
+  if (group.length < 2) { vscode.window.showInformationMessage(L('Servono almeno due proposte ancora aperte da confrontare.')); return; }
   const f = S.compareFile(p.repo, root);
   fs.mkdirSync(path.dirname(f), { recursive: true });
   try { fs.unlinkSync(f); } catch { /* nessun verdetto precedente */ }
   const all = p.tasks.filter(x => (x.altOf || x.id) === root).sort((a, b) => a.created - b.created);
   const items = group.map(x => ({ n: all.indexOf(x) + 1, branch: x.branch, worktree: x.worktree }));
   const title = t.title.replace(/ · proposta \d+$/, '');
-  openTerminal(key, `Maat · confronto · ${title}`, p.repo, [S.comparePrompt({ title, base: p.base, items, rel: S.compareRel(root) })]);
+  openTerminal(key, L('Maat · confronto · {0}', title), p.repo, [S.comparePrompt({ title, base: p.base, items, rel: S.compareRel(root) })]);
   await S.logEvent(p.repo, { type: 'compare', task: root, title, text: `Confronto di ${items.length} proposte chiesto a Claude` });
-  post({ type: 'toast', text: 'Claude confronta le proposte: il verdetto compare qui quando ha finito' });
+  post({ type: 'toast', text: L('Claude confronta le proposte: il verdetto compare qui quando ha finito') });
   return refresh();
 }
 
 // Tieni una proposta: la unisce (con i soliti controlli), poi offre di scartare le altre della stessa richiesta.
 async function keepAlt(p, t) {
   const rest = ((findProject(p.repo) || {}).tasks || []).filter(o => (t.alts || []).includes(o.id) && o.st !== 'merged');
-  await doMerge(p, t, rest.length ? `Proposta scelta. Le altre (${rest.map(o => `«${o.title}»`).join(', ')}) per ora restano: dopo l'unione ti chiedo se scartarle.` : '');
+  await doMerge(p, t, rest.length ? L('Proposta scelta. Le altre ({0}) per ora restano: dopo l\'unione ti chiedo se scartarle.', rest.map(o => `«${o.title}»`).join(', ')) : '');
   const x = (await M.loadRegistry(p.repo)).tasks.find(r => r.id === t.id);
   if (x && !x.merged) return refresh(); // annullata o non unibile
   await refresh();
   const others = ((findProject(p.repo) || {}).tasks || []).filter(o => (t.alts || []).includes(o.id) && o.st !== 'merged');
   if (!others.length) return;
-  const ok = await vscode.window.showWarningMessage(others.length === 1 ? `Scartare l'altra proposta, «${others[0].title}»?` : `Scartare le altre ${others.length} proposte?`,
-    { modal: true, detail: `${others.map(o => `· ${o.title} (ramo ${o.branch})`).join('\n')}\n\nWorktree e rami vengono eliminati, con le loro modifiche.` }, 'Scarta');
+  const ok = await vscode.window.showWarningMessage(others.length === 1 ? L('Scartare l\'altra proposta, «{0}»?', others[0].title) : L('Scartare le altre {0} proposte?', others.length),
+    { modal: true, detail: `${others.map(o => L('· {0} (ramo {1})', o.title, o.branch)).join('\n')}\n\n${L('Worktree e rami vengono eliminati, con le loro modifiche.')}` }, L('Scarta'));
   if (!ok) return;
   for (const o of others) {
     const term = terminals.get(o.id);
     if (term) { term.dispose(); terminals.delete(o.id); }
-    await busy(`Scarto «${o.title}»…`, () => A.removeTask(p.repo, o.id, { force: true }));
+    await busy(L('Scarto «{0}»…', o.title), () => A.removeTask(p.repo, o.id, { force: true }));
   }
   return refresh({ simulate: true });
 }
 
 async function doRemove(p, t) {
   const merged = t.st === 'merged';
-  const ok = await vscode.window.showWarningMessage(`${merged ? 'Togliere' : 'Eliminare'} «${t.title}»?`, { modal: true, detail: `Rimuove il worktree ${t.worktree || ''} e il ramo ${t.branch}.${merged ? '' : ' Se ci sono modifiche non unite ti chiedo una seconda conferma.'}` }, merged ? 'Togli' : 'Elimina');
+  const ok = await vscode.window.showWarningMessage(merged ? L('Togliere «{0}»?', t.title) : L('Eliminare «{0}»?', t.title), { modal: true, detail: L('Rimuove il worktree {0} e il ramo {1}.', t.worktree || '', t.branch) + (merged ? '' : L(' Se ci sono modifiche non unite ti chiedo una seconda conferma.')) }, merged ? L('Togli') : L('Elimina'));
   if (!ok) return;
   const term = terminals.get(t.id);
   if (term) { term.dispose(); terminals.delete(t.id); }
-  try { await busy('Rimuovo…', () => A.removeTask(p.repo, t.id)); }
+  try { await busy(L('Rimuovo…'), () => A.removeTask(p.repo, t.id)); }
   catch (e) {
     if (!(e instanceof A.UserError)) throw e;
-    const force = await vscode.window.showWarningMessage(e.message, { modal: true, detail: 'Le modifiche non unite andranno perse e non si possono recuperare.' }, 'Elimina comunque');
-    if (force) await busy('Rimuovo…', () => A.removeTask(p.repo, t.id, { force: true }));
+    const force = await vscode.window.showWarningMessage(e.message, { modal: true, detail: L('Le modifiche non unite andranno perse e non si possono recuperare.') }, L('Elimina comunque'));
+    if (force) await busy(L('Rimuovo…'), () => A.removeTask(p.repo, t.id, { force: true }));
   }
 }
 
@@ -1550,16 +2026,16 @@ class TreeProvider {
   getChildren(el) {
     const COLOR = { run: 'charts.blue', you: 'charts.yellow', done: 'charts.green', block: 'charts.purple', stop: 'charts.red', merged: 'charts.green', draft: 'descriptionForeground', ready: 'charts.green', task: 'charts.green' };
     const ICON = { run: 'sync~spin', you: 'bell-dot', done: 'pass-filled', block: 'debug-pause', stop: 'error', merged: 'git-merge', draft: 'edit', ready: 'checklist', task: 'arrow-right' };
-    const LABEL = { run: 'Claude sta lavorando', you: 'Aspetta te', done: 'Fatta', block: 'In attesa', stop: 'Ferma', merged: 'Unita' };
-    const DLABEL = { draft: 'bozza', run: 'Claude ci lavora', you: 'domande per te', stop: 'ferma', ready: 'specifica pronta', task: 'diventata task' };
-    const PH = ['Piano', 'Codice e test', 'Revisione', 'Prova reale', 'Fatta'];
+    const LABEL = { run: L('Claude sta lavorando'), you: L('Aspetta te'), done: L('Fatta'), block: L('In attesa'), stop: L('Ferma'), merged: L('Unita') };
+    const DLABEL = { draft: L('bozza'), run: L('Claude ci lavora'), you: L('domande per te'), stop: L('ferma'), ready: L('specifica pronta'), task: L('diventata task') };
+    const PH = [L('Piano'), L('Codice e test'), L('Revisione'), L('Prova reale'), L('Fatta')];
     if (!el) {
       return model.projects.map(p => {
         const it = new vscode.TreeItem(p.name, vscode.TreeItemCollapsibleState.Expanded);
         const act = p.tasks.filter(t => t.st !== 'merged').length;
-        it.description = p.error ? 'errore' : `${act} task${p.percent != null ? ` · ${p.percent}%` : ''}`;
+        it.description = p.error ? L('errore') : `${act} task${p.percent != null ? ` · ${p.percent}%` : ''}`;
         it.tooltip = p.repo; it.iconPath = new vscode.ThemeIcon('repo'); it.contextValue = 'project'; it.repo = p.repo;
-        it.command = { command: 'maatStudio.open', title: 'Apri', arguments: [{ project: p.repo, view: 'overview' }] };
+        it.command = { command: 'maatStudio.open', title: L('Apri'), arguments: [{ project: p.repo, view: 'overview' }] };
         return it;
       });
     }
@@ -1567,17 +2043,17 @@ class TreeProvider {
     if (!p) return [];
     const tasks = p.tasks.filter(t => t.st !== 'merged').map(t => {
       const it = new vscode.TreeItem(t.title, vscode.TreeItemCollapsibleState.None);
-      it.description = `${t.percent}% · ${PH[t.at]} · ${t.altState === 'superseded' ? 'superata, da scartare' : t.altState === 'choose' && t.st === 'done' ? 'proposta da scegliere' : LABEL[t.st]}`;
-      it.tooltip = new vscode.MarkdownString(`**${t.title}**\n\n${t.state}\n\n${t.now ? `Adesso: ${t.now}\n\n` : ''}\`${t.branch}\``);
+      it.description = `${t.percent}% · ${PH[t.at]} · ${t.altState === 'superseded' ? L('superata, da scartare') : t.altState === 'choose' && t.st === 'done' ? L('proposta da scegliere') : LABEL[t.st]}`;
+      it.tooltip = new vscode.MarkdownString(`**${t.title}**\n\n${t.state}\n\n${t.now ? L('Adesso: {0}', t.now) + '\n\n' : ''}\`${t.branch}\``);
       it.iconPath = new vscode.ThemeIcon(ICON[t.st], new vscode.ThemeColor(COLOR[t.st]));
-      it.command = { command: 'maatStudio.open', title: 'Apri', arguments: [{ project: p.repo, task: t.id, view: 'flow' }] };
+      it.command = { command: 'maatStudio.open', title: L('Apri'), arguments: [{ project: p.repo, task: t.id, view: 'flow' }] };
       return it;
     });
     const drafts = (p.drafts || []).filter(d => d.st !== 'task').map(d => {
       const it = new vscode.TreeItem(draftTitle(d), vscode.TreeItemCollapsibleState.None);
-      it.description = `specifica · ${DLABEL[d.st] || ''}`;
+      it.description = L('specifica · {0}', DLABEL[d.st] || '');
       it.iconPath = new vscode.ThemeIcon(ICON[d.st] || 'edit', new vscode.ThemeColor(COLOR[d.st] || 'descriptionForeground'));
-      it.command = { command: 'maatStudio.open', title: 'Apri', arguments: [{ project: p.repo, draft: d.id, view: 'specs' }] };
+      it.command = { command: 'maatStudio.open', title: L('Apri'), arguments: [{ project: p.repo, draft: d.id, view: 'specs' }] };
       return it;
     });
     return [...tasks, ...drafts];
@@ -1587,6 +2063,7 @@ class TreeProvider {
 // ---------------- attivazione ----------------
 function activate(context) {
   ctx = context;
+  I.setLang(uiLang());
   treeProvider = new TreeProvider();
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   statusItem.command = 'maatStudio.open';
@@ -1607,11 +2084,13 @@ function activate(context) {
     vscode.commands.registerCommand('maatStudio.dictateStop', () => dictateStop().catch(showError)),
     vscode.commands.registerCommand('maatStudio.setOpenAIKey', () => setOpenAIKey().catch(showError)),
     { dispose: () => V.stopHelper() },
+    { dispose: () => { if (live) live.close(); } },
     vscode.commands.registerCommand('maatStudio.welcome', () => openPanel({ project: '*', view: 'welcome' })),
     vscode.commands.registerCommand('maatStudio.checkUpdate', () => checkUpdate(true).catch(showError)),
     vscode.commands.registerCommand('maatStudio.setup', () => setupAll((model.projects[0] || {}).repo).catch(showError)),
     { dispose: stopWatchSaid },
     vscode.commands.registerCommand('maatStudio.refresh', () => refresh({ simulate: true })),
+    vscode.commands.registerCommand('maatStudio.recheck', () => recheck()),
     vscode.window.onDidCloseTerminal(term => {
       for (const [id, t] of terminals) if (t === term) {
         terminals.delete(id);
@@ -1621,6 +2100,7 @@ function activate(context) {
       }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => refresh({ simulate: true })),
+    ...(vscode.workspace.onDidChangeConfiguration ? [vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('maatStudio.language')) { I.setLang(uiLang()); refresh(); } })] : []),
     { dispose: () => pollTimer && clearInterval(pollTimer) },
   );
   const watcher = vscode.workspace.createFileSystemWatcher('**/.maat/**/status.json');

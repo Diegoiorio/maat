@@ -4,6 +4,7 @@
 // Puro: nessun processo avviato, per i test.
 const fs = require('fs');
 const path = require('path');
+const { L } = require('../media/i18n');
 
 const MAAT_REPO = 'Diegoiorio/maat';
 const win = () => process.platform === 'win32';
@@ -11,12 +12,12 @@ const win = () => process.platform === 'win32';
 const ENGINES = {
   claude: {
     id: 'claude', label: 'Claude Code', short: 'Claude', ext: 'anthropic.claude-code', setting: 'claudePath',
-    account: 'claude.ai', loginTitle: 'Accesso a Claude', maatMin: '2.1.0', voice: true,
+    account: 'claude.ai', get loginTitle() { return L('Accesso a Claude'); }, maatMin: '2.1.0', voice: true,
     bin: () => (win() ? ['claude.exe', 'claude'] : ['claude']),
   },
   codex: {
     id: 'codex', label: 'Codex', short: 'Codex', ext: 'openai.chatgpt', setting: 'codexPath',
-    account: 'ChatGPT', loginTitle: 'Accesso a ChatGPT', maatMin: '2.2.0', voice: false, // Maat per Codex dalla 2.2.0
+    account: 'ChatGPT', get loginTitle() { return L('Accesso a ChatGPT'); }, maatMin: '2.2.0', voice: false, // Maat per Codex dalla 2.2.0
     bin: () => (win() ? ['codex.exe'] : ['codex']),
   },
 };
@@ -60,15 +61,18 @@ function prompt(id, text) {
 
 // Avvio e ripresa. Le task hanno ognuna il proprio worktree: «l'ultima sessione della cartella» è quella giusta.
 function taskArgs(id, args) { return id === 'codex' ? args.map(a => prompt('codex', a)) : args; }
-function resumeArgs(id, say) {
+// sessionId: la sessione esatta della task. Claude Code: scelta all'avvio (--resume); senza, l'ultima della cartella
+// (task vecchie). Codex: quella trovata per la cartella (lib/codex.js); «--last» (l'ultima in assoluto) solo se manca.
+function resumeArgs(id, say, sessionId = null) {
   const extra = say ? [say] : [];
-  return id === 'codex' ? ['resume', '--last', ...extra] : ['--continue', ...extra];
+  if (id === 'codex') return ['resume', sessionId || '--last', ...extra];
+  return sessionId ? ['--resume', sessionId, ...extra] : ['--continue', ...extra];
 }
 // Le bozze girano nella cartella principale: Claude Code ha una sessione per bozza (--session-id); Codex non permette
-// di sceglierla all'avvio, quindi riprende l'ultima della cartella.
-function draftArgs(id, { rel, sessionId, resume, say }) {
+// di sceglierla all'avvio: la si ritrova dopo (codexId, cercando la bozza nel file della sessione), altrimenti --last.
+function draftArgs(id, { rel, sessionId, resume, say, codexId = null }) {
   const extra = say ? [say] : [];
-  if (id === 'codex') return resume ? ['resume', '--last', ...extra] : [prompt('codex', `/maat:spec ${rel}`)];
+  if (id === 'codex') return resume ? ['resume', codexId || '--last', ...extra] : [prompt('codex', `/maat:spec ${rel}`)];
   if (resume) return sessionId ? ['--resume', sessionId, ...extra] : ['--continue', ...extra];
   return sessionId ? ['--session-id', sessionId, `/maat:spec ${rel}`] : [`/maat:spec ${rel}`];
 }
@@ -101,7 +105,9 @@ function installMaat(id, claudeSource) {
   if (id === 'codex') return [['plugin', 'marketplace', 'add', MAAT_REPO, '--ref', `v${min}`, '--json'], ['plugin', 'add', 'maat@maat', '--json']];
   return [['plugin', 'marketplace', 'add', claudeSource, '--scope', 'user', '--json'], ['plugin', 'install', 'maat@maat', '--scope', 'user', '--json']];
 }
-const installCopy = (id, claudeSource) => installMaat(id, claudeSource).map(a => `${id} ${a.filter(x => x !== '--json').join(' ')}`);
+// replace: c'è già un marketplace «maat» che punta altrove (solo Claude Code): va tolto prima di aggiungere quello giusto.
+const REMOVE_MAAT = ['plugin', 'marketplace', 'remove', 'maat'];
+const installCopy = (id, claudeSource, replace = false) => [...(replace && id === 'claude' ? [REMOVE_MAAT] : []), ...installMaat(id, claudeSource)].map(a => `${id} ${a.filter(x => x !== '--json').join(' ')}`);
 
 // Maat installato in Codex: dall'elenco dei plugin (codex plugin list --json). Il formato non è documentato nei dettagli:
 // si cerca un oggetto «maat» con una versione, o in mancanza una riga di testo «maat … 2.2.0».
@@ -125,4 +131,4 @@ function parseMaatList(out) {
   return found || {};
 }
 
-module.exports = { ENGINES, engine, bundledBinary, prompt, taskArgs, resumeArgs, draftArgs, authArgs, loginArgs, parseAuth, installMaat, installCopy, listArgs, parseMaatList, MAAT_REPO };
+module.exports = { ENGINES, engine, bundledBinary, prompt, taskArgs, resumeArgs, draftArgs, authArgs, loginArgs, parseAuth, installMaat, installCopy, REMOVE_MAAT, listArgs, parseMaatList, MAAT_REPO };

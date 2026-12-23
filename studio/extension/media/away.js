@@ -3,6 +3,9 @@
 (function (root) {
   'use strict';
 
+  // testi dell'interfaccia: L di media/i18n.js (nel pannello window.MaatI18n, in node require)
+  const L = (s, ...a) => (typeof window !== 'undefined' && window.MaatI18n ? window.MaatI18n : require('./i18n')).L(s, ...a);
+
   // Per ogni task o specifica conta solo l'ultimo fatto importante dopo `since`.
   function kindOf(e) {
     if (e.type === 'merged') return 'merged';
@@ -40,7 +43,7 @@
       if (pick.kind !== 'run') last.set(key, pick);
     }
     const items = [...last.values()];
-    for (const it of items) it.text = TEXT[it.kind];
+    for (const it of items) it.text = L(TEXT[it.kind]); // TEXT resta in italiano: la lingua si sa solo al momento
     // ancora attuale? (la domanda è ancora aperta, la task è ancora da unire…)
     for (const it of items) {
       const p = (projects || []).find(x => x.repo === it.project) || {};
@@ -58,12 +61,12 @@
   function headline(counts) {
     const c = counts || {}, out = [];
     const n = (k, one, many) => c[k] ? out.push(`${c[k]} ${c[k] === 1 ? one : many}`) : null;
-    n('question', 'domanda nuova', 'domande nuove');
-    n('stop', 'ferma', 'ferme');
-    n('red', 'con i test rossi', 'con i test rossi');
-    n('done', 'fatta', 'fatte');
-    n('ready', 'specifica pronta', 'specifiche pronte');
-    n('merged', 'unita', 'unite');
+    n('question', L('domanda nuova'), L('domande nuove'));
+    n('stop', L('ferma'), L('ferme'));
+    n('red', L('con i test rossi'), L('con i test rossi'));
+    n('done', L('fatta'), L('fatte'));
+    n('ready', L('specifica pronta'), L('specifiche pronte'));
+    n('merged', L('unita'), L('unite'));
     return out.join(' · ');
   }
 

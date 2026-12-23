@@ -93,6 +93,10 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .pbar.sm { height: 4px; width: 70px; }
 .pbar.thin { height: 4px; width: 100%; }
 .pbar.good i { background: var(--green); } .pbar.weak i { background: var(--amber); }
+/* avanzamento stimato (dalla fase): tratteggiato e attenuato; senza percentuale (nativa senza piano): solo il contorno */
+.pbar.est i { background: repeating-linear-gradient(135deg, var(--blue) 0 4px, transparent 4px 7px); opacity: .75; }
+.pbar.none { background: transparent; border: 1px dashed var(--line); box-sizing: border-box; }
+.pbar.none i { display: none; }
 .card-bar { width: auto !important; margin: 7px 0 2px; }
 
 .panel { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
@@ -711,3 +715,7 @@ textarea.mic-work, input.mic-work { border-color: var(--cyan) !important; box-sh
 @keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 2px rgba(229,83,75,.25); } 50% { box-shadow: 0 0 0 6px rgba(229,83,75,.08); } }
 .wdict { margin-top: 12px; }
 .wdchips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+textarea.mic-interim, input.mic-interim { color: var(--muted); }
+/* test da rifare: il codice è cambiato dopo l'ultima esecuzione */
+.tag.warn { color: var(--amber); border-color: rgba(227,160,8,.45); background: rgba(227,160,8,.1); }
+.trun.stale { opacity: .7; border-style: dashed; }

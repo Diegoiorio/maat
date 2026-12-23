@@ -1,0 +1,157 @@
+// Pannello di Maat Studio — dettaglio di una task e proposte alternative.
+'use strict';
+  // ---------- dettaglio di una task ----------
+  function detailView() {
+    const t = task(selTask);
+    if (!t) return `<div class="calm" style="margin-top:30px">${L('Seleziona una task per vedere a che punto è, cosa aspetta e quali file tocca.')}</div>`;
+    const p = projOfTask(t.id);
+    const nq = t.st === 'you' ? Math.max(1, t.questions.length) : 0;
+    const tabs = [['summary', L('Riepilogo')], ...(t.live ? [['live', `${L('Dal vivo')}${t.st === 'run' && Date.now() - t.live.lastAt < 90000 ? ' <span class="pulse on"></span>' : ''}`]] : []), ['questions', `${L('Domande')}${nq ? ` <span class="badge amber">${nq}</span>` : ''}`], ['spec', L('Specifica')], ['files', `${L('File')} <span class="count">${t.files.length}</span>`], ['history', L('Storia')]];
+    if (dtab === 'questions' && t.st !== 'you') dtab = 'summary';
+    let body = '';
+    if (dtab === 'live' && !t.live) dtab = 'summary';
+    if (dtab === 'questions') body = answerForm('task', t);
+    else if (dtab === 'live') body = liveTab(p, t);
+    else if (dtab === 'spec') body = `<div class="sdh"><h4 class="grow">${t.hasSpec ? L('Specifica') : L('Richiesta')}</h4>${t.hasSpec ? `<button class="btn small" data-act="openSpec" data-id="${t.id}">${L('Apri nell\'editor')}</button>` : ''}</div><div class="md small-md">${t.hasSpec || t.spec ? MD.render(t.spec || t.request) : `<p>${esc(t.request)}</p>`}</div>`;
+    else if (dtab === 'files') body = filesTab(p, t);
+    else if (dtab === 'history') body = historyTab(t);
+    else body = summaryTab(p, t);
+    return `<div class="dhead">${ring(prog(t).pct, 54, 5, t.st === 'done' || t.st === 'merged' ? 'var(--green)' : t.st === 'you' ? 'var(--amber)' : t.st === 'stop' ? 'var(--red)' : undefined)}<div class="grow"><div class="small" style="color:var(--${STCOLOR[ds(t)]})">${L(STLABEL[ds(t)])} · ${L(PHASES[t.at])} <span class="faint progsrc"${progTip(t)}>· ${esc(prog(t).label)}</span></div><h3>${esc(t.title)}</h3><div class="faint small mono ell"${tipAttr(L('Ramo'), '', t.worktree || '')}>${esc(t.branch)}</div>${ghLine('task', t, p)}</div></div>
+      <div class="dtabs">${tabs.map(([k, l]) => `<button class="${dtab === k ? 'on' : ''}" data-dtab="${k}" ${k === 'questions' && t.st !== 'you' ? 'disabled' : ''}>${l}</button>`).join('')}</div>
+      <div class="dbody">${body}</div>`;
+  }
+  // Issue di GitHub d'origine e pull request collegate (task e bozze). Le PR si chiedono a GitHub solo col clic.
+  const PRSTATE = { open: ['aperta', 'green'], merged: ['unita', 'violet'], closed: ['chiusa', 'red'] };
+  function ghLine(kind, it, p) {
+    const iss = it.issue && it.issue.number ? `<button class="link" data-act="openGh" data-url="${esc(it.issue.url || '')}"${tipAttr(L('Apri su GitHub'), '', it.issue.url || '')}>Issue #${it.issue.number}</button>` : '';
+    if (!iss && !(kind === 'task' && p && (p.sync || {}).github && it.branch)) return '';
+    const g = it.gh || {};
+    const ask = label => `<button class="link" data-act="ghLinks" data-kind="${kind}" data-id="${esc(it.id)}"${tipAttr(L('Pull request collegate'), kind === 'task' ? L('Chiede a GitHub le PR che citano l\'Issue e, se il ramo della task è pubblicato, quelle aperte da quel ramo.') : L('Chiede a GitHub le PR che citano l\'Issue.'))}>${label}</button>`;
+    let prs;
+    if (g.loading) prs = `<span class="faint">${L('cerco le PR…')}</span>`;
+    else if (g.error) prs = `<span style="color:var(--red)">${esc(g.error)}</span> ${ask(L('Riprova'))}`;
+    else if (g.prs) prs = g.prs.length ? g.prs.map(pr => { const [lab, col] = PRSTATE[pr.state] || PRSTATE.open; return `<button class="link" data-act="openGh" data-url="${esc(pr.url)}"${tipAttr(`PR #${pr.number}`, pr.title, pr.url)}>PR #${pr.number}</button> <span style="color:var(--${col})">(${L(lab)})</span>`; }).join(' · ') + ` ${ask('↻')}` : `<span class="faint">${L('nessuna PR collegata')}</span> ${ask('↻')}`;
+    else prs = ask(L('PR collegate'));
+    return `<div class="small ghline">${iss}${iss ? ' · ' : ''}${prs}</div>`;
+  }
+  function summaryTab(p, t) {
+    const s = t.status || {};
+    let box = '';
+    if (t.st === 'you') {
+      const qs = t.questions;
+      const simple = qs.length === 1 && qs[0].options.length && !qs[0].why;
+      box = `<div class="ask"><div class="q">${qs.length > 1 ? L('Claude ha {0} domande', qs.length) : L('Claude ha una domanda')}</div><p>${esc(qs.length ? qs[0].text : L('La domanda è nel terminale della task.'))}</p>
+        ${simple ? qs[0].options.map(o => `<button class="opt ${o.recommended ? 'rec' : ''}" data-act="answer" data-id="${t.id}" data-arg="${esc(o.label)}"${tipAttr(L('Rispondi così'), L('Scrive questa risposta nel terminale di Claude.'))}>${esc(o.label)}<small>${o.recommended ? L('Consigliata') + (o.detail ? ' · ' : '') : ''}${esc(o.detail)}</small></button>`).join('') : ''}
+        ${!qs.length && s.step === 'plan' ? `<div class="btnrow" style="margin-top:8px"><button class="btn small primary" data-act="answer" data-id="${t.id}" data-arg="Approvo il piano: procedi."${tipAttr(L('Approva il piano'), L('Scrive a Claude che il piano va bene e può passare al codice. Il piano è nel terminale; i punti sono nel riepilogo.'))}>${L('Approva il piano')}</button></div>` : ''}
+        <div class="btnrow" style="margin-top:8px"><button class="btn small warn" data-dtab="questions">${simple ? L('Rispondi con dettagli') : L('Rispondi')} →</button><button class="btn small" data-act="terminal" data-id="${t.id}">${L('Terminale')}</button></div></div>`;
+    } else if (t.st === 'run') {
+      box = t.idleMin
+        ? `<div class="info" style="border-color:rgba(248,81,73,.55)"><b>${L('Ferma da {0} min?', t.idleMin)}</b> ${L('Lo stato dice che Claude lavora, ma la sessione non fa niente. Di solito aspetta un permesso nel terminale.')}<div class="btnrow" style="margin-top:8px"><button class="btn small primary" data-act="terminal" data-id="${t.id}">${L('Apri il terminale')}</button></div></div>`
+        : `<div class="info run"><b>${L('Adesso:')}</b> ${esc(t.now || t.state)}${t.live ? `<div class="minifeed">${feedList({ feed: t.live.feed.filter(x => x.kind !== 'say').slice(-4) }, t.id)}</div><button class="link small" data-dtab="live">${L('Tutto il diario →')}</button>` : `<br><span class="muted small">${L('Non serve fare niente: quando Claude avrà bisogno di te, la task diventa gialla e arriva una notifica.')}</span>`}</div>`;
+    } else if (t.st === 'stop') {
+      box = `<div class="info" style="border-color:rgba(248,81,73,.55)"><b>${L('Ferma.')}</b> ${esc(t.state)}.<div class="btnrow" style="margin-top:8px">${t.alive ? `<button class="btn small" data-act="terminal" data-id="${t.id}">${L('Apri il terminale')}</button>` : `<button class="btn small primary" data-act="resume" data-id="${t.id}">${L('Riprendi la conversazione')}</button>`}</div></div>`;
+    } else if (t.st === 'done') {
+      const sim = (p.sim || {})[t.id];
+      box = `<div class="info" style="border-color:${t.altState === 'choose' ? 'rgba(57,197,207,.55)' : 'rgba(63,185,80,.5)'}"><b>${t.altState === 'choose' ? L('Da scegliere.') : L('Fatta.')}</b> ${sim ? `${L('Simulazione su {0}:', esc(t.base))} <span class="${sim.kind === 'ok' ? 'ok' : 'ko'}">${esc(sim.text)}</span>${sim.files ? ` ${L('in')} <span class="mono">${sim.files.map(esc).join(', ')}</span>` : ''}.` : ''}<div class="btnrow" style="margin-top:8px">${t.altState === 'choose' ? `<span class="muted small">${L('È una di {0} proposte per la stessa richiesta: confrontale qui sotto e scegline una.', t.alts.length + 1)}</span>` : `<button class="btn small primary" data-act="merge" data-id="${t.id}">${L('Unisci…')}</button>`}</div></div>`;
+    } else if (t.st === 'block') {
+      box = `<div class="info" style="border-color:rgba(176,131,240,.5)"><b>${L('In attesa.')}</b> ${L('Parte da sola quando «{0}» è unita.', esc(t.waitingForTitle))}<div class="btnrow" style="margin-top:8px"><button class="btn small" data-act="unwait" data-id="${t.id}"${tipAttr(L('Non aspettare più'), L('La task parte subito dal ramo principale com\'è adesso.'))}>${L('Non aspettare più')}</button></div></div>`;
+    } else if (t.st === 'merged') {
+      const undo = t.reverted ? '' : t.mergeCommit
+        ? `<button class="btn small" data-act="revert" data-id="${t.id}"${tipAttr(L('Annulla l\'unione'), L('Aggiunge un commit che toglie le modifiche di questa task (git revert). La storia resta. Se si intrecciano con lavori arrivati dopo, si ferma senza cambiare niente.'))}>↶ ${L('Annulla l\'unione…')}</button>`
+        : `<span class="faint small"${tipAttr(L('Annulla l\'unione'), L('Si può solo per le task unite dal pannello (da questa versione in poi): di queste so quale commit togliere.'))}>${L('Annullare l\'unione non è disponibile per questa task')}</span>`;
+      box = t.reverted
+        ? `<div class="info" style="border-color:rgba(210,153,34,.5)"><b>${L('Unione annullata')}</b> ${L('{0}: le sue modifiche sono state tolte da {1} con un commit nuovo.', ago(t.revertedAt), esc(t.base))}</div>`
+        : `<div class="info" style="border-color:rgba(63,185,80,.5)"><b>${L('Unita')}</b> ${L('in {0} {1}.', esc(t.base), ago(t.mergedAt))}<div class="btnrow" style="margin-top:8px">${t.worktree ? `<button class="btn small" data-act="remove" data-id="${t.id}">${L('Togli worktree e ramo')}</button>` : ''}${undo}</div></div>`;
+    }
+    const steps = t.phase.map((x, i) => `<li class="${x === 'merged' ? 'done' : x}"><span class="d"></span><span class="name">${L(PHASES[i])}</span>${x === 'done' ? `<span class="when">${L('fatto')}</span>` : x === 'run' ? `<span class="when">${L('adesso')}</span>` : x === 'you' ? `<span class="when">${L('aspetta te')}</span>` : ''}${t.phaseTimes && t.phaseTimes[i] ? `<span class="when">${dur(t.phaseTimes[i])}</span>` : ''}${i === t.at && s.note && t.st !== 'done' && t.st !== 'merged' ? `<div class="ops">${esc(s.note)}</div>` : ''}</li>`).join('');
+    const todoDone = t.todo.filter(x => x.done).length;
+    const todo = t.todo.length ? `<div class="sec"><h4>${L('Piano · {0} di {1}', todoDone, t.todo.length)}</h4>${bar(100 * todoDone / t.todo.length, 'thin')}<ul class="todo">${t.todo.map(x => `<li class="${x.done ? 'on' : ''}"><span class="cbx">${x.done ? '✓' : ''}</span>${esc(x.text)}</li>`).join('')}</ul></div>` : '';
+    const runs = t.testRuns || [], last = 'lastTest' in t ? t.lastTest : runs.slice(-1)[0], busyTests = (p.running || []).includes(t.id);
+    // una chip per suite (solo se le suite sono più di una o hanno un nome): ✓ verde, ✕ rossa, ↻ da rifare, ○ non eseguita
+    const sv = t.suites || [], req = (p.testSuites || []).filter(x => x.enabled && !x.onDemand);
+    const suiteChip = x => {
+      const st = !x.enabled ? 'off' : x.state === 'stale' ? 'stale' : !x.last ? 'none' : x.last.ok ? 'ok' : 'ko';
+      const txt = { ok: L('verde su questo codice'), ko: L('rossa su questo codice'), stale: L('da rifare: il codice è cambiato dopo l\'ultima esecuzione'), none: L('non eseguita su questo codice'), off: L('disattivata') }[st];
+      const can = t.worktree && x.enabled && !busyTests;
+      return `<button class="tag btnchip ${{ ok: 'ok', ko: 'ko', stale: 'warn' }[st] || ''}" data-act="runSuite" data-id="${t.id}" data-arg="${esc(x.name)}" ${can ? '' : 'disabled'}${tipAttr(x.name, `${txt}${x.onDemand ? ' · ' + L('solo a richiesta: non blocca l\'unione') : ''} · ${x.command || ''}`, can ? L('Clic per eseguirla') : '')}>${{ ok: '✓', ko: '✕', stale: '↻', none: '○', off: '–' }[st]} ${esc(x.name)}${x.onDemand ? ` <span class="faint">${L('a richiesta')}</span>` : ''}</button>`;
+    };
+    const chips = sv.length > 1 || (sv[0] && sv[0].name !== 'Test') ? `<div class="chips" style="margin-bottom:6px">${sv.map(suiteChip).join(' ')}</div>` : '';
+    const what = req.length === 1 ? req[0].command : req.length ? req.map(x => x.name).join(' + ') : p.testCommand;
+    const tests = `<div class="sec"><h4>${L('Test')}</h4>
+      ${t.tests ? `<div class="small" style="margin-bottom:6px">${L('Riportati da Claude:')} <b class="${t.tests.failed ? 'c-red' : 'c-green'}">${L('{0} passati', t.tests.passed ?? '?')}${t.tests.failed ? `, ${plural(t.tests.failed, L('fallito'), L('falliti'))}` : ''}</b>${t.tests.note ? ` · ${esc(t.tests.note)}` : ''}</div>` : ''}
+      ${chips}
+      ${last && t.testState === 'stale' ? `<div class="small c-amber" style="margin-bottom:6px">⚠ ${L('Il codice è cambiato dopo questa esecuzione: l\'esito qui sotto non vale più. Rieseguili prima di unire.')}</div>` : ''}
+      ${last ? `<div class="trun ${t.testState === 'stale' ? 'stale' : last.ok ? 'ok' : 'ko'}"><b>${last.ok ? L('✓ Verdi') : L('✕ Rossi')}</b> <span class="muted small">${ago(last.at)} · ${Math.round(last.ms / 1000)} s${last.passed != null ? ` · ${plural(last.passed, L('passato'), L('passati'))}` : ''}${last.failed ? ` · ${plural(last.failed, L('fallito'), L('falliti'))}` : ''}</span><details><summary class="small">${L('Ultime righe dell\'uscita')}</summary><pre>${esc(String(last.tail || '').split('\n').slice(-30).join('\n'))}</pre></details></div>` : ''}
+      ${runs.length > 1 ? `<div class="spark"${tipAttr(L('Ultime esecuzioni'), L('Da sinistra la più vecchia.'))}>${runs.map(r => `<i class="${r.ok ? 'ok' : 'ko'}"></i>`).join('')}</div>` : ''}
+      <div class="btnrow" style="margin-top:6px">${t.worktree ? `<button class="btn small ${busyTests ? '' : 'primary'}" data-act="runTests" data-id="${t.id}" ${busyTests ? 'disabled' : ''}${tipAttr(L('Esegui i test'), L('Esegue «{0}» nella cartella della task. L\'uscita è nel canale Maat Studio.', what || L('da impostare')))}>${busyTests ? `<span class="spin"></span> ${L('Test in corso…')}` : `${ICON.test} ${L('Esegui i test')}`}</button>` : ''}<button class="btn small" data-act="setTestCommand"${tipAttr((p.testSuites || []).length > 1 ? L('Suite di verifica') : L('Comando dei test'), p.testCommandAuto ? L('Riconosciuto da solo. Clic per cambiarlo.') : L('Impostato da te. Clic per cambiarlo o aggiungere una suite (frontend, backend, end-to-end, build…).'))}><span class="mono">${esc((p.testSuites || []).length > 1 ? L('{0} suite', p.testSuites.length) : p.testCommand || L('imposta il comando'))}</span>${p.testCommandAuto && p.testCommand ? ' <span class="faint">auto</span>' : ''}</button></div></div>`;
+    const summary = t.summary ? `<div class="sec"><h4>${L('Riassunto di Claude')}</h4><div class="md small-md">${MD.render(t.summary)}</div></div>` : '';
+    const record = t.recordText ? `<div class="sec"><details ${t.st === 'done' ? 'open' : ''}><summary><h4 style="display:inline">${L('Registro')}</h4></summary><div class="md small-md">${MD.render(t.recordText)}</div><button class="btn small" data-act="record" data-id="${t.id}">${L('Apri nell\'editor')}</button></details></div>` : '';
+    const say = t.alive ? `<div class="sec"><h4>${L('Scrivi a Claude')}</h4><div class="say"><input data-say="${t.id}" placeholder="${L('Una precisazione, un cambio di rotta… Invio per inviare')}"><button class="btn small" data-say-send="${t.id}">${L('messaggio\u0004Invia')}</button>${micBtn('task', t.id, L('Parla'))}</div></div>` : '';
+    const oop = (t.outOfPlan || []).length && t.st !== 'merged' ? `<div class="oop"${tipAttr(L('Fuori dal piano'), L('Il piano di Maat non elencava questi file. Può essere giusto (un test, una correzione vicina) oppure un allargamento non chiesto: guardali prima di unire.'))}><b>${t.outOfPlan.length === 1 ? L('1 file fuori dal piano') : L('{0} file fuori dal piano', t.outOfPlan.length)}</b> ${t.outOfPlan.slice(0, 4).map(f => `<a class="mono tlink" data-act="openFile" data-id="${t.id}" data-arg="${esc(f)}">${esc(f.split('/').pop())}</a>`).join(', ')}${t.outOfPlan.length > 4 ? ` ${L('e altri {0}', t.outOfPlan.length - 4)}` : ''}</div>` : '';
+    return `${box}${altsBox(p, t)}${oop}${summary}${todo}<div class="sec"><h4>${L('Percorso')}</h4><ul class="steps">${steps}</ul></div>${tests}${record}${say}
+      <div class="sec btnrow">
+        ${t.worktree ? `<button class="btn small" data-act="terminal" data-id="${t.id}">${L('Terminale')}</button><button class="btn small" data-act="diff" data-id="${t.id}">${L('Differenze')}</button><button class="btn small" data-act="openFolder" data-id="${t.id}"${tipAttr(L('Apri cartella'), L('Apre il worktree della task in una nuova finestra di VS Code.'))}>${L('Apri cartella')}</button>` : ''}
+        ${t.mode === 'free' && t.st !== 'done' && t.worktree ? `<button class="btn small" data-act="review" data-id="${t.id}"${tipAttr(L('Revisione'), L('Lancia /maat:review nel terminale della task.'))}>${L('Revisione')}</button><button class="btn small" data-act="markDone" data-id="${t.id}">${L('Segna fatta')}</button>` : ''}
+        ${t.st !== 'merged' && t.altState !== 'superseded' && t.worktree ? `<button class="btn small" data-act="alt" data-id="${t.id}"${tipAttr(L('Seconda proposta'), L('Un\'altra sessione di Claude lavora sulla stessa richiesta, in un worktree suo, con approccio libero. Quando sono pronte le confronti e tieni la migliore.'))}>${(t.alts || []).length ? L('+ Altra proposta') : L('+ Seconda proposta')}</button>` : ''}
+        ${t.st !== 'merged' ? `<button class="btn small" data-act="waitFor" data-id="${t.id}"${tipAttr(L('Aspetta un\'altra task'), L('Questa task non verrà unita prima di quella scelta.'))}>${L('Aspetta…')}</button>` : ''}
+        <button class="btn small" data-act="preview" data-id="${t.id}"${tipAttr(L('Anteprima'), t.preview ? L('Apre {0} dentro VS Code.', t.preview) : L('Imposta l\'indirizzo dell\'app avviata da questa task.'))}>${L('Anteprima')}</button>
+        <span class="grow"></span><span class="danger-zone">${t.alive ? `<button class="btn small" style="color:var(--red)" data-act="stop" data-id="${t.id}"${tipAttr(L('Ferma Claude'), L('Chiude il terminale di Claude per questa task. Il worktree resta com\'è.'))}>${L('azione\u0004Ferma')}</button>` : ''}
+        ${t.st !== 'merged' ? `<button class="btn small" style="color:var(--red)" data-act="remove" data-id="${t.id}"${tipAttr(L('Elimina task'), L('Rimuove worktree e ramo. Chiede conferma, e una seconda se ci sono modifiche non unite.'))}>${L('Elimina')}</button>` : ''}</span>
+      </div>`;
+  }
+  // Numero della proposta (1, 2, …) accanto al titolo, che troncato sarebbe uguale per tutte.
+  function altNum(p, t) {
+    if (!(t.alts || []).length) return '';
+    const root = t.altOf || t.id;
+    const n = p.tasks.filter(x => (x.altOf || x.id) === root).sort((a, b) => a.created - b.created).indexOf(t) + 1;
+    return `<span class="altn"${tipAttr(L('Proposta {0}', n), L('Una delle proposte per la stessa richiesta.'))}>P${n}</span>`;
+  }
+  // Proposte della stessa richiesta, una sotto l'altra: numeri, prima frase del riassunto, «Tieni questa».
+  function altsBox(p, t, wide) {
+    if (!(t.alts || []).length) return '';
+    const group = [t, ...t.alts.map(id => p.tasks.find(x => x.id === id)).filter(Boolean)].sort((a, b) => a.created - b.created);
+    const test = x => { const r = ('lastTest' in x ? x.lastTest : (x.testRuns || []).slice(-1)[0]); return r ? `<span class="${r.ok ? 'c-green' : 'c-red'}">${r.ok ? L('✓ test verdi') : L('✕ test rossi')}</span>` : x.tests ? `<span class="${x.tests.failed ? 'c-red' : 'c-green'}">${L('{0} test ok', x.tests.passed ?? '?')}${x.tests.failed ? `, ${L('{0} ko', x.tests.failed)}` : ''}</span>` : `<span class="faint">${L('test: —')}</span>`; };
+    const first = md => { const x = String(md || '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim(); const m = x.match(/^.{1,160}?[.!?](\s|$)/); return m ? m[0].trim() : x.slice(0, 160); };
+    const C = t.compare;
+    const open = group.filter(x => x.st !== 'merged' && x.worktree).length;
+    const ask = t.comparing
+      ? `<div class="altask"><span class="spin"></span> ${L('Claude sta confrontando le proposte…')} <button class="btn small ghost" data-act="compare" data-id="${t.id}">${L('Terminale')}</button></div>`
+      : open >= 2 ? `<div class="altask"><button class="btn small" data-act="compare" data-id="${t.id}"${tipAttr(L('Fatti consigliare'), L('Una sessione di Claude legge le differenze di ogni proposta, in sola lettura, e scrive quale consiglia e perché.'))}>✦ ${C ? L('Chiedi un nuovo confronto') : L('Fatti consigliare')}</button>${C ? `<span class="faint small">${L('verdetto di {0}', ago(C.at))}</span>` : `<span class="faint small">${L('Claude legge le differenze e ti dice quale tenere')}</span>`}</div>` : '';
+    const verdict = C ? `<details class="altv" ${t.comparing ? '' : 'open'}><summary><b>${L('Verdetto di Claude')}</b>${C.pick ? ` · ${L('consiglia la proposta {0}', C.pick)}` : ''}</summary><div class="md small-md">${MD.render(C.text.replace(/^\s*\**Consiglio:?\**[^\n]*\n?/i, ''))}</div></details>` : '';
+    const cards = group.map((x, i) => {
+      const st = ds(x);
+      const nf = x.files.filter(f => !f.planned).length, oop = (x.outOfPlan || []).length;
+      const btn = x.st === 'merged' ? `<span class="c-green small">${L('✓ tenuta')}</span>`
+        : x.st === 'done' && x.altState === 'choose' ? `<button class="btn small primary" data-act="keepAlt" data-id="${x.id}"${tipAttr(L('Scegli e unisci'), L('Unisce questa proposta in {0} dopo la solita conferma. Poi ti chiede se scartare le altre: worktree e ramo eliminati.', esc(x.base || 'main')))}>${L('Scegli e unisci…')}</button>`
+        : x.altState === 'superseded' ? `<button class="btn small" data-act="remove" data-id="${x.id}">${L('Scarta')}</button>`
+        : `<span class="muted small">${esc(x.st === 'run' && x.idleMin ? L('ferma da {0} min', x.idleMin) : L(STLABEL[ds(x)]))} · ${x.percent}%</span>`;
+      const rec = C && C.pick === i + 1;
+      return `<div class="altc ${x.id === t.id ? 'me' : ''} ${rec ? 'altc-rec' : ''}"><div class="altc-h"><span class="dot s-${st}"></span><b ${x.id === t.id ? '' : `class="tlink" data-task="${x.id}" data-project="${esc(p.repo)}"`}>${L('Proposta {0}', i + 1)}</b>${rec ? `<span class="altrec">${L('consigliata da Claude')}</span>` : ''}${x.id === t.id && !wide ? `<span class="altme">${L('questa')}</span>` : ''}<span class="grow"></span>${x.worktree && x.st !== 'merged' ? `<button class="btn small ghost" data-act="diff" data-id="${x.id}">${L('Differenze')}</button>` : ''}${btn}</div>
+        ${x.summary ? `<div class="small altc-s">${esc(first(x.summary))}</div>` : ''}
+        <div class="small altc-n">${nf === 1 ? L('1 file') : L('{0} file', nf)} · <span class="c-green">+${x.adds || 0}</span> <span class="c-red">−${x.dels || 0}</span> · ${test(x)}${oop ? ` · <span class="c-amber"${tipAttr(L('Fuori dal piano'), x.outOfPlan.join(', '))}>${L('{0} fuori piano', oop)}</span>` : ''}</div></div>`;
+    }).join('');
+    const sup = t.altState === 'superseded' ? `<div class="small c-amber" style="margin-bottom:6px">${L('È stata unita «{0}»: questa proposta non serve più.', esc(t.supersededBy))}</div>` : '';
+    return `<div class="sec alts"><h4>${L('Proposte a confronto · {0}', group.length)}</h4>${sup}<div class="${wide ? 'altgrid' : ''}">${cards}</div>${ask}${verdict}
+      <div class="faint small" style="margin-top:6px">${L('Ognuna lavora nel suo worktree, senza disturbare le altre. Leggi i riassunti, guarda le differenze, poi scegli la migliore: verrà unita, e le altre si possono scartare.')}</div></div>`;
+  }
+  function filesTab(p, t) {
+    const ovFiles = new Set(p.links.filter(l => l.kind === 'overlap' && (l.a === t.id || l.b === t.id)).flatMap(l => l.files));
+    const other = f => { const l = p.links.find(l => l.kind === 'overlap' && (l.a === t.id || l.b === t.id) && l.files.includes(f)); return l ? (p.tasks.find(x => x.id === (l.a === t.id ? l.b : l.a)) || {}).title : ''; };
+    const max = Math.max(1, ...t.files.map(f => (f.add || 0) + (f.del || 0)));
+    const list = t.files.length ? `<ul class="files">${t.files.map(f => `<li ${f.planned ? 'class="static"' : `data-act="openFile" data-id="${t.id}" data-arg="${esc(f.file)}"`}${f.planned ? tipAttr(L('Previsto dal piano'), L('Non ancora modificato.')) : tipAttr(L('Confronto'), L('Apre {0} accanto alla versione di {1}.', f.file, t.base))}><span class="st ${f.planned ? 'P' : f.status}">${f.planned ? '○' : f.status}</span><span class="mono grow ell">${esc(f.file)}</span>${ovFiles.has(f.file) ? `<span class="ov"${tipAttr(L('File in comune'), L('Anche in «{0}»', other(f.file)))}>⚠</span>` : ''}${(t.outOfPlan || []).includes(f.file) ? `<span class="oopchip"${tipAttr(L('Fuori dal piano'), L('Il piano di Maat non prevedeva questo file.'))}>${L('fuori piano')}</span>` : ''}${f.add != null ? `<span class="ns"><span class="c-green">+${f.add}</span> <span class="c-red">−${f.del || 0}</span></span><span class="nbar"><i class="a" style="width:${36 * (f.add || 0) / max}px"></i><i class="d" style="width:${36 * (f.del || 0) / max}px"></i></span>` : ''}</li>`).join('')}</ul>
+      <div class="faint small" style="margin-top:6px">${L('M modificato · A aggiunto · D cancellato · ○ previsto dal piano · clic per il confronto')}</div>` : `<div class="muted">${L('Ancora nessun file cambiato.')}</div>`;
+    // Con chi e in che ordine: la prima nell'ordine di unione va unita per prima.
+    const ovl = p.links.filter(l => l.kind === 'overlap' && (l.a === t.id || l.b === t.id)).map(l => ({ o: p.tasks.find(x => x.id === (l.a === t.id ? l.b : l.a)), files: l.files })).filter(x => x.o);
+    const pos = id => { const i = p.order.indexOf(id); return i < 0 ? 999 : i; };
+    const ovText = ovl.map(({ o, files }) => { const lk = `<a class="tlink" data-task="${o.id}">${esc(o.title)}</a>`, wh = pos(o.id) === pos(t.id) ? L('decidi tu quale unire prima') : pos(o.id) < pos(t.id) ? L('unisci prima quella') : L('questa va unita per prima'); return `<div>${files.length === 1 ? L('1 file in comune con {0}: {1}.', lk, wh) : L('{0} file in comune con {1}: {2}.', files.length, lk, wh)}</div>`; }).join('');
+    return `${ovl.length ? `<div class="info warnbox" style="margin-bottom:10px">⚠ ${ovText}<button class="link small" data-goview="merge"${tipAttr(L('Ordine di unione'), L('La scheda Unioni mostra l\'ordine consigliato e la simulazione di ogni unione.'))}>${L('Vedi l\'ordine di unione')} →</button></div>` : ''}
+      <div class="small" style="margin-bottom:8px"><b>${plural(t.files.filter(f => !f.planned).length, L('file cambiato'), L('file cambiati'))}</b> · <span class="c-green">+${t.adds || 0}</span> <span class="c-red">−${t.dels || 0}</span>${(t.outOfPlan || []).length ? ` · <span class="c-amber">${L('{0} fuori dal piano', t.outOfPlan.length)}</span>` : ''}</div>${list}
+      ${(t.commits || []).length ? `<div class="sec"><h4>${L('Commit')} · ${t.commits.length}</h4><ul class="commits">${t.commits.map(c => `<li><span class="mono faint">${esc(c.hash)}</span><span class="grow">${esc(c.subject)}</span><span class="faint small">${ago(c.at)}</span></li>`).join('')}</ul></div>` : `<div class="faint small" style="margin-top:10px">${L('Nessun commit ancora: le modifiche sono nella cartella della task. All\'unione vengono salvate in un commit.')}</div>`}`;
+  }
+  function historyTab(t) {
+    const tot = t.phaseTimes.reduce((a, b) => a + b, 0);
+    const times = tot ? `<div class="sec"><h4>${L('Tempo per fase')} · ${dur(tot)}</h4><div class="ptimes">${t.phaseTimes.map((ms, i) => ms ? `<div${tipAttr(L(PHASES[i]), dur(ms))} style="flex:${ms}" class="pt${i}"><span>${ms / tot > 0.14 ? esc(L(PHASES[i])) : ''}</span></div>` : '').join('')}</div></div>` : '';
+    return `${times}<div class="sec"><h4>${L('Eventi')}</h4>${t.events.length ? timeline([...t.events].reverse(), false) : `<div class="muted">${L('Ancora nessun evento registrato.')}</div>`}</div>
+      <div class="kv" style="margin-top:14px"><span>${L('Aperta')}</span><b>${new Date(t.created).toLocaleString(loc())}</b><span>Worktree</span><b class="mono" style="word-break:break-all">${esc(t.worktree || L('— (si crea alla partenza)'))}</b>${t.depth ? `<span>${L('Domande')}</span><b>${esc(DEPTH[t.depth] ? L(DEPTH[t.depth][0]) : t.depth)}</b>` : ''}</div>`;
+  }
+

@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Parla con Claude: il pannello porta nel terminale della sessione, dove funziona il microfono di Claude Code (/voice).
 // Microfono spento ⇒ offre di accenderlo con /voice hold; acceso ⇒ dice quale tasto usare, secondo il modo e la lingua.
 const test = require('node:test');
@@ -16,7 +17,7 @@ fs.writeFileSync(path.join(home, 'plugins', 'installed_plugins.json'), JSON.stri
 process.env.MAAT_STUDIO_CLAUDE_HOME = home;
 const setUser = o => fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify(o));
 
-const { fakeVscode } = require('./helpers');
+const { fakeVscode, taskArgs } = require('./helpers');
 const E = require('../lib/env');
 const S = require('../lib/studio');
 
@@ -96,7 +97,7 @@ test('Parla con Claude: terminale della task, accensione con /voice hold, istruz
     await f.send({ type: 'action', action: 'voice', project: repo, arg: { kind: 'task', id: t.id } });
     const again = f.terminals.filter(x => x.creationOptions.name === 'Maat · Coupon').pop();
     assert.notStrictEqual(again, term);
-    assert.deepStrictEqual(again.creationOptions.shellArgs, ['--continue']);
+    assert.deepStrictEqual(taskArgs(again.creationOptions.shellArgs), ['--resume', (a => a[a.indexOf('--session-id') + 1])(term.creationOptions.shellArgs)]);
 
     // task o bozza che non esistono: avviso, nessun terminale nuovo
     const nt = f.terminals.length;
@@ -239,7 +240,7 @@ test('Microfono di Claude nei campi: sessione nascosta in modo «tap», clic →
     const args = term.creationOptions.shellArgs;
     assert.deepStrictEqual(args.slice(2), ['--setting-sources', 'user', '--strict-mcp-config']);
     assert.ok(!args.includes('--no-session-persistence') && !args.includes('--bare'));
-    assert.deepStrictEqual(cfgOf(term).voice, { enabled: true, mode: 'tap', autoSubmit: true });
+    assert.deepStrictEqual(cfgOf(term).voice, { enabled: true, mode: 'tap', autoSubmit: false }, 'con autoSubmit Claude Code invia appena ci sono tre parole: l\'aggancio svuota la riga e la dettatura si ferma');
     assert.ok(states().some(s => s.state === 'starting' && s.sel === '[data-f="goal"]'), 'il campo mostra che si accende');
     await new Promise(r => setTimeout(r, 150));
     assert.deepStrictEqual(term.sent, [], 'niente Spazio prima che la sessione sia pronta');

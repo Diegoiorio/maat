@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Resoconto in markdown dal modello del pannello.
 const test = require('node:test');
 const assert = require('node:assert');

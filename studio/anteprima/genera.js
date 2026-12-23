@@ -201,11 +201,13 @@ async function events(repo, list) {
   p.env = E.checks({ maat: { version: '2.1.0', scope: 'user' }, git: '2.45.1', claude: { path: 'claude', found: null }, testCommand: p.testCommand });
   p2.env = E.checks({ maat: { version: null, others: [{}] }, git: '2.45.1', claude: { path: 'claude', found: null }, testCommand: p2.testCommand });
   const data = { projects: [p, p2], busy: null };
+  // i file del pannello, nello stesso ordine della webview (extension.js)
+  const PANEL = [...fs.readFileSync(path.join(EXT, 'extension.js'), 'utf8').matchAll(/u\('(panel\/[^']+)'\)/g)].map(m => m[1]);
   const html = `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Maat Studio — anteprima con dati veri</title>
 <link rel="stylesheet" href="../extension/media/panel.css"></head><body>
 <div id="app"></div><div id="tip"></div><div id="modal"></div><div id="toast"></div>
 <script>window.__DATA = ${JSON.stringify(data).replace(/</g, '\\u003c')};</script>
-<script src="../extension/media/md.js"></script><script src="../extension/media/specq.js"></script><script src="../extension/media/day.js"></script><script src="../extension/media/away.js"></script><script src="../extension/media/panel.js"></script>
+<script src="../extension/media/md.js"></script><script src="../extension/media/specq.js"></script><script src="../extension/media/day.js"></script><script src="../extension/media/away.js"></script>${PANEL.map(f => `<script src="../extension/media/${f}"></script>`).join('')}
 <script>
 const q = new URLSearchParams(location.search);
 const d = window.__DATA, p = d.projects[0];
