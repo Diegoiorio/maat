@@ -292,6 +292,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   return {
     repo, name: path.basename(repo), base, tasks, drafts, links, order: ordered.map(t => t.id), sim,
     percent: projectPercent(tasks), events: events.slice(-120), testCommand, testCommandAuto: !settings.testCommand,
+    rules: typeof settings.rules === 'string' ? settings.rules : '',
   };
 }
 

@@ -106,3 +106,12 @@ test('riassunto dei test dalle uscite più comuni', () => {
   assert.deepStrictEqual(S.summarizeTests('Tests:       2 failed, 30 passed, 32 total'), { passed: 30, failed: 2 });
   assert.deepStrictEqual(S.summarizeTests('niente'), { passed: null, failed: null });
 });
+
+test('regole del progetto in fondo alla specifica, guidata o libera; niente se vuote', () => {
+  const Q = require('../media/specq');
+  const g = Q.compose({ kind: 'guided', fields: { title: 'T', goal: 'G' } }, { rules: '- vitest\n' });
+  assert.match(g, /## Obiettivo\n\nG\n[\s\S]*## Regole del progetto\n\n- vitest\n$/);
+  const f = Q.compose({ kind: 'free', free: '# Libera\ntesto' }, { depth: 'deep', rules: 'Niente librerie nuove' });
+  assert.match(f, /^---\ndepth: deep\n---\n# Libera\ntesto\n\n## Regole del progetto\n\nNiente librerie nuove\n$/);
+  assert.ok(!/Regole/.test(Q.compose({ kind: 'free', free: 'x' }, { rules: '  ' })));
+});

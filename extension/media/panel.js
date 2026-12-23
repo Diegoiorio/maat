@@ -465,6 +465,8 @@
         <button class="big" data-act="newSpec" data-how="free">${ICON.chat}<b>Scrivi liberamente</b><small>Tutto in un testo, anche lungo; la guida controlla cosa manca</small></button>
         <button class="big" data-act="newSpec" data-how="brainstorm">${ICON.spark}<b>Brainstorming</b><small>Hai solo un'idea? Claude propone strade diverse da scegliere</small></button>
       </div></div>
+      <div class="panel rules"><div class="sdh"><h4 class="grow">Regole del progetto<span class="qi"${tipAttr('Regole del progetto', 'Vincoli che valgono per ogni modifica: librerie da usare, cartelle da non toccare, convenzioni. Vengono aggiunti in fondo a ogni specifica, così Claude li rispetta senza che tu li riscriva.')}>?</span></h4><button class="btn small" data-rules>${p.rules ? 'Modifica' : '+ Aggiungi'}</button></div>
+        ${p.rules ? `<div class="md small-md">${MD.render(p.rules)}</div>` : '<div class="muted small">Nessuna. Esempi: «I test si scrivono con vitest», «Non toccare la cartella legacy/», «Testi dell\'interfaccia in italiano».</div>'}</div>
       <div class="kanban">${cols.map(([h, l]) => `<div class="kcol"><h4>${h} <span class="count">${l.length}</span></h4>${l.map(draftCard).join('') || '<div class="kempty">—</div>'}</div>`).join('')}</div>`;
   }
   function draftCard(d) {
@@ -529,7 +531,7 @@
           <button class="btn small ${s.preview ? 'on' : ''}" data-spreview${tipAttr('Anteprima', 'Il testo esatto che riceverà Claude, composto dai campi.')}>${s.preview ? '✎ Torna a scrivere' : '◉ Anteprima'}</button>
           <div class="seg"><button class="${s.kind === 'guided' ? 'on' : ''}" data-kind="guided"${tipAttr('Con la guida', 'Un campo per ogni parte di una buona specifica.')}>Con la guida</button><button class="${s.kind === 'free' ? 'on' : ''}" data-kind="free"${tipAttr('Testo libero', 'Tutto in un testo. Il controllo di qualità resta attivo.')}>Testo libero</button></div></div>
         ${s.kind === 'guided' ? `<div class="chips tpl"><span class="faint small">Parti da un modello:</span>${tpl}</div>` : ''}
-        ${s.preview ? `<div class="info small" style="margin-bottom:10px">Questo è il testo che riceve Claude. Le domande e la specifica completa partono da qui.</div><div class="panel md specprev">${MD.render(Q.compose(s, { depth: s.depth, mode: how === 'brainstorm' ? 'brainstorm' : 'questions' }))}</div>` : `<div class="fields">${editor}</div>`}
+        ${s.preview ? `<div class="info small" style="margin-bottom:10px">Questo è il testo che riceve Claude. Le domande e la specifica completa partono da qui.</div><div class="panel md specprev">${MD.render(Q.compose(s, { depth: s.depth, mode: how === 'brainstorm' ? 'brainstorm' : 'questions', rules: p.rules }))}</div>` : `<div class="fields">${editor}</div>`}
       </div>
       <div class="sside">
         <div class="panel qpanel"><div class="qhead">${ring(q.score, 64, 6, qcol)}<div><b>Qualità ${esc(q.level)}</b><div class="muted small">${q.words} parole · calcolata qui, senza Claude</div></div></div>
@@ -786,11 +788,11 @@
     el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>${esc(title)}</h3><div class="muted" style="margin-top:6px">${esc(text)}</div><div class="end"><button class="btn" data-modal="no">Annulla</button><button class="btn primary" data-modal="ok">${esc(okLabel)}</button></div></div></div>`;
     el.onclick = e => { const b = e.target.closest('[data-modal]'); if (!b && e.target.classList.contains('modal-bg')) { el.innerHTML = ''; return; } if (!b) return; el.innerHTML = ''; if (b.dataset.modal === 'ok') fn(); };
   }
-  function promptModal(title, text, okLabel, fn) {
+  function promptModal(title, text, okLabel, fn, initial = '', allowEmpty = false) {
     const el = document.getElementById('modal');
-    el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>${esc(title)}</h3><div class="muted" style="margin:6px 0 10px">${esc(text)}</div><textarea id="pm" rows="4" style="width:100%"></textarea><div class="end"><button class="btn" data-modal="no">Annulla</button><button class="btn primary" data-modal="ok">${esc(okLabel)}</button></div></div></div>`;
+    el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>${esc(title)}</h3><div class="muted" style="margin:6px 0 10px">${esc(text)}</div><textarea id="pm" rows="${initial ? 8 : 4}" style="width:100%">${esc(initial)}</textarea><div class="end"><button class="btn" data-modal="no">Annulla</button><button class="btn primary" data-modal="ok">${esc(okLabel)}</button></div></div></div>`;
     const ta = document.getElementById('pm'); ta.focus();
-    el.onclick = e => { const b = e.target.closest('[data-modal]'); if (!b) return; const v = ta.value; el.innerHTML = ''; if (b.dataset.modal === 'ok' && v.trim()) fn(v); };
+    el.onclick = e => { const b = e.target.closest('[data-modal]'); if (!b) return; const v = ta.value; el.innerHTML = ''; if (b.dataset.modal === 'ok' && (v.trim() || allowEmpty)) fn(v); };
   }
 
   // ---------- eventi ----------
@@ -912,6 +914,7 @@
     }
     if (T.closest('[data-spreview]') && studio) { studio.preview = !studio.preview; persist(); return rerenderMain(); }
     if (T.closest('[data-report]')) return send('action', { action: 'report', project: proj() ? proj().repo : '' });
+    if (T.closest('[data-rules]') && proj()) { const pr = proj(); return promptModal('Regole del progetto', 'Una per riga. Valgono per tutte le prossime specifiche di questo progetto. Lascia vuoto per toglierle.', 'Salva', v => act('setRules', null, { text: v }, pr.repo), pr.rules || '- ', true); }
     if (T.closest('[data-palette]')) return openPalette();
     if (T.closest('[data-resume-all]')) return send('action', { action: 'resumeAll', project: '' });
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }

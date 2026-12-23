@@ -41,6 +41,10 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     const saved = f.posted.find(m => m.type === 'draftSaved' && m.tmp === 'n1');
     assert.ok(saved && saved.id, 'il pannello riceve l\'id della bozza');
 
+    // 1b. regole del progetto: finiscono in fondo a ogni specifica
+    await f.send({ type: 'action', action: 'setRules', project: repo, arg: { text: '- I test si scrivono con vitest' } });
+    assert.strictEqual(last(f).projects[0].rules, '- I test si scrivono con vitest');
+
     // 2. «Fammi le domande», profondità massima
     await f.send({ type: 'action', action: 'specStart', project: repo, arg: { draft: { id: saved.id, kind: 'guided', fields: { title: 'Coupon una volta sola', goal: 'Ogni coupon vale una volta per cliente.' } }, how: 'questions', depth: 'deep' } });
     assert.strictEqual(f.terminals.length, 1);
@@ -55,6 +59,7 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     const brief = fs.readFileSync(path.join(repo, ...briefRel.split('/')), 'utf8');
     assert.match(brief, /^---\ndepth: deep\nmode: questions\n---/);
     assert.match(brief, /# Coupon una volta sola/);
+    assert.match(brief, /## Regole del progetto\n\n- I test si scrivono con vitest\n$/);
     assert.strictEqual(sh(repo, 'status', '--porcelain'), '', 'la cartella delle bozze è fuori da git');
     let d = last(f).projects[0].drafts[0];
     assert.strictEqual(d.st, 'run');
@@ -130,7 +135,7 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     assert.deepStrictEqual(st1.todo, [{ text: 'tabella', done: false }], 'il resto dello stato resta');
 
     // 6. test della task con il comando del progetto
-    await S.saveSettings(repo, { testCommand: 'node -e "console.log(\'2 passed\')"' });
+    await S.saveSettings(repo, { ...(await S.loadSettings(repo)), testCommand: 'node -e "console.log(\'2 passed\')"' });
     await refresh();
     await f.send({ type: 'action', action: 'runTests', project: repo, id: t.id });
     p = last(f).projects[0];
@@ -146,7 +151,9 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     p = last(f).projects[0];
     const t2 = p.tasks.find(x => x.title === 'Esporta CSV');
     assert.ok(t2, 'task con il titolo della specifica');
-    assert.match(fs.readFileSync(path.join(t2.worktree, '.maat', 'studio', 'spec.md'), 'utf8'), /Obiettivo: dare gli ordini/);
+    assert.match(fs.readFileSync(path.join(t2.worktree, '.maat', 'studio', 'spec.md'), 'utf8'), /Obiettivo: dare gli ordini[\s\S]*## Regole del progetto/);
+    await f.send({ type: 'action', action: 'setRules', project: repo, arg: { text: '  ' } });
+    assert.strictEqual(last(f).projects[0].rules, '', 'vuoto: regole tolte');
     assert.strictEqual(p.drafts.find(x => x.taskId === t2.id).st, 'task');
 
     // 8. cronologia: ogni passo ha lasciato una traccia leggibile

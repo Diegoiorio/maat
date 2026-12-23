@@ -387,6 +387,14 @@ async function onMessage(m) {
     case 'resumeAll': return resumeAll(m.project || null);
     case 'report': return openReport(m.project || null);
     case 'mergeAll': return mergeAll(m.project);
+    case 'setRules': {
+      const p = findProject(m.project); if (!p) return;
+      const s = await S.loadSettings(p.repo);
+      if (String(a.text || '').trim()) s.rules = String(a.text).trim(); else delete s.rules;
+      await S.saveSettings(p.repo, s);
+      post({ type: 'toast', text: s.rules ? 'Regole salvate: valgono per le prossime specifiche' : 'Regole tolte' });
+      return refresh();
+    }
     case 'draftToTask': return draftToTask(m.project, a);
     case 'draftResume': { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: !alive('d:' + d.id) }); return refresh(); }
     case 'draftTerminal': { const t = alive('d:' + a.id); if (t) t.show(); else { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: true }); } return; }
@@ -490,8 +498,9 @@ async function specStart(repo, a) {
   const depth = A.DEPTHS.includes(a.depth) ? a.depth : 'medium';
   const draftIn = { ...a.draft, depth };
   if (!Q.fullText(draftIn).trim()) throw new A.UserError('Scrivi almeno l\'idea, anche in una riga.');
+  const rules = p.rules || '';
   if (a.how === 'task') {
-    const md = Q.compose(draftIn);
+    const md = Q.compose(draftIn, { rules });
     const d = await S.saveDraft(p.repo, { ...draftIn, how: 'task' });
     const created = await startTask(p.repo, { request: md, title: Q.titleOf(draftIn), spec: true, mode: a.mode === 'free' ? 'free' : 'change', depth, draftId: d.id, ...startOpts(a) }, false);
     await S.saveDraft(p.repo, { ...d, taskId: created.id });
@@ -503,7 +512,7 @@ async function specStart(repo, a) {
   const d = await S.saveDraft(p.repo, { ...draftIn, session: true, how: mode, started: Date.now(), sessionId: crypto.randomUUID() });
   const dir = S.draftWorkDir(p.repo, d.id);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'brief.md'), Q.compose(d, { depth, mode }));
+  fs.writeFileSync(path.join(dir, 'brief.md'), Q.compose(d, { depth, mode, rules }));
   for (const f of ['spec.md', 'answers.md']) { try { fs.unlinkSync(path.join(dir, f)); } catch { /* assente */ } }
   S.writeJson(path.join(dir, 'status.json'), { step: mode === 'brainstorm' ? 'ideas' : 'read', state: 'running', note: mode === 'brainstorm' ? 'Claude legge il codice e prepara delle idee' : 'Claude legge l\'idea e il codice coinvolto', depth, mode });
   await S.logEvent(p.repo, { type: 'spec', draft: d.id, title: Q.titleOf(d), text: mode === 'brainstorm' ? 'Brainstorming avviato' : `Domande avviate (profondità ${({ minimal: 'minima', medium: 'media', deep: 'massima' })[depth]})` });

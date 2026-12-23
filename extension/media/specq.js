@@ -162,7 +162,12 @@
   }
 
   // Bozza → markdown (il file che legge /maat:spec o /maat:change).
-  function compose(d, { depth, mode } = {}) {
+  // rules: le regole fisse del progetto, aggiunte in fondo a ogni specifica.
+  function compose(d, { depth, mode, rules } = {}) {
+    const tail = text(rules).trim() ? `\n## Regole del progetto\n\n${text(rules).trim()}\n` : '';
+    return composeBody(d, { depth, mode }) + tail;
+  }
+  function composeBody(d, { depth, mode } = {}) {
     const fm = [];
     if (depth || mode) { fm.push('---'); if (depth) fm.push(`depth: ${depth}`); if (mode) fm.push(`mode: ${mode}`); fm.push('---', ''); }
     if (d.kind === 'free') {

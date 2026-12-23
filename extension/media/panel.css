@@ -507,3 +507,5 @@ a.tlink { color: var(--blue); cursor: pointer; text-decoration: none; }
 a.tlink:hover { text-decoration: underline; }
 .aform > .end { position: sticky; bottom: 0; background: var(--bg2); padding: 10px 0; margin-bottom: -10px; z-index: 2; border-top: 1px solid var(--line); }
 .ahead { gap: 10px; }
+.panel.rules { margin: 14px 0 0; }
+.panel.rules .md ul { margin: 4px 0; }
