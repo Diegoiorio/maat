@@ -27,6 +27,27 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
 - **Unioni senza sorprese.** Il pannello segnala i file in comune tra le task, propone l'ordine di unione e lo simula
   senza toccare niente. Prima di unire mostra le righe e l'esito dei test.
 - **Notifiche** quando Claude aspetta te, quando una specifica è pronta e quando una task è fatta.
+- **Dal vivo.** Per ogni sessione di Claude il pannello legge la sua trascrizione, senza modificarla:
+  - **Adesso**, nella home: cosa sta facendo ogni sessione, in tutti i progetti;
+  - la scheda **Dal vivo** della task: file letti e modificati, comandi, ricerche, il piano di Claude, i token e quanto
+    contesto è occupato;
+  - un avviso se una sessione dice di lavorare ma da più di 6 minuti non fa niente (spesso aspetta un permesso).
+- **La giornata.** Una riga per task: quando Claude ha lavorato (piano, codice, revisione), quando ha aspettato te e
+  quando era ferma. In cima, il totale del lavoro, il totale dell'attesa e l'attesa più lunga.
+- **Prossima mossa.** In cima alla home, la cosa più utile da fare adesso: rispondere, unire, riprendere.
+- **Resoconto.** Un markdown della giornata, per una riunione o un passaggio di consegne: unite, da unire, al lavoro,
+  domande aperte, specifiche e tempo.
+- **Ricerca e tasti.** Ctrl+K (o `/`) cerca tra azioni, task, specifiche e progetti. `n` nuova specifica, `i` da fare
+  per te, `h` home, `j`/`k` task successiva e precedente, `t` terminale, `d` differenze, `1`–`6` schede, `?` l'elenco.
+- **Regole del progetto.** Scritte una volta nella scheda Specifiche, finiscono in fondo a ogni specifica: per esempio
+  «i test si scrivono con vitest» o «non toccare legacy/».
+- **Meno clic:**
+  - **Accetta le consigliate** riempie il modulo con le risposte consigliate da Claude;
+  - **Riprendi tutte** riapre insieme le sessioni chiuse;
+  - **Unisci tutte le pronte** unisce le task fatte nell'ordine proposto, salta quelle con i test rossi e si ferma al
+    primo problema;
+  - i test partono da soli quando una task è fatta (`maatStudio.autoTests`);
+  - **Anteprima** nello studio mostra il testo esatto che riceverà Claude.
 
 ## Cosa serve
 
@@ -61,10 +82,13 @@ giusta e Claude le legge. Ogni specifica ha la sua sessione di Claude.
   - `drafts/`: le bozze;
   - `activity.jsonl`: la cronologia;
   - `tests/`: gli ultimi esiti dei test;
-  - `settings.json`: il comando dei test.
+  - `settings.json`: il comando dei test e le regole del progetto.
 - In `.maat/status.json` e `.maat/studio/`, in ogni worktree: lo stato scritto da Maat, la specifica e le risposte. Sono
   esclusi da git tramite `info/exclude`, senza toccare `.gitignore`.
 - I worktree stanno accanto alla cartella del progetto: `<progetto>-<nome-task>`.
+
+In sola lettura: le trascrizioni di Claude Code in `~/.claude/projects/` (o in `CLAUDE_CONFIG_DIR`), per la vista
+dal vivo.
 
 Maat Studio non fa push e non cancella niente senza una conferma.
 
@@ -72,5 +96,6 @@ Maat Studio non fa push e non cancella niente senza una conferma.
 
 - Le risposte arrivano a Claude come una riga scritta nel suo terminale, che gli dice di leggere il file delle risposte.
 - La previsione dei file in comune, prima che il piano esista, si basa sulle parole della richiesta.
-- Il pannello non mostra i costi delle sessioni.
+- Il pannello mostra i token delle sessioni, non il costo in euro.
+- La giornata si ricostruisce dai cambi di stato registrati mentre il pannello era attivo.
 - Con più finestre di VS Code aperte sugli stessi progetti, ognuna li controlla e manda le sue notifiche.
