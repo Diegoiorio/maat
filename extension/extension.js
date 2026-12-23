@@ -811,7 +811,7 @@ class TreeProvider {
     if (!p) return [];
     const tasks = p.tasks.filter(t => t.st !== 'merged').map(t => {
       const it = new vscode.TreeItem(t.title, vscode.TreeItemCollapsibleState.None);
-      it.description = `${t.percent}% · ${PH[t.at]} · ${LABEL[t.st]}`;
+      it.description = `${t.percent}% · ${PH[t.at]} · ${t.altState === 'superseded' ? 'superata, da scartare' : t.altState === 'choose' && t.st === 'done' ? 'proposta da scegliere' : LABEL[t.st]}`;
       it.tooltip = new vscode.MarkdownString(`**${t.title}**\n\n${t.state}\n\n${t.now ? `Adesso: ${t.now}\n\n` : ''}\`${t.branch}\``);
       it.iconPath = new vscode.ThemeIcon(ICON[t.st], new vscode.ThemeColor(COLOR[t.st]));
       it.command = { command: 'maatStudio.open', title: 'Apri', arguments: [{ project: p.repo, task: t.id, view: 'flow' }] };
