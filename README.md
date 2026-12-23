@@ -28,6 +28,7 @@ A guard asks for your confirmation before commands that cannot be undone or that
 |---|---|
 | `/maat:change <request>` | The whole change: plan, code and tests, independent review, real try, a one-page record |
 | `/maat:review [request]` | Only the independent review, of the changes in your folder or of a commit range, whoever wrote them |
+| `/maat:spec <idea>` | Before the code: from a rough idea to a complete specification, with the questions that change the result |
 
 ### `/maat:change`
 
@@ -60,6 +61,19 @@ The most useful part of Maat on its own: a second look at code you already wrote
 reports only defects it can describe with the situation in which they fail, checked against the code, the most serious
 first. It does not fix anything unless you ask.
 
+### `/maat:spec`
+
+```text
+/maat:spec customers should be able to use a coupon only once
+/maat:spec docs/ideas/coupons.md
+```
+
+For a request that is still an idea. Claude reads the code involved and asks only what changes the result and the code
+does not answer, each question with the options it sees and the one it recommends. How deep it goes is up to you: put
+`depth: minimal`, `medium` or `deep` at the top of the file, or say it in the chat. With `mode: brainstorm` it first proposes
+three to five different approaches. Then it writes `spec.md`: goal, behaviour, acceptance criteria, out of scope, the
+decisions taken and the open points. It writes no code; `/maat:change spec.md` starts from there.
+
 ## When to use it
 
 | Your situation | What to use |
@@ -67,6 +81,7 @@ first. It does not fix anything unless you ask.
 | An ordinary change | Claude Code alone, with tests |
 | A change where a mistake costs money, data or access | `/maat:change` |
 | Code already written that you want checked | `/maat:review` |
+| Only an idea, or a request with gaps | `/maat:spec`, then `/maat:change` on the file it writes |
 | You only want to think it through first | the plan mode of Claude Code |
 
 **Whatever you choose, try the result yourself before releasing it.**
@@ -76,7 +91,7 @@ first. It does not fix anything unless you ask.
 From the main folder of the project:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.0.2 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.1.0 --scope project
 claude plugin install maat@maat --scope project
 ```
 

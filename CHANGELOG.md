@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.0 — specifications
+
+- New command `/maat:spec`: from a rough idea to a complete specification, before any code. It reads the code involved and
+  asks the questions that change the result, as many as the chosen depth (`minimal`, `medium`, `deep`); in `brainstorm`
+  mode it first proposes different approaches. It writes `spec.md`, which `/maat:change` can take as its request.
+- `/maat:change` reads the depth of the questions from `.maat/status.json`, and keeps more there when the file exists: what
+  it is doing now, the points of the plan, the tests, a closing summary, several questions at once. Questions are asked as
+  plain text, so that an answer can arrive typed or in `.maat/studio/answers.md`.
+
 ## 2.0.2 — progress file
 
 - `/maat:change` keeps `.maat/status.json` current when the file already exists: step, state, the open question with its
