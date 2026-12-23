@@ -34,6 +34,7 @@
     spark: '<svg class="i" viewBox="0 0 16 16"><path d="M8 2v3M8 11v3M2 8h3M11 8h3M4 4l2 2M10 10l2 2M12 4l-2 2M6 10l-2 2"/></svg>',
     test: '<svg class="i" viewBox="0 0 16 16"><path d="M6 2.5h4M7 2.5v4L3.5 12.5a1 1 0 0 0 .9 1.5h7.2a1 1 0 0 0 .9-1.5L9 6.5v-4"/></svg>',
     bolt: '<svg class="i" viewBox="0 0 16 16"><path d="M9 2 4 9h4l-1 5 5-7H8z"/></svg>',
+    gear: '<svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/></svg>',
     trash: '<svg class="i" viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4"/></svg>',
     mic: '<svg class="i" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2M5.8 14h4.4"/></svg>',
     chat: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>',
@@ -219,12 +220,18 @@
   }
 
   // ---------- barra laterale ----------
+  function cfgNav() {
+    const st = data.setup || {};
+    const dot = st.needChoice ? 'amber' : st.ready ? 'green' : 'amber';
+    return `<div class="nav ${view === 'welcome' ? 'sel' : ''}" data-nav="welcome"${tipAttr('Configurazione', st.needChoice ? 'Claude Code e Codex sono pronti: scegli quale usare di default.' : st.ready ? `Motore in uso: ${st.engineLabel}. Qui lo cambi e configuri l'altro.` : 'Manca qualcosa per cominciare: clic per configurare.')}>${ICON.gear}<span class="grow">Configurazione</span><span class="etag small">${esc(st.engineLabel || '')}</span><span class="cdot ${dot}"></span></div>`;
+  }
   function side() {
     const inb = inboxItems().length;
     const ps = projects();
     let h = `<div class="nav ${selProject === '*' && view === 'home' ? 'sel' : ''}" data-nav="home">${ICON.home}<span class="grow">Tutti i progetti</span></div>
       <div class="nav ${view === 'inbox' ? 'sel' : ''}" data-nav="inbox"${tipAttr('Da fare per te', 'Domande di Claude, task ferme, specifiche pronte, unioni da fare: in tutti i progetti, in ordine di urgenza.')}>${ICON.inbox}<span class="grow">Da fare per te</span>${inb ? `<span class="badge amber">${inb}</span>` : ''}</div>
       <div class="nav ${view === 'tasks' ? 'sel' : ''}" data-tasks="${view === 'tasks' ? tasksFilter : 'active'}"${tipAttr('Task', 'Tutte le task di tutti i progetti, filtrabili per stato: al lavoro, aspettano te, da unire, ferme, unite.')}>${ICON.list}<span class="grow">Task</span></div>
+      ${cfgNav()}
       <h2>PROGETTI</h2>`;
     h += ps.map(p => {
       const act = active(p), waiting = inboxItems(p.repo).length;
@@ -242,6 +249,10 @@
   // ---------- intestazione ----------
   const TABS = [['overview', 'Panoramica', 'Lo stato del progetto in una pagina: chi lavora, chi aspetta te, cosa è pronto.'], ['specs', 'Specifiche', 'Le richieste in preparazione: scritte da te, con le domande e le idee di Claude.'], ['flow', 'Flusso', 'Ogni riga è una task, da sinistra a destra le sue fasi.'], ['merge', 'Unioni', 'In che ordine unire le task e cosa succederebbe, simulato prima di farlo.'], ['prev', 'Anteprime', 'Le app avviate dalle task, da vedere qui o nel browser.'], ['activity', 'Attività', 'Tutto quello che è successo, in ordine di tempo.']];
   // Invia / Ricevi: il ramo rispetto al remoto (conteggi all'ultimo aggiornamento da Git).
+  function engTag() {
+    const st = data.setup || {}; if (!st.engineLabel) return '';
+    return `<span class="etag on click" data-nav="welcome"${tipAttr('Motore in uso', `Le specifiche e le task nuove partono con ${st.engineLabel}. Clic: Configurazione, dove lo cambi.`)}>${esc(st.engineLabel)}</span>`;
+  }
   function syncBox(p) {
     const sy = p.sync; if (!sy || !sy.branch) return '';
     if (!sy.remote) return `<button class="btn ghost small sync" data-act="gitPush"${tipAttr('Nessun repository remoto', 'Il progetto non è collegato a GitHub, GitLab o simili. Clic: VS Code lo collega e pubblica il ramo.')}>☁ Collega…</button>`;
@@ -252,14 +263,14 @@
     const p = proj();
     let h;
     if (!p) {
-      h = `<div class="top"><h1>${view === 'welcome' ? 'Benvenuto in Maat Studio' : view === 'inbox' ? 'Da fare per te' : view === 'focus' ? 'Una alla volta' : view === 'tasks' ? 'Task' : 'Tutti i progetti'}</h1><span class="sub">${view === 'welcome' ? 'Tre passi e sei pronto: li faccio io' : view === 'tasks' ? 'In tutti i progetti · clic su una task per aprirla' : view === 'focus' ? 'Le cose che aspettano te, in ordine: rispondi, unisci, poi passa alla prossima' : view === 'inbox' ? 'In ordine di urgenza, in tutti i progetti' : plural(projects().length, 'progetto', 'progetti')}</span><span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
+      h = `<div class="top"><h1>${view === 'welcome' ? 'Configurazione' : view === 'inbox' ? 'Da fare per te' : view === 'focus' ? 'Una alla volta' : view === 'tasks' ? 'Task' : 'Tutti i progetti'}</h1><span class="sub">${view === 'welcome' ? 'Claude Code o Codex: ne basta uno, i passi li faccio io' : view === 'tasks' ? 'In tutti i progetti · clic su una task per aprirla' : view === 'focus' ? 'Le cose che aspettano te, in ordine: rispondi, unisci, poi passa alla prossima' : view === 'inbox' ? 'In ordine di urgenza, in tutti i progetti' : plural(projects().length, 'progetto', 'progetti')}</span><span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
         <button class="btn ghost" data-report${tipAttr('Resoconto', 'Cosa è stato unito oggi, cosa è fatto, al lavoro o in attesa, in un documento markdown da copiare.')}>≡ Resoconto</button><button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button>${projects().length ? `<button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button>` : ''}</div>`;
     } else {
       const nd = (p.drafts || []).filter(d => d.st !== 'task').length, ny = inboxItems(p.repo).length;
       h = `<div class="top has2"><h1>${esc(p.name)}</h1><span class="sub mono"${tipAttr('Cartella e ramo principale', '', p.repo)}>${esc(p.base)}</span>
         ${p.percent != null ? `<span class="ptot"${tipAttr('Completamento del progetto', 'Media delle task registrate: le fasi pesano 15 piano, 45 codice e test, 20 revisione, 15 prova reale, 5 registro. Unite e fatte contano 100.')}>${bar(p.percent)}<b>${p.percent}%</b></span>` : ''}
         <span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
-        ${syncBox(p)}<button class="btn ghost" data-report${tipAttr('Resoconto', 'Cosa è stato unito oggi, cosa è fatto, al lavoro o in attesa, in un documento markdown da copiare.')}>≡ Resoconto</button><button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button><button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button></div>
+        ${engTag()}${syncBox(p)}<button class="btn ghost" data-report${tipAttr('Resoconto', 'Cosa è stato unito oggi, cosa è fatto, al lavoro o in attesa, in un documento markdown da copiare.')}>≡ Resoconto</button><button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button><button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button></div>
         <div class="top2"><div class="tabs" id="tabs">${TABS.map(([v, l, tip]) => `<button data-v="${v}" class="${view === v || (v === 'specs' && (view === 'studio' || view === 'draft')) ? 'on' : ''}"${tipAttr(l, tip)}>${l}${v === 'specs' && nd ? ` <span class="badge">${nd}</span>` : ''}${v === 'overview' && ny ? ` <span class="badge amber">${ny}</span>` : ''}</button>`).join('')}</div></div>`;
     }
     setHTML(document.getElementById('head'), h);
@@ -951,7 +962,7 @@
     else if (view === 'activity') main = activityView(p);
     const mainEl = document.getElementById('main');
     mainEl.classList.toggle('wide', view === 'studio' || view === 'draft');
-    setHTML(mainEl, main);
+    setHTML(mainEl, (view !== 'welcome' ? choiceBar(data.setup || {}) : '') + main);
     const g = document.querySelector('#mgraph g[data-vb]'); if (g) g.parentNode.setAttribute('viewBox', g.dataset.vb);
     setHTML(document.getElementById('detail'), withDetail ? detailView() : '');
     if (view === 'flow') requestAnimationFrame(drawLinks);
@@ -1018,31 +1029,46 @@
   }
 
   // ---------- benvenuto: i tre passi per cominciare ----------
-  let setupLive = {}, setupRunning = false, setupError = '';
-  function welcomeView() {
-    const st = data.setup || {};
-    const live = k => setupLive[k] || {};
-    // il controllo vero vince: un passo fatto non resta «in corso» per un avviso rimasto indietro
-    const state = (k, done) => done === true || live(k).state === 'ok' ? 'ok' : live(k).state === 'run' ? 'run' : done === false ? 'todo' : k === 'login' && st.loginCheck === 'unknown' ? 'unk' : 'chk';
+  // ---------- Configurazione: Claude Code e Codex, ognuno con i suoi passi; ne basta uno ----------
+  let setupLive = {}, setupRunning = '', setupError = '';
+  const ENG_ACCOUNT = { claude: 'account claude.ai (Anthropic)', codex: 'account ChatGPT (OpenAI) · beta' };
+  function engBlock(id, st) {
+    const e = (st.engines || {})[id] || {};
+    const live = k => setupLive[id + ':' + k] || {};
+    const state = (k, done) => done === true || live(k).state === 'ok' ? 'ok' : live(k).state === 'run' ? 'run' : done === false ? 'todo' : k === 'login' && e.loginCheck === 'unknown' ? 'unk' : 'chk';
     const steps = [
-      ['claude', st.engineLabel || 'Claude Code', st.claude, 'Il motore: lavora nel terminale di VS Code.', 'Lo installo dalle estensioni di VS Code.'],
-      ['login', st.loginTitle || 'Accesso a Claude', st.login, st.engine !== 'codex' && st.login && st.method && st.method !== 'claude.ai' ? `Fatto con «${st.method}»: per il microfono di Claude serve l'account claude.ai.` : `Con il tuo account ${st.account || 'claude.ai'}: è l'unica cosa che fai tu, nel browser.`, 'Apro il browser e aspetto che tu finisca.'],
-      ['maat', `Maat ${st.maatMin || ''}`, st.maat, st.maat ? `Installato (${st.maatVersion}), per tutti i tuoi progetti.` : st.maatVersion ? `Hai la ${st.maatVersion}: la aggiorno.` : 'Il metodo: piano, revisione indipendente, prova reale.', 'Lo installo per te: nessun file del progetto cambia.'],
+      ['claude', e.label || id, e.claude, id === 'codex' ? 'L\'estensione di Codex e il suo programma.' : 'L\'estensione di Claude Code: lavora nel terminale di VS Code.', 'La installo dalle estensioni di VS Code.'],
+      ['login', e.loginTitle || 'Accesso', e.login, id === 'claude' && e.login && e.method && e.method !== 'claude.ai' ? `Fatto con «${e.method}»: per il microfono di Claude serve l'account claude.ai.` : `Con il tuo ${ENG_ACCOUNT[id].replace(' · beta', '')}: è l'unica cosa che fai tu, nel browser.`, 'Apro il browser e aspetto che tu finisca.'],
+      ['maat', `Maat ${e.maatMin || ''}`, e.maat, e.maat ? `Installato (${e.maatVersion}), per tutti i tuoi progetti.` : e.maatVersion ? `Hai la ${e.maatVersion}: la aggiorno.` : 'Il metodo: piano, revisione indipendente, prova reale.', 'Lo installo per te: nessun file del progetto cambia.'],
     ];
     const ico = { ok: '✓', run: '<span class="spin"></span>', chk: '<span class="spin"></span>', todo: '', unk: '?' };
-    const UNK = 'Non riesco a leggerlo da ' + (st.engineLabel || 'Claude Code') + ': lo verifico io quando configuri.';
-    const allOk = st.ready || (steps.every(([k, , d]) => state(k, d) === 'ok') && st.project);
+    const UNK = `Non riesco a leggerlo da ${e.label || id}: lo verifico io quando configuri.`;
     const cards = steps.map(([k, title, done, txt, how], i) => { const s0 = state(k, done); return `<div class="wstep w-${s0}"><div class="wico">${ico[s0] || i + 1}</div><div class="grow"><b>${esc(title)}</b><div class="small muted">${esc(s0 === 'run' && live(k).text ? live(k).text : s0 === 'unk' ? UNK : txt)}</div>${s0 === 'unk' ? `<button class="btn small" data-act="envRecheck" style="margin-top:6px">Ricontrolla</button>` : ''}${s0 === 'todo' ? `<div class="small faint">${esc(how)}</div>` : ''}</div><span class="wst small">${s0 === 'ok' ? 'pronto' : s0 === 'run' ? 'in corso…' : s0 === 'todo' ? 'da fare' : s0 === 'unk' ? 'da verificare' : 'sto controllando…'}</span></div>`; }).join('');
-    const proj = st.project ? '' : `<div class="wstep w-todo"><div class="wico">4</div><div class="grow"><b>Un progetto</b><div class="small muted">Apri in VS Code la cartella di un repository git, o sceglila qui.</div></div><button class="btn small" data-act="addProject">Scegli la cartella…</button></div>`;
-    const main = allOk
-      ? `<button class="btn primary big-cta" data-act="newSpec">Scrivi la prima specifica →</button><div class="small muted wnote">Tutto pronto. Puoi anche dettarla: clic in un campo, poi 🎙.</div>`
-      : `<button class="btn primary big-cta" data-act="setup"${setupRunning ? ' disabled' : ''}>${setupRunning ? '<span class="spin"></span> Configuro…' : '✦ Configura automaticamente'}</button><div class="small muted wnote">Ti chiedo solo l'accesso nel browser. Il resto lo faccio io, saltando quello che c'è già.</div>`;
-    const eng = st.engine === 'codex' ? 'codex' : 'claude';
-    const pickEngine = `<div class="wengine small"><span class="muted">Con quale agente lavori?</span><div class="seg">${[['claude', 'Claude Code'], ['codex', 'Codex (beta)']].map(([k, l]) => `<button class="${k === eng ? 'on' : ''}" data-act="setEngine" data-engine="${k}"${setupRunning ? ' disabled' : ''}>${l}</button>`).join('')}</div></div>`;
-    return `<div class="welcome">${pickEngine}<div class="wsteps">${cards}${proj}</div>
+    const inUse = st.engine === id, running = setupRunning === id;
+    const anyReady = ['claude', 'codex'].some(k => ((st.engines || {})[k] || {}).ready);
+    const tag = e.ready ? (inUse ? '<span class="etag on">✓ in uso</span>' : `<button class="btn small" data-act="setEngine" data-engine="${id}"${tipAttr('Usa questo motore', 'Le specifiche e le task nuove partono con questo. Quelle già avviate restano con il loro.')}>Usa questo</button>`) : inUse && !anyReady ? '<span class="etag">scelto</span>' : '';
+    const cta = e.ready ? `<div class="small c-green weready">✓ Pronto${inUse ? ' · è il motore in uso' : ''}</div>`
+      : `<button class="btn ${!anyReady && inUse ? 'primary' : ''} wgo" data-act="setup" data-engine="${id}"${setupRunning ? ' disabled' : ''}>${running ? '<span class="spin"></span> Configuro…' : `✦ Configura ${esc(e.label || id)} automaticamente`}</button>`;
+    const manual = e.ready ? '' : `<details class="small wmanual"><summary>Preferisco farlo a mano</summary><div class="muted">In un terminale, dopo aver installato ${esc(e.label || id)} e fatto l'accesso (${id === 'codex' ? 'codex login' : 'claude auth login'}):</div>${(e.install || []).map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">Copia</button></div>`).join('')}</details>`;
+    return `<div class="weng ${inUse ? 'use' : ''}"><div class="wengh"><b>${esc(e.label || id)}</b><span class="small muted">${ENG_ACCOUNT[id]}</span><span class="grow"></span>${tag}</div><div class="wsteps">${cards}</div>${cta}${manual}</div>`;
+  }
+  function choiceBar(st) {
+    if (!st.needChoice) return '';
+    return `<div class="wchoose"><div class="grow"><b>Hai configurato sia Claude Code sia Codex.</b><div class="small muted">Quale usi di default per le specifiche e le task nuove? Lo cambi quando vuoi da Configurazione.</div></div><button class="btn primary" data-act="setEngine" data-engine="claude">Claude Code</button><button class="btn primary" data-act="setEngine" data-engine="codex">Codex</button></div>`;
+  }
+  function welcomeView() {
+    const st = data.setup || {};
+    const ready = st.ready;
+    const proj = st.project ? '' : `<div class="wstep w-todo"><div class="wico">+</div><div class="grow"><b>Un progetto</b><div class="small muted">Apri in VS Code la cartella di un repository git, o sceglila qui.</div></div><button class="btn small" data-act="addProject">Scegli la cartella…</button></div>`;
+    const main = ready ? `<div class="wcta"><button class="btn primary big-cta" data-act="newSpec">Scrivi una specifica →</button><div class="small muted wnote">Motore in uso: <b>${esc(st.engineLabel || '')}</b>. Puoi anche dettarla: clic in un campo, poi 🎙.</div></div>` : '';
+    return `<div class="welcome">
+      <div class="wintro muted">Basta <b>uno</b> dei due per cominciare: <b>Claude Code</b> (account claude.ai) oppure <b>Codex</b> (account ChatGPT). Se li configuri entrambi, scegli quale usare di default; quelle già avviate restano con il loro.</div>
+      ${choiceBar(st)}
+      <div class="wengs">${engBlock('claude', st)}${engBlock('codex', st)}</div>
+      ${proj ? `<div class="wsteps">${proj}</div>` : ''}
       ${setupError ? `<div class="info small werr">${esc(setupError)}</div>` : ''}
-      <div class="wcta">${main}</div>
-      ${allOk ? '' : `<details class="small wmanual"><summary>Preferisco farlo a mano</summary><div class="muted">In un terminale, dopo aver installato ${esc(st.engineLabel || 'Claude Code')} e fatto l'accesso (${eng === 'codex' ? 'codex login' : 'claude auth login'}):</div>${(st.install || ['claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v' + (st.maatMin || '2.1.0') + ' --scope user', 'claude plugin install maat@maat --scope user']).map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">Copia</button></div>`).join('')}</details><div class="wlater"><button class="btn small ghost" data-act="welcomeLater">Più tardi</button></div>`}
+      ${main}
+      ${ready ? '' : '<div class="wlater"><button class="btn small ghost" data-act="welcomeLater">Più tardi</button></div>'}
     </div>`;
   }
 
@@ -1277,7 +1303,7 @@
     if (a) {
       const action = a.dataset.act, id = a.dataset.id, arg = a.dataset.arg;
       if (action === 'select') { selTask = id; const pp = projOfTask(id); if (pp) selProject = pp.repo; if (a.dataset.tab) dtab = a.dataset.tab; if (a.dataset.view) view = a.dataset.view; else if (!['flow', 'merge', 'prev', 'overview'].includes(view)) view = 'flow'; document.getElementById('detail').__force = true; return render(); }
-      if (action === 'setup') { setupRunning = true; setupLive = {}; setupError = ''; act('setup', null, null, proj() ? proj().repo : (projects()[0] || {}).repo || ''); document.getElementById('main').__force = true; return render(); }
+      if (action === 'setup') { const en = a.dataset.engine || (data.setup || {}).engine || 'claude'; setupRunning = en; setupLive = {}; setupError = ''; act('setup', null, { engine: en }, proj() ? proj().repo : (projects()[0] || {}).repo || ''); document.getElementById('main').__force = true; return render(); }
       if (action === 'setEngine') { setupLive = {}; setupError = ''; act('setEngine', null, { engine: a.dataset.engine }, ''); return; }
       if (action === 'welcomeLater') { act('welcomeLater', null, null, ''); view = 'home'; return render(); }
       if (action === 'newSpec') return newStudio(a.dataset.how);
@@ -1331,7 +1357,7 @@
     else if (m.type === 'toast') toast(m.text, m.ms);
     else if (m.type === 'dictated') dictated(m);
     else if (m.type === 'micTarget') { micSel = m.sel; markMic(); }
-    else if (m.type === 'setupStep') { if (m.step === 'error') { setupError = m.text; setupRunning = false; } else { setupLive[m.step] = { state: m.state, text: m.text }; if (m.step === 'maat' && m.state === 'ok') setupRunning = false; } if (view === 'welcome') { document.getElementById('main').__force = true; render(); } }
+    else if (m.type === 'setupStep') { if (m.step === 'error') { setupError = m.text; setupRunning = ''; } else { setupLive[(m.engine || '') + ':' + m.step] = { state: m.state, text: m.text }; if (m.step === 'maat' && m.state === 'ok') setupRunning = ''; } if (view === 'welcome') { document.getElementById('main').__force = true; render(); } }
     else if (m.type === 'answersSent') { if (view === 'focus') focusDone++; delete forms[m.key]; clearTimeout(sending[m.key]); delete sending[m.key]; persist(); rerenderMain(); }
   });
   // ---------- tavolozza dei comandi (Ctrl+K o /) e tasti rapidi ----------

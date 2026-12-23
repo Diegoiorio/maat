@@ -689,3 +689,19 @@ a.tlink:hover { text-decoration: underline; }
 .sdel { display: flex; align-items: center; gap: 10px; margin: 18px 0 8px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .sync { display: inline-flex; gap: 2px; margin-right: 8px; }
 .sync .badge { margin-left: 4px; }
+.etag { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; white-space: nowrap; margin-right: 6px; }
+.etag.on { border-color: rgba(57,197,207,.55); color: var(--cyan); }
+.etag.click { cursor: pointer; }
+.nav .etag { margin: 0 6px 0 0; }
+.cdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.cdot.green { background: var(--green); } .cdot.amber { background: var(--amber); }
+.wintro { max-width: 900px; margin: 0 auto 14px; line-height: 1.5; }
+.wengs { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; max-width: 1100px; margin: 0 auto 16px; }
+.weng { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--bg2); display: flex; flex-direction: column; gap: 10px; }
+.weng.use { border-color: rgba(57,197,207,.55); box-shadow: 0 0 0 1px rgba(57,197,207,.2); }
+.wengh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wengh b { font-size: 15px; }
+.weng .wsteps { margin: 0; }
+.weng .wgo { align-self: center; }
+.weready { text-align: center; }
+.wchoose { display: flex; align-items: center; gap: 10px; max-width: 1100px; margin: 0 auto 14px; padding: 12px 14px; border: 1px solid rgba(210,153,34,.6); border-radius: 10px; background: rgba(210,153,34,.08); }

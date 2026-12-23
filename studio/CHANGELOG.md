@@ -3,6 +3,17 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.13.0
+
+- **Configurazione** page, always in the sidebar with the engine in use and a green/amber dot. Claude Code and Codex
+  sit side by side, each with its steps, its state and its own *Configura … automaticamente*. One engine is enough.
+- The **engine in use** shows as a tag in the project header. With only one engine ready, that one is used; with both
+  ready, the panel asks once which one is the default. It can be changed from Configurazione at any time.
+- Safe switching: you cannot switch to an engine that is not configured (the panel offers to configure it first). If the
+  chosen engine stops working and the other is ready, the other is used and the panel says so. A task or draft is only
+  resumed with the engine it started with; if that one is gone, the panel says so and offers to configure it again.
+- An engine whose program is gone no longer counts as ready because of an old successful sign-in.
+
 ## 0.12.0
 
 - **Codex** as an alternative engine (beta): choose Claude Code or Codex on the welcome page (`maatStudio.engine`). Tasks

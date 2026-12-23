@@ -84,18 +84,30 @@ test('Codex: Benvenuto e Prepara tutto con i comandi di Codex, task e revisione 
     await f.send({ type: 'action', action: 'review', project: repo, id: t.id });
     assert.strictEqual(term.sent.pop(), 'Usa la skill «review» del plugin Maat ($review) sulle modifiche di questa cartella.');
 
-    await f.send({ type: 'action', action: 'setEngine', project: '', arg: { engine: 'claude' } });
-    assert.strictEqual(f.vscode._config.engine, 'claude');
-    assert.strictEqual(last(f).setup.engine, 'claude');
-    assert.match(toasts(f).pop(), /^Motore: Claude Code\./);
-
-    // la task nata con Codex si riprende con Codex anche dopo il ritorno a Claude
+    // non si passa a un motore non configurato (qui Claude manca): si dice e si offre di configurarlo
+    const nShown = f.shown.length;
+    await f.send({ type: 'action', action: 'setEngine', project: repo, arg: { engine: 'claude' } });
+    assert.strictEqual(f.vscode._config.engine, 'codex', 'resta Codex');
+    assert.ok(f.shown.slice(nShown).some(x => /Claude Code non è ancora configurato/.test(x)), f.shown.slice(nShown).join('\n'));
+    // scelto Claude dalle impostazioni ma non pronto, Codex pronto: si usa Codex e lo si dice
+    f.vscode._config.engine = 'claude';
+    await f.vscode._cmds['maatStudio.refresh']();
+    assert.strictEqual(last(f).setup.engine, 'codex', 'ripiego sul motore pronto');
+    assert.ok(toasts(f).some(x => /Claude Code non è pronto: uso Codex/.test(x)), toasts(f).join('\n'));
+    // la task nata con Codex si riprende con Codex
     term.dispose();
     await until(() => last(f).projects[0].tasks[0].engine === 'codex');
     await f.send({ type: 'action', action: 'resume', project: repo, id: t.id });
     const again = f.terminals.filter(x => x.creationOptions.name.startsWith('Maat · Esporta gli ordini in CSV')).pop();
     assert.notStrictEqual(again, term, 'un terminale nuovo');
     assert.deepStrictEqual([again.creationOptions.shellPath, again.creationOptions.shellArgs[0], again.creationOptions.shellArgs[1]], [codexBin, 'resume', '--last']);
-    assert.match(again.creationOptions.name, /\(Codex\)$/, 'il nome dice che è di Codex');
+    // Codex sparisce: la task non si riprende con un altro motore, si offre di riconfigurarlo
+    again.dispose();
+    f.vscode._config.codexPath = path.join(fake, 'codex-tolto');
+    await f.vscode._cmds['maatStudio.refresh']();
+    const nT = f.terminals.length, nS = f.shown.length;
+    await f.send({ type: 'action', action: 'resume', project: repo, id: t.id });
+    assert.ok(!f.terminals.slice(nT).some(x => x.creationOptions.name.startsWith('Maat · Esporta')), 'la task non riparte con un altro motore');
+    assert.ok(f.shown.slice(nS).some(x => /è nata con Codex, che ora non è pronto/.test(x)), f.shown.slice(nS).join('\n'));
   } finally { for (const s of subs) try { s.dispose(); } catch {} Module._load = orig; }
 });

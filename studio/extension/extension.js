@@ -103,13 +103,28 @@ async function envChecks(p) {
   const maat = maatFor(p.repo);
   const committed = maat.scope === 'project' ? await E.maatCommitted(p.repo, p.base, G.git) : undefined;
   const cp = agentExe();
-  if (!authCache && E.claudeFound(cp) !== false && Date.now() - authUnknownAt > 5 * 60000) refreshAuth();
+  if (!AU[id].c && E.claudeFound(cp) !== false && Date.now() - AU[id].unk > 5 * 60000) refreshAuth(id);
   const engine = { id, label: en.label, maatMin: en.maatMin, install: N.installCopy(id, E.MAAT_SOURCE) };
-  return E.checks({ maat, maatCommitted: committed, git: await E.gitVersion(), claude: { path: cp, found: E.claudeFound(cp) }, auth: authCache, testCommand: p.testCommand, engine });
+  return E.checks({ maat, maatCommitted: committed, git: await E.gitVersion(), claude: { path: cp, found: E.claudeFound(cp) }, auth: AU[id].c, testCommand: p.testCommand, engine });
 }
 
 // Il motore delle sessioni: Claude Code (predefinito) o Codex, dall'impostazione maatStudio.engine.
-function currentEngine() { return vscode.workspace.getConfiguration('maatStudio').get('engine', 'claude') === 'codex' ? 'codex' : 'claude'; }
+// Il motore scelto (impostazione) e quello effettivo: se lo scelto non è pronto e l'altro sì, si usa l'altro.
+// READY: true pronto · false sicuramente no (programma assente o senza accesso) · null non ancora saputo.
+const READY = { claude: null, codex: null };
+function chosenEngine() { return vscode.workspace.getConfiguration('maatStudio').get('engine', 'claude') === 'codex' ? 'codex' : 'claude'; }
+function currentEngine() {
+  const set = chosenEngine(), other = set === 'claude' ? 'codex' : 'claude';
+  return READY[set] === false && READY[other] === true ? other : set;
+}
+const engLabel = id => N.engine(id).label;
+// Una task o una bozza si riprende solo con il suo motore: se ora non è pronto lo dice e offre di configurarlo.
+async function engineGate(id, what, repo) {
+  if (READY[id] !== false) return true;
+  const go = await vscode.window.showWarningMessage(`${what} è nata con ${engLabel(id)}, che ora non è pronto (manca il programma o l'accesso).`, { modal: true, detail: `Una sessione di ${engLabel(id)} non si riprende con un altro motore. Configuralo di nuovo e riprova.` }, `Configura ${engLabel(id)}`);
+  if (go) await setupAll(repo, id);
+  return false;
+}
 function agentExe(id = currentEngine()) { return id === 'codex' ? codexExecutable() : claudeExecutable(); }
 function onPath(names) {
   for (const dir of String(process.env.PATH || '').split(path.delimiter)) for (const n of names) { if (dir && fs.existsSync(path.join(dir, n))) return path.join(dir, n); }
@@ -127,8 +142,8 @@ function codexExecutable() {
 }
 // Maat per un progetto: per Claude Code dal suo elenco dei plugin; per Codex da «codex plugin list», letto in background.
 let codexMaat = null, codexMaatAsking = false;
-function maatFor(repo) {
-  if (currentEngine() !== 'codex') return E.maatFor(repo);
+function maatFor(repo, id = currentEngine()) {
+  if (id !== 'codex') return E.maatFor(repo);
   if (!codexMaat) refreshCodexMaat();
   return codexMaat || {};
 }
@@ -178,15 +193,18 @@ function runClaude(exe, args, timeout = 180000) {
 async function authStatus(exe, id = currentEngine()) {
   return N.parseAuth(id, await runClaude(exe, N.authArgs(id), 30000));
 }
-let authCache = null, authAsking = false, authUnknownAt = 0; // authUnknownAt: l'ultima risposta che non si capiva (non si riprova a ogni giro)
-function refreshAuth() {
-  if (authAsking) return;
-  authAsking = true;
-  const unknown = () => { authAsking = false; const first = !authUnknownAt; authUnknownAt = Date.now(); if (first) refresh(); };
-  authStatus(agentExe()).then(a => {
+// L'accesso di ciascun motore: c = ultima risposta capita, unk = quando l'ultima non si capiva (non si riprova a ogni giro).
+const AU = { claude: { c: null, asking: false, unk: 0 }, codex: { c: null, asking: false, unk: 0 } };
+const resetAuth = () => { for (const k of Object.keys(AU)) AU[k] = { c: null, asking: false, unk: 0 }; };
+function refreshAuth(id = currentEngine()) {
+  const A0 = AU[id];
+  if (A0.asking) return;
+  A0.asking = true;
+  const unknown = () => { A0.asking = false; const first = !A0.unk; A0.unk = Date.now(); if (first) refresh(); };
+  authStatus(agentExe(id), id).then(a => {
     if (!a.known) return unknown();
-    authAsking = false; authUnknownAt = 0;
-    const was = JSON.stringify(authCache); authCache = a; if (JSON.stringify(authCache) !== was) refresh();
+    A0.asking = false; A0.unk = 0;
+    const was = JSON.stringify(A0.c); A0.c = a; if (JSON.stringify(A0.c) !== was) refresh();
   }, unknown);
 }
 
@@ -207,6 +225,7 @@ function alive(key) { const t = terminals.get(key); return t && t.exitStatus ===
 function launchClaude(t, { resume = false, say = null } = {}) {
   const old = alive(t.id);
   if (old) { old.show(); return old; }
+  if (t.engine && READY[t.engine] === false) { engineGate(t.engine, `«${t.title}»`, t.worktree || ''); return null; }
   // ogni task resta con il motore con cui è nata: una sessione di Claude non si riprende con Codex, né il contrario
   const id = t.engine || (resume ? 'claude' : currentEngine());
   if (!t.engine) A.setEngine(t.worktree || t.repo || '', t.id, id).catch(() => {});
@@ -227,6 +246,7 @@ function launchDraft(p, d, opts = {}) {
   const key = 'd:' + d.id;
   const old = alive(key);
   if (old) { old.show(); return old; }
+  if (opts.resume && READY[draftEngine(d)] === false) { engineGate(draftEngine(d), `La specifica «${Q.titleOf(d) || 'bozza'}»`, p.repo); return null; }
   return openTerminal(key, `Maat · specifica · ${Q.titleOf(d) || 'bozza'}`, p.repo, draftArgs(p, d, opts), {}, agentExe(draftEngine(d)));
 }
 
@@ -255,6 +275,7 @@ async function voice(project, a) {
     term = alive(t.id) || launchClaude(t, { resume: true });
     cwd = t.worktree;
   }
+  if (!term) return; // motore non pronto: lo ha già detto engineGate
   term.show(false);
   if (currentEngine() === 'codex') {
     post({ type: 'toast', text: 'In Codex il microfono è /voice (o F8), se la tua versione lo ha. Altrimenti detta nei campi del pannello con 🎙.', ms: 9000 });
@@ -401,23 +422,41 @@ async function claudeDictate(a) {
 function micStop() { micTarget = null; if (micItem) micItem.hide(); post({ type: 'micTarget', sel: null }); }
 
 // I tre passi per cominciare: true fatto, false da fare, null non ancora noto (l'accesso si legge in background).
-function setupState(projects) {
-  const id = currentEngine(), en = N.engine(id);
-  const exe = agentExe(id);
-  const claude = authCache ? true : path.isAbsolute(exe) ? fs.existsSync(exe) : null;
-  const login = authCache ? !!authCache.loggedIn : claude === false ? false : null;
-  const m = maatFor(projects[0] ? projects[0].repo : '');
+// Lo stato di un motore per la pagina Configurazione: installato, accesso, Maat. Si guarda anche quello non in uso,
+// ma solo se il suo programma c'è (niente processi per un motore assente).
+function engineState(id, projects) {
+  const en = N.engine(id), exe = agentExe(id), A0 = AU[id];
+  // prima il programma: se è sparito, l'ultimo accesso riuscito non conta più
+  const found = path.isAbsolute(exe) ? fs.existsSync(exe) : A0.c ? true : id === 'codex' ? false : null;
+  if (found === false && A0.c) AU[id] = { c: null, asking: false, unk: 0 };
+  if (found !== false && !A0.c && !A0.asking && Date.now() - A0.unk > 5 * 60000) refreshAuth(id);
+  const login = found === false ? false : A0.c ? !!A0.c.loggedIn : null;
+  const m = found === false ? {} : maatFor(projects[0] ? projects[0].repo : '', id);
   const maat = !!m.version && E.cmpVer(m.version, en.maatMin) >= 0;
-  const project = projects.length > 0;
-  const loginCheck = authCache ? 'done' : authUnknownAt && !authAsking ? 'unknown' : 'checking';
-  return { loginCheck, engine: id, engineLabel: en.label, account: en.account, loginTitle: en.loginTitle, install: N.installCopy(id, E.MAAT_SOURCE), claude, login, maat, maatVersion: m.version || '', maatMin: en.maatMin, project, method: authCache ? authCache.method : '', ready: claude === true && login === true && maat && project };
+  const loginCheck = A0.c || found === false ? 'done' : A0.unk && !A0.asking ? 'unknown' : 'checking';
+  const ready = found === true && login === true && maat;
+  READY[id] = ready ? true : found === false || login === false || (login === true && m.version !== undefined && !maat && found === true && E.cmpVer(m.version || '0', en.maatMin) < 0 && !!m.version) ? false : null;
+  return { id, label: en.label, account: en.account, loginTitle: en.loginTitle, install: N.installCopy(id, E.MAAT_SOURCE), claude: found, login, loginCheck, maat, maatVersion: m.version || '', maatMin: en.maatMin, method: A0.c ? A0.c.method : '', ready };
+}
+let lastEngine = null;
+function setupState(projects) {
+  const engines = { claude: engineState('claude', projects), codex: engineState('codex', projects) };
+  const id = currentEngine();
+  // il motore in uso è cambiato da solo (lo scelto non è più pronto): si dice, una volta
+  const pair = `${chosenEngine()}>${id}`;
+  if (id !== chosenEngine() && lastEngine !== pair) post({ type: 'toast', text: `${engLabel(chosenEngine())} non è pronto: uso ${engLabel(id)}. Lo cambi da Configurazione.`, ms: 9000 });
+  lastEngine = pair;
+  const s0 = engines[id], project = projects.length > 0;
+  const needChoice = engines.claude.ready && engines.codex.ready && !(ctx && ctx.globalState.get('maatStudio.engineChosen', false));
+  return { loginCheck: s0.loginCheck, engine: id, engineLabel: s0.label, account: s0.account, loginTitle: s0.loginTitle, install: s0.install, claude: s0.claude, login: s0.login, maat: s0.maat, maatVersion: s0.maatVersion, maatMin: s0.maatMin, project, method: s0.method, ready: s0.ready && project, engines, needChoice };
 }
 // Al primo avvio, se manca qualcosa, la pagina «Benvenuto» si apre da sola: una volta per sessione, mai dopo «Più tardi».
 let welcomeDone = false;
 function maybeWelcome(st) {
   if (welcomeDone || !ctx) return;
-  const missing = st.claude === false || st.login === false || !st.maat;
-  const known = st.claude === false || st.login !== null;
+  const E2 = st.engines || {};
+  const missing = !(E2.claude && E2.claude.ready) && !(E2.codex && E2.codex.ready);
+  const known = ['claude', 'codex'].every(k => READY[k] !== null) || READY.claude === true || READY.codex === true;
   if (!missing && !known) return; // aspetta di sapere dell'accesso
   welcomeDone = true;
   if (!missing || ctx.globalState.get('maatStudio.welcomeLater', false)) return;
@@ -464,13 +503,13 @@ async function claudeWorks(exe) {
   if (process.env.MAAT_STUDIO_NO_PATH_PROBE) return false;
   return (await runClaude(exe, ['--version'], 20000)).ok;
 }
-function waitLogin(exe, token, ms = 10 * 60000) {
+function waitLogin(exe, token, id, ms = 10 * 60000) {
   const every = Number(process.env.MAAT_STUDIO_POLL_MS) || 2000;
   return new Promise(resolve => {
     const t0 = Date.now();
     const tick = async () => {
       if (token && token.isCancellationRequested) return resolve(null);
-      const a = await authStatus(exe, currentEngine());
+      const a = await authStatus(exe, id);
       if (a.known && a.loggedIn) return resolve(a);
       if (Date.now() - t0 > ms) return resolve(null);
       setTimeout(tick, every);
@@ -478,13 +517,13 @@ function waitLogin(exe, token, ms = 10 * 60000) {
     tick();
   });
 }
-async function setupAll(repo) {
+async function setupAll(repo, engineIn) {
   const p = findProject(repo) || model.projects[0];
   const done = [];
   const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Maat Studio · Configura automaticamente', cancellable: true }, async (prog, token) => {
     // 1. Il motore: Claude Code o Codex, con la sua estensione di VS Code
-    const id = currentEngine(), en = N.engine(id);
-    const step = (k, state, text) => post({ type: 'setupStep', step: k, state, text: text || '' });
+    const id = engineIn === 'codex' || engineIn === 'claude' ? engineIn : currentEngine(), en = N.engine(id);
+    const step = (k, state, text) => post({ type: 'setupStep', step: k, engine: id, state, text: text || '' });
     let exe = agentExe(id);
     step('claude', 'run');
     if (!await claudeWorks(exe)) {
@@ -502,16 +541,16 @@ async function setupAll(repo) {
       step('login', 'run', 'Accedi nel browser che si è aperto, poi torna qui');
       prog.report({ message: `accedi con l'account ${en.account} nel browser che si apre, poi torna qui…` });
       openTerminal('login', `Maat · ${en.loginTitle}`, p ? p.repo : require('os').homedir(), N.loginArgs(id), {}, exe);
-      au = await waitLogin(exe, token);
+      au = await waitLogin(exe, token, id);
       if (!au) return { error: token.isCancellationRequested ? 'Interrotto: l\'accesso non è stato fatto.' : 'L\'accesso non è arrivato entro 10 minuti: premi di nuovo «Configura automaticamente».' };
       const t = alive('login'); if (t) t.dispose();
       done.push('accesso fatto');
     }
-    authCache = au;
+    AU[id] = { c: au, asking: false, unk: 0 };
     step('login', 'ok');
     step('maat', 'run');
     // 3. Maat
-    const need = r => { const m = maatFor(r); return !m.version || E.cmpVer(m.version, en.maatMin) < 0; };
+    const need = r => { const m = maatFor(r, id); return !m.version || E.cmpVer(m.version, en.maatMin) < 0; };
     const repoOf = p ? p.repo : '';
     if (id === 'codex') { codexMaat = null; await refreshCodexMaat(); }
     if (need(p ? p.repo : '')) {
@@ -525,16 +564,18 @@ async function setupAll(repo) {
         const why = (ins.err || ins.out || mk.err || mk.out).trim().split('\n').slice(-2).join(' ');
         return { error: `Maat non risulta installato (${why || 'nessun messaggio'}). Prova i comandi a mano dall'avviso «Prima di cominciare».` };
       }
-      done.push(`Maat ${maatFor(repoOf).version} installato`);
+      done.push(`Maat ${maatFor(repoOf, id).version} installato`);
     }
     step('maat', 'ok');
-    return { ok: true };
+    return { ok: true, id };
   });
   E._reset();
   await refresh();
-  if (result.error) { post({ type: 'setupStep', step: 'error', state: 'err', text: result.error }); vscode.window.showWarningMessage(result.error); return; }
-  const mic = currentEngine() === 'claude' && authCache && authCache.method && authCache.method !== 'claude.ai' ? ' Il microfono di Claude chiede l\'account claude.ai.' : '';
-  post({ type: 'toast', text: (done.length ? `Pronto: ${done.join(' · ')}.` : 'Era già tutto pronto.') + mic, ms: 7000 });
+  if (result.error) { post({ type: 'setupStep', step: 'error', state: 'err', text: result.error }); vscode.window.showWarningMessage(result.error); return result; }
+  const mic = result.id === 'claude' && AU.claude.c && AU.claude.c.method && AU.claude.c.method !== 'claude.ai' ? ' Il microfono di Claude chiede l\'account claude.ai.' : '';
+  const other = result.id !== currentEngine() ? ` ${N.engine(result.id).label} è pronto; il motore in uso resta ${N.engine(currentEngine()).label}.` : '';
+  post({ type: 'toast', text: (done.length ? `Pronto: ${done.join(' · ')}.` : 'Era già tutto pronto.') + mic + other, ms: 7000 });
+  return result;
 }
 
 // «Racconta a voce»: la specifica nasce da un racconto al microfono di Claude, nella sessione della bozza.
@@ -870,13 +911,20 @@ async function onMessage(m) {
     case 'gitPush': return gitSync(m.project, 'push');
     case 'gitPull': return gitSync(m.project, 'pull');
     case 'copy': await vscode.env.clipboard.writeText(String(a.text || '')); post({ type: 'toast', text: 'Copiato: incollalo in un terminale' }); return;
-    case 'envRecheck': E._reset(); authCache = null; authUnknownAt = 0; codexMaat = null; return refresh();
-    case 'setup': return setupAll(m.project);
+    case 'envRecheck': E._reset(); resetAuth(); codexMaat = null; return refresh();
+    case 'setup': return setupAll(m.project, a && a.engine);
     case 'setEngine': {
       const id = (a && a.engine) === 'codex' ? 'codex' : 'claude';
+      if (READY[id] !== true) {
+        const go = await vscode.window.showWarningMessage(`${engLabel(id)} non è ancora configurato: non posso usarlo.`, { modal: true, detail: 'Configuralo prima (estensione, accesso e Maat): poi lo imposto come motore in uso.' }, `Configura ${engLabel(id)}`);
+        if (!go) return;
+        const r = await setupAll(m.project, id);
+        if (!r || !r.ok) return;
+      }
       await vscode.workspace.getConfiguration('maatStudio').update('engine', id, vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : true);
-      authCache = null; authUnknownAt = 0; codexMaat = null; E._reset();
-      post({ type: 'toast', text: `Motore: ${N.engine(id).label}. Le task nuove partono con questo; quelle aperte restano dove sono.` });
+      if (ctx) await ctx.globalState.update('maatStudio.engineChosen', true);
+      E._reset();
+      post({ type: 'toast', text: `Motore in uso: ${engLabel(id)}. Le task nuove partono con questo; quelle aperte restano con il loro.` });
       return refresh();
     }
     case 'welcomeLater': await ctx.globalState.update('maatStudio.welcomeLater', true); return;
@@ -958,7 +1006,8 @@ async function onMessage(m) {
     case 'review': {
       A.writeStatus(t.worktree, { ...(t.status || {}), step: 'review', state: 'running', note: 'Revisione indipendente in corso' });
       const term = launchClaude(t, { resume: !terminals.get(t.id) });
-      term.sendText(N.prompt(currentEngine(), '/maat:review'), true);
+      if (!term) return refresh();
+      term.sendText(N.prompt(t.engine || currentEngine(), '/maat:review'), true);
       return refresh();
     }
     case 'markDone': A.writeStatus(t.worktree, { step: 'done', state: 'done', note: 'Segnata fatta a mano' }); return refresh({ simulate: true });
