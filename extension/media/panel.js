@@ -857,6 +857,12 @@
     const group = [t, ...t.alts.map(id => p.tasks.find(x => x.id === id)).filter(Boolean)].sort((a, b) => a.created - b.created);
     const test = x => { const r = (x.testRuns || []).slice(-1)[0]; return r ? `<span class="${r.ok ? 'c-green' : 'c-red'}">${r.ok ? '✓ test verdi' : '✕ test rossi'}</span>` : x.tests ? `<span class="${x.tests.failed ? 'c-red' : 'c-green'}">${x.tests.passed ?? '?'} test ok${x.tests.failed ? `, ${x.tests.failed} ko` : ''}</span>` : '<span class="faint">test: —</span>'; };
     const first = md => { const x = String(md || '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim(); const m = x.match(/^.{1,160}?[.!?](\s|$)/); return m ? m[0].trim() : x.slice(0, 160); };
+    const C = t.compare;
+    const open = group.filter(x => x.st !== 'merged' && x.worktree).length;
+    const ask = t.comparing
+      ? `<div class="altask"><span class="spin"></span> Claude sta confrontando le proposte… <button class="btn small ghost" data-act="compare" data-id="${t.id}">Terminale</button></div>`
+      : open >= 2 ? `<div class="altask"><button class="btn small" data-act="compare" data-id="${t.id}"${tipAttr('Fatti consigliare', 'Una sessione di Claude legge le differenze di ogni proposta, in sola lettura, e scrive quale consiglia e perché.')}>✦ ${C ? 'Chiedi un nuovo confronto' : 'Fatti consigliare'}</button>${C ? `<span class="faint small">verdetto di ${ago(C.at)}</span>` : '<span class="faint small">Claude legge le differenze e ti dice quale tenere</span>'}</div>` : '';
+    const verdict = C ? `<details class="altv" ${t.comparing ? '' : 'open'}><summary><b>Verdetto di Claude</b>${C.pick ? ` · consiglia la proposta ${C.pick}` : ''}</summary><div class="md small-md">${MD.render(C.text.replace(/^\s*\**Consiglio:?\**[^\n]*\n?/i, ''))}</div></details>` : '';
     const cards = group.map((x, i) => {
       const st = ds(x);
       const nf = x.files.filter(f => !f.planned).length, oop = (x.outOfPlan || []).length;
@@ -864,12 +870,13 @@
         : x.st === 'done' && x.altState === 'choose' ? `<button class="btn small primary" data-act="keepAlt" data-id="${x.id}"${tipAttr('Scegli e unisci', `Unisce questa proposta in ${esc(x.base || 'main')} dopo la solita conferma. Poi ti chiede se scartare le altre: worktree e ramo eliminati.`)}>Scegli e unisci…</button>`
         : x.altState === 'superseded' ? `<button class="btn small" data-act="remove" data-id="${x.id}">Scarta</button>`
         : `<span class="muted small">${esc(x.st === 'run' && x.idleMin ? `ferma da ${x.idleMin} min` : STLABEL[ds(x)])} · ${x.percent}%</span>`;
-      return `<div class="altc ${x.id === t.id ? 'me' : ''}"><div class="altc-h"><span class="dot s-${st}"></span><b ${x.id === t.id ? '' : `class="tlink" data-task="${x.id}" data-project="${esc(p.repo)}"`}>Proposta ${i + 1}</b>${x.id === t.id && !wide ? '<span class="altme">questa</span>' : ''}<span class="grow"></span>${x.worktree && x.st !== 'merged' ? `<button class="btn small ghost" data-act="diff" data-id="${x.id}">Differenze</button>` : ''}${btn}</div>
+      const rec = C && C.pick === i + 1;
+      return `<div class="altc ${x.id === t.id ? 'me' : ''} ${rec ? 'altc-rec' : ''}"><div class="altc-h"><span class="dot s-${st}"></span><b ${x.id === t.id ? '' : `class="tlink" data-task="${x.id}" data-project="${esc(p.repo)}"`}>Proposta ${i + 1}</b>${rec ? '<span class="altrec">consigliata da Claude</span>' : ''}${x.id === t.id && !wide ? '<span class="altme">questa</span>' : ''}<span class="grow"></span>${x.worktree && x.st !== 'merged' ? `<button class="btn small ghost" data-act="diff" data-id="${x.id}">Differenze</button>` : ''}${btn}</div>
         ${x.summary ? `<div class="small altc-s">${esc(first(x.summary))}</div>` : ''}
         <div class="small altc-n">${plural(nf, 'file', 'file')} · <span class="c-green">+${x.adds || 0}</span> <span class="c-red">−${x.dels || 0}</span> · ${test(x)}${oop ? ` · <span class="c-amber"${tipAttr('Fuori dal piano', x.outOfPlan.join(', '))}>${oop} fuori piano</span>` : ''}</div></div>`;
     }).join('');
     const sup = t.altState === 'superseded' ? `<div class="small c-amber" style="margin-bottom:6px">È stata unita «${esc(t.supersededBy)}»: questa proposta non serve più.</div>` : '';
-    return `<div class="sec alts"><h4>Proposte a confronto · ${group.length}</h4>${sup}<div class="${wide ? 'altgrid' : ''}">${cards}</div>
+    return `<div class="sec alts"><h4>Proposte a confronto · ${group.length}</h4>${sup}<div class="${wide ? 'altgrid' : ''}">${cards}</div>${ask}${verdict}
       <div class="faint small" style="margin-top:6px">Ognuna lavora nel suo worktree, senza disturbare le altre. Leggi i riassunti, guarda le differenze, poi scegli la migliore: verrà unita, e le altre si possono scartare.</div></div>`;
   }
   function filesTab(p, t) {

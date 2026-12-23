@@ -297,8 +297,12 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     });
   }
   // Proposte della stessa richiesta: ognuna conosce le altre (anche quelle unite).
+  const compares = new Map();
   for (const t of tasks) {
     const root = t.altOf || t.id;
+    if (!compares.has(root)) compares.set(root, tasks.some(x => x !== t && (x.altOf || x.id) === root) ? S.readCompare(mainWt, root) : null);
+    t.compare = compares.get(root);
+    t.comparing = alive.has('c:' + root);
     const sib = tasks.filter(x => x !== t && (x.altOf || x.id) === root);
     t.alts = sib.map(x => x.id);
     const won = sib.find(x => x.st === 'merged');

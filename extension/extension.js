@@ -528,6 +528,7 @@ async function onMessage(m) {
       return refresh({ select: { project: p.repo, task: created.id, view: 'flow' } });
     }
     case 'keepAlt': return keepAlt(p, t);
+    case 'compare': return compareAlts(p, t);
     case 'askResolve': {
       const term = alive(t.id);
       const text = `Porta dentro questo ramo le modifiche di ${t.base} (git merge ${t.base}), risolvi i conflitti tenendo il comportamento di entrambe le parti, poi rifai i test.`;
@@ -751,6 +752,28 @@ async function doMerge(p, t, extra = '') {
   const term = terminals.get(t.id);
   const next = await vscode.window.showInformationMessage(`«${t.title}» è unita in ${r.base} (${r.commit.slice(0, 8)}).`, 'Togli worktree e ramo', 'Più tardi');
   if (next === 'Togli worktree e ramo') { if (term) { term.dispose(); terminals.delete(t.id); } await busy('Tolgo il worktree…', () => A.removeTask(p.repo, t.id)); }
+}
+
+// «Fatti consigliare»: una sessione di Claude, nella cartella principale, confronta le proposte in sola lettura
+// e scrive il verdetto in .maat/studio/compare/<radice>.md, che il pannello mostra accanto alle schede.
+async function compareAlts(p, t) {
+  const root = t.altOf || t.id;
+  const key = 'c:' + root;
+  const old = alive(key);
+  if (old) { old.show(); return; }
+  if (!await maatGate(p.repo)) return;
+  const group = p.tasks.filter(x => (x.altOf || x.id) === root && x.st !== 'merged' && x.worktree).sort((a, b) => a.created - b.created);
+  if (group.length < 2) { vscode.window.showInformationMessage('Servono almeno due proposte ancora aperte da confrontare.'); return; }
+  const f = S.compareFile(p.repo, root);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  try { fs.unlinkSync(f); } catch { /* nessun verdetto precedente */ }
+  const all = p.tasks.filter(x => (x.altOf || x.id) === root).sort((a, b) => a.created - b.created);
+  const items = group.map(x => ({ n: all.indexOf(x) + 1, branch: x.branch, worktree: x.worktree }));
+  const title = t.title.replace(/ · proposta \d+$/, '');
+  openTerminal(key, `Maat · confronto · ${title}`, p.repo, [S.comparePrompt({ title, base: p.base, items, rel: S.compareRel(root) })]);
+  await S.logEvent(p.repo, { type: 'compare', task: root, title, text: `Confronto di ${items.length} proposte chiesto a Claude` });
+  post({ type: 'toast', text: 'Claude confronta le proposte: il verdetto compare qui quando ha finito' });
+  return refresh();
 }
 
 // Tieni una proposta: la unisce (con i soliti controlli), poi offre di scartare le altre della stessa richiesta.

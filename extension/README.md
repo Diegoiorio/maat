@@ -46,8 +46,10 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
   lista delle task filtrata per stato. Le ferme dicono da quanto, quelle in attesa dicono quale task aspettano.
 - **Seconda proposta.** Su una task, «+ Seconda proposta» fa partire un'altra sessione di Claude sulla stessa richiesta,
   in un worktree suo, con l'approccio libero. Quando sono fatte le vedi a confronto (riassunto, file, righe, test,
-  fuori piano): «Tieni questa» la unisce e scarta le altre. Le proposte restano fuori da «Unisci tutte» e non
+  fuori piano): «Scegli e unisci…» la unisce (con la solita conferma) e poi propone di scartare le altre. Le proposte restano fuori da «Unisci tutte» e non
   danno l'avviso dei file in comune fra loro.
+  «✦ Fatti consigliare» apre una sessione di Claude che legge le differenze di ogni proposta, in sola lettura, e
+  scrive quale consiglia e perché: il verdetto compare sopra le schede, con la proposta consigliata evidenziata.
 - **Prossima mossa.** In cima alla home, la cosa più utile da fare adesso: rispondere, unire, riprendere.
 - **Resoconto.** Un markdown della giornata, per una riunione o un passaggio di consegne: unite, da unire, al lavoro,
   domande aperte, specifiche e tempo.

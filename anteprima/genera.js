@@ -154,6 +154,8 @@ async function events(repo, list) {
   w(t23b.worktree, 'api/calendar_feed.py', 'def feed():\n    pass\n'); w(t23b.worktree, 'requirements.txt', 'icalendar\n');
   A.writeStatus(t23b.worktree, { step: 'done', state: 'done', files: ['api/calendar_feed.py'], tests: { passed: 9, failed: 0 }, summary: 'Feed **iCal** in abbonamento con la libreria `icalendar`: il telefono si aggiorna da solo.' });
 
+  { const cf = S.compareFile(repo2, t23.id); fs.mkdirSync(path.dirname(cf), { recursive: true });
+    fs.writeFileSync(cf, 'Consiglio: P1\nFa quello che serve senza dipendenze nuove; il feed della P2 è comodo ma porta una libreria e un indirizzo pubblico da proteggere.\n\n## P1\n- File .ics generato a mano, 40 righe\n- Nessuna dipendenza nuova\n- Il telefono non si aggiorna da solo: va riesportato\n\n## P2\n- Feed in abbonamento: si aggiorna da solo\n- Aggiunge `icalendar` a requirements.txt\n- L\'indirizzo del feed è pubblico: serve un token\n'); }
   const F = (wt, f) => path.join(wt, f);
   transcript(coupon.worktree, '6f1c2a90-1111-4c4c-8888-000000000001', [
     [3100, 'you', '/maat:change .maat/studio/spec.md'],

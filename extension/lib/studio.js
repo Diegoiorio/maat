@@ -185,7 +185,31 @@ function writeAnswers({ answersPath, statusPath, cwd, md }) {
   return path.relative(cwd, answersPath).split(path.sep).join('/');
 }
 
+// ---------- confronto fra proposte ----------
+// Il verdetto di Claude sta nella cartella principale, fuori da git (.maat/studio/ è escluso).
+function compareRel(root) { return `.maat/studio/compare/${root}.md`; }
+function compareFile(mainWt, root) { return path.join(mainWt, ...compareRel(root).split('/')); }
+// Il comando per la sessione di confronto: sola lettura, verdetto in un file, prima riga «Consiglio: Pn».
+function comparePrompt({ title, base, items, rel }) {
+  const list = items.map(x => `P${x.n} = ramo ${x.branch} (worktree ${x.worktree})`).join('; ');
+  return `Confronta ${items.length} proposte indipendenti per la stessa richiesta, «${title}». ${list}. Ramo principale: ${base}. ` +
+    `Per ognuna leggi git diff ${base}...<ramo>, il file .maat/status.json del suo worktree (riassunto, test) e la richiesta. ` +
+    'Non modificare file, rami né worktree: è solo un confronto. ' +
+    'Valuta: aderenza alla richiesta, correttezza, semplicità, rischi, dipendenze nuove, test (sono test diversi: non confrontare solo i numeri). ' +
+    `Scrivi il verdetto in markdown nel file ${rel}: la prima riga esattamente «Consiglio: P<numero>», poi una riga di motivo, ` +
+    'poi per ogni proposta un titolo «## P<numero>» con punti brevi (pregi, difetti, rischi). Poi fermati.';
+}
+// Il verdetto letto dal file: { pick (numero o null), text, at }.
+function readCompare(mainWt, root) {
+  const f = compareFile(mainWt, root);
+  let text, at;
+  try { text = fs.readFileSync(f, 'utf8'); at = fs.statSync(f).mtimeMs; } catch { return null; }
+  const m = text.match(/^\s*\**Consiglio:?\**\s*:?\s*P\s*(\d+)/im);
+  return { pick: m ? Number(m[1]) : null, text: text.slice(0, 20000), at };
+}
+
 module.exports = {
+  compareRel, compareFile, comparePrompt, readCompare,
   home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, runCommand, summarizeTests, testRuns, saveTestRun,
   listDrafts, getDraft, saveDraft, deleteDraft, draftWorkDir, draftState, questionsOf, answersMarkdown, writeAnswers, writeJson, readJson, newId,
 };
