@@ -1,0 +1,58 @@
+name: Maat Studio
+# Maat Studio (beta) only: it does not gate Maat's own CI.
+on:
+  push:
+    branches: [main]
+    paths: ["studio/**", ".github/workflows/studio*.yml"]
+  pull_request:
+    paths: ["studio/**", ".github/workflows/studio*.yml"]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  extension:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: ["18", "20"]
+        exclude:
+          - { os: macos-latest, node: "18" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Syntax
+        working-directory: studio/extension
+        run: for f in extension.js lib/*.js media/*.js; do node --check "$f"; done
+      - name: Tests (extension and install.sh)
+        working-directory: studio/extension
+        run: node --test test/
+  install-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests (install.ps1, run through Invoke-Expression as users do)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File studio/tools/test-install.ps1
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 studio/tools/build-vsix.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maat-studio-vsix
+          path: studio/dist/*.vsix
+  studio:
+    needs: [extension, install-windows, package]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.extension.result }}${{ needs.install-windows.result }}${{ needs.package.result }}" = successsuccesssuccess

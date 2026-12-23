@@ -101,6 +101,21 @@ commit it, whoever clones the project gets Maat too.
 You need Claude Code, git, bash (on Windows the one of Git for Windows) and Python 3.10 or newer for the guard. Maat has
 no other configuration, no working folder to set up and no test report format to follow.
 
+## Maat Studio (beta)
+
+An optional VS Code extension that puts the Maat loop in one panel: spec writing with Claude's questions, one worktree
+per task, progress, files shared between tasks, tests and merges. It lives in [`studio/`](studio/README.md), is
+**in beta** and is versioned on its own (`studio-v*` releases), so Maat does not need it and installing Maat does not
+install it. One command sets it up, Maat included:
+
+```powershell
+irm https://raw.githubusercontent.com/Diegoiorio/maat/main/studio/install.ps1 | iex   # Windows
+```
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Diegoiorio/maat/main/studio/install.sh | sh   # macOS, Linux
+```
+
 ## The guard
 
 Before each Bash or PowerShell command Claude Code asks you to confirm, with the reason, when the command:
