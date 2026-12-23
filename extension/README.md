@@ -54,6 +54,7 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
   risposte alle domande e nelle bozze apre la sessione di Claude con il cursore pronto: lì funziona il microfono di
   Claude Code (`/voice`), tieni premuto Spazio e parla. Se il microfono è spento, Maat Studio offre di accenderlo
   (`/voice hold`). Serve l'accesso con l'account claude.ai; la lingua della dettatura è quella di `language`.
+  Nei campi della specifica, dove una sessione non c'è ancora, «Win+H per dettare» ricorda la dettatura di Windows.
 - **Prossima mossa.** In cima alla home, la cosa più utile da fare adesso: rispondere, unire, riprendere.
 - **Resoconto.** Un markdown della giornata, per una riunione o un passaggio di consegne: unite, da unire, al lavoro,
   domande aperte, specifiche e tempo.

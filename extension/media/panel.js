@@ -657,10 +657,12 @@
     if (!s.depthTouched) s.depth = s.how === 'brainstorm' ? 'deep' : q.advice.depth;
     const byTask = [...new Map(hits.map(h => [h.task, h])).values()];
     const tpl = Object.entries(Q.TEMPLATES).map(([k, t]) => `<button class="chip btnchip" data-tpl="${k}"${tipAttr(t.label, 'Riempie i campi con una traccia da completare: le parti tra [parentesi] vanno sostituite.')}>${t.icon} ${t.label}</button>`).join('');
+    // Qui non c'è ancora una sessione di Claude: per dettare, la dettatura di Windows (Win+H) scrive dove c'è il cursore.
+    const dict = `<span class="dict small"${tipAttr('Dettare invece di scrivere', 'Clicca nel campo e premi Win+H: si apre la dettatura di Windows, che scrive dove c\'è il cursore. Non è il microfono di Claude: quello funziona nella sessione di Claude (pulsante 🎙 nelle risposte e in «Scrivi a Claude»). La prima volta Windows chiede il permesso di usare il microfono.', 'Win+H')}>${ICON.mic} Win+H per dettare</span>`;
     const editor = s.kind === 'free'
       ? `<div class="field"><label>Titolo <span class="faint">(facoltativo: altrimenti la prima riga)</span></label><input data-f="title" value="${esc(f.title || '')}" placeholder="Una riga che dica cosa cambia"></div>
          <div class="field grow-field"><label>La specifica, con parole tue</label>
-         <div class="toolbar"><button class="btn small" data-insert="structure"${tipAttr('Inserisci la struttura', 'Aggiunge i titoli Obiettivo, Cosa deve succedere, Criteri di accettazione, Fuori ambito.')}>Inserisci la struttura</button><span class="faint small">Markdown: # titoli, - elenchi, - [ ] criteri</span></div>
+         <div class="toolbar"><button class="btn small" data-insert="structure"${tipAttr('Inserisci la struttura', 'Aggiunge i titoli Obiettivo, Cosa deve succedere, Criteri di accettazione, Fuori ambito.')}>Inserisci la struttura</button><span class="faint small">Markdown: # titoli, - elenchi, - [ ] criteri</span><span class="grow"></span>${dict}</div>
          <textarea data-f="free" class="big-ta" placeholder="Scrivi come lo spiegheresti a un collega: cosa vuoi, perché, cosa deve succedere, cosa non va toccato, come capire che funziona.&#10;&#10;Puoi incollare un testo lungo, una mail, un elenco di requisiti.">${esc(s.free)}</textarea></div>`
       : Q.FIELDS.map(fd => {
         if (fd.list) {
@@ -687,7 +689,7 @@
         <div class="shead"><h2>${s.id ? 'Modifica la specifica' : 'Nuova specifica'} <span class="faint">in ${esc(p.name)}</span></h2>
           <button class="btn small ${s.preview ? 'on' : ''}" data-spreview${tipAttr('Anteprima', 'Il testo esatto che riceverà Claude, composto dai campi.')}>${s.preview ? '✎ Torna a scrivere' : '◉ Anteprima'}</button>
           <div class="seg"><button class="${s.kind === 'guided' ? 'on' : ''}" data-kind="guided"${tipAttr('Con la guida', 'Un campo per ogni parte di una buona specifica.')}>Con la guida</button><button class="${s.kind === 'free' ? 'on' : ''}" data-kind="free"${tipAttr('Testo libero', 'Tutto in un testo. Il controllo di qualità resta attivo.')}>Testo libero</button></div></div>
-        ${s.kind === 'guided' ? `<div class="chips tpl"><span class="faint small">Parti da un modello:</span>${tpl}</div>` : ''}
+        ${s.kind === 'guided' ? `<div class="chips tpl"><span class="faint small">Parti da un modello:</span>${tpl}<span class="grow"></span>${dict}</div>` : ''}
         ${s.preview ? `<div class="info small" style="margin-bottom:10px">Questo è il testo che riceve Claude. Le domande e la specifica completa partono da qui.</div><div class="panel md specprev">${MD.render(Q.compose(s, { depth: s.depth, mode: how === 'brainstorm' ? 'brainstorm' : 'questions', rules: p.rules }))}</div>` : `<div class="fields">${editor}</div>`}
       </div>
       <div class="sside">
