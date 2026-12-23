@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const G = require('./git');
 const S = require('./studio');
+const SS = require('./sessions');
 
 const STEPS = ['plan', 'code', 'review', 'try', 'done'];
 const STATE_MAP = { running: 'run', waiting: 'you', stopped: 'stop', done: 'done' };
@@ -84,6 +85,21 @@ function stateText(t) {
   if (t.st === 'stop' && !t.alive && !(s.state === 'stopped')) return 'Sessione di Claude chiusa';
   if (s.note) return s.note;
   return { run: 'Claude sta lavorando', you: 'Aspetta la tua risposta', stop: 'Ferma' }[t.st] || '';
+}
+
+// ---------- la sessione di Claude dal suo trascritto ----------
+function safeLive(cwd, sessionId) { try { return SS.read(cwd, { sessionId }); } catch { return null; } }
+
+const IDLE_MS = 6 * 60 * 1000;
+// Cosa sta facendo adesso (se Claude non l'ha scritto nello stato) e se la sessione sembra ferma.
+function liveExtras(t) {
+  const L = t.live;
+  t.idleMin = 0;
+  if (!L) return;
+  const lastAct = [...L.feed].reverse().find(x => x.kind !== 'say' && x.kind !== 'you');
+  if (!t.now && t.st === 'run' && lastAct) t.now = `${lastAct.verb}${lastAct.text ? ' ' + lastAct.text : ''}`;
+  if (!t.todo.length && L.todos && L.todos.length) t.todo = L.todos.map(x => ({ text: x.text, done: x.done }));
+  if (t.st === 'run' && t.alive && L.lastAt && Date.now() - L.lastAt > IDLE_MS) t.idleMin = Math.round((Date.now() - L.lastAt) / 60000);
 }
 
 // ---------- file in comune ----------
@@ -236,8 +252,10 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       summary: typeof s.summary === 'string' ? s.summary : null,
       questions: S.questionsOf(status),
       testRuns: await S.testRuns(repo, r.id),
+      live: wt && !r.merged ? safeLive(r.worktree) : null,
       ...d,
     };
+    liveExtras(t);
     t.recordText = null;
     if (record) { try { t.recordText = fs.readFileSync(record, 'utf8').slice(0, 30000); } catch { /* sparito */ } }
     t.waitingForTitle = waitingFor ? (reg.tasks.find(x => x.id === waitingFor) || {}).title : null;
@@ -263,6 +281,8 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       suggestions: list(s.suggestions, x => x && (typeof x === 'string' || x.text)).map(x => typeof x === 'string' ? { kind: 'idea', text: x } : { kind: String(x.kind || 'idea'), text: String(x.text) }),
       note: typeof s.note === 'string' ? s.note : null,
       events: events.filter(e => e.draft === dr.id).slice(-40),
+      // Solo con l'id: nella cartella principale ci sono anche le sessioni dell'utente.
+      live: dr.sessionId && ds.st !== 'task' ? safeLive(mainWt, dr.sessionId) : null,
     });
   }
   const links = overlaps(tasks);

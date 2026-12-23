@@ -322,7 +322,15 @@ async function onMessage(m) {
     case 'draftToTask': return draftToTask(m.project, a);
     case 'draftResume': { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: !alive('d:' + d.id) }); return refresh(); }
     case 'draftTerminal': { const t = alive('d:' + a.id); if (t) t.show(); else { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: true }); } return; }
-    case 'draftSay': { const t = alive('d:' + a.id); if (!t) throw new A.UserError('La sessione di Claude per questa specifica è chiusa: riprendila, poi riprova.'); t.show(); t.sendText(oneLine(a.text), true); return; }
+    case 'draftSay': {
+      const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id);
+      if (!d) return;
+      // Claude rivede la specifica: la bozza torna «al lavoro» finché non riscrive lo stato.
+      S.writeJson(path.join(S.draftWorkDir(p.repo, d.id), 'status.json'), { ...(d.status || {}), step: 'write', state: 'running', note: 'Claude rivede la specifica', questions: undefined });
+      const t = alive('d:' + d.id);
+      if (t) { t.show(); t.sendText(oneLine(a.text), true); } else launchDraft(p, d, { resume: true, say: oneLine(a.text) });
+      return refresh();
+    }
     case 'draftOpenSpec': { const p = findProject(m.project); if (p) await vscode.window.showTextDocument(vscode.Uri.file(path.join(S.draftWorkDir(p.repo, a.id), 'spec.md')), { preview: false }); return; }
     case 'draftDelete': return draftDelete(m.project, a.id);
     case 'answers': return sendAnswers(m.project, a);

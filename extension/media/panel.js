@@ -78,6 +78,47 @@
     const col = color || (v >= 100 ? 'var(--green)' : 'var(--blue)');
     return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="var(--line)" stroke-width="${w}" fill="none"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="${col}" stroke-width="${w}" fill="none" stroke-linecap="round" stroke-dasharray="${c * v / 100} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="50%" y="50%" dominant-baseline="central" text-anchor="middle" font-size="${Math.round(size / 3.6)}" fill="var(--text)" font-weight="600">${size < 30 ? '' : pct == null ? '–' : v + '%'}</text></svg>`;
   }
+  // ---------- la sessione di Claude, dal suo trascritto ----------
+  const FEED_ICON = { edit: '✎', read: '◔', run: '▸', search: '⌕', plan: '☰', agent: '↗', web: '◍', skill: '✦', tool: '·', say: '❝', you: '↪' };
+  const FEED_COL = { edit: 'blue', run: 'violet', plan: 'green', agent: 'violet', say: 'text', you: 'amber' };
+  const fmtTok = n => n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)} k` : String(n || 0);
+  const modelName = m => { const x = /claude-([a-z]+)-(\d+)(?:-(\d+))?/.exec(m || ''); return x ? `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] && x[3].length < 3 ? '.' + x[3] : ''}` : (m || ''); };
+  const agoS = ms => { if (!ms) return ''; const s = Math.round((Date.now() - ms) / 1000); return s < 50 ? `${Math.max(1, s)} s fa` : ago(ms); };
+  function liveLine(L) {
+    const it = L && [...L.feed].reverse().find(x => x.kind !== 'you');
+    if (!it) return '';
+    return `<span class="fi c-${FEED_COL[it.kind] || 'faint'}">${FEED_ICON[it.kind] || '·'}</span> ${esc(it.kind === 'say' ? it.text : `${it.verb}${it.text ? ' ' + it.text : ''}`)}`;
+  }
+  function liveChips(L, idleMin) {
+    const ctxCol = L.contextPct >= 85 ? 'red' : L.contextPct >= 65 ? 'amber' : 'blue';
+    return `<div class="lchips">
+      ${idleMin ? `<span class="lchip warn"${tipAttr('Sessione ferma?', `Nessuna attività di Claude da ${idleMin} minuti, ma lo stato dice che lavora. Guarda il terminale: può aspettare un permesso o essersi bloccato.`)}>⚠ ferma da ${idleMin} min</span>` : `<span class="lchip"${tipAttr('Ultima attività', new Date(L.lastAt).toLocaleTimeString('it-IT'))}><span class="pulse ${Date.now() - L.lastAt < 90000 ? 'on' : ''}"></span>${agoS(L.lastAt)}</span>`}
+      ${L.model ? `<span class="lchip"${tipAttr('Modello', L.model)}>${esc(modelName(L.model))}</span>` : ''}
+      <span class="lchip"${tipAttr('Contesto', `${fmtTok(L.context)} token nella conversazione. Oltre l'80% Claude Code compatta la conversazione e può perdere dettagli: per task lunghe meglio spezzarle.`)}>contesto <span class="cbar"><i class="b-${ctxCol}" style="width:${L.contextPct}%"></i></span> ${L.contextPct}%</span>
+      <span class="lchip"${tipAttr('Token della sessione', `Letti dalla cache ${fmtTok(L.tokens.cacheRead)} · scritti in cache ${fmtTok(L.tokens.cacheWrite)} · in ingresso ${fmtTok(L.tokens.input)} · generati ${fmtTok(L.tokens.output)}. Agenti delegati compresi.`)}>${fmtTok(L.tokens.total)} token</span>
+      <span class="lchip"${tipAttr('Strumenti usati', `${L.tools} chiamate in ${L.turns} risposte${L.errors ? `, ${L.errors} con errore` : ''}.`)}>${L.tools} azioni${L.errors ? ` · <span class="c-red">${L.errors} errori</span>` : ''}</span>
+      ${L.started ? `<span class="lchip"${tipAttr('Durata', `Dalla prima riga della sessione, ${new Date(L.started).toLocaleString('it-IT')}.`)}>${dur(L.lastAt - L.started)}</span>` : ''}
+    </div>`;
+  }
+  function feedList(L, taskId, max = 40) {
+    const items = L.feed.slice(-max).reverse();
+    if (!items.length) return '<div class="muted small">Ancora niente.</div>';
+    return `<ul class="feed">${items.map(x => {
+      const open = x.file && x.kind === 'edit' && taskId ? ` data-act="openFile" data-id="${taskId}" data-arg="${esc(x.file)}"` : '';
+      const tip = x.cmd ? tipAttr('Comando', '', x.cmd) : x.kind === 'edit' && taskId ? tipAttr('Confronto', `Apre ${x.file} accanto alla versione del ramo principale.`) : '';
+      return `<li class="k-${x.kind} ${open ? 'click' : ''}"${open}${tip}><span class="ft">${x.at ? new Date(x.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ''}</span><span class="fi c-${FEED_COL[x.kind] || 'faint'}">${FEED_ICON[x.kind] || '·'}</span><div class="grow">${x.kind === 'say' || x.kind === 'you' ? `<span class="${x.kind === 'you' ? 'c-amber' : ''}">${esc(x.text)}</span>` : `<span class="muted">${esc(x.verb)}</span> <span class="${x.file ? 'mono' : ''}">${esc(x.text)}</span>`}</div></li>`;
+    }).join('')}</ul>`;
+  }
+  function liveTab(p, t) {
+    const L = t.live;
+    if (!L) return `<div class="muted">Nessuna sessione di Claude trovata per questa task. Compare quando Claude parte nel suo worktree.</div>`;
+    const todos = L.todos && L.todos.length ? `<div class="sec"><h4>Il piano di Claude · ${L.todos.filter(x => x.done).length} di ${L.todos.length}</h4><ul class="todo">${L.todos.map(x => `<li class="${x.done ? 'on' : ''} ${x.now ? 'now' : ''}"><span class="cbx">${x.done ? '✓' : x.now ? '▸' : ''}</span>${esc(x.text)}</li>`).join('')}</ul></div>` : '';
+    const edited = L.edited.length ? `<div class="sec"><h4>File toccati in questa sessione · ${L.edited.length}</h4><div class="chips">${L.edited.map(f => `<button class="chip btnchip mono" data-act="openFile" data-id="${t.id}" data-arg="${esc(f)}">${esc(f)}</button>`).join('')}</div></div>` : '';
+    return `${liveChips(L, t.idleMin)}${L.lastSay ? `<div class="lastsay"><span class="faint small">Claude ha scritto</span><div class="md small-md">${MD.render(L.lastSay)}</div></div>` : ''}${todos}
+      <div class="sec"><h4>Diario dal vivo${L.partial ? ' <span class="faint small">· sessione lunga: solo la parte recente</span>' : ''}</h4>${feedList(L, t.id)}</div>${edited}
+      <div class="faint small" style="margin-top:10px">Letto dal trascritto locale di Claude Code, sessione <span class="mono">${esc(L.id.slice(0, 8))}</span>. Niente esce dal computer.</div>`;
+  }
+
   const bar = (pct, cls = '') => `<div class="pbar ${cls}"><i style="width:${Math.max(0, Math.min(100, pct || 0))}%"></i></div>`;
 
   // ---------- cose che aspettano te, in tutti i progetti ----------
@@ -88,6 +129,7 @@
       for (const t of p.tasks) {
         const lastRun = (t.testRuns || []).slice(-1)[0];
         if (t.st === 'you') out.push({ p, kind: 'question', pri: 0, title: t.title, text: t.questions.length ? `${plural(t.questions.length, 'domanda', 'domande')}: ${t.questions[0].text}` : 'Aspetta una tua risposta nel terminale', task: t.id, btn: 'Rispondi', color: 'amber' });
+        else if (t.idleMin) out.push({ p, kind: 'idle', pri: 1, title: t.title, text: `Nessuna attività da ${t.idleMin} min: forse aspetta un permesso nel terminale`, task: t.id, btn: 'Terminale', act: 'terminal', color: 'red' });
         else if (t.st === 'stop') out.push({ p, kind: 'stop', pri: 2, title: t.title, text: t.state, task: t.id, btn: t.alive ? 'Vedi' : 'Riprendi', act: t.alive ? 'terminal' : 'resume', color: 'red' });
         else if (t.st === 'done') out.push({ p, kind: 'merge', pri: 1, title: t.title, text: `Pronta da unire · ${(p.sim[t.id] || {}).text || 'simulazione in corso'}`, task: t.id, btn: 'Unisci…', act: 'merge', color: 'green' });
         if (lastRun && !lastRun.ok && t.st !== 'merged') out.push({ p, kind: 'tests', pri: 1, title: t.title, text: `Test rossi ${ago(lastRun.at)}`, task: t.id, btn: 'Dettagli', color: 'red' });
@@ -100,7 +142,7 @@
     }
     return out.sort((a, b) => a.pri - b.pri);
   }
-  const KIND_LABEL = { question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica' };
+  const KIND_LABEL = { idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica' };
   function inboxRow(it, showProject) {
     return `<div class="irow" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
       <span class="ikind k-${it.color}">${KIND_LABEL[it.kind]}</span>
@@ -160,9 +202,24 @@
         <div><b>${act.length}</b><span>task attive</span></div><div><b class="c-blue">${by('run')}</b><span>al lavoro</span></div>
         <div><b class="c-amber">${inbox.filter(x => x.color === 'amber').length}</b><span>aspettano te</span></div><div><b class="c-green">${by('done')}</b><span>pronte da unire</span></div>
         <div><b>${mergedToday}</b><span>unite oggi</span></div></div></div>
-      <div class="cols2"><div class="panel"><h4>Da fare per te${inbox.length ? ` · ${inbox.length}` : ''}</h4>${inbox.length ? inbox.slice(0, 6).map(it => inboxRow(it, true)).join('') + (inbox.length > 6 ? `<button class="btn small" data-nav="inbox">Tutte (${inbox.length})</button>` : '') : '<div class="calm">Niente da fare: Claude non aspetta nessuna risposta.</div>'}</div>
-        <div class="panel"><h4>Attività recente</h4>${events.length ? timeline(events, true) : '<div class="muted">Ancora nulla.</div>'}</div></div>
+      <div class="cols2 home2"><div class="stack">${nowPanel(ps)}<div class="panel"><h4>Da fare per te${inbox.length ? ` · ${inbox.length}` : ''}</h4>${inbox.length ? inbox.slice(0, 6).map(it => inboxRow(it, true)).join('') + (inbox.length > 6 ? `<button class="btn small" data-nav="inbox">Tutte (${inbox.length})</button>` : '') : '<div class="calm">Niente da fare: Claude non aspetta nessuna risposta.</div>'}</div></div>
+        <div class="panel scrolly"><h4>Attività recente</h4>${events.length ? timeline(events, true) : '<div class="muted">Ancora nulla.</div>'}</div></div>
       <h3 class="sect">Progetti</h3><div class="pgrid">${ps.map(projectCard).join('')}</div>`;
+  }
+  // «Adesso»: cosa fa in questo momento ogni sessione di Claude, in tutti i progetti.
+  function nowPanel(ps) {
+    const rows = [];
+    for (const p of ps) {
+      for (const t of p.tasks) if ((t.st === 'run' || t.idleMin) && t.alive) rows.push({ p, t, L: t.live, title: t.title, sub: PHASES[t.at], go: `data-go-task="${t.id}"` });
+      for (const d of p.drafts || []) if (d.st === 'run') rows.push({ p, L: d.live, title: dtitle(d), sub: 'Specifica', go: `data-go-draft="${d.id}"` });
+    }
+    const totTok = ps.reduce((n, p) => n + p.tasks.reduce((m, t) => m + (t.live ? t.live.tokens.total : 0), 0) + (p.drafts || []).reduce((m, d) => m + (d.live ? d.live.tokens.total : 0), 0), 0);
+    if (!rows.length) return `<div class="panel now"><h4>Adesso</h4><div class="calm">Nessuna sessione di Claude al lavoro.</div></div>`;
+    return `<div class="panel now"><h4>Adesso · ${plural(rows.length, 'sessione al lavoro', 'sessioni al lavoro')}${totTok ? ` <span class="faint"${tipAttr('Token', 'Somma delle sessioni delle task e delle specifiche, letta dai trascritti locali.')}>· ${fmtTok(totTok)} token</span>` : ''}</h4>
+      ${rows.map(r => `<div class="nrow ${r.t && r.t.idleMin ? 'idle' : ''}" ${r.go} data-project="${esc(r.p.repo)}">
+        <span class="pulse ${r.L && Date.now() - r.L.lastAt < 90000 ? 'on' : ''} ${r.t && r.t.idleMin ? 'red' : ''}"></span>
+        <div class="grow"><div class="nh"><b class="ell">${esc(r.title)}</b><span class="faint small">· ${esc(r.p.name)} · ${esc(r.sub)}</span>${r.t ? `<span class="grow"></span>${bar(r.t.percent, 'sm')}<span class="pct">${r.t.percent}%</span>` : ''}</div>
+          <div class="nl small ell">${r.t && r.t.idleMin ? `<span class="c-red">⚠ Nessuna attività da ${r.t.idleMin} min: guarda il terminale</span>` : r.L ? `${liveLine(r.L)} <span class="faint">· ${agoS(r.L.lastAt)}</span>` : `<span class="muted">${esc(r.t ? (r.t.now || r.t.state) : 'Claude legge e prepara')}</span>`}</div></div></div>`).join('')}</div>`;
   }
   function projectCard(p) {
     const act = active(p), by = s => act.filter(t => t.st === s).length;
@@ -270,7 +327,7 @@
           <div class="t"><span class="dot s-${t.st}"></span><span class="grow">${esc(t.title)}</span><span class="pct"${tipAttr('Completamento', `${t.percent}%: fase ${PHASES[t.at]}${t.todo.length ? `, ${t.todo.filter(x => x.done).length} di ${t.todo.length} punti del piano` : ''}.`)}>${t.percent}%</span></div>
           ${bar(t.percent, 'sm card-bar')}
           <div class="meta"><span class="mono"${tipAttr('Ramo e worktree', 'La task lavora qui, separata dalle altre.', t.worktree || 'Il worktree si crea quando la task parte')}>${ICON.branch} ${esc(t.branch)}</span>${t.delicate ? `<span class="tag delicate"${tipAttr('Modifica delicata', `Tocca ${t.delicate}: il piano si ferma sempre per la tua approvazione.`)}>${esc(t.delicate)}</span>` : ''}${t.mode === 'free' ? `<span class="tag"${tipAttr('Claude libero', 'Senza piano Maat: la revisione la lanci tu quando vuoi.')}>libero</span>` : ''}${t.hasSpec ? `<span class="tag spec"${tipAttr('Da una specifica', 'La task è partita da una specifica completa, in .maat/studio/spec.md.')}>specifica</span>` : ''}${tests}</div>
-          <div class="state" style="color:var(--${col})">${esc(t.now && t.st === 'run' ? t.now : t.state)}</div>
+          <div class="state" style="color:var(--${t.idleMin ? 'red' : col})">${t.idleMin ? `⚠ Nessuna attività da ${t.idleMin} min` : esc(t.now && t.st === 'run' ? t.now : t.state)}${t.live && t.st === 'run' && !t.idleMin ? ` <span class="faint small">· ${agoS(t.live.lastAt)}</span>` : ''}</div>
           <div class="meta"><span${tipAttr('Da quanto è aperta', new Date(t.created).toLocaleString())}>${ICON.clock} ${ago(t.created)}</span><span>${plural(t.files.filter(f => !f.planned).length, 'file', 'file')}${t.adds || t.dels ? ` · <span class="c-green">+${t.adds}</span> <span class="c-red">−${t.dels}</span>` : ''}</span></div>
         </div>
         <div class="track"><div class="fill" style="width:${Math.min(doneN, 4) * 20}%"></div>
@@ -482,7 +539,9 @@
     if (!d.session && d.st === 'draft') {
       claude = `<div class="info">Questa bozza non è ancora stata data a Claude.<div class="btnrow" style="margin-top:10px"><button class="btn primary" data-act="editDraft" data-id="${d.id}">Continua a scriverla</button></div></div>`;
     } else if (d.st === 'run') {
-      claude = `<div class="info run"><span class="spin"></span> <b>${esc(d.note || 'Claude ci lavora')}</b><div class="muted small" style="margin-top:6px">Le domande e le idee compaiono qui appena pronte. Intanto puoi fare altro: arriva una notifica.</div><div class="btnrow" style="margin-top:8px"><button class="btn small" data-act="draftTerminal" data-id="${d.id}">Terminale</button></div></div>`;
+      claude = `<div class="info run"><span class="spin"></span> <b>${esc(d.note || 'Claude ci lavora')}</b><div class="muted small" style="margin-top:6px">Le domande e le idee compaiono qui appena pronte. Intanto puoi fare altro: arriva una notifica.</div>
+        ${d.live ? `${liveChips(d.live, 0)}<div class="minifeed">${feedList({ feed: d.live.feed.slice(-8) }, null, 8)}</div>` : ''}
+        <div class="btnrow" style="margin-top:8px"><button class="btn small" data-act="draftTerminal" data-id="${d.id}">Terminale</button></div></div>`;
     } else if (d.st === 'stop') {
       claude = `<div class="info" style="border-color:rgba(248,81,73,.55)"><b>La sessione di Claude si è chiusa.</b><div class="btnrow" style="margin-top:8px"><button class="btn small primary" data-act="draftResume" data-id="${d.id}">Riprendi la conversazione</button></div></div>`;
     } else if (d.st === 'you') {
@@ -539,10 +598,12 @@
     if (!t) return `<div class="calm" style="margin-top:30px">Seleziona una task per vedere a che punto è, cosa aspetta e quali file tocca.</div>`;
     const p = projOfTask(t.id);
     const nq = t.st === 'you' ? Math.max(1, t.questions.length) : 0;
-    const tabs = [['summary', 'Riepilogo'], ['questions', `Domande${nq ? ` <span class="badge amber">${nq}</span>` : ''}`], ['spec', 'Specifica'], ['files', `File <span class="count">${t.files.length}</span>`], ['history', 'Cronologia']];
+    const tabs = [['summary', 'Riepilogo'], ...(t.live ? [['live', `Dal vivo${t.st === 'run' && Date.now() - t.live.lastAt < 90000 ? ' <span class="pulse on"></span>' : ''}`]] : []), ['questions', `Domande${nq ? ` <span class="badge amber">${nq}</span>` : ''}`], ['spec', 'Specifica'], ['files', `File <span class="count">${t.files.length}</span>`], ['history', 'Storia']];
     if (dtab === 'questions' && t.st !== 'you') dtab = 'summary';
     let body = '';
+    if (dtab === 'live' && !t.live) dtab = 'summary';
     if (dtab === 'questions') body = answerForm('task', t);
+    else if (dtab === 'live') body = liveTab(p, t);
     else if (dtab === 'spec') body = `<div class="sdh"><h4 class="grow">${t.hasSpec ? 'Specifica' : 'Richiesta'}</h4>${t.hasSpec ? `<button class="btn small" data-act="openSpec" data-id="${t.id}">Apri nell'editor</button>` : ''}</div><div class="md small-md">${t.hasSpec || t.spec ? MD.render(t.spec || t.request) : `<p>${esc(t.request)}</p>`}</div>`;
     else if (dtab === 'files') body = filesTab(p, t);
     else if (dtab === 'history') body = historyTab(t);
@@ -562,7 +623,9 @@
         ${!qs.length && s.step === 'plan' ? `<div class="btnrow" style="margin-top:8px"><button class="btn small primary" data-act="answer" data-id="${t.id}" data-arg="Approvo il piano: procedi."${tipAttr('Approva il piano', 'Scrive a Claude che il piano va bene e può passare al codice. Il piano è nel terminale; i punti sono nel riepilogo.')}>Approva il piano</button></div>` : ''}
         <div class="btnrow" style="margin-top:8px"><button class="btn small warn" data-dtab="questions">${simple ? 'Rispondi con dettagli' : 'Rispondi'} →</button><button class="btn small" data-act="terminal" data-id="${t.id}">Terminale</button></div></div>`;
     } else if (t.st === 'run') {
-      box = `<div class="info run"><b>Adesso:</b> ${esc(t.now || t.state)}<br><span class="muted small">Non serve fare niente: quando Claude avrà bisogno di te, la task diventa gialla e arriva una notifica.</span></div>`;
+      box = t.idleMin
+        ? `<div class="info" style="border-color:rgba(248,81,73,.55)"><b>Ferma da ${t.idleMin} min?</b> Lo stato dice che Claude lavora, ma la sessione non fa niente. Di solito aspetta un permesso nel terminale.<div class="btnrow" style="margin-top:8px"><button class="btn small primary" data-act="terminal" data-id="${t.id}">Apri il terminale</button></div></div>`
+        : `<div class="info run"><b>Adesso:</b> ${esc(t.now || t.state)}${t.live ? `<div class="minifeed">${feedList({ feed: t.live.feed.filter(x => x.kind !== 'say').slice(-4) }, t.id)}</div><button class="link small" data-dtab="live">Tutto il diario →</button>` : '<br><span class="muted small">Non serve fare niente: quando Claude avrà bisogno di te, la task diventa gialla e arriva una notifica.</span>'}</div>`;
     } else if (t.st === 'stop') {
       box = `<div class="info" style="border-color:rgba(248,81,73,.55)"><b>Ferma.</b> ${esc(t.state)}.<div class="btnrow" style="margin-top:8px">${t.alive ? `<button class="btn small" data-act="terminal" data-id="${t.id}">Apri il terminale</button>` : `<button class="btn small primary" data-act="resume" data-id="${t.id}">Riprendi la conversazione</button>`}</div></div>`;
     } else if (t.st === 'done') {
@@ -812,7 +875,7 @@
     }
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }
     const sy = T.closest('[data-say-send]'); if (sy) return saySend(sy.dataset.saySend);
-    const ir = T.closest('.irow');
+    const ir = T.closest('.irow, .nrow');
     if (ir && (T.closest('[data-open]') || !T.closest('button'))) {
       selProject = ir.dataset.project;
       if (ir.dataset.goTask) { selTask = ir.dataset.goTask; view = 'flow'; const t = task(selTask); dtab = t && t.st === 'you' ? 'questions' : 'summary'; }

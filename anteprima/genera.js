@@ -18,6 +18,22 @@ function repoAt(root, name, files) {
   return repo;
 }
 
+// Trascritto finto di una sessione di Claude Code: le righe hanno la forma di quelle vere (assistant/user, usage, tool_use).
+let CP = null, nMsg = 0;
+function transcript(cwd, id, steps) {
+  const dir = path.join(CP, cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  let ctx = 18000;
+  const lines = steps.map(([ago, kind, a, b]) => {
+    const timestamp = new Date(now - ago * 1000).toISOString();
+    if (kind === 'you') return { type: 'user', timestamp, sessionId: id, message: { role: 'user', content: a } };
+    ctx += 2500 + Math.round(Math.random() * 4000);
+    const content = kind === 'say' ? [{ type: 'text', text: a }] : [{ type: 'tool_use', id: 't' + nMsg, name: a, input: b }];
+    return { type: 'assistant', timestamp, sessionId: id, message: { id: 'm' + (nMsg++), model: 'claude-opus-5-5', role: 'assistant', stop_reason: kind === 'say' ? 'end_turn' : 'tool_use', content, usage: { input_tokens: 3, cache_read_input_tokens: ctx - 1500, cache_creation_input_tokens: 1500, output_tokens: 300 + Math.round(Math.random() * 900) } } };
+  });
+  fs.writeFileSync(path.join(dir, id + '.jsonl'), lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+}
+
 async function events(repo, list) {
   const p = path.join(await S.home(repo), 'activity.jsonl');
   fs.writeFileSync(p, list.map(e => JSON.stringify(e)).join('\n') + '\n');
@@ -25,6 +41,7 @@ async function events(repo, list) {
 
 (async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-demo-'));
+  CP = process.env.MAAT_STUDIO_CLAUDE_PROJECTS = path.join(root, 'claude-projects');
   const repo = repoAt(root, 'negozio-online', {
     'src/cart/total.ts': 'export function total(items) {\n  return items.reduce((s, x) => s + x.price, 0);\n}\n',
     'src/cart/Cart.vue': '<template><div>Carrello</div></template>\n',
@@ -129,6 +146,42 @@ async function events(repo, list) {
   const t22 = await A.createTask(repo2, { request: 'Orari di apertura diversi per festivi' });
   A.writeStatus(t22.worktree, { step: 'plan', state: 'waiting', question: 'I festivi li prendiamo da un calendario nazionale o li inserisce lo studio?', options: [{ label: 'Li inserisce lo studio', recommended: true }, { label: 'Calendario nazionale' }] });
 
+  const F = (wt, f) => path.join(wt, f);
+  transcript(coupon.worktree, '6f1c2a90-1111-4c4c-8888-000000000001', [
+    [3100, 'you', '/maat:change .maat/studio/spec.md'],
+    [3080, 'tool', 'Read', { file_path: F(coupon.worktree, '.maat/studio/spec.md') }],
+    [3050, 'tool', 'Grep', { pattern: 'coupon|discount' }],
+    [3000, 'tool', 'Read', { file_path: F(coupon.worktree, 'src/cart/total.ts') }],
+    [2900, 'tool', 'TodoWrite', { todos: [{ content: 'Validazione del codice', status: 'completed' }, { content: 'Uso unico per cliente', status: 'completed' }, { content: 'Totale scontato nel carrello', status: 'completed' }, { content: 'Revisione indipendente', status: 'in_progress' }] }],
+    [2400, 'tool', 'Write', { file_path: F(coupon.worktree, 'src/cart/coupon.ts') }],
+    [2100, 'tool', 'Edit', { file_path: F(coupon.worktree, 'src/cart/total.ts') }],
+    [1500, 'tool', 'Bash', { command: 'npx vitest run src/cart', description: 'Test del carrello' }],
+    [1300, 'say', '14 test verdi. Passo alla revisione indipendente: un agente senza il mio contesto legge le modifiche.'],
+    [1200, 'tool', 'Agent', { description: 'Revisione indipendente di coupon.ts e total.ts' }],
+    [40, 'tool', 'Read', { file_path: F(coupon.worktree, 'src/cart/coupon.ts') }],
+    [12, 'tool', 'Grep', { pattern: 'used.has' }],
+  ]);
+  transcript(iva.worktree, '6f1c2a90-2222-4c4c-8888-000000000002', [
+    [2500, 'you', '/maat:change Totale carrello con IVA'],
+    [2400, 'tool', 'Edit', { file_path: F(iva.worktree, 'src/cart/total.ts') }],
+    [1700, 'tool', 'Bash', { command: 'npx vitest run', description: 'Tutti i test' }],
+    [800, 'say', 'Test verdi (6). Avvio l\'app e controllo il totale nel browser.'],
+    [700, 'tool', 'Bash', { command: 'npm run dev -- --port 5173', description: 'Avvia l\'app in locale' }],
+    [25, 'tool', 'Read', { file_path: F(iva.worktree, 'src/cart/Cart.vue') }],
+    [6, 'tool', 'Edit', { file_path: F(iva.worktree, 'src/cart/Cart.vue') }],
+  ]);
+  transcript(paypal.worktree, '6f1c2a90-3333-4c4c-8888-000000000003', [
+    [2200, 'you', '/maat:change Pagamento con PayPal'],
+    [2100, 'tool', 'Read', { file_path: F(paypal.worktree, 'src/checkout/payment.ts') }],
+    [1900, 'tool', 'WebSearch', { query: 'PayPal Orders API v2 refund partial' }],
+    [1500, 'say', 'Il piano è pronto. Tocca i pagamenti, quindi mi fermo: tre scelte da fare prima del codice (rimborsi, valuta, webhook).'],
+  ]);
+
+  transcript(t21.worktree, '6f1c2a90-4444-4c4c-8888-000000000004', [
+    [1500, 'you', '/maat:change Promemoria via SMS il giorno prima'],
+    [1400, 'tool', 'Write', { file_path: F(t21.worktree, 'api/reminders.py') }],
+    [560, 'tool', 'Bash', { command: 'pip install twilio', description: 'Installa la libreria SMS' }],
+  ]);
   const alive = new Set([coupon.id, paypal.id, iva.id, csv.id, 'd:' + d1.id, t21.id, t22.id]);
   const p = await M.collectProject(repo, { alive });
   const p2 = await M.collectProject(repo2, { alive });

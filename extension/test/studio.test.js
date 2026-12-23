@@ -221,3 +221,35 @@ test('bozza con la specifica scritta ma sessione finita senza «done»: si può 
   assert.strictEqual(S.draftState(repo, d, true).st, 'you', 'con Claude ancora aperto aspetta la risposta');
   assert.strictEqual(S.draftState(repo, d, false).st, 'ready');
 });
+
+test('sessione dal trascritto: «adesso» dal diario, piano di Claude, sessione ferma', async () => {
+  const { root, repo } = fixture();
+  process.env.MAAT_STUDIO_CLAUDE_PROJECTS = path.join(root, 'cp');
+  require('../lib/sessions')._reset();
+  const t = await A.createTask(repo, { request: 'Coupon' });
+  const dir = path.join(root, 'cp', t.worktree.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const line = (agoMin, content) => JSON.stringify({ type: 'assistant', timestamp: new Date(Date.now() - agoMin * 60000).toISOString(), message: { id: 'm' + agoMin, model: 'claude-opus-5-5', content, usage: { input_tokens: 1, cache_read_input_tokens: 100, cache_creation_input_tokens: 0, output_tokens: 1 } } });
+  fs.writeFileSync(path.join(dir, 's1.jsonl'), [
+    line(3, [{ type: 'tool_use', name: 'TodoWrite', input: { todos: [{ content: 'Uno', status: 'completed' }, { content: 'Due', status: 'pending' }] } }]),
+    line(2, [{ type: 'tool_use', name: 'Edit', input: { file_path: path.join(t.worktree, 'src', 'a.ts') } }]),
+  ].join('\n') + '\n');
+  A.writeStatus(t.worktree, { step: 'code', state: 'running' });
+  let p = await M.collectProject(repo, { alive: new Set([t.id]), simulateMerges: false });
+  let x = p.tasks[0];
+  assert.strictEqual(x.now, 'Modifica src/a.ts', 'senza «now» nello stato, l\'ultima azione del diario');
+  assert.deepStrictEqual(x.todo, [{ text: 'Uno', done: true }, { text: 'Due', done: false }], 'il piano di Claude se Maat non ne ha scritto uno');
+  assert.strictEqual(x.idleMin, 0);
+  // dieci minuti senza niente, mentre lo stato dice che lavora e il terminale è aperto
+  fs.appendFileSync(path.join(dir, 's1.jsonl'), line(10, [{ type: 'text', text: 'x' }]) + '\n');
+  require('../lib/sessions')._reset();
+  const old = new Date(Date.now() - 10 * 60000);
+  fs.writeFileSync(path.join(dir, 's1.jsonl'), line(12, [{ type: 'text', text: 'vecchio' }]) + '\n');
+  fs.utimesSync(path.join(dir, 's1.jsonl'), old, old);
+  p = await M.collectProject(repo, { alive: new Set([t.id]), simulateMerges: false });
+  x = p.tasks[0];
+  assert.ok(x.idleMin >= 11, `ferma da ${x.idleMin} min`);
+  p = await M.collectProject(repo, { alive: new Set(), simulateMerges: false });
+  assert.strictEqual(p.tasks[0].idleMin, 0, 'a terminale chiuso è «ferma», non «forse bloccata»');
+  delete process.env.MAAT_STUDIO_CLAUDE_PROJECTS;
+});
