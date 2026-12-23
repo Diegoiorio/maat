@@ -21,7 +21,7 @@
     medium: ['Media', 'Casi limite, errori, dati esistenti, permessi, testi. Il giusto per la maggior parte delle task.'],
     deep: ['Massima', 'Mette in dubbio la richiesta: alternative, rischi, cose non considerate. Per funzioni nuove o delicate.'],
   };
-  const DSTEPS = { questions: [['read', 'Lettura'], ['questions', 'Domande'], ['write', 'Stesura'], ['done', 'Pronta']], brainstorm: [['read', 'Lettura'], ['ideas', 'Idee'], ['questions', 'Domande'], ['write', 'Stesura'], ['done', 'Pronta']] };
+  const DSTEPS = { questions: [['read', 'Lettura'], ['questions', 'Domande'], ['write', 'Stesura'], ['done', 'Pronta']], brainstorm: [['read', 'Lettura'], ['ideas', 'Idee e domande'], ['questions', 'Altre domande'], ['write', 'Stesura'], ['done', 'Pronta']] };
   const ICON = {
     branch: '<svg class="i" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="5" r="1.6"/><path d="M4 5v6M12 6.6c0 3-5 2.5-7.5 4.6"/></svg>',
     clock: '<svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>',
@@ -237,7 +237,7 @@
     }
     const totTok = ps.reduce((n, p) => n + p.tasks.reduce((m, t) => m + (t.live ? t.live.tokens.total : 0), 0) + (p.drafts || []).reduce((m, d) => m + (d.live ? d.live.tokens.total : 0), 0), 0);
     if (!rows.length) return `<div class="panel now"><h4>Adesso</h4><div class="calm">Nessuna sessione di Claude al lavoro.</div></div>`;
-    return `<div class="panel now"><h4>Adesso · ${plural(rows.length, 'sessione al lavoro', 'sessioni al lavoro')}${totTok ? ` <span class="faint"${tipAttr('Token', 'Somma delle sessioni delle task e delle specifiche, letta dai trascritti locali.')}>· ${fmtTok(totTok)} token</span>` : ''}</h4>
+    return `<div class="panel now"><h4>Adesso · ${plural(rows.length, 'sessione al lavoro', 'sessioni al lavoro')}${totTok ? ` <span class="faint notr"${tipAttr('Token', 'Somma delle sessioni delle task e delle specifiche, letta dai trascritti locali.')}>· ${fmtTok(totTok)} token</span>` : ''}</h4>
       ${rows.map(r => `<div class="nrow ${r.t && r.t.idleMin ? 'idle' : ''}" ${r.go} data-project="${esc(r.p.repo)}">
         <span class="pulse ${r.L && Date.now() - r.L.lastAt < 90000 ? 'on' : ''} ${r.t && r.t.idleMin ? 'red' : ''}"></span>
         <div class="grow"><div class="nh"><b class="ell">${esc(r.title)}</b><span class="faint small">· ${esc(r.p.name)} · ${esc(r.sub)}</span>${r.t ? `<span class="grow"></span>${bar(r.t.percent, 'sm')}<span class="pct">${r.t.percent}%</span>` : ''}</div>
@@ -521,7 +521,7 @@
     return `<div class="dcard ${d.id === selDraft ? 'sel' : ''}" data-draft="${d.id}" data-project="${esc(projOfDraft(d.id).repo)}">
       <div class="dh"><span class="dot" style="background:var(--${col})"></span><b class="grow ell">${esc(dtitle(d))}</b></div>
       <div class="muted small">${lab}${d.st === 'you' ? ` · ${d.questions.length ? plural(d.questions.length, 'domanda', 'domande') : plural(d.ideas.length, 'idea', 'idee')}` : ''}${t ? ` · ${t.percent}% (${esc(PHASES[t.at])})` : ''}</div>
-      ${d.spec ? `<div class="dq small c-green">✓ Specifica completa, scritta con Claude</div>` : `<div class="dq"><span${tipAttr('Qualità della bozza', `${q.score}/100, ${q.level}. Calcolata qui, senza Claude.`)}>${bar(q.score, q.score >= 85 ? 'good' : q.score >= 55 ? '' : 'weak')}</span><span class="small muted">qualità ${q.score}</span></div>`}
+      ${d.spec ? `<div class="dq small c-green">✓ Specifica completa, scritta con Claude</div>` : `<div class="dq"><span${tipAttr('Qualità della bozza', `${q.score}/100, ${q.level}. Calcolata qui, senza Claude.`)}>${bar(q.score, q.score >= 85 ? 'good' : q.score >= 55 ? '' : 'weak')}</span><span class="small muted">qualità ${q.score}/100</span></div>`}
       <div class="faint small">${ago(d.updated)}${d.how === 'brainstorm' ? ' · brainstorming' : ''}</div></div>`;
   }
 

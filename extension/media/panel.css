@@ -580,3 +580,4 @@ a.tlink:hover { text-decoration: underline; }
   .phases-head .phs { display: inline; }
   .dtabs { flex-wrap: wrap; overflow: visible; }
 }
+.notr { text-transform: none; letter-spacing: normal; }
