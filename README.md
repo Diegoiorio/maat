@@ -6,9 +6,9 @@
 
 [![CI](https://github.com/Diegoiorio/maat/actions/workflows/ci.yml/badge.svg)](https://github.com/Diegoiorio/maat/actions/workflows/ci.yml)
 
-**Controlled AI development for Claude Code.**
+**Controlled AI development for Claude Code and Codex.**
 
-Maat is a small Claude Code plugin for the changes where one mistake costs a lot: payments, permissions, personal data,
+Maat is a small plugin for Claude Code (and, in beta, for OpenAI Codex) for the changes where one mistake costs a lot: payments, permissions, personal data,
 migrations, deletion. It adds three things to the way you already work with Claude Code:
 
 - **a short plan** you can approve before the code is written;
@@ -91,7 +91,7 @@ decisions taken and the open points. It writes no code; `/maat:change spec.md` s
 From the main folder of the project:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.1.0 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.2.0 --scope project
 claude plugin install maat@maat --scope project
 ```
 
@@ -100,6 +100,20 @@ commit it, whoever clones the project gets Maat too.
 
 You need Claude Code, git, bash (on Windows the one of Git for Windows) and Python 3.10 or newer for the guard. Maat has
 no other configuration, no working folder to set up and no test report format to follow.
+
+### Codex (beta)
+
+```bash
+codex plugin marketplace add Diegoiorio/maat --ref v2.2.0
+codex plugin add maat@maat
+```
+
+The same plugin works in the Codex CLI. The skills are `change`, `review` and `spec`: type `$` to pick one, or ask for it
+by name; `change` and `spec` start only when you ask. The reviewer runs as a Codex subagent. Codex asks you to trust the
+plugin's hook (the guard) before it runs. Codex cannot show a confirmation for a hook, so there the guard **stops** a risky
+command and the agent asks you in the chat; when you say yes, it runs the command again with the comment
+`# maat: confirmed by the user` at the end. That comment is written by the agent: on Codex the guard is a stop and a
+question, not a lock. Codex support follows the Codex documentation and is not measured yet: reports are welcome.
 
 ## Maat Studio (beta)
 

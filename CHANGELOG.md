@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.0 — Codex
+
+- Maat also installs in the OpenAI Codex CLI (beta): `codex plugin marketplace add Diegoiorio/maat --ref v2.2.0`, then
+  `codex plugin add maat@maat`. The same skills, with a Codex manifest (`plugins/maat/plugin.json`) and marketplace
+  (`.agents/plugins/marketplace.json`). In Codex the reviewer is a subagent with the instructions of
+  `agents/reviewer.md`; `change` and `spec` start only when asked (`agents/openai.yaml`).
+- The guard on Codex: Codex does not support the "ask" answer of a hook and would run the command, so there the guard
+  stops it with the reason, and the agent asks the user; a command the user confirmed ends with
+  `# maat: confirmed by the user`. Claude Code is unchanged: it still asks.
+- Skills no longer rely on `$ARGUMENTS` alone: without it, the request is the message that started the skill.
+
 ## 2.1.0 — specifications
 
 - New command `/maat:spec`: from a rough idea to a complete specification, before any code. It reads the code involved and

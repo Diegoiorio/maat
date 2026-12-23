@@ -9,6 +9,8 @@ disable-model-invocation: true
 
 The input: $ARGUMENTS
 
+(If the line above is empty or shows a placeholder, as in Codex, the input is the user's message that started this skill.)
+
 The aim is a specification that a developer, or `/maat:change`, can implement without guessing: what is wanted, why, what
 must happen, how we will know it works, what is out of scope. **Do not write or change code**: read only. Write to the user,
 and write the specification, in the language of the input.

@@ -33,6 +33,37 @@ class Plugin(unittest.TestCase):
                     for p in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", read(os.path.relpath(os.path.join(folder, f), ROOT))):
                         self.assertTrue(os.path.exists(os.path.join(base, p)), p)
 
+    def test_codex_manifest_and_marketplace(self):
+        claude = json.loads(read("plugins", "maat", ".claude-plugin", "plugin.json"))
+        codex = json.loads(read("plugins", "maat", "plugin.json"))
+        self.assertEqual((codex["name"], codex["version"]), (claude["name"], claude["version"]))
+        self.assertIn("agent-plugins.org", codex["$schema"])
+        market = json.loads(read(".agents", "plugins", "marketplace.json"))
+        [entry] = [p for p in market["plugins"] if p["name"] == "maat"]
+        self.assertEqual(entry["source"], {"source": "local", "path": "./plugins/maat"})
+        self.assertEqual(json.loads(read(".claude-plugin", "marketplace.json"))["plugins"][0]["source"], entry["source"]["path"])
+
+    def test_skills_started_only_on_request_in_both(self):
+        base = os.path.join(ROOT, "plugins", "maat", "skills")
+        for name in os.listdir(base):
+            head = read("plugins", "maat", "skills", name, "SKILL.md").split("---")[1]
+            yaml_path = os.path.join(base, name, "agents", "openai.yaml")
+            manual = "\ndisable-model-invocation: true\n" in head
+            with self.subTest(name):
+                self.assertEqual(os.path.exists(yaml_path), manual)
+                if manual:
+                    self.assertIn("allow_implicit_invocation: false", read(os.path.relpath(yaml_path, ROOT)))
+
+    def test_relative_paths_for_codex(self):
+        # in Codex ${CLAUDE_PLUGIN_ROOT} is not replaced inside a skill: the skills also give the path from their own file
+        base = os.path.join(ROOT, "plugins", "maat", "skills")
+        for name in os.listdir(base):
+            text = read("plugins", "maat", "skills", name, "SKILL.md")
+            for rel in re.findall(r"`(\.\./[\w./-]+)`", text):
+                with self.subTest(skill=name, path=rel):
+                    self.assertTrue(os.path.exists(os.path.normpath(os.path.join(base, name, rel))), rel)
+        self.assertIn("../../agents/reviewer.md", read("plugins", "maat", "skills", "review", "SKILL.md"))
+
     def test_local_links(self):
         for doc in ["README.md", "CHANGELOG.md"]:
             for link in re.findall(r"(?:\]\(|src=\")([^)#\"]+)", read(doc)):

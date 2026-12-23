@@ -1,0 +1,16 @@
+{
+  "name": "maat",
+  "interface": {
+    "displayName": "Maat"
+  },
+  "plugins": [
+    {
+      "name": "maat",
+      "source": {
+        "source": "local",
+        "path": "./plugins/maat"
+      },
+      "description": "Controlled AI development for Claude Code and Codex: a short plan, an independent review and a real try for delicate changes, with a guard on dangerous commands."
+    }
+  ]
+}
