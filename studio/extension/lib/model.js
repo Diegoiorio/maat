@@ -253,7 +253,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     const s = status || {};
     const t = {
       id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, mode: r.mode, depth: r.depth || null,
-      hasSpec: !!r.hasSpec, altOf: r.altOf || null, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
+      hasSpec: !!r.hasSpec, altOf: r.altOf || null, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
       base, status, record, alive: alive.has(r.id), waitingFor, files, filesKey, commits, spec,
       preview: s.preview || r.preview || null, delicate: s.delicate || null,
       now: typeof s.now === 'string' ? s.now : null,

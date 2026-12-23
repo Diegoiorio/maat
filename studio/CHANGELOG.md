@@ -7,7 +7,8 @@ Maat Studio is versioned separately from Maat; its releases are tagged `studio-v
 
 - **Codex** as an alternative engine (beta): choose Claude Code or Codex on the welcome page (`maatStudio.engine`). Tasks
   and specs run in the Codex CLI with Maat's skills (Maat 2.2.0); *Configura automaticamente* installs the Codex extension, opens
-  the ChatGPT sign-in and installs Maat in Codex. Claude Code stays the default and is unchanged.
+  the ChatGPT sign-in and installs Maat in Codex. Claude Code stays the default and is unchanged. Each task and draft keeps
+  the engine it started with, so switching engine never resumes a Claude session with Codex or the other way round.
 - Choosing the **test command** is now a pick list: what the project suggests first, each command with the reason
   (also in subfolders, for monorepos), then examples, a free command and *Riconoscilo da solo*. PlatformIO projects get
   `pio test -e native`.

@@ -207,22 +207,27 @@ function alive(key) { const t = terminals.get(key); return t && t.exitStatus ===
 function launchClaude(t, { resume = false, say = null } = {}) {
   const old = alive(t.id);
   if (old) { old.show(); return old; }
-  const id = currentEngine();
-  return openTerminal(t.id, `Maat · ${t.title}`, t.worktree, resume ? N.resumeArgs(id, say) : N.taskArgs(id, A.claudeArgs(t)));
+  // ogni task resta con il motore con cui è nata: una sessione di Claude non si riprende con Codex, né il contrario
+  const id = t.engine || (resume ? 'claude' : currentEngine());
+  if (!t.engine) A.setEngine(t.worktree || t.repo || '', t.id, id).catch(() => {});
+  return openTerminal(t.id, `Maat · ${t.title}${id !== currentEngine() ? ` (${N.engine(id).label})` : ''}`, t.worktree, resume ? N.resumeArgs(id, say) : N.taskArgs(id, A.claudeArgs(t)), {}, agentExe(id));
 }
 
 // Le bozze girano tutte nella cartella principale, dove l'utente usa anche Claude per conto suo:
 // ognuna ha la sua sessione (--session-id), e si riprende quella (--resume), non «l'ultima della cartella».
 function draftArgs(p, d, { resume = false, say = null } = {}) {
   const rel = path.relative(p.repo, path.join(S.draftWorkDir(p.repo, d.id), 'brief.md')).split(path.sep).join('/');
-  return N.draftArgs(currentEngine(), { rel, sessionId: d.sessionId, resume, say });
+  return N.draftArgs(draftEngine(d), { rel, sessionId: d.sessionId, resume, say });
 }
+
+// la bozza resta con il motore con cui è partita la sessione (le bozze di prima erano tutte di Claude)
+function draftEngine(d) { return d.engine || (d.sessionId ? 'claude' : currentEngine()); }
 
 function launchDraft(p, d, opts = {}) {
   const key = 'd:' + d.id;
   const old = alive(key);
   if (old) { old.show(); return old; }
-  return openTerminal(key, `Maat · specifica · ${Q.titleOf(d) || 'bozza'}`, p.repo, draftArgs(p, d, opts));
+  return openTerminal(key, `Maat · specifica · ${Q.titleOf(d) || 'bozza'}`, p.repo, draftArgs(p, d, opts), {}, agentExe(draftEngine(d)));
 }
 
 // Parla invece di scrivere: il microfono è quello di Claude Code (/voice), che vive nella sua sessione.
@@ -994,7 +999,7 @@ async function specStart(repo, a) {
   }
   const mode = a.how === 'brainstorm' ? 'brainstorm' : 'questions';
   await M.ensureExcluded(p.repo);
-  const d = await S.saveDraft(p.repo, { ...draftIn, session: true, how: mode, started: Date.now(), sessionId: crypto.randomUUID() });
+  const d = await S.saveDraft(p.repo, { ...draftIn, session: true, how: mode, started: Date.now(), sessionId: crypto.randomUUID(), engine: currentEngine() });
   const dir = S.draftWorkDir(p.repo, d.id);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'brief.md'), Q.compose(d, { depth, mode, rules }));

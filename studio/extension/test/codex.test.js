@@ -88,5 +88,14 @@ test('Codex: Benvenuto e Prepara tutto con i comandi di Codex, task e revisione 
     assert.strictEqual(f.vscode._config.engine, 'claude');
     assert.strictEqual(last(f).setup.engine, 'claude');
     assert.match(toasts(f).pop(), /^Motore: Claude Code\./);
+
+    // la task nata con Codex si riprende con Codex anche dopo il ritorno a Claude
+    term.dispose();
+    await until(() => last(f).projects[0].tasks[0].engine === 'codex');
+    await f.send({ type: 'action', action: 'resume', project: repo, id: t.id });
+    const again = f.terminals.filter(x => x.creationOptions.name.startsWith('Maat · Esporta gli ordini in CSV')).pop();
+    assert.notStrictEqual(again, term, 'un terminale nuovo');
+    assert.deepStrictEqual([again.creationOptions.shellPath, again.creationOptions.shellArgs[0], again.creationOptions.shellArgs[1]], [codexBin, 'resume', '--last']);
+    assert.match(again.creationOptions.name, /\(Codex\)$/, 'il nome dice che è di Codex');
   } finally { for (const s of subs) try { s.dispose(); } catch {} Module._load = orig; }
 });

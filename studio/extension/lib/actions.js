@@ -238,6 +238,16 @@ async function removeTask(repoIn, id, { force = false } = {}) {
   await S.logEvent(repo, { type: 'removed', task: id, title: t.title, text: t.merged ? 'Worktree e ramo tolti' : 'Eliminata' });
 }
 
+// Il motore (claude/codex) con cui una task è partita: si riprende sempre con quello.
+async function setEngine(repoIn, id, engine) {
+  const repo = await mainWorktree(repoIn);
+  const reg = await M.loadRegistry(repo);
+  const r = reg.tasks.find(x => x.id === id);
+  if (!r || r.engine) return;
+  r.engine = engine;
+  await M.saveRegistry(repo, reg);
+}
+
 async function setWaiting(repoIn, id, waitForId) {
   const repo = await mainWorktree(repoIn);
   const reg = await M.loadRegistry(repo);
@@ -251,4 +261,4 @@ async function setWaiting(repoIn, id, waitForId) {
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, createTask, createAlternative, startReady, mergeCheck, mergeTask, revertTask, removeTask, setWaiting, mainWorktree, isDirty };
+module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, createTask, createAlternative, startReady, mergeCheck, mergeTask, revertTask, removeTask, setEngine, setWaiting, mainWorktree, isDirty };
