@@ -134,6 +134,7 @@
         else if (t.st === 'done') out.push({ p, kind: 'merge', pri: 1, title: t.title, text: `Pronta da unire · ${(p.sim[t.id] || {}).text || 'simulazione in corso'}`, task: t.id, btn: 'Unisci…', act: 'merge', color: 'green' });
         if (lastRun && !lastRun.ok && t.st !== 'merged') out.push({ p, kind: 'tests', pri: 1, title: t.title, text: `Test rossi ${ago(lastRun.at)}`, task: t.id, btn: 'Dettagli', color: 'red' });
       }
+      for (const e of (p.env || []).filter(x => x.level === 'error')) out.push({ p, kind: 'env', pri: -1, title: `${e.short || e.title} in ${p.name}`, text: `${e.title}. ${e.text}`, btn: 'Sistema', color: 'red' });
       for (const d of p.drafts || []) {
         if (d.st === 'you') out.push({ p, kind: 'dquestion', pri: 0, title: dtitle(d), text: d.ideas.length && !d.questions.length ? `${plural(d.ideas.length, 'idea', 'idee')} da scegliere` : `${plural(d.questions.length, 'domanda', 'domande')} sulla specifica`, draft: d.id, btn: 'Rispondi', color: 'amber' });
         else if (d.st === 'ready') out.push({ p, kind: 'dready', pri: 1, title: dtitle(d), text: 'Specifica pronta: rileggila e falla diventare una task', draft: d.id, btn: 'Apri', color: 'green' });
@@ -155,14 +156,14 @@
   function nextMove(items) {
     const it = items[0];
     if (!it) return `<div class="nextmove calm-nm"><div class="nmk">Prossima mossa</div><div class="nmt">Niente da fare per te</div><div class="muted small">Claude lavora da solo: quando servi, arriva una notifica.</div></div>`;
-    const why = { question: 'Claude è fermo finché non rispondi', dquestion: 'La specifica non va avanti senza le tue risposte', merge: 'È pronta: unirla libera la strada alle altre', dready: 'Rileggila e falla diventare una task', stop: 'La sessione è ferma', idle: 'Forse aspetta un permesso nel terminale', tests: 'I test sono rossi', dstop: 'La sessione è ferma' }[it.kind] || '';
+    const why = { question: 'Claude è fermo finché non rispondi', dquestion: 'La specifica non va avanti senza le tue risposte', merge: 'È pronta: unirla libera la strada alle altre', dready: 'Rileggila e falla diventare una task', stop: 'La sessione è ferma', idle: 'Forse aspetta un permesso nel terminale', tests: 'I test sono rossi', dstop: 'La sessione è ferma', env: 'Senza questo le task non partono' }[it.kind] || '';
     return `<div class="nextmove k-${it.color}" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
       <div class="nmk">Prossima mossa${items.length > 1 ? ` <span class="faint">· poi altre ${items.length - 1}</span>` : ''}</div>
       <div class="nmt ell">${esc(it.title)}</div>
       <div class="small muted">${esc(why)}${it.since ? ` · da ${dur(Date.now() - it.since)}` : ''}</div>
       <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"` : `data-open="1"`}>${esc(it.btn)} →</button></div>`;
   }
-  const KIND_LABEL = { idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica' };
+  const KIND_LABEL = { env: 'Ambiente', idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica' };
   function inboxRow(it, showProject) {
     return `<div class="irow" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
       <span class="ikind k-${it.color}">${KIND_LABEL[it.kind]}</span>
@@ -180,7 +181,7 @@
     h += ps.map(p => {
       const act = active(p), waiting = inboxItems(p.repo).filter(x => x.color === 'amber').length;
       const drafts = (p.drafts || []).filter(d => d.st !== 'task');
-      return `<div class="proj"><div class="row ${p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}"${tipAttr(p.name, `${act.length} task attive${waiting ? `, ${waiting} aspettano te` : ''}${p.percent != null ? `, completamento ${p.percent}%` : ''}`, p.repo)}>${ring(p.percent, 22, 3)}<span class="grow">${esc(p.name)}</span>${waiting ? `<span class="badge amber">${waiting}</span>` : `<span class="count">${act.length}</span>`}</div>` +
+      return `<div class="proj"><div class="row ${p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}"${tipAttr(p.name, `${act.length} task attive${waiting ? `, ${waiting} aspettano te` : ''}${p.percent != null ? `, completamento ${p.percent}%` : ''}`, p.repo)}>${ring(p.percent, 22, 3)}<span class="grow">${esc(p.name)}</span>${(p.env || []).some(x => x.level === 'error') ? `<span class="c-red"${tipAttr('Da sistemare', (p.env || []).filter(x => x.level === 'error').map(x => x.title).join(' · '))}>⚠</span>` : ''}${waiting ? `<span class="badge amber">${waiting}</span>` : `<span class="count">${act.length}</span>`}</div>` +
         act.map(t => `<div class="row task ${t.id === selTask && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-task="${t.id}"${tipAttr(t.title, `${t.idleMin ? `Nessuna attività da ${t.idleMin} min` : STLABEL[t.st]} · ${PHASES[t.at]} · ${t.percent}%`)}><span class="dot s-${t.idleMin ? 'stop' : t.st}"></span><span class="grow">${esc(t.title)}</span><span class="pct">${t.percent}%</span></div>`).join('') +
         drafts.map(d => `<div class="row task ${d.id === selDraft && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-draft="${d.id}"${tipAttr(dtitle(d), `Specifica · ${DSTATE[d.st][0]}`)}><span class="dpen c-${DSTATE[d.st][1]}">${ICON.pen}</span><span class="grow">${esc(dtitle(d))}</span></div>`).join('') + '</div>';
     }).join('');
@@ -264,12 +265,12 @@
   // ---------- Panoramica di un progetto ----------
   function overviewView(p) {
     const act = active(p), by = s => act.filter(t => t.st === s);
-    const inbox = inboxItems(p.repo);
+    const inbox = inboxItems(p.repo).filter(x => x.kind !== 'env'); // l'ambiente ha già la sua scheda in cima
     const working = by('run');
     const recent = p.tasks.filter(t => t.st === 'merged').sort((a, b) => (b.mergedAt || 0) - (a.mergedAt || 0)).slice(0, 5);
     const drafts = (p.drafts || []).filter(d => d.st !== 'task');
-    if (!act.length && !drafts.length && !recent.length) return emptyProject(p);
-    return `<div class="hero">${ring(p.percent, 84, 8)}<div class="hstats">
+    if (!act.length && !drafts.length && !recent.length) return envPanel(p) + emptyProject(p);
+    return `${envPanel(p)}<div class="hero">${ring(p.percent, 84, 8)}<div class="hstats">
         <div><b>${act.length}</b><span>task attive</span></div><div><b class="c-blue">${working.length}</b><span>al lavoro</span></div>
         <div><b class="c-amber">${inbox.filter(x => x.color === 'amber').length}</b><span>aspettano te</span></div><div><b class="c-green">${by('done').length}</b><span>pronte da unire</span></div>
         <div><b>${p.links.filter(l => l.kind === 'overlap').length}</b><span${tipAttr('Sovrapposizioni', 'Coppie di task che toccano gli stessi file.')}>sovrapposizioni</span></div>
@@ -291,6 +292,18 @@
       <div class="small" style="margin-top:6px"><span class="c-blue">${esc(PHASES[t.at])}</span> · ${esc(t.now || t.state)}</div>
       ${t.idleMin ? `<div class="small c-red" style="margin-top:4px">⚠ Nessuna attività da ${t.idleMin} min: guarda il terminale</div>` : t.live ? `<div class="small muted ell" style="margin-top:4px">${liveLine(t.live)} <span class="faint">· ${agoS(t.live.lastAt)}</span></div>` : ''}
       ${t.todo.length ? `<div class="muted small" style="margin-top:4px">${done} di ${t.todo.length} punti del piano fatti${t.todo.find(x => !x.done) ? ` · prossimo: ${esc(t.todo.find(x => !x.done).text)}` : ''}</div>` : ''}</div>`;
+  }
+  // «Prima di cominciare»: cosa manca nell'ambiente, con il comando per sistemarlo.
+  function envPanel(p) {
+    const list = p.env || [];
+    if (!list.length) return '';
+    const err = list.some(x => x.level === 'error');
+    return `<div class="panel env ${err ? 'err' : ''}"><div class="envh"><h4>${err ? 'Prima di cominciare' : 'Da sistemare'}</h4><button class="btn small" data-act="envRecheck"${tipAttr('Ricontrolla', 'Rilegge i plugin di Claude Code e la versione di git.')}>↻ Ricontrolla</button></div>
+      ${list.map(e => `<div class="envi ${e.level}"><span class="envk">${e.level === 'error' ? '✕' : '!'}</span><div class="grow"><b>${esc(e.title)}</b><div class="muted small">${esc(e.text)}</div>
+        ${e.fix ? `<div class="small" style="margin-top:4px">${esc(e.fix)}</div>` : ''}
+        ${(e.copy || []).map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">Copia</button></div>`).join('')}
+        ${e.copy && e.copy.length > 1 ? `<button class="btn small" data-copy="${esc(e.copy.join('\n'))}" style="margin-top:4px">Copia tutti</button>` : ''}
+        ${e.action ? `<button class="btn small primary" data-act="${e.action}" style="margin-top:6px">Imposta…</button>` : ''}</div></div>`).join('')}</div>`;
   }
   function emptyProject(p) {
     return `<div class="empty"><h2>Nessuna task in ${esc(p.name)}</h2>Comincia da una specifica: scrivi cosa vuoi, anche in una riga. Maat Studio:<ol>
@@ -944,6 +957,7 @@
     if (T.closest('[data-report]')) return send('action', { action: 'report', project: proj() ? proj().repo : '' });
     if (T.closest('[data-rules]') && proj()) { const pr = proj(); return promptModal('Regole del progetto', 'Una per riga. Valgono per tutte le prossime specifiche di questo progetto. Lascia vuoto per toglierle.', 'Salva', v => act('setRules', null, { text: v }, pr.repo), pr.rules || '- ', true); }
     if (T.closest('[data-palette]')) return openPalette();
+    const cp = T.closest('[data-copy]'); if (cp) return send('action', { action: 'copy', project: selProject, arg: { text: cp.dataset.copy } });
     if (T.closest('[data-resume-all]')) return send('action', { action: 'resumeAll', project: '' });
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }
     const sy = T.closest('[data-say-send]'); if (sy) return saySend(sy.dataset.saySend);
@@ -952,6 +966,7 @@
       selProject = ir.dataset.project;
       if (ir.dataset.goTask) { selTask = ir.dataset.goTask; view = 'flow'; const t = task(selTask); dtab = t && t.st === 'you' ? 'questions' : 'summary'; }
       else if (ir.dataset.goDraft) { selDraft = ir.dataset.goDraft; view = 'draft'; }
+      else view = 'overview';
       return render();
     }
     const a = T.closest('[data-act]');

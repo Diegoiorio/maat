@@ -9,6 +9,7 @@ const M = require('./lib/model');
 const A = require('./lib/actions');
 const S = require('./lib/studio');
 const R = require('./lib/report');
+const E = require('./lib/env');
 const Q = require('./media/specq');
 
 const PROJECTS_KEY = 'maatStudio.projects';
@@ -59,6 +60,14 @@ async function removeProject(repo) {
   const list = ctx.globalState.get(PROJECTS_KEY, []).filter(p => path.normalize(p).toLowerCase() !== path.normalize(repo).toLowerCase());
   await ctx.globalState.update(PROJECTS_KEY, list);
   await refresh({ simulate: true });
+}
+
+// Controllo dell'ambiente: Maat, git, claude, comando dei test. Solo letture.
+async function envChecks(p) {
+  const maat = E.maatFor(p.repo);
+  const committed = maat.scope === 'project' ? await E.maatCommitted(p.repo, p.base, G.git) : undefined;
+  const cp = claudeExecutable();
+  return E.checks({ maat, maatCommitted: committed, git: await E.gitVersion(), claude: { path: cp, found: E.claudeFound(cp) }, testCommand: p.testCommand });
 }
 
 // ---------------- Claude nei terminali ----------------
@@ -163,6 +172,7 @@ async function doRefresh({ simulate = false, select = null } = {}) {
       if (!doSim && prev) p.sim = prev.sim;
       await track(p);
       p.running = [...runningTests].filter(k => k.startsWith(p.repo + '|')).map(k => k.split('|')[1]);
+      p.env = await envChecks(p).catch(e => { out.appendLine(`Controllo dell'ambiente: ${e.message}`); return []; });
       projects.push(p);
     } catch (e) {
       out.appendLine(`Errore leggendo ${repo}: ${e.message}`);
@@ -412,6 +422,8 @@ async function onMessage(m) {
     case 'draftDelete': return draftDelete(m.project, a.id);
     case 'answers': return sendAnswers(m.project, a);
     case 'setTestCommand': return setTestCommand(m.project);
+    case 'copy': await vscode.env.clipboard.writeText(String(a.text || '')); post({ type: 'toast', text: 'Copiato: incollalo in un terminale' }); return;
+    case 'envRecheck': E._reset(); return refresh();
   }
   const { p, t } = findTask(m.project, m.id);
   if (!t) throw new A.UserError('La task non esiste più');

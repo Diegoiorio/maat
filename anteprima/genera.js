@@ -186,6 +186,10 @@ async function events(repo, list) {
   const p = await M.collectProject(repo, { alive });
   const p2 = await M.collectProject(repo2, { alive });
   p.running = []; p2.running = [];
+  // ambiente: il primo progetto è a posto; nel secondo Maat è installato solo per un'altra cartella
+  const E = require('../extension/lib/env');
+  p.env = E.checks({ maat: { version: '2.1.0', scope: 'user' }, git: '2.45.1', claude: { path: 'claude', found: null }, testCommand: p.testCommand });
+  p2.env = E.checks({ maat: { version: null, others: [{}] }, git: '2.45.1', claude: { path: 'claude', found: null }, testCommand: p2.testCommand });
   const data = { projects: [p, p2], busy: null };
   const html = `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Maat Studio — anteprima con dati veri</title>
 <link rel="stylesheet" href="../extension/media/panel.css"></head><body>

@@ -535,3 +535,16 @@ a.tlink:hover { text-decoration: underline; }
 .mk.green { color: var(--green); } .mk.red { color: var(--red); } .mk.done { color: var(--green); font-weight: 700; } .mk.merged { color: var(--green); font-size: 12px; } .mk.removed { color: var(--faint); }
 .dtot { text-align: right; white-space: nowrap; }
 .dlegend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; }
+
+/* Prima di cominciare */
+.panel.env { margin: 0 0 14px; border-color: rgba(227,160,8,.45); }
+.panel.env.err { border-color: rgba(248,81,73,.55); background: linear-gradient(180deg, rgba(248,81,73,.07), transparent 60%); }
+.envh { display: flex; align-items: center; justify-content: space-between; }
+.envh h4 { margin: 0; }
+.envi { display: flex; gap: 10px; padding: 10px 0 4px; border-top: 1px solid var(--line); margin-top: 8px; }
+.envi:first-of-type { border-top: 0; }
+.envk { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex: none; }
+.envi.error .envk { background: var(--red); color: #1b0505; }
+.envi.warn .envk { background: var(--amber); color: #1b1300; }
+.cmdrow { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.cmdrow code { flex: 1; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 11.5px; overflow-x: auto; white-space: nowrap; }

@@ -44,7 +44,7 @@ function fakeVscode(repo, answers) {
     },
     commands: { registerCommand: (id, fn) => { vscode._cmds[id] = fn; return { dispose() {} }; }, executeCommand: async (...a) => { executed.push(a); } },
     extensions: { getExtension: () => undefined },
-    env: { openExternal: async u => executed.push(['openExternal', u.toString()]) },
+    env: { openExternal: async u => executed.push(['openExternal', u.toString()]), clipboard: { writeText: async t => executed.push(['clipboard', t]) } },
     _cmds: {},
   };
   return { vscode, posted, terminals, executed, shown, send: m => onMsg(m) };

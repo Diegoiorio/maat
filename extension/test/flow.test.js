@@ -15,6 +15,8 @@ const last = f => f.posted.filter(m => m.type === 'model').pop().data;
 
 test('specifiche: domande, risposte dal pannello, task dalla specifica, test, messaggi a Claude', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-flow-'));
+  const claudeHome = path.join(root, 'claude-home'); fs.mkdirSync(claudeHome);
+  process.env.MAAT_STUDIO_CLAUDE_HOME = claudeHome;
   const repo = path.join(root, 'negozio');
   fs.mkdirSync(repo);
   sh(root, 'init', '-q', '-b', 'main', repo);
@@ -34,7 +36,15 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     await f.send({ type: 'ready' });
     await refresh();
 
-
+    // 0. ambiente: Maat manca (cartella di Claude finta e vuota), poi c'è; il comando si copia
+    let env = last(f).projects[0].env.map(e => `${e.level}:${e.key}`);
+    assert.deepStrictEqual(env, ['error:maat', 'warn:tests']);
+    fs.mkdirSync(path.join(claudeHome, 'plugins'));
+    fs.writeFileSync(path.join(claudeHome, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'maat@maat': [{ scope: 'user', version: '2.1.0' }] } }));
+    await f.send({ type: 'action', action: 'envRecheck', project: repo });
+    assert.deepStrictEqual(last(f).projects[0].env.map(e => e.key), ['tests'], 'ricontrollato: Maat c\'è');
+    await f.send({ type: 'action', action: 'copy', project: repo, arg: { text: 'claude plugin install maat@maat' } });
+    assert.deepStrictEqual(f.executed.pop(), ['clipboard', 'claude plugin install maat@maat']);
 
     // 1. bozza salvata dal pannello
     await f.send({ type: 'saveDraft', project: repo, tmp: 'n1', draft: { kind: 'guided', fields: { title: 'Coupon una volta sola' } } });

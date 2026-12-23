@@ -1,0 +1,108 @@
+'use strict';
+// Controllo dell'ambiente: ci sono Maat (e in che versione), claude, un git abbastanza recente e il comando dei test?
+// Legge soltanto: l'elenco dei plugin di Claude Code e `git --version`. Non installa e non cambia niente.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFile } = require('child_process');
+
+const MAAT_MIN = '2.1.0'; // /maat:spec e lo stato completo
+const MAAT_PHASES = '2.0.2'; // solo le fasi
+const GIT_MIN = '2.38.0'; // git merge-tree --write-tree
+const INSTALL = ['claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.1.0 --scope project', 'claude plugin install maat@maat --scope project'];
+
+function configDir() { return process.env.MAAT_STUDIO_CLAUDE_HOME || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'); }
+
+function cmpVer(a, b) {
+  const x = String(a || '0').split(/[.+-]/).map(n => parseInt(n, 10) || 0), y = String(b || '0').split(/[.+-]/).map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return 0;
+}
+
+const same = (a, b) => path.resolve(a).replace(/[\\/]+$/, '').toLowerCase() === path.resolve(b).replace(/[\\/]+$/, '').toLowerCase();
+
+let cache = { file: '', mtime: -1, data: null };
+function installedPlugins(base) {
+  const file = path.join(base || configDir(), 'plugins', 'installed_plugins.json');
+  let st; try { st = fs.statSync(file); } catch { return {}; }
+  if (cache.file !== file || cache.mtime !== st.mtimeMs) {
+    let data = {};
+    try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); data = (j && typeof j.plugins === 'object' && j.plugins) || {}; } catch { data = {}; }
+    cache = { file, mtime: st.mtimeMs, data };
+  }
+  return cache.data;
+}
+
+// Maat per un progetto: l'installazione per l'utente vale ovunque; quella di progetto o locale solo nella sua cartella.
+// Ritorna { version, scope, where } della migliore, oppure { others: [...] } se c'è soltanto altrove.
+function maatFor(repo, base) {
+  const plugins = installedPlugins(base);
+  const found = [], others = [];
+  for (const [key, list] of Object.entries(plugins)) {
+    if (!/^maat@/i.test(key) || !Array.isArray(list)) continue;
+    for (const e of list) {
+      if (!e || typeof e !== 'object') continue;
+      const scope = e.scope || 'user';
+      if (scope === 'user' || (e.projectPath && same(e.projectPath, repo))) found.push({ version: e.version || '', scope, where: e.projectPath || '' });
+      else if (e.projectPath) others.push({ version: e.version || '', scope, where: e.projectPath });
+    }
+  }
+  found.sort((a, b) => cmpVer(b.version, a.version) || (a.scope === 'user' ? -1 : 1));
+  return found.length ? found[0] : { version: null, others };
+}
+
+let gitVer = null;
+function gitVersion() {
+  if (gitVer) return gitVer;
+  gitVer = new Promise(resolve => execFile('git', ['--version'], { windowsHide: true }, (err, stdout) => {
+    const m = /(\d+\.\d+(?:\.\d+)?)/.exec(String(stdout || ''));
+    resolve(err || !m ? null : m[1]);
+  }));
+  return gitVer;
+}
+
+// Pura, per i test. in: { maat, maatCommitted, git, claude: { path, found }, testCommand }
+// Ritorna i problemi, dal più grave: { key, level: 'error'|'warn', title, text, fix?, copy? }.
+function checks(input) {
+  const out = [];
+  const m = input.maat || {};
+  if (!m.version) {
+    const elsewhere = (m.others || []).length;
+    out.push({
+      short: 'Maat manca', key: 'maat', level: 'error', title: 'Maat non è installato per questo progetto',
+      text: elsewhere ? `Claude Code ha Maat solo per un'altra cartella. Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano.` : 'Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano.',
+      fix: 'Dalla cartella del progetto, in un terminale (poi committa .claude/settings.json, così lo trovano anche i worktree delle task):',
+      copy: INSTALL,
+    });
+  } else {
+    if (cmpVer(m.version, MAAT_PHASES) < 0) out.push({ short: 'Maat da aggiornare', key: 'maat-old', level: 'error', title: `Maat ${m.version} è troppo vecchio`, text: `Il pannello legge lo stato scritto da Maat ${MAAT_PHASES} o successivo: con questa versione le task restano ferme sulla prima fase.`, fix: 'Aggiorna il plugin Maat dal menu /plugin di Claude Code.' });
+    else if (cmpVer(m.version, MAAT_MIN) < 0) out.push({ key: 'maat-old', level: 'warn', title: `Maat ${m.version}: manca /maat:spec`, text: `Le specifiche con le domande di Claude, il piano, i test e il riepilogo nel pannello chiedono Maat ${MAAT_MIN}.`, fix: 'Aggiorna il plugin Maat dal menu /plugin di Claude Code.' });
+    if (m.scope === 'local') out.push({ key: 'maat-scope', level: 'warn', title: 'Maat è installato solo in locale', text: 'L\'installazione locale non entra in git: nei worktree delle task Claude Code potrebbe non trovarlo.', fix: 'Installalo per il progetto e committa .claude/settings.json:', copy: INSTALL });
+    else if (m.scope === 'project' && input.maatCommitted === false) out.push({ key: 'maat-scope', level: 'warn', title: '.claude/settings.json non è nel commit', text: 'Maat è attivato per il progetto, ma i worktree delle task nascono dall\'ultimo commit: lì Claude Code non lo vedrebbe.', fix: 'Committa .claude/settings.json nel ramo principale.' });
+  }
+  if (input.git === null) out.push({ short: 'git non risponde', key: 'git', level: 'error', title: 'git non risponde', text: 'Senza git non ci sono rami, worktree né unioni.', fix: 'Installa git e riapri VS Code.' });
+  else if (input.git && cmpVer(input.git, GIT_MIN) < 0) out.push({ key: 'git', level: 'warn', title: `git ${input.git} è vecchio`, text: `La simulazione delle unioni chiede git ${GIT_MIN.replace(/\.0$/, '')} o successivo.`, fix: 'Aggiorna git.' });
+  const c = input.claude || {};
+  if (c.found === false) out.push({ short: 'claude non trovato', key: 'claude', level: 'error', title: 'Non trovo claude', text: `Ho cercato «${c.path}».`, fix: 'Installa l\'estensione Claude Code, oppure indica il percorso in maatStudio.claudePath.' });
+  if (!input.testCommand) out.push({ key: 'tests', level: 'warn', title: 'Nessun comando per i test', text: 'Senza, il pannello non può eseguire i test delle task né saltare quelle rosse quando unisce.', fix: 'Indicalo nelle impostazioni del progetto (per esempio npm test).', action: 'setTestCommand' });
+  return out.sort((a, b) => (a.level === 'error' ? 0 : 1) - (b.level === 'error' ? 0 : 1));
+}
+
+// Il ramo principale ha .claude/settings.json con Maat attivato? (I worktree delle task nascono da lì.)
+const committedCache = new Map();
+async function maatCommitted(repo, base, gitFn) {
+  const k = repo + '|' + base, c = committedCache.get(k);
+  if (c && Date.now() - c.at < 60000) return c.v;
+  let v = false;
+  try { const r = await gitFn(repo, ['show', `${base}:.claude/settings.json`], { allowFail: true }); v = r.code === 0 && /"maat@[^"]*"\s*:\s*true/.test(r.stdout); } catch { v = false; }
+  committedCache.set(k, { at: Date.now(), v });
+  return v;
+}
+
+function claudeFound(p) {
+  if (!p) return false;
+  if (path.isAbsolute(p)) return fs.existsSync(p);
+  return null; // un nome nudo: lo cerca il sistema, non si sa
+}
+
+module.exports = { checks, maatFor, maatCommitted, installedPlugins, gitVersion, cmpVer, claudeFound, MAAT_MIN, GIT_MIN, _reset() { cache = { file: '', mtime: -1, data: null }; gitVer = null; committedCache.clear(); } };
