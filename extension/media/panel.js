@@ -260,7 +260,7 @@
       ${rows.map(r => `<div class="nrow ${r.t && r.t.idleMin ? 'idle' : ''}" ${r.go} data-project="${esc(r.p.repo)}">
         <span class="pulse ${r.L && Date.now() - r.L.lastAt < 90000 ? 'on' : ''} ${r.t && r.t.idleMin ? 'red' : ''}"></span>
         <div class="grow"><div class="nh"><b class="ell">${esc(r.title)}</b><span class="faint small">· ${esc(r.p.name)} · ${esc(r.sub)}</span>${r.t ? `<span class="grow"></span>${bar(r.t.percent, 'sm')}<span class="pct">${r.t.percent}%</span>` : ''}</div>
-          <div class="nl small ell">${r.t && r.t.idleMin ? `<span class="c-red">⚠ Nessuna attività da ${r.t.idleMin} min: guarda il terminale</span>` : r.L ? `${liveLine(r.L)} <span class="faint">· ${agoS(r.L.lastAt)}</span>` : `<span class="muted">${esc(r.t ? (r.t.now || r.t.state) : 'Claude legge e prepara')}</span>`}</div></div></div>`).join('')}</div>`;
+          <div class="nl small ell">${r.t && r.t.idleMin ? `<span class="c-red">⚠ Nessuna attività da ${r.t.idleMin} min: guarda il terminale</span>` : r.L ? `${liveLine(r.L)} <span class="faint">· ${agoS(r.L.lastAt)}</span>${r.L.contextPct >= 85 ? ` <span class="c-amber"${tipAttr('Contesto quasi pieno', `${r.L.contextPct}% della finestra. Claude Code sta per compattare la conversazione e può perdere dettagli del piano.`)}>· contesto ${r.L.contextPct}%</span>` : ''}` : `<span class="muted">${esc(r.t ? (r.t.now || r.t.state) : 'Claude legge e prepara')}</span>`}</div></div></div>`).join('')}</div>`;
   }
   function projectCard(p) {
     const act = active(p), by = s => act.filter(t => t.st === s).length;
