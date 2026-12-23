@@ -74,6 +74,12 @@
         "title": "Aggiorna",
         "category": "Maat Studio",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "maatStudio.report",
+        "title": "Resoconto della giornata",
+        "category": "Maat Studio",
+        "icon": "$(output)"
       }
     ],
     "menus": {

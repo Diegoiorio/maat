@@ -8,6 +8,7 @@ const G = require('./lib/git');
 const M = require('./lib/model');
 const A = require('./lib/actions');
 const S = require('./lib/studio');
+const R = require('./lib/report');
 const Q = require('./media/specq');
 
 const PROJECTS_KEY = 'maatStudio.projects';
@@ -214,6 +215,14 @@ async function track(p) {
   }
 }
 
+// Il resoconto in un documento markdown nuovo, non salvato: si copia dove serve.
+async function openReport(repo) {
+  await refresh();
+  const ps = model.projects.filter(p => !repo || p.repo === repo);
+  const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: R.report(ps) });
+  await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.Beside });
+}
+
 // Riprende tutte le sessioni chiuse: dopo un riavvio di VS Code, un clic invece di uno per task.
 async function resumeAll(repo) {
   let n = 0;
@@ -341,6 +350,7 @@ async function onMessage(m) {
     case 'createTask': return startTask(m.project, { request: a.request, mode: a.mode, depth: a.depth, ...startOpts(a) });
     case 'specStart': return specStart(m.project, a);
     case 'resumeAll': return resumeAll(m.project || null);
+    case 'report': return openReport(m.project || null);
     case 'draftToTask': return draftToTask(m.project, a);
     case 'draftResume': { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: !alive('d:' + d.id) }); return refresh(); }
     case 'draftTerminal': { const t = alive('d:' + a.id); if (t) t.show(); else { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: true }); } return; }
@@ -694,6 +704,7 @@ function activate(context) {
     vscode.commands.registerCommand('maatStudio.open', sel => openPanel(sel)),
     // Pannello nuovo: lo script non è ancora pronto, l'editor si apre al suo «ready». Pannello già aperto: subito.
     vscode.commands.registerCommand('maatStudio.newTask', () => { const had = !!panel; openPanel(); if (had) post({ type: 'newSpec' }); else panel._newSpec = true; }),
+    vscode.commands.registerCommand('maatStudio.report', () => openReport()),
     vscode.commands.registerCommand('maatStudio.inbox', () => openPanel({ project: '*', view: 'inbox' })),
     vscode.commands.registerCommand('maatStudio.addProject', () => addProject().catch(showError)),
     vscode.commands.registerCommand('maatStudio.removeProject', it => it && it.repo && removeProject(it.repo)),

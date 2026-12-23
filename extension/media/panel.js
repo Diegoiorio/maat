@@ -140,7 +140,27 @@
         else if (d.st === 'stop') out.push({ p, kind: 'dstop', pri: 2, title: dtitle(d), text: 'La sessione di Claude si è chiusa', draft: d.id, btn: 'Riprendi', color: 'red' });
       }
     }
-    return out.sort((a, b) => a.pri - b.pri);
+    // A parità di urgenza, prima chi aspetta da più tempo.
+    for (const it of out) it.since = waitingSince(it);
+    return out.sort((a, b) => a.pri - b.pri || (a.since || Infinity) - (b.since || Infinity));
+  }
+  // Da quando aspetta: l'ultimo passaggio nello stato attuale, dalla cronologia.
+  function waitingSince(it) {
+    const x = it.task ? task(it.task) : draft(it.draft);
+    if (!x) return null;
+    const want = { question: 'waiting', dquestion: 'waiting', merge: 'done', dready: 'done', stop: 'stopped' }[it.kind];
+    const ev = [...(x.events || [])].reverse().find(e => e.type === 'status' && (e.state === want || (want === 'done' && e.step === 'done')));
+    return ev ? ev.at : x.updated || x.created || null;
+  }
+  function nextMove(items) {
+    const it = items[0];
+    if (!it) return `<div class="nextmove calm-nm"><div class="nmk">Prossima mossa</div><div class="nmt">Niente da fare per te</div><div class="muted small">Claude lavora da solo: quando servi, arriva una notifica.</div></div>`;
+    const why = { question: 'Claude è fermo finché non rispondi', dquestion: 'La specifica non va avanti senza le tue risposte', merge: 'È pronta: unirla libera la strada alle altre', dready: 'Rileggila e falla diventare una task', stop: 'La sessione è ferma', idle: 'Forse aspetta un permesso nel terminale', tests: 'I test sono rossi', dstop: 'La sessione è ferma' }[it.kind] || '';
+    return `<div class="nextmove k-${it.color}" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
+      <div class="nmk">Prossima mossa${items.length > 1 ? ` <span class="faint">· poi altre ${items.length - 1}</span>` : ''}</div>
+      <div class="nmt ell">${esc(it.title)}</div>
+      <div class="small muted">${esc(why)}${it.since ? ` · da ${dur(Date.now() - it.since)}` : ''}</div>
+      <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"` : `data-open="1"`}>${esc(it.btn)} →</button></div>`;
   }
   const KIND_LABEL = { idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica' };
   function inboxRow(it, showProject) {
@@ -161,7 +181,7 @@
       const act = active(p), waiting = inboxItems(p.repo).filter(x => x.color === 'amber').length;
       const drafts = (p.drafts || []).filter(d => d.st !== 'task');
       return `<div class="proj"><div class="row ${p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}"${tipAttr(p.name, `${act.length} task attive${waiting ? `, ${waiting} aspettano te` : ''}${p.percent != null ? `, completamento ${p.percent}%` : ''}`, p.repo)}>${ring(p.percent, 22, 3)}<span class="grow">${esc(p.name)}</span>${waiting ? `<span class="badge amber">${waiting}</span>` : `<span class="count">${act.length}</span>`}</div>` +
-        act.map(t => `<div class="row task ${t.id === selTask && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-task="${t.id}"${tipAttr(t.title, `${STLABEL[t.st]} · ${PHASES[t.at]} · ${t.percent}%`)}><span class="dot s-${t.st}"></span><span class="grow">${esc(t.title)}</span><span class="pct">${t.percent}%</span></div>`).join('') +
+        act.map(t => `<div class="row task ${t.id === selTask && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-task="${t.id}"${tipAttr(t.title, `${t.idleMin ? `Nessuna attività da ${t.idleMin} min` : STLABEL[t.st]} · ${PHASES[t.at]} · ${t.percent}%`)}><span class="dot s-${t.idleMin ? 'stop' : t.st}"></span><span class="grow">${esc(t.title)}</span><span class="pct">${t.percent}%</span></div>`).join('') +
         drafts.map(d => `<div class="row task ${d.id === selDraft && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-draft="${d.id}"${tipAttr(dtitle(d), `Specifica · ${DSTATE[d.st][0]}`)}><span class="dpen c-${DSTATE[d.st][1]}">${ICON.pen}</span><span class="grow">${esc(dtitle(d))}</span></div>`).join('') + '</div>';
     }).join('');
     h += `<button class="btn small add" data-act="addProject"${tipAttr('Aggiungi progetto', 'Scegli la cartella di un repository git. Le sue task compariranno qui.')}>+ Progetto</button>`;
@@ -175,13 +195,13 @@
     let h;
     if (!p) {
       h = `<div class="top"><h1>${view === 'inbox' ? 'Da fare per te' : 'Tutti i progetti'}</h1><span class="sub">${view === 'inbox' ? 'In ordine di urgenza, in tutti i progetti' : plural(projects().length, 'progetto', 'progetti')}</span><span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
-        <button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button>${projects().length ? `<button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button>` : ''}</div>`;
+        <button class="btn ghost" data-report${tipAttr('Resoconto', 'Cosa è stato unito oggi, cosa è fatto, al lavoro o in attesa, in un documento markdown da copiare.')}>≡ Resoconto</button><button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button>${projects().length ? `<button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button>` : ''}</div>`;
     } else {
       const nd = (p.drafts || []).filter(d => d.st !== 'task').length, ny = inboxItems(p.repo).length;
       h = `<div class="top has2"><h1>${esc(p.name)}</h1><span class="sub mono"${tipAttr('Cartella e ramo principale', '', p.repo)}>${esc(p.base)}</span>
         ${p.percent != null ? `<span class="ptot"${tipAttr('Completamento del progetto', 'Media delle task registrate: le fasi pesano 15 piano, 45 codice e test, 20 revisione, 15 prova reale, 5 registro. Unite e fatte contano 100.')}>${bar(p.percent)}<b>${p.percent}%</b></span>` : ''}
         <span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
-        <button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button><button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button></div>
+        <button class="btn ghost" data-report${tipAttr('Resoconto', 'Cosa è stato unito oggi, cosa è fatto, al lavoro o in attesa, in un documento markdown da copiare.')}>≡ Resoconto</button><button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button><button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button></div>
         <div class="top2"><div class="tabs" id="tabs">${TABS.map(([v, l, tip]) => `<button data-v="${v}" class="${view === v || (v === 'specs' && (view === 'studio' || view === 'draft')) ? 'on' : ''}"${tipAttr(l, tip)}>${l}${v === 'specs' && nd ? ` <span class="badge">${nd}</span>` : ''}${v === 'overview' && ny ? ` <span class="badge amber">${ny}</span>` : ''}</button>`).join('')}</div></div>`;
     }
     setHTML(document.getElementById('head'), h);
@@ -201,7 +221,7 @@
     return `<div class="hero">${ring(pct, 84, 8)}<div class="hstats">
         <div><b>${act.length}</b><span>task attive</span></div><div><b class="c-blue">${by('run')}</b><span>al lavoro</span></div>
         <div><b class="c-amber">${inbox.filter(x => x.color === 'amber').length}</b><span>aspettano te</span></div><div><b class="c-green">${by('done')}</b><span>pronte da unire</span></div>
-        <div><b>${mergedToday}</b><span>unite oggi</span></div></div></div>
+        <div><b>${mergedToday}</b><span>unite oggi</span></div></div>${nextMove(inbox)}</div>
       <div class="cols2 home2"><div class="stack">${nowPanel(ps)}<div class="panel"><h4>Da fare per te${inbox.length ? ` · ${inbox.length}` : ''}</h4>${inbox.length ? inbox.slice(0, 6).map(it => inboxRow(it, true)).join('') + (inbox.length > 6 ? `<button class="btn small" data-nav="inbox">Tutte (${inbox.length})</button>` : '') : '<div class="calm">Niente da fare: Claude non aspetta nessuna risposta.</div>'}</div></div>
         <div class="panel scrolly"><h4>Attività recente</h4>${events.length ? timeline(events, true) : '<div class="muted">Ancora nulla.</div>'}</div></div>
       <h3 class="sect">Progetti</h3><div class="pgrid">${ps.map(projectCard).join('')}</div>`;
@@ -252,7 +272,7 @@
         <div><b>${act.length}</b><span>task attive</span></div><div><b class="c-blue">${working.length}</b><span>al lavoro</span></div>
         <div><b class="c-amber">${inbox.filter(x => x.color === 'amber').length}</b><span>aspettano te</span></div><div><b class="c-green">${by('done').length}</b><span>pronte da unire</span></div>
         <div><b>${p.links.filter(l => l.kind === 'overlap').length}</b><span${tipAttr('Sovrapposizioni', 'Coppie di task che toccano gli stessi file.')}>sovrapposizioni</span></div>
-        <div><b>${p.tasks.reduce((n, t) => n + (t.adds || 0), 0)}<small class="c-green"> +</small> ${p.tasks.reduce((n, t) => n + (t.dels || 0), 0)}<small class="c-red"> −</small></b><span>righe cambiate</span></div></div></div>
+        <div><b>${p.tasks.reduce((n, t) => n + (t.adds || 0), 0)}<small class="c-green"> +</small> ${p.tasks.reduce((n, t) => n + (t.dels || 0), 0)}<small class="c-red"> −</small></b><span>righe cambiate</span></div></div>${nextMove(inbox)}</div>
       ${inbox.length ? `<div class="panel" style="margin-top:14px"><h4>Ti aspettano · ${inbox.length}</h4>${inbox.map(it => inboxRow(it, false)).join('')}</div>` : ''}
       <div class="cols2">
         <div class="panel"><h4>Al lavoro adesso</h4>${working.length ? working.map(workCard).join('') : '<div class="muted">Nessuna task al lavoro.</div>'}</div>
@@ -879,11 +899,12 @@
       const sf = T.closest('[data-send-form]'); if (sf) return sendForm(sf.dataset.sendForm);
     }
     if (T.closest('[data-spreview]') && studio) { studio.preview = !studio.preview; persist(); return rerenderMain(); }
+    if (T.closest('[data-report]')) return send('action', { action: 'report', project: proj() ? proj().repo : '' });
     if (T.closest('[data-palette]')) return openPalette();
     if (T.closest('[data-resume-all]')) return send('action', { action: 'resumeAll', project: '' });
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }
     const sy = T.closest('[data-say-send]'); if (sy) return saySend(sy.dataset.saySend);
-    const ir = T.closest('.irow, .nrow');
+    const ir = T.closest('.irow, .nrow, .nextmove');
     if (ir && (T.closest('[data-open]') || !T.closest('button'))) {
       selProject = ir.dataset.project;
       if (ir.dataset.goTask) { selTask = ir.dataset.goTask; view = 'flow'; const t = task(selTask); dtab = t && t.st === 'you' ? 'questions' : 'summary'; }
@@ -953,6 +974,7 @@
     items.push({ g: 'Azioni', label: 'Da fare per te', hint: 'i', icon: '!', run: () => goTo({ project: '*', view: 'inbox' }) });
     items.push({ g: 'Azioni', label: 'Tutti i progetti', hint: 'h', icon: '⌂', run: () => goTo({ project: '*', view: 'home' }) });
     if (stopped) items.push({ g: 'Azioni', label: `Riprendi tutte le sessioni chiuse (${stopped})`, icon: '▶', run: () => send('action', { action: 'resumeAll', project: '' }) });
+    items.push({ g: 'Azioni', label: 'Resoconto della giornata', sub: 'unite, fatte, al lavoro, in attesa: in markdown', icon: '≡', run: () => send('action', { action: 'report', project: proj() ? proj().repo : '' }) });
     items.push({ g: 'Azioni', label: 'Aggiungi un progetto', icon: '+', run: () => act('addProject') });
     const t = selTask && task(selTask);
     if (t && view !== 'home') {
