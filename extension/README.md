@@ -42,6 +42,8 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
 - **Una alla volta.** Premi Spazio: le cose che aspettano te arrivano in fila, una per schermata, con quello che
   serve per sbrigarle lì (il modulo delle risposte, i controlli prima di unire, la specifica da approvare). ← → per
   spostarti, Esc per uscire.
+- **Task, in tutti i progetti.** I numeri della home (attive, al lavoro, da unire, unite oggi) si cliccano: aprono la
+  lista delle task filtrata per stato. Le ferme dicono da quanto, quelle in attesa dicono quale task aspettano.
 - **Prossima mossa.** In cima alla home, la cosa più utile da fare adesso: rispondere, unire, riprendere.
 - **Resoconto.** Un markdown della giornata, per una riunione o un passaggio di consegne: unite, da unire, al lavoro,
   domande aperte, specifiche e tempo.

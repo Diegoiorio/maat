@@ -26,6 +26,7 @@
     branch: '<svg class="i" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="5" r="1.6"/><path d="M4 5v6M12 6.6c0 3-5 2.5-7.5 4.6"/></svg>',
     clock: '<svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>',
     home: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 7.5 8 3l5.5 4.5M4 6.5V13h8V6.5"/></svg>',
+    list: '<svg class="i" viewBox="0 0 16 16"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5"/></svg>',
     inbox: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5 4 3.5h8l1.5 6v3.5h-11z"/></svg>',
     pen: '<svg class="i" viewBox="0 0 16 16"><path d="M3 13l1-3.5L10.5 3 13 5.5 6.5 12zM9.5 4l2.5 2.5"/></svg>',
     spark: '<svg class="i" viewBox="0 0 16 16"><path d="M8 2v3M8 11v3M2 8h3M11 8h3M4 4l2 2M10 10l2 2M12 4l-2 2M6 10l-2 2"/></svg>',
@@ -39,6 +40,7 @@
   let view = saved.view || 'home', selProject = saved.selProject || '*', selTask = saved.selTask || null, selDraft = saved.selDraft || null, dtab = saved.dtab || 'summary';
   let studio = saved.studio || null;           // editor della specifica aperto
   let actFilter = 'all';
+  let tasksFilter = saved.tasksFilter || 'active'; // lista delle task di tutti i progetti
   const forms = saved.forms || {};             // risposte in corso, per «task:<id>» o «draft:<id>»
   const files = {};                            // file tracciati per progetto, per il campo «Dove»
   let hits = [];
@@ -60,7 +62,7 @@
   let awayFrom = saved.awayFrom || (saved.lastActive && Date.now() - saved.lastActive > AWAY_MIN ? saved.lastActive : null);
   let awayTo = saved.awayTo || (awayFrom ? Date.now() : null); // il riassunto si ferma al ritorno
   let hiddenAt = null;
-  const persist = () => vscode.setState({ view, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo });
+  const persist = () => vscode.setState({ view, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo, tasksFilter });
   const touch = () => { const n = Date.now(); if (n - lastActive > 30000) { lastActive = n; persist(); } else lastActive = n; };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
@@ -205,6 +207,7 @@
     const ps = projects();
     let h = `<div class="nav ${selProject === '*' && view === 'home' ? 'sel' : ''}" data-nav="home">${ICON.home}<span class="grow">Tutti i progetti</span></div>
       <div class="nav ${view === 'inbox' ? 'sel' : ''}" data-nav="inbox"${tipAttr('Da fare per te', 'Domande di Claude, task ferme, specifiche pronte, unioni da fare: in tutti i progetti, in ordine di urgenza.')}>${ICON.inbox}<span class="grow">Da fare per te</span>${inb ? `<span class="badge amber">${inb}</span>` : ''}</div>
+      <div class="nav ${view === 'tasks' ? 'sel' : ''}" data-tasks="${view === 'tasks' ? tasksFilter : 'active'}"${tipAttr('Task', 'Tutte le task di tutti i progetti, filtrabili per stato: al lavoro, aspettano te, da unire, ferme, unite.')}>${ICON.list}<span class="grow">Task</span></div>
       <h2>PROGETTI</h2>`;
     h += ps.map(p => {
       const act = active(p), waiting = inboxItems(p.repo).filter(x => x.color === 'amber').length;
@@ -223,7 +226,7 @@
     const p = proj();
     let h;
     if (!p) {
-      h = `<div class="top"><h1>${view === 'inbox' ? 'Da fare per te' : view === 'focus' ? 'Una alla volta' : 'Tutti i progetti'}</h1><span class="sub">${view === 'focus' ? 'Le cose che aspettano te, in ordine: rispondi, unisci, poi passa alla prossima' : view === 'inbox' ? 'In ordine di urgenza, in tutti i progetti' : plural(projects().length, 'progetto', 'progetti')}</span><span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
+      h = `<div class="top"><h1>${view === 'inbox' ? 'Da fare per te' : view === 'focus' ? 'Una alla volta' : view === 'tasks' ? 'Task' : 'Tutti i progetti'}</h1><span class="sub">${view === 'tasks' ? 'In tutti i progetti · clic su una task per aprirla' : view === 'focus' ? 'Le cose che aspettano te, in ordine: rispondi, unisci, poi passa alla prossima' : view === 'inbox' ? 'In ordine di urgenza, in tutti i progetti' : plural(projects().length, 'progetto', 'progetti')}</span><span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
         <button class="btn ghost" data-report${tipAttr('Resoconto', 'Cosa è stato unito oggi, cosa è fatto, al lavoro o in attesa, in un documento markdown da copiare.')}>≡ Resoconto</button><button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button>${projects().length ? `<button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button>` : ''}</div>`;
     } else {
       const nd = (p.drafts || []).filter(d => d.st !== 'task').length, ny = inboxItems(p.repo).length;
@@ -248,9 +251,9 @@
     const inbox = inboxItems();
     const events = ps.flatMap(p => (p.events || []).map(e => ({ ...e, p }))).sort((a, b) => b.at - a.at).slice(0, 14);
     return `${awayBanner(ps)}<div class="hero">${ring(pct, 84, 8)}<div class="hstats">
-        <div><b>${act.length}</b><span>task attive</span></div><div><b class="c-blue">${by('run')}</b><span>al lavoro</span></div>
-        <div class="hlink" data-nav="inbox"${tipAttr('Da fare per te', 'Domande, sessioni ferme, test rossi, unioni e specifiche pronte. Clic per la lista.')}><b class="c-amber">${inbox.length}</b><span>da fare per te</span></div><div><b class="c-green">${by('done')}</b><span>pronte da unire</span></div>
-        <div><b>${mergedToday}</b><span>unite oggi</span></div></div>${nextMove(inbox)}</div>
+        ${tile('active', act.length, '', 'task attive')}${tile('run', act.filter(t => tasksMatch(t, 'run')).length, 'c-blue', 'al lavoro')}
+        <div class="hlink" data-nav="inbox"${tipAttr('Da fare per te', 'Domande, sessioni ferme, test rossi, unioni e specifiche pronte. Clic per la lista.')}><b class="c-amber">${inbox.length}</b><span>da fare per te</span></div>${tile('done', by('done'), 'c-green', 'pronte da unire')}
+        ${tile('today', mergedToday, '', 'unite oggi')}</div>${nextMove(inbox)}</div>
       <div class="cols2 home2"><div class="stack">${nowPanel(ps)}<div class="panel"><h4>Da fare per te${inbox.length ? ` · ${inbox.length}` : ''}</h4>${inbox.length ? inbox.slice(0, 6).map(it => inboxRow(it, true)).join('') + (inbox.length > 6 ? `<button class="btn small" data-nav="inbox">Tutte (${inbox.length})</button>` : '') : '<div class="calm">Niente da fare: Claude non aspetta nessuna risposta.</div>'}</div></div>
         <div class="panel scrolly"><h4>Attività recente</h4>${events.length ? timeline(events, true) : '<div class="muted">Ancora nulla.</div>'}</div></div>
       ${dayChart(ps.flatMap(p => (p.events || []).map(e => ({ ...e, project: p.repo }))), { quiet: true, names: Object.fromEntries(ps.map(p => [p.repo, p.name])) })}
@@ -308,6 +311,35 @@
       <div class="fnav"><button class="btn small" data-focus-step="-1" ${focusI ? '' : 'disabled'}>← Precedente</button><span class="grow"></span><span class="faint small">← → per spostarti · Esc per uscire</span><button class="btn small" data-focus-step="1" ${focusI < items.length - 1 ? '' : 'disabled'}>Salta →</button></div></div>`;
   }
   function openFocus() { focusI = 0; focusDone = 0; selProject = '*'; view = 'focus'; render(); }
+  // Numero della home che apre la lista delle task con quel filtro.
+  function tile(f, n, cls, label) {
+    return `<div class="hlink" data-tasks="${f}"${tipAttr(label[0].toUpperCase() + label.slice(1), 'Clic per la lista, in tutti i progetti.')}><b class="${cls}">${n}</b><span>${label}</span></div>`;
+  }
+  const TFILTERS = [['active', 'Attive'], ['run', 'Al lavoro'], ['you', 'Aspettano te'], ['done', 'Da unire'], ['stuck', 'Ferme o in attesa'], ['today', 'Unite oggi'], ['merged', 'Unite']];
+  function tasksMatch(t, f) {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    if (f === 'active') return t.st !== 'merged';
+    if (f === 'run') return t.st === 'run' && !t.idleMin;
+    if (f === 'stuck') return t.st === 'stop' || t.st === 'block' || (t.st === 'run' && !!t.idleMin);
+    if (f === 'today') return t.st === 'merged' && t.mergedAt >= today.getTime();
+    return t.st === f;
+  }
+  function tasksView() {
+    const ps = projects(), many = ps.length > 1;
+    const all = ps.flatMap(p => p.tasks.map(t => ({ t, p })));
+    const n = f => all.filter(x => tasksMatch(x.t, f)).length;
+    const rank = { you: 0, stop: 1, run: 2, block: 3, done: 4, merged: 5 };
+    const list = all.filter(x => tasksMatch(x.t, tasksFilter))
+      .sort((a, b) => tasksFilter === 'today' || tasksFilter === 'merged' ? (b.t.mergedAt || 0) - (a.t.mergedAt || 0) : (rank[a.t.st] - rank[b.t.st]) || (b.t.percent - a.t.percent));
+    const chips = `<div class="chips">${TFILTERS.map(([k, l]) => `<button class="chip btnchip ${tasksFilter === k ? 'on' : ''}" data-tasks="${k}">${l} <span class="faint">${n(k)}</span></button>`).join('')}</div>`;
+    const row = ({ t, p }) => {
+      const st = t.idleMin && t.st === 'run' ? 'stop' : t.st;
+      const w = t.st === 'block' && t.waitingFor && task(t.waitingFor);
+      const what = t.st === 'merged' ? `unita ${ago(t.mergedAt)}` : t.idleMin && t.st === 'run' ? `ferma da ${t.idleMin} min` : w ? `aspetta «${w.title}»` : STLABEL[t.st];
+      return `<div class="trow click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${st}"></span><span class="grow ell"><b>${esc(t.title)}</b>${many ? ` <span class="faint small">· ${esc(p.name)}</span>` : ''}</span><span class="muted small tst ell" title="${esc(what)}">${esc(what)}</span><span class="muted small tph">${t.st === 'merged' ? '' : esc(PHASES[t.at])}</span>${bar(t.percent, 'sm')}<span class="pct">${t.percent}%</span></div>`;
+    };
+    return `${chips}<div class="panel" style="margin-top:12px">${list.length ? list.map(row).join('') : `<div class="muted">Nessuna task ${esc((TFILTERS.find(x => x[0] === tasksFilter) || [, ''])[1].toLowerCase())}.</div>`}</div>`;
+  }
   function inboxView() {
     const items = inboxItems();
     if (!items.length) return `<div class="empty"><h2>Tutto a posto</h2>Nessuna domanda, nessuna task ferma, niente da unire. Quando Claude avrà bisogno di te, comparirà qui e in una notifica di VS Code.</div>`;
@@ -813,8 +845,8 @@
     if (selProject !== '*' && !proj()) selProject = '*';
     if (view === 'focus') selProject = '*'; // la fila è di tutti i progetti
     const p = proj();
-    if (!p && !['home', 'inbox', 'focus'].includes(view)) view = 'home';
-    if (p && ['home', 'inbox'].includes(view)) view = 'overview';
+    if (!p && !['home', 'inbox', 'focus', 'tasks'].includes(view)) view = 'home';
+    if (p && ['home', 'inbox', 'tasks'].includes(view)) view = 'overview';
     if (selTask && !task(selTask)) selTask = null;
     if (view === 'draft' && !(selDraft && draft(selDraft))) view = 'specs';
     if (view === 'studio' && !studio) view = 'specs';
@@ -826,7 +858,7 @@
     app.classList.toggle('nodetail', !withDetail);
     side(); header();
     let main = '';
-    if (!p) main = view === 'inbox' ? inboxView() : view === 'focus' ? focusView() : homeView();
+    if (!p) main = view === 'inbox' ? inboxView() : view === 'focus' ? focusView() : view === 'tasks' ? tasksView() : homeView();
     else if (view === 'overview') main = overviewView(p);
     else if (view === 'specs') main = specsView(p);
     else if (view === 'studio') main = studioView(p);
@@ -991,6 +1023,7 @@
     const nav = T.closest('[data-nav]'); if (nav) { selProject = '*'; view = nav.dataset.nav; return render(); }
     const tb = T.closest('#tabs button'); if (tb) { view = tb.dataset.v; if (view !== 'studio') studio = null; return render(); }
     const dt = T.closest('[data-dtab]'); if (dt && !dt.disabled) { dtab = dt.dataset.dtab; document.getElementById('detail').__force = true; return render(); }
+    const tf = T.closest('[data-tasks]'); if (tf) { selProject = '*'; view = 'tasks'; tasksFilter = tf.dataset.tasks; persist(); return render(); }
     const fl = T.closest('[data-filter]'); if (fl) { actFilter = fl.dataset.filter; return render(); }
     // studio
     if (studio && view === 'studio') {
@@ -1122,6 +1155,7 @@
     const stopped = ps.reduce((n, p) => n + p.tasks.filter(t => t.st === 'stop' && !t.alive && t.worktree).length + (p.drafts || []).filter(d => d.st === 'stop').length, 0);
     items.push({ g: 'Azioni', label: 'Nuova specifica', hint: 'n', icon: '+', run: () => { if (!proj() && ps.length) selProject = ps[0].repo; newStudio(); } });
     items.push({ g: 'Azioni', label: 'Da fare per te', hint: 'i', icon: '!', run: () => goTo({ project: '*', view: 'inbox' }) });
+    items.push({ g: 'Azioni', label: 'Tutte le task', sub: 'di tutti i progetti, per stato', icon: '≡', run: () => { tasksFilter = 'active'; goTo({ project: '*', view: 'tasks' }); } });
     items.push({ g: 'Azioni', label: 'Una alla volta', sub: 'le cose che aspettano te, in fila, da sbrigare lì', hint: 'Spazio', icon: '▶', run: openFocus });
     items.push({ g: 'Azioni', label: 'Tutti i progetti', hint: 'h', icon: '⌂', run: () => goTo({ project: '*', view: 'home' }) });
     if (stopped) items.push({ g: 'Azioni', label: `Riprendi tutte le sessioni chiuse (${stopped})`, icon: '▶', run: () => send('action', { action: 'resumeAll', project: '' }) });
