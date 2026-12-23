@@ -34,6 +34,7 @@
     spark: '<svg class="i" viewBox="0 0 16 16"><path d="M8 2v3M8 11v3M2 8h3M11 8h3M4 4l2 2M10 10l2 2M12 4l-2 2M6 10l-2 2"/></svg>',
     test: '<svg class="i" viewBox="0 0 16 16"><path d="M6 2.5h4M7 2.5v4L3.5 12.5a1 1 0 0 0 .9 1.5h7.2a1 1 0 0 0 .9-1.5L9 6.5v-4"/></svg>',
     bolt: '<svg class="i" viewBox="0 0 16 16"><path d="M9 2 4 9h4l-1 5 5-7H8z"/></svg>',
+    mic: '<svg class="i" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2M5.8 14h4.4"/></svg>',
     chat: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>',
   };
 
@@ -51,6 +52,8 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const tipAttr = (title, body, extra) => ` data-tip="${esc(`<b>${esc(title)}</b>${body ? esc(body) : ''}${extra ? `<span class=k>${esc(extra)}</span>` : ''}`)}"`;
   const send = (type, payload) => vscode.postMessage({ type, ...payload });
+  // Parla invece di scrivere: porta nel terminale della sessione, dove funziona il microfono di Claude Code (/voice).
+  const micBtn = (kind, id, label) => `<button class="btn small mic" data-voice="${kind}:${id}"${tipAttr('Parla con Claude', 'Apre la sessione di Claude con il cursore pronto: tieni premuto Spazio e parla, rilascia e premi Invio. È il microfono di Claude Code (/voice); se è spento, Maat Studio offre di accenderlo.')}>${ICON.mic}${label ? ' ' + label : ''}</button>`;
   const act = (action, id, arg, project) => send('action', { action, project: project || (proj() && proj().repo), id, arg });
   const projects = () => (data ? data.projects : []);
   const proj = () => (selProject && selProject !== '*' ? projects().find(p => p.repo === selProject) : null) || null;
@@ -735,7 +738,7 @@
         ${t ? `<div class="info" style="margin-top:12px;border-color:rgba(63,185,80,.5)"><b>È diventata la task «${esc(t.title)}»</b> · ${t.percent}% · ${esc(t.state)}<div class="btnrow" style="margin-top:8px"><button class="btn small" data-act="select" data-id="${t.id}" data-view="flow">Vai alla task</button></div></div>`
         : `<div class="panel" style="margin-top:12px"><h4>Fanne una task</h4><div class="depth row3">${Object.entries(DEPTH).map(([k, [l]]) => `<button class="${(ddepth[d.id] || 'minimal') === k ? 'on' : ''}" data-ddepth="${k}"><b>${l}</b></button>`).join('')}</div>
           <div class="muted small" style="margin:6px 0 10px">Domande nel piano: di solito bastano le minime, quelle importanti sono già nella specifica.</div>
-          <div class="btnrow"><button class="btn primary" data-act="draftToTask" data-id="${d.id}">Crea worktree e avvia /maat:change →</button><button class="btn" data-act="draftMore" data-id="${d.id}"${tipAttr('Chiedi una modifica', 'Scrivi a Claude cosa cambiare nella specifica: la riscrive.')}>Chiedi una modifica…</button></div></div>`}`;
+          <div class="btnrow"><button class="btn primary" data-act="draftToTask" data-id="${d.id}">Crea worktree e avvia /maat:change →</button><button class="btn" data-act="draftMore" data-id="${d.id}"${tipAttr('Chiedi una modifica', 'Scrivi a Claude cosa cambiare nella specifica: la riscrive.')}>Chiedi una modifica…</button>${micBtn('draft', d.id, 'Dilla a voce')}</div></div>`}`;
     }
     const brief = d.kind === 'free' ? MD.render(d.free || '') : MD.render(Q.compose(d));
     return `<div class="dview">
@@ -773,7 +776,7 @@
     const noQ = !qs.length && !ideas.length;
     return `<div class="aform" data-form="${target}:${item.id}">${head}${ideaHtml}${qHtml ? `${ideas.length ? '<h4>Domande</h4>' : ''}<div class="qs">${qHtml}</div>` : ''}${suggHtml}
       <div class="field"><label>${noQ ? 'La tua risposta' : 'Altro da dire a Claude'} <span class="faint">(facoltativo)</span></label><textarea data-anote rows="2" placeholder="${noQ ? 'La domanda è nel terminale: puoi rispondere qui.' : 'Un vincolo che ti è venuto in mente, un esempio, una preferenza…'}">${esc(fm.note)}</textarea></div>
-      <div class="end"><button class="btn small" data-act="${target === 'draft' ? 'draftTerminal' : 'terminal'}" data-id="${item.id}"${tipAttr('Terminale', 'Le stesse domande sono anche nella conversazione con Claude.')}>Terminale</button><span class="grow"></span>${sending[`${target}:${item.id}`] ? '<button class="btn primary" disabled><span class="spin"></span> Invio…</button>' : `<button class="btn primary" data-send-form="${target}:${item.id}">Invia a Claude →</button>`}</div></div>`;
+      <div class="end"><button class="btn small" data-act="${target === 'draft' ? 'draftTerminal' : 'terminal'}" data-id="${item.id}"${tipAttr('Terminale', 'Le stesse domande sono anche nella conversazione con Claude.')}>Terminale</button>${micBtn(target, item.id, 'Rispondi a voce')}<span class="grow"></span>${sending[`${target}:${item.id}`] ? '<button class="btn primary" disabled><span class="spin"></span> Invio…</button>' : `<button class="btn primary" data-send-form="${target}:${item.id}">Invia a Claude →</button>`}</div></div>`;
   }
 
   // ---------- dettaglio di una task ----------
@@ -831,7 +834,7 @@
       <div class="btnrow" style="margin-top:6px">${t.worktree ? `<button class="btn small ${busyTests ? '' : 'primary'}" data-act="runTests" data-id="${t.id}" ${busyTests ? 'disabled' : ''}${tipAttr('Esegui i test', `Esegue «${p.testCommand || 'da impostare'}» nella cartella della task. L'uscita è nel canale Maat Studio.`)}>${busyTests ? '<span class="spin"></span> Test in corso…' : `${ICON.test} Esegui i test`}</button>` : ''}<button class="btn small" data-act="setTestCommand"${tipAttr('Comando dei test', p.testCommandAuto ? 'Riconosciuto da solo. Clic per cambiarlo.' : 'Impostato da te.')}><span class="mono">${esc(p.testCommand || 'imposta il comando')}</span>${p.testCommandAuto && p.testCommand ? ' <span class="faint">auto</span>' : ''}</button></div></div>`;
     const summary = t.summary ? `<div class="sec"><h4>Riassunto di Claude</h4><div class="md small-md">${MD.render(t.summary)}</div></div>` : '';
     const record = t.recordText ? `<div class="sec"><details ${t.st === 'done' ? 'open' : ''}><summary><h4 style="display:inline">Registro</h4></summary><div class="md small-md">${MD.render(t.recordText)}</div><button class="btn small" data-act="record" data-id="${t.id}">Apri nell'editor</button></details></div>` : '';
-    const say = t.alive ? `<div class="sec"><h4>Scrivi a Claude</h4><div class="say"><input data-say="${t.id}" placeholder="Una precisazione, un cambio di rotta… Invio per inviare"><button class="btn small" data-say-send="${t.id}">Invia</button></div></div>` : '';
+    const say = t.alive ? `<div class="sec"><h4>Scrivi a Claude</h4><div class="say"><input data-say="${t.id}" placeholder="Una precisazione, un cambio di rotta… Invio per inviare"><button class="btn small" data-say-send="${t.id}">Invia</button>${micBtn('task', t.id, 'Parla')}</div></div>` : '';
     const oop = (t.outOfPlan || []).length && t.st !== 'merged' ? `<div class="oop"${tipAttr('Fuori dal piano', 'Il piano di Maat non elencava questi file. Può essere giusto (un test, una correzione vicina) oppure un allargamento non chiesto: guardali prima di unire.')}><b>${plural(t.outOfPlan.length, 'file fuori dal piano', 'file fuori dal piano')}</b> ${t.outOfPlan.slice(0, 4).map(f => `<a class="mono tlink" data-act="openFile" data-id="${t.id}" data-arg="${esc(f)}">${esc(f.split('/').pop())}</a>`).join(', ')}${t.outOfPlan.length > 4 ? ` e altri ${t.outOfPlan.length - 4}` : ''}</div>` : '';
     return `${box}${altsBox(p, t)}${oop}${summary}${todo}<div class="sec"><h4>Percorso</h4><ul class="steps">${steps}</ul></div>${tests}${record}${say}
       <div class="sec btnrow">
@@ -938,7 +941,7 @@
     document.querySelectorAll('textarea').forEach(autoGrow);
   }
   function autoGrow(el) { if (el.tagName !== 'TEXTAREA' || el.classList.contains('big-ta')) return; el.style.height = 'auto'; el.style.height = Math.min(600, el.scrollHeight + 2) + 'px'; }
-  function toast(text) { const t = document.getElementById('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); }
+  function toast(text, ms) { const t = document.getElementById('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), ms || 2600); }
   const rerenderMain = () => { document.getElementById('main').__force = true; render(); };
 
   // ---------- studio: salvataggio e invio ----------
@@ -1149,6 +1152,8 @@
     if (T.closest('[data-resume-all]')) return send('action', { action: 'resumeAll', project: '' });
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }
     const sy = T.closest('[data-say-send]'); if (sy) return saySend(sy.dataset.saySend);
+    const vo = T.closest('[data-voice]');
+    if (vo) { const [kind, id] = vo.dataset.voice.split(':'); const p = kind === 'draft' ? projOfDraft(id) : projOfTask(id); if (p) send('action', { action: 'voice', project: p.repo, arg: { kind, id } }); return; }
     const ir = T.closest('.irow, .nrow, .nextmove');
     if (ir && (T.closest('[data-open]') || !T.closest('button'))) {
       selProject = ir.dataset.project;
@@ -1207,7 +1212,7 @@
     else if (m.type === 'files') { files[m.project] = m.files; }
     else if (m.type === 'draftSaved') { if (studio && (studio.tmp === m.tmp || studio.id === m.id)) { studio.id = m.id; persist(); } }
     else if (m.type === 'newSpec') newStudio();
-    else if (m.type === 'toast') toast(m.text);
+    else if (m.type === 'toast') toast(m.text, m.ms);
     else if (m.type === 'answersSent') { if (view === 'focus') focusDone++; delete forms[m.key]; clearTimeout(sending[m.key]); delete sending[m.key]; persist(); rerenderMain(); }
   });
   // ---------- tavolozza dei comandi (Ctrl+K o /) e tasti rapidi ----------
@@ -1218,6 +1223,7 @@
     const stopped = ps.reduce((n, p) => n + p.tasks.filter(t => t.st === 'stop' && !t.alive && t.worktree).length + (p.drafts || []).filter(d => d.st === 'stop').length, 0);
     items.push({ g: 'Azioni', label: 'Nuova specifica', hint: 'n', icon: '+', run: () => { if (!proj() && ps.length) selProject = ps[0].repo; newStudio(); } });
     items.push({ g: 'Azioni', label: 'Da fare per te', hint: 'i', icon: '!', run: () => goTo({ project: '*', view: 'inbox' }) });
+    { const ct = selTask && task(selTask); if (ct && ct.st !== 'merged' && ct.worktree) items.push({ g: 'Azioni', label: `Parla con Claude in «${ct.title}»`, sub: 'microfono di Claude Code: tieni premuto Spazio nel terminale', icon: '🎙', run: () => send('action', { action: 'voice', project: projOfTask(ct.id).repo, arg: { kind: 'task', id: ct.id } }) }); }
     { const ct = selTask && task(selTask); if (ct && ct.st !== 'merged' && ct.worktree && ct.altState !== 'superseded') items.push({ g: 'Azioni', label: `${(ct.alts || []).length ? 'Altra' : 'Seconda'} proposta per «${ct.title}»`, sub: 'un altro tentativo in parallelo, poi tieni il migliore', icon: '+', run: () => act('alt', ct.id, null, projOfTask(ct.id).repo) }); }
     items.push({ g: 'Azioni', label: 'Tutte le task', sub: 'di tutti i progetti, per stato', icon: '≡', run: () => { tasksFilter = 'active'; goTo({ project: '*', view: 'tasks' }); } });
     items.push({ g: 'Azioni', label: 'Una alla volta', sub: 'le cose che aspettano te, in fila, da sbrigare lì', hint: 'Spazio', icon: '▶', run: openFocus });

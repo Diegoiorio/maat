@@ -153,6 +153,42 @@ function launchDraft(p, d, opts = {}) {
   return openTerminal(key, `Maat · specifica · ${Q.titleOf(d) || 'bozza'}`, p.repo, draftArgs(p, d, opts));
 }
 
+// Parla invece di scrivere: il microfono è quello di Claude Code (/voice), che vive nella sua sessione.
+// Il pannello porta il cursore nel terminale giusto e dice quale tasto tenere premuto; se il microfono è spento,
+// offre di accenderlo con /voice hold (lo accende Claude Code, nelle sue impostazioni).
+function voiceHint(v) {
+  const how = v.mode === 'tap' ? 'premi Spazio per iniziare a parlare e di nuovo per inviare' : 'tieni premuto Spazio mentre parli, rilascia e premi Invio';
+  const lang = v.language ? '' : ' (Claude detta in inglese finché non imposti la lingua: /config → language)';
+  return `Parla con Claude: nel terminale ${how}.${lang}`;
+}
+
+async function voice(project, a) {
+  const p = findProject(project);
+  if (!p) return;
+  let term, cwd;
+  if (a.kind === 'draft') {
+    const d = p.drafts.find(x => x.id === a.id);
+    if (!d) throw new A.UserError('La bozza non esiste più');
+    term = alive('d:' + d.id) || launchDraft(p, d, { resume: true });
+    cwd = p.repo;
+  } else {
+    const t = p.tasks.find(x => x.id === a.id);
+    if (!t) throw new A.UserError('La task non esiste più');
+    if (t.merged || !t.worktree) throw new A.UserError('La task è chiusa: non c\'è una sessione di Claude con cui parlare.');
+    term = alive(t.id) || launchClaude(t, { resume: true });
+    cwd = t.worktree;
+  }
+  term.show(false);
+  const v = E.voiceSettings(cwd);
+  if (v.enabled) { post({ type: 'toast', text: voiceHint(v), ms: 9000 }); return refresh(); }
+  await refresh();
+  const b = await vscode.window.showInformationMessage('Il microfono di Claude è spento. Accenderlo? Claude Code lo ricorderà anche per le prossime sessioni (serve l\'accesso con l\'account claude.ai).', 'Accendi il microfono', 'Più tardi');
+  if (b !== 'Accendi il microfono') return;
+  term.show(false);
+  term.sendText('/voice hold', true);
+  post({ type: 'toast', text: voiceHint({ ...v, enabled: true, mode: 'hold' }), ms: 9000 });
+}
+
 function adoptTerminals() {
   for (const term of vscode.window.terminals) {
     const id = term.creationOptions && term.creationOptions.env && term.creationOptions.env.MAAT_STUDIO_TASK;
@@ -474,6 +510,7 @@ async function onMessage(m) {
     case 'draftOpenSpec': { const p = findProject(m.project); if (p) await vscode.window.showTextDocument(vscode.Uri.file(path.join(S.draftWorkDir(p.repo, a.id), 'spec.md')), { preview: false }); return; }
     case 'draftDelete': return draftDelete(m.project, a.id);
     case 'answers': return sendAnswers(m.project, a);
+    case 'voice': return voice(m.project, a);
     case 'setTestCommand': return setTestCommand(m.project);
     case 'copy': await vscode.env.clipboard.writeText(String(a.text || '')); post({ type: 'toast', text: 'Copiato: incollalo in un terminale' }); return;
     case 'envRecheck': E._reset(); return refresh();

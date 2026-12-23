@@ -105,4 +105,22 @@ function claudeFound(p) {
   return null; // un nome nudo: lo cerca il sistema, non si sa
 }
 
-module.exports = { checks, maatFor, maatCommitted, installedPlugins, gitVersion, cmpVer, claudeFound, MAAT_MIN, GIT_MIN, _reset() { cache = { file: '', mtime: -1, data: null }; gitVer = null; committedCache.clear(); } };
+// Microfono di Claude Code (/voice): acceso? in che modo? in che lingua detta?
+// Legge soltanto le impostazioni utente e, se c'è, quelle della cartella della sessione (le ultime vincono).
+function voiceSettings(cwd) {
+  const files = [path.join(configDir(), 'settings.json')];
+  if (cwd) files.push(path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json'));
+  const out = { enabled: false, mode: 'hold', language: '' };
+  for (const f of files) {
+    let j; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { continue; }
+    if (!j || typeof j !== 'object') continue;
+    if (j.voice && typeof j.voice === 'object') {
+      if (typeof j.voice.enabled === 'boolean') out.enabled = j.voice.enabled;
+      if (j.voice.mode === 'tap' || j.voice.mode === 'hold') out.mode = j.voice.mode;
+    }
+    if (typeof j.language === 'string') out.language = j.language;
+  }
+  return out;
+}
+
+module.exports = { checks, voiceSettings, maatFor, maatCommitted, installedPlugins, gitVersion, cmpVer, claudeFound, MAAT_MIN, GIT_MIN, _reset() { cache = { file: '', mtime: -1, data: null }; gitVer = null; committedCache.clear(); } };

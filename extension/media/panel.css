@@ -240,6 +240,11 @@ svg.links path { fill: none; stroke-width: 2; }
 .spark i.ko { background: var(--red); }
 .say { display: flex; gap: 6px; }
 .say input { flex: 1; }
+.btn.mic { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.btn.mic .i { width: 13px; height: 13px; }
+.btn.mic:hover { border-color: var(--cyan); color: var(--cyan); }
+.aform .end { flex-wrap: wrap; row-gap: 6px; }
+.aform .end .btn { white-space: nowrap; }
 .files { list-style: none; margin: 0; padding: 0; }
 .files li { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
 .files li:hover { background: var(--bg3); }
