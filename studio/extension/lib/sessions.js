@@ -10,6 +10,8 @@ const { L } = require('../media/i18n');
 
 const FEED_MAX = 60;
 const READ_CHUNK = 4 * 1024 * 1024; // al primo giro di un trascritto lungo si legge solo la coda
+// il giorno locale, come lib/usage.js
+const dayKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 function projectsRoot() {
   if (process.env.MAAT_STUDIO_CLAUDE_PROJECTS) return process.env.MAAT_STUDIO_CLAUDE_PROJECTS;
@@ -54,7 +56,7 @@ function latestFile(dir, sessionId) {
 
 function emptyState(file) {
   return {
-    file, offset: 0, rest: '', seenMsg: new Set(),
+    file, offset: 0, rest: '', seenMsg: new Set(), split: {},
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     context: 0, model: null, started: null, lastAt: null, tools: 0, turns: 0,
     edited: new Set(), feed: [], todos: null, lastSay: null, errors: 0, waitingUser: false,
@@ -103,6 +105,9 @@ function absorb(st, cwd, j) {
       st.tokens.output += u.output_tokens || 0;
       st.tokens.cacheRead += u.cache_read_input_tokens || 0;
       st.tokens.cacheWrite += u.cache_creation_input_tokens || 0;
+      // per il cruscotto: ogni messaggio nel suo giorno e con il suo modello (anche quello degli agenti delegati)
+      const n = (u.input_tokens || 0) + (u.output_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+      if (n) { const k = `${at ? dayKey(at) : '?'}|${m.model || ''}`; st.split[k] = (st.split[k] || 0) + n; }
       if (!j.isSidechain) {
         st.context = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
         st.turns++;
@@ -191,6 +196,8 @@ function read(cwd, { sessionId = null, file: known = null } = {}) {
     lastSay: st.lastSay,
     endTurn: st.waitingUser,
     partial: !!st.partial,
+    // token per «giorno|modello» (giorno locale AAAA-MM-GG; «?» senza ora): completi solo se il trascritto è letto tutto
+    split: { ...st.split },
     // sulle ultime righe: un formato che cambia a metà di una sessione lunga si nota subito
     format: (st.recent || []).length >= 20 && st.recent.filter(x => !x).length * 2 > st.recent.length ? 'unknown' : 'ok',
   };

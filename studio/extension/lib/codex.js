@@ -14,6 +14,8 @@ const READ_CHUNK = 4 * 1024 * 1024;
 const HEAD = 256 * 1024;   // di ogni file si guarda solo l'inizio per sapere di chi è
 const DAYS = 14;           // cartelle di giorno più recenti da scandire (le sessioni già trovate restano annotate)
 const STORE = 'codex-session.json';
+// il giorno locale, come lib/usage.js
+const dayKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 function sessionsRoot() {
   if (process.env.MAAT_STUDIO_CODEX_SESSIONS) return process.env.MAAT_STUDIO_CODEX_SESSIONS;
@@ -86,37 +88,78 @@ function meta(f) {
   } catch { /* riga troppo lunga o diversa: si cerca nel testo */ }
   if (!cwd) { const m = /"cwd"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(text); if (m) try { cwd = JSON.parse(m[1]); } catch { /* niente */ } }
   if (!id) id = uuidOf(f);
-  const r = { id, cwd };
+  // l'ora di avvio: quella della prima riga, altrimenti quella nel nome del file (ora locale), altrimenti nessuna
+  let start = null;
+  const ts = /"timestamp"\s*:\s*"([^"]+)"/.exec(nl >= 0 ? text.slice(0, nl) : text);
+  if (ts) start = Date.parse(ts[1]) || null;
+  if (!start) { const m = /rollout-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})/.exec(path.basename(f)); if (m) start = new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime(); }
+  const r = { id, cwd, start };
   if (text.length && (nl >= 0 || cwd)) metas.set(f, r); // un file appena creato si rilegge al prossimo giro
   return r;
 }
 
-function readStore(file) { try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return j && j.id && j.file ? j : null; } catch { return null; } }
+// Il file dove è annotata la sessione di una task o di una bozza: { id, file } quando è nota (da allora non cambia
+// più), { since } dall'avvio di una sessione nuova finché Codex non ha scritto il suo file.
+function readStore(file) { try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return j && typeof j === 'object' && (typeof j.id === 'string' || typeof j.since === 'number') ? j : null; } catch { return null; } }
+function writeStore(file, j) { try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(j) + '\n'); return true; } catch { return false; } }
+// All'avvio di una sessione nuova (non ripresa): da qui la sessione della task è la prima che Codex apre in quella
+// cartella dopo quest'ora. Toglie l'annotazione precedente: la sessione di prima non è più quella della task.
+function markStart(store, at = Date.now()) { return writeStore(store, { since: at }); }
+// La scelta esplicita dell'utente (o un'associazione certa): si annota e non si sostituisce più.
+function annotate(store, s, since = null) { return writeStore(store, { id: s.id, file: s.file || null, ...(since ? { since } : {}) }); }
 
-// La sessione di Codex di una cartella: la più recente con quella cartella di lavoro. contains: un testo che deve
-// comparire all'inizio del file (per le bozze, che girano tutte nella cartella principale). store: il file dove
-// annotarla, così si ritrova anche quando esce dai giorni scanditi. Ritorna { id, file } o null.
+const SLACK = 60000;          // l'ora di avvio annotata e quella scritta da Codex possono differire di poco
+const WINDOW = 15 * 60000;    // la sessione deve nascere entro un quarto d'ora dall'avvio
+const TIE = 5000;             // due sessioni nate a meno di così l'una dall'altra: non si sa quale sia
+
+// Tutte le sessioni di una cartella fra quelle dei giorni scanditi, dalla più vecchia. contains: un testo che deve
+// comparire all'inizio del file (per le bozze, che girano tutte nella cartella principale).
+function candidates(cwd, { contains = null } = {}) {
+  try {
+    const scan = files => files.map(({ f, t }) => ({ f, t, m: meta(f) }))
+      .filter(x => x.m.id && samePath(x.m.cwd, cwd) && (!contains || head(x.f).includes(contains)))
+      .map(x => ({ id: x.m.id, file: x.f, start: x.m.start || x.t, t: x.t }));
+    // l'elenco si tiene 10 secondi; se lì non c'è, si rilegge (una sessione appena nata)
+    let list = scan(recentFiles());
+    if (!list.length && Date.now() - listing.at > 500) list = scan(recentFiles(true));
+    return list.sort((a, b) => a.start - b.start);
+  } catch { return []; }
+}
+
+// La sessione di Codex di una task o di una bozza, solo se certa. Ritorna { id, file } o null.
+// - annotata in store: quella, sempre (una sessione nata dopo nella stessa cartella non la sostituisce);
+// - avvio annotato (since): la prima sessione della cartella nata dopo l'avvio, entro WINDOW; poi la si annota;
+// - nessun avvio annotato (task di versioni precedenti): solo se nella cartella ce n'è una sola.
+// Due candidate nate quasi insieme, o più sessioni senza avvio annotato: null, e chi riprende chiede all'utente.
 function findSession(cwd, { contains = null, store = null } = {}) {
   try {
-    let hit = null;
-    const scan = files => { for (const { f, t } of files) {
-      const m = meta(f);
-      if (!samePath(m.cwd, cwd) || !m.id) continue;
-      if (contains && !head(f).includes(contains)) continue;
-      return { id: m.id, file: f, t };
-    } return null; };
-    // l'elenco si tiene 10 secondi; se lì non c'è, si rilegge (una sessione appena nata)
-    hit = scan(recentFiles()) || (Date.now() - listing.at > 500 ? scan(recentFiles(true)) : null);
     const kept = store && readStore(store);
-    if (kept && fs.existsSync(kept.file)) {
-      let kt = 0; try { kt = fs.statSync(kept.file).mtimeMs; } catch { /* niente */ }
-      if (!hit || kt > hit.t) return { id: kept.id, file: kept.file };
+    if (kept && kept.id) {
+      if (kept.file && fs.existsSync(kept.file)) return { id: kept.id, file: kept.file };
+      // il file si è spostato o non era annotato: lo si ritrova per id; se manca, l'id resta comunque quello
+      const again = recentFiles().find(({ f }) => meta(f).id === kept.id);
+      if (again && store) annotate(store, { id: kept.id, file: again.f }, kept.since);
+      return { id: kept.id, file: again ? again.f : null };
     }
-    if (hit && store && (!kept || kept.id !== hit.id || kept.file !== hit.file)) {
-      try { fs.mkdirSync(path.dirname(store), { recursive: true }); fs.writeFileSync(store, JSON.stringify({ id: hit.id, file: hit.file }) + '\n'); } catch { /* sola lettura: si ricerca la prossima volta */ }
-    }
-    return hit ? { id: hit.id, file: hit.file } : null;
+    const list = candidates(cwd, { contains });
+    let pick = null;
+    if (kept && kept.since) {
+      const win = list.filter(c => c.start >= kept.since - SLACK && c.start <= kept.since + WINDOW);
+      if (win.length && !(win[1] && win[1].start - win[0].start < TIE)) pick = win[0];
+    } else if (list.length === 1) pick = list[0];
+    if (!pick) return null;
+    if (store) annotate(store, pick, kept && kept.since);
+    return { id: pick.id, file: pick.file };
   } catch { return null; }
+}
+
+// Il primo messaggio dell'utente in una sessione (per riconoscerla in un elenco), dall'inizio del file.
+function firstAsk(f) {
+  for (const l of head(f).split('\n').slice(0, 400)) {
+    if (!l.includes('user_message')) continue;
+    try { const j = JSON.parse(l); const p = j.payload || {}; if (p.type === 'user_message' && p.message) return clip(p.message, 120); } catch { /* riga tagliata */ }
+  }
+  return '';
 }
 // Dove annotarla per una task: nella sua cartella, accanto a quello che scrivono gli agganci di Claude Code.
 const taskStore = wt => path.join(wt, '.maat', 'studio', STORE);
@@ -134,7 +177,7 @@ function emptyState(file) {
   return {
     file, offset: 0, rest: '', id: null, usage: null, context: 0, window: 0,
     model: null, started: null, lastAt: null, tools: 0, turns: 0, errors: 0,
-    edited: new Set(), feed: [], todos: null, lastSay: null, waitingUser: false,
+    edited: new Set(), feed: [], todos: null, lastSay: null, waitingUser: false, split: {}, counted: 0,
   };
 }
 function push(st, item) { st.feed.push(item); if (st.feed.length > FEED_MAX) st.feed.splice(0, st.feed.length - FEED_MAX); }
@@ -173,7 +216,12 @@ function absorb(st, cwd, j) {
   if (type === 'event_msg') {
     if (p.type === 'token_count' && p.info) {
       const u = p.info.total_token_usage, last = p.info.last_token_usage;
-      if (u && typeof u === 'object') st.usage = u; // cumulativo: vale l'ultimo
+      if (u && typeof u === 'object') {
+        st.usage = u; // cumulativo: vale l'ultimo
+        // la crescita fra un conteggio e il successivo va nel giorno e nel modello di quel momento
+        const tot = (u.input_tokens || 0) + (u.output_tokens || 0);
+        if (tot > st.counted) { const k = `${at ? dayKey(at) : '?'}|${st.model || ''}`; st.split[k] = (st.split[k] || 0) + tot - st.counted; st.counted = tot; }
+      }
       if (last && typeof last === 'object') st.context = last.input_tokens || 0;
       if (p.info.model_context_window) st.window = p.info.model_context_window;
     } else if (p.type === 'user_message') {
@@ -237,7 +285,7 @@ function update(st, cwd) {
 function read(cwd, opts = {}) {
   try {
     const s = findSession(cwd, opts);
-    if (!s) return null;
+    if (!s || !s.file) return null;
     let st = cache.get(s.file);
     if (!st) { st = emptyState(s.file); cache.set(s.file, st); }
     update(st, cwd);
@@ -254,6 +302,8 @@ function read(cwd, opts = {}) {
       tools: st.tools, turns: st.turns, errors: st.errors,
       edited: [...st.edited].slice(-40), feed: st.feed.slice(-40), todos: st.todos, lastSay: st.lastSay,
       endTurn: st.waitingUser, partial: !!st.partial,
+      // token per «giorno|modello» (giorno locale AAAA-MM-GG; «?» senza ora): completi solo se il file è letto tutto
+      split: { ...st.split },
       format: (st.recent || []).length >= 20 && st.recent.filter(x => !x).length * 2 > st.recent.length ? 'unknown' : 'ok',
     };
   } catch { return null; }
@@ -261,4 +311,4 @@ function read(cwd, opts = {}) {
 
 function _reset() { cache.clear(); metas.clear(); listing = { at: 0, root: null, files: [] }; }
 
-module.exports = { read, findSession, taskStore, sessionsRoot, samePath, _reset };
+module.exports = { read, findSession, candidates, firstAsk, markStart, annotate, readStore, taskStore, sessionsRoot, samePath, _reset };

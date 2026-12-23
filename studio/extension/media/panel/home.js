@@ -6,7 +6,8 @@
     if (!ps.length) return `<div class="empty"><h2>${L('Benvenuto in Maat Studio')}</h2>${L('Maat Studio segue le task di Claude Code in uno o più repository git: ogni task lavora in un worktree suo, con {0}, e qui vedi a che punto è, cosa aspetta da te e in che ordine unire.', '<span class="mono">/maat:change</span>')}<br><button class="btn primary" data-act="addProject">${L('+ Aggiungi un progetto')}</button></div>`;
     const all = ps.flatMap(p => p.tasks), act = all.filter(t => t.st !== 'merged');
     const by = s => act.filter(t => t.st === s).length;
-    const pct = act.length ? Math.round(act.reduce((n, t) => n + t.percent, 0) / act.length) : null;
+    // la media calcolata dall'estensione (lib/model.js projectPercent), la stessa della barra di stato
+    const pct = data && typeof data.percent === 'number' ? data.percent : null;
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const mergedToday = all.filter(t => t.mergedAt && t.mergedAt >= today.getTime()).length;
     const inbox = inboxItems();

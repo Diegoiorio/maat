@@ -262,3 +262,52 @@ test('slug e titolo', () => {
   assert.strictEqual(M.slug('Perché l\'IVA è sbagliata?'), 'perche-l-iva-e-sbagliata');
   assert.strictEqual(M.titleFrom('a'.repeat(80)).length <= 60, true);
 });
+
+test('rollback: una task senza modifiche non registra un commit estraneo, e l\'annullamento non lo tocca', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'Niente da cambiare' });
+  // nel frattempo sul ramo principale arriva un lavoro che con la task non c'entra
+  fs.writeFileSync(path.join(repo, 'src', 'estraneo.ts'), 'export const x = 1;\n');
+  sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'lavoro estraneo');
+  const estraneo = sh(repo, 'rev-parse', 'HEAD');
+  await A.mergeTask(repo, a.id);
+  const M2 = require('../lib/model');
+  const r = (await M2.loadRegistry(repo)).tasks.find(x => x.id === a.id);
+  assert.strictEqual(r.merged, true);
+  assert.notStrictEqual(r.mergeCommit, estraneo, 'il commit estraneo non diventa «il commit d\'unione»');
+  assert.strictEqual(r.mergeCommit || null, null, 'nessun commit d\'unione: non c\'era niente da unire');
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), estraneo, 'git non ha creato commit');
+  await assert.rejects(A.revertTask(repo, a.id), /nessuna modifica.*niente da annullare/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), estraneo);
+  assert.ok(fs.existsSync(path.join(repo, 'src', 'estraneo.ts')), 'il lavoro estraneo resta');
+});
+
+test('rollback: registro vecchio con un commit che non è l\'unione della task → rifiuto senza toccare niente', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'Vecchio registro' });
+  fs.writeFileSync(path.join(a.worktree, 'src', 'v.ts'), 'export const v = 1;\n');
+  await A.mergeTask(repo, a.id);
+  const M2 = require('../lib/model');
+  // commit normale (un genitore) registrato per errore come unione, come facevano le versioni precedenti
+  fs.writeFileSync(path.join(repo, 'src', 'dopo.ts'), 'export const d = 1;\n');
+  sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'lavoro dopo');
+  const dopo = sh(repo, 'rev-parse', 'HEAD');
+  let reg = await M2.loadRegistry(repo);
+  let r = reg.tasks.find(x => x.id === a.id);
+  r.mergeCommit = dopo; delete r.mergedTip; delete r.mergeBase;
+  await M2.saveRegistry(repo, reg);
+  await assert.rejects(A.revertTask(repo, a.id), /non è l'unione di «Vecchio registro»/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), dopo);
+  // unione di un'altra task registrata al posto di questa (due genitori, ma messaggio e ramo diversi)
+  const b = await A.createTask(repo, { request: 'Altra task' });
+  fs.writeFileSync(path.join(b.worktree, 'src', 'b.ts'), 'export const b = 1;\n');
+  await A.mergeTask(repo, b.id);
+  const unioneB = sh(repo, 'rev-parse', 'HEAD');
+  reg = await M2.loadRegistry(repo);
+  r = reg.tasks.find(x => x.id === a.id);
+  r.mergeCommit = unioneB; delete r.mergedTip; delete r.mergeBase;
+  await M2.saveRegistry(repo, reg);
+  await assert.rejects(A.revertTask(repo, a.id), /non è l'unione di «Vecchio registro»/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), unioneB);
+  assert.ok(fs.existsSync(path.join(repo, 'src', 'b.ts')));
+});

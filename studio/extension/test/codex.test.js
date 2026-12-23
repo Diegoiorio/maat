@@ -123,12 +123,20 @@ test('Codex: Benvenuto e Prepara tutto con i comandi di Codex, task e revisione 
     // la task nata con Codex si riprende con Codex
     term.dispose();
     await until(() => last(f).projects[0].tasks[0].engine === 'codex');
+    // nessuna sessione certa: niente «--last», si chiede quale riprendere (qui: nessuna risposta, nessun terminale)
+    const picks = [];
+    let answer = () => undefined;
+    f.vscode.window.showQuickPick = async (items, o) => { picks.push({ items, o }); return answer(items); };
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(t.worktree, '.maat', 'studio', 'codex-session.json'), 'utf8')).since > 0, true, 'avvio annotato');
+    const nTerm = f.terminals.length;
     await f.send({ type: 'action', action: 'resume', project: repo, id: t.id });
-    const again = f.terminals.filter(x => x.creationOptions.name.startsWith('Maat · Esporta gli ordini in CSV')).pop();
-    assert.notStrictEqual(again, term, 'un terminale nuovo');
-    assert.deepStrictEqual([again.creationOptions.shellPath, again.creationOptions.shellArgs[0], again.creationOptions.shellArgs[1]], [codexBin, 'resume', '--last'], 'nessun file di sessione: ultimo ripiego');
+    await until(() => picks.length === 1);
+    await new Promise(r => setTimeout(r, 50));
+    assert.strictEqual(f.terminals.length, nTerm, 'nessuna ripresa automatica');
+    assert.match(picks[0].o.placeHolder, /nessuna sessione di Codex trovata/);
+    assert.deepStrictEqual(picks[0].items.map(i => !!i.fresh), [true], 'solo «Nuova sessione»');
+    assert.ok(!log().some(l => /--last/.test(l)) && !f.terminals.some(x => (x.creationOptions.shellArgs || []).includes('--last')));
     // con il file della sessione di Codex della sua cartella: si riprende quella, non l'ultima di Codex in assoluto
-    again.dispose();
     const sdir = path.join(fake, 'codex-sessions', '2026', '12', '23');
     fs.mkdirSync(sdir, { recursive: true });
     const sid = '0199aaaa-1111-7222-8333-444455556666', meta = (id, cwd) => JSON.stringify({ timestamp: new Date().toISOString(), type: 'session_meta', payload: { id, cwd } }) + '\n';
@@ -138,6 +146,21 @@ test('Codex: Benvenuto e Prepara tutto con i comandi di Codex, task e revisione 
     await f.send({ type: 'action', action: 'resume', project: repo, id: t.id });
     const third = f.terminals.filter(x => x.creationOptions.name.startsWith('Maat · Esporta gli ordini in CSV')).pop();
     assert.deepStrictEqual(third.creationOptions.shellArgs.slice(0, 2), ['resume', sid]);
+    assert.strictEqual(picks.length, 1, 'sessione certa: nessuna domanda');
+    // due sessioni nate insieme nel worktree della task nativa: si sceglie dall'elenco, e la scelta resta annotata
+    nt.dispose();
+    const ntWt = ntask().worktree, now = Date.now(), cx = n => `0199cccc-1111-7222-8333-00000000000${n}`;
+    const at = (id, ms) => JSON.stringify({ timestamp: new Date(ms).toISOString(), type: 'session_meta', payload: { id, cwd: ntWt } }) + '\n' + JSON.stringify({ timestamp: new Date(ms).toISOString(), type: 'event_msg', payload: { type: 'user_message', message: 'Coupon nativo ' + id.slice(-1) } }) + '\n';
+    fs.writeFileSync(path.join(sdir, `rollout-2026-12-23T10-00-00-${cx(1)}.jsonl`), at(cx(1), now));
+    fs.writeFileSync(path.join(sdir, `rollout-2026-12-23T10-00-01-${cx(2)}.jsonl`), at(cx(2), now + 1000));
+    await new Promise(r => setTimeout(r, 600));
+    answer = items => items.find(i => i.c && i.c.id === cx(1));
+    await f.send({ type: 'action', action: 'resume', project: repo, id: ntask().id });
+    await until(() => f.terminals.some(x => (x.creationOptions.shellArgs || []).includes(cx(1))));
+    assert.strictEqual(picks.length, 2);
+    assert.match(picks[1].o.placeHolder, /non so con certezza/);
+    assert.deepStrictEqual(picks[1].items.filter(i => i.c).map(i => [i.c.id, i.detail]), [[cx(2), 'Coupon nativo 2'], [cx(1), 'Coupon nativo 1']], 'dalla più recente, col primo messaggio');
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(ntWt, '.maat', 'studio', 'codex-session.json'), 'utf8')).id, cx(1));
     // Codex sparisce: la task non si riprende con un altro motore, si offre di riconfigurarlo
     third.dispose();
     f.vscode._config.codexPath = path.join(fake, 'codex-tolto');

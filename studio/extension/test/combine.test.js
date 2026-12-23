@@ -124,7 +124,7 @@ test('Unisci tutte: propone «Prova insieme, poi unisci»; rosse insieme non uni
     await f.send({ type: 'action', action: 'mergeAll', project: repo });
     await sleep(50);
     const offer = f.buttons.find(b => /^Unire 2 task/.test(b.msg));
-    assert.deepStrictEqual(offer.items, ['Prova insieme, poi unisci', 'Unisci tutte'], 'propone la prova insieme');
+    assert.deepStrictEqual(offer.items, ['Prova insieme, poi unisci', 'Unisci senza prova insieme…'], 'la prova insieme è la scelta predefinita; unire senza è una deroga a parte');
     assert.ok(f.shown.some(m => /^Insieme i test sono rossi/.test(m)), f.shown.join('\n'));
     assert.doesNotMatch(sh(repo, 'log', '--format=%s', 'main'), /Maat:/, 'rosse insieme: nessuna unione');
     assert.strictEqual(f.buttons.filter(b => /^Unire 2 task/.test(b.msg)).length, 1, 'rosse insieme: non chiede nemmeno di unire');

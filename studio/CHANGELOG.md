@@ -3,6 +3,43 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.14.1
+
+- **«Undo merge» undoes only the merge commit the task created.** The merge records its commit only when it really is the merge of that task (parents: the branch before the merge and the task's tip); a merge that brought no changes is recorded as such and «Undo merge» says there is nothing to undo, instead of reverting an unrelated commit.
+- **If the registry is locked right after a git merge or undo**, Maat Studio retries; if it still cannot write, it says that git did the operation but the panel did not record it. Repeating the merge finds it in the history and records it, so it can still be undone.
+- **Merge, «Merge all» and «Undo merge» never overlap**, in the same VS Code window (a quick double click) or across windows: they share one lock on the main branch, «Merge all» holds it for the whole sequence, and a second request is refused with a clear message instead of running. A task cannot be merged or removed while its tests run (and vice versa). If the in-progress marker cannot be written, nothing starts. Registry and token-usage writes no longer go ahead when their lock cannot be taken (they used to overwrite after 4 s); locks left by a crashed window are recovered as soon as its process is gone.
+- **Test results count only for the code and the suite configuration they tested.** Each result now also records
+  the suite's name and command: changing a suite's command makes its result «to rerun» (older results are compared
+  with the command they recorded). Files the tests create (reports, coverage) are kept as the task's *test
+  artifacts*: they no longer make the result stale, also with several suites or after deleting them. If a run changes a
+  tracked file, or a file of the task that existed before the run, the code changed under the tests: the result does
+  not count and must be rerun. Right before merging (single merge and «Merge all») the result is checked again on
+  disk, with the suites as they are now: if the code or the suites changed, nothing is merged.
+- **«Test together» is the default condition for merging several tasks.** Its result now also depends on the target
+  branch's name and on the suites (name and command, in order), besides the tasks, their content and the merge order.
+  Without a fresh green combined test, «Merge all» offers only «Test together, then merge» or a separate override,
+  «Merge without combined test…», which reopens the confirmation with a warning and is logged in the history when used.
+  The combined result is checked again right before merging. Combined results saved by earlier versions must be rerun.
+- **Codex sessions: a stable, unique match between task and session.** Starting a Codex task (or spec) notes the start
+  time in `.maat/studio/codex-session.json`; the task's session is the first one Codex opens in that folder after the
+  start (within 15 minutes), noted once and never replaced: a session started later in the same folder no longer takes
+  its place (before, the newest session of the folder won and overwrote the note). Tasks from earlier versions keep
+  their noted session; without a note they are matched only when their folder has exactly one session. When the
+  session is not certain (none yet, two started together, several without a note) nothing is resumed automatically and
+  `codex resume --last` is never used: a picker lists the folder's sessions (start, last activity, first message) plus
+  «New Codex session», and the choice is noted.
+- **Token dashboard: history kept and better attribution.** Each message's tokens go to its own day and model
+  (Claude Code transcripts and Codex `token_count` events both carry a timestamp), instead of the whole session on the
+  day of its last activity under its last model. Day counts older than 31 days become monthly counts, and sessions
+  idle for more than 120 days move to a compact archive (month × task × engine × model) instead of being deleted, so
+  totals no longer drop. Estimated shares (transcript read only at its end, counts saved by an earlier version, a
+  session seen again after days) are marked «≈» with an explanation; the «overall» chip lists the monthly totals.
+  `usage.json` from earlier versions is migrated on the fly and its old `days` field is still written.
+- **One progress average everywhere.** The project ring, the «All projects» ring and the status bar now use the same
+  calculation: active (not yet merged) tasks with measurable progress; native tasks without a plan are left out (the
+  status bar and the «All projects» page used to count their phase estimate, the project ring counted merged tasks as
+  100).
+
 ## 0.14.0
 
 - **Maat installs the latest release (2.2.0)**, not the minimum. If Claude Code already has a «maat» marketplace pointing elsewhere (e.g. a local copy), Configurazione and «Check again» say so: adding Maat from GitHub cannot work while that name is taken. The manual commands start with removing it, and automatic setup replaces it only after you confirm.

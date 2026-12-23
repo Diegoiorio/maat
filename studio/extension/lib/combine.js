@@ -19,7 +19,8 @@ async function currentKey(repo, base, tasks) {
   const baseSha = await G.revParse(repo, base);
   const parts = [];
   for (const t of tasks) parts.push({ id: t.id, tree: await G.contentTree(t.worktree) });
-  return { key: combinedKey(baseSha, parts), baseSha, parts };
+  // il nome del ramo di destinazione fa parte dell'impronta: due rami sullo stesso commit non si scambiano la prova
+  return { key: combinedKey(baseSha, parts, base), baseSha, parts };
 }
 
 async function combineFile(repo) { return path.join(await S.home(repo), 'tests', 'insieme.json'); }
@@ -30,13 +31,14 @@ async function lastCombined(repo) { return S.readJson(await combineFile(repo), n
 async function combineAndTest(repo, base, tasks, command, { onData, keep = false } = {}) {
   const suites = Array.isArray(command) ? command : [{ name: S.DEFAULT_SUITE, command }];
   command = suites.map(s => s.command).join(' ; ');
+  const config = S.suitesKey(suites); // l'esito vale solo per queste suite, con questi comandi
   const { key, baseSha, parts } = await currentKey(repo, base, tasks);
   let cur = baseSha;
   for (const t of tasks) {
     const snap = await M.snapshotCommit(t);
     const sim = await G.simulateMerge(repo, cur, snap);
     if (!sim.clean) {
-      const res = { ok: false, key, at: Date.now(), tasks: tasks.map(x => ({ id: x.id, title: x.title })), stoppedAt: { id: t.id, title: t.title }, conflicts: sim.conflicts, command, tail: '', ms: 0 };
+      const res = { ok: false, key, config, at: Date.now(), tasks: tasks.map(x => ({ id: x.id, title: x.title })), stoppedAt: { id: t.id, title: t.title }, conflicts: sim.conflicts, command, tail: '', ms: 0 };
       S.writeJson(await combineFile(repo), res);
       return res;
     }
@@ -68,18 +70,21 @@ async function combineAndTest(repo, base, tasks, command, { onData, keep = false
     for (const d of DEP_DIRS) { const dst = path.join(dir, d); try { if (fs.lstatSync(dst).isSymbolicLink()) fs.unlinkSync(dst); } catch { /* non c'era */ } }
     if (!keep) await G.git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true });
   }
-  const res = { ...r, ...(suites.length === 1 ? S.summarizeTests(r.tail) : {}), tail: r.tail.slice(-6000), key, merged: cur, tasks: tasks.map((x, i) => ({ id: x.id, title: x.title, tree: parts[i].tree })), dir: keep ? dir : undefined };
+  const res = { ...r, ...(suites.length === 1 ? S.summarizeTests(r.tail) : {}), tail: r.tail.slice(-6000), key, config, merged: cur, tasks: tasks.map((x, i) => ({ id: x.id, title: x.title, tree: parts[i].tree })), dir: keep ? dir : undefined };
   S.writeJson(await combineFile(repo), res);
   return res;
 }
 
-// Vale ancora la prova insieme per queste task? Solo se ramo principale e contenuto di ognuna sono gli stessi.
-async function combinedState(repo, base, tasks) {
+// Vale ancora la prova insieme per queste task? Solo se ramo principale (nome e commit), contenuto di ognuna e ordine
+// sono gli stessi e, se si danno le suite (un comando o [{ name, command }], come per combineAndTest), anche quelle.
+// Le prove salvate prima che si registrasse la configurazione non valgono più.
+async function combinedState(repo, base, tasks, suites = null) {
   const last = await lastCombined(repo);
   if (!last) return { state: 'none', last: null };
   if (tasks.length < 2) return { state: 'none', last };
-  try { const { key } = await currentKey(repo, base, tasks); return { state: key === last.key ? 'fresh' : 'stale', last }; }
-  catch { return { state: 'stale', last }; }
+  const cfgOk = suites == null || last.config === S.suitesKey(Array.isArray(suites) ? suites : [{ name: S.DEFAULT_SUITE, command: suites }]);
+  try { const { key } = await currentKey(repo, base, tasks); return { state: key === last.key && cfgOk ? 'fresh' : 'stale', why: key !== last.key ? 'code' : cfgOk ? null : 'config', last }; }
+  catch { return { state: 'stale', why: 'code', last }; }
 }
 
 module.exports = { combineAndTest, combinedState, lastCombined, combinedKey, DEP_DIRS };

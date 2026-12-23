@@ -26,18 +26,25 @@
   // Cruscotto dei token del progetto: oggi, 7 giorni, totale, e le task che ne hanno usati di più. Niente prezzi.
   function usagePanel(p) {
     const U = p.usage;
-    if (!U || !U.sessions) return '';
-    const tip = tipAttr(L('Token'), L('Letti dai file locali delle sessioni di Claude Code e di Codex: ingresso, generati, letture e scritture in cache, agenti delegati compresi. Restano anche dopo l\'unione. Nessun prezzo: con un abbonamento il costo non dipende dai token. Una sessione vista per la prima volta conta tutta nel giorno della sua ultima attività.'));
+    if (!U || (!U.sessions && !U.archived)) return '';
+    const tip = tipAttr(L('Token'), L('Letti dai file locali delle sessioni di Claude Code e di Codex: ingresso, generati, letture e scritture in cache, agenti delegati compresi. Restano anche dopo l\'unione e dopo che le sessioni vecchie sono state tolte (per mese). Nessun prezzo: con un abbonamento il costo non dipende dai token. Ogni messaggio conta nel suo giorno e con il suo modello; «≈» segna le quote stimate.'));
+    // «≈»: una parte del numero è stimata (giorno o modello non noti con certezza)
+    const APPROX = L('≈ stimato: una parte non ha il giorno o il modello esatto (trascritto letto solo in coda, conteggi di una versione precedente di Maat Studio, o sessione ripresa dopo giorni senza vederla) e conta nel giorno della sua ultima attività.');
+    const ax = (r, k) => (r && r.approx && r.approx[k] ? '≈' : '');
+    const nums = (r, title) => tipAttr(title, L('Oggi {0} · ultimi 7 giorni {1} · in tutto {2}', ax(r, 'today') + fmtTok(r.today), ax(r, 'week') + fmtTok(r.week), ax(r, 'total') + fmtTok(r.total)) + (ax(r, 'total') ? '\n' + APPROX : ''));
     // per modello e per motore: una riga compatta ciascuna, ultimi 7 giorni e (in grassetto) in tutto
     const ENG = { claude: 'Claude Code', codex: 'Codex' };
-    const split = (label, list, name) => list && list.length ? `<div class="mini"><span class="muted small" style="min-width:90px">${label}</span><span class="grow small">${list.slice(0, 5).map(r => `<span${tipAttr(name(r.key), L('Oggi {0} · ultimi 7 giorni {1} · in tutto {2}', fmtTok(r.today), fmtTok(r.week), fmtTok(r.total)))}>${esc(name(r.key))} <b>${fmtTok(r.total)}</b></span>`).join(' · ')}</span></div>` : '';
+    const split = (label, list, name) => list && list.length ? `<div class="mini"><span class="muted small" style="min-width:90px">${label}</span><span class="grow small">${list.slice(0, 5).map(r => `<span${nums(r, name(r.key))}>${esc(name(r.key))} <b>${ax(r, 'total')}${fmtTok(r.total)}</b></span>`).join(' · ')}</span></div>` : '';
     const splits = split(L('per modello'), U.models, k => (k ? modelName(k) : L('non noto'))) + split(L('per motore'), U.engines, k => ENG[k] || k);
     const rows = U.tasks.slice(0, 6).map(r => {
       const id = r.key.slice(2), t = r.key.startsWith('t:') && p.tasks.find(x => x.id === id);
-      return `<div class="mini${t ? ' click' : ''}"${t ? ` data-task="${esc(id)}" data-project="${esc(p.repo)}"` : ''}><span class="grow ell">${esc(r.title || id)}</span><span class="muted small"${tipAttr(L('Token della task'), L('Oggi {0} · ultimi 7 giorni {1} · in tutto {2}', fmtTok(r.today), fmtTok(r.week), fmtTok(r.total)))}>${L('{0} in 7 gg', fmtTok(r.week))} · <b>${fmtTok(r.total)}</b></span></div>`;
+      return `<div class="mini${t ? ' click' : ''}"${t ? ` data-task="${esc(id)}" data-project="${esc(p.repo)}"` : ''}><span class="grow ell">${esc(r.title || id)}</span><span class="muted small"${nums(r, L('Token della task'))}>${L('{0} in 7 gg', ax(r, 'week') + fmtTok(r.week))} · <b>${ax(r, 'total')}${fmtTok(r.total)}</b></span></div>`;
     }).join('');
+    // i mesi, dal più recente (anche quelli delle sessioni ormai tolte)
+    const months = Object.entries(U.months || {}).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 12).map(([m, n]) => `${m}: ${fmtTok(n)}`).join('\n');
+    const chip = (k, label, n) => `<span class="chip"${ax(U, k) || (k === 'total' && months) ? tipAttr(label, [k === 'total' && months ? L('Per mese:') + '\n' + months : '', ax(U, k) ? APPROX : ''].filter(Boolean).join('\n\n')) : ''}>${label} <b>${ax(U, k)}${fmtTok(n)}</b></span>`;
     return `<div class="panel usage" style="margin-top:14px"><h4${tip}>${L('Token')}</h4>
-      <div class="chips"><span class="chip">${L('oggi')} <b>${fmtTok(U.today)}</b></span><span class="chip">${L('ultimi 7 giorni')} <b>${fmtTok(U.week)}</b></span><span class="chip">${L('in tutto')} <b>${fmtTok(U.total)}</b></span></div>
+      <div class="chips">${chip('today', L('oggi'), U.today)}${chip('week', L('ultimi 7 giorni'), U.week)}${chip('total', L('in tutto'), U.total)}</div>
       ${splits ? `<div style="margin-top:8px">${splits}</div>` : ''}
       <div style="margin-top:8px">${rows}</div>${U.tasks.length > 6 ? `<div class="faint small">${L('e altre {0}', U.tasks.length - 6)}</div>` : ''}</div>`;
   }

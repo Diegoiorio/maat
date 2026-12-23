@@ -62,17 +62,18 @@ function prompt(id, text) {
 // Avvio e ripresa. Le task hanno ognuna il proprio worktree: «l'ultima sessione della cartella» è quella giusta.
 function taskArgs(id, args) { return id === 'codex' ? args.map(a => prompt('codex', a)) : args; }
 // sessionId: la sessione esatta della task. Claude Code: scelta all'avvio (--resume); senza, l'ultima della cartella
-// (task vecchie). Codex: quella trovata per la cartella (lib/codex.js); «--last» (l'ultima in assoluto) solo se manca.
+// (task vecchie). Codex: quella della task (lib/codex.js); senza, null: mai «--last», che è l'ultima di Codex in
+// assoluto, magari di un altro progetto (chi riprende chiede all'utente quale sessione aprire).
 function resumeArgs(id, say, sessionId = null) {
   const extra = say ? [say] : [];
-  if (id === 'codex') return ['resume', sessionId || '--last', ...extra];
+  if (id === 'codex') return sessionId ? ['resume', sessionId, ...extra] : null;
   return sessionId ? ['--resume', sessionId, ...extra] : ['--continue', ...extra];
 }
 // Le bozze girano nella cartella principale: Claude Code ha una sessione per bozza (--session-id); Codex non permette
-// di sceglierla all'avvio: la si ritrova dopo (codexId, cercando la bozza nel file della sessione), altrimenti --last.
+// di sceglierla all'avvio: la si ritrova dopo (codexId, la prima sessione dopo l'avvio che nomina la bozza); senza, null.
 function draftArgs(id, { rel, sessionId, resume, say, codexId = null }) {
   const extra = say ? [say] : [];
-  if (id === 'codex') return resume ? ['resume', codexId || '--last', ...extra] : [prompt('codex', `/maat:spec ${rel}`)];
+  if (id === 'codex') return resume ? (codexId ? ['resume', codexId, ...extra] : null) : [prompt('codex', `/maat:spec ${rel}`)];
   if (resume) return sessionId ? ['--resume', sessionId, ...extra] : ['--continue', ...extra];
   return sessionId ? ['--session-id', sessionId, `/maat:spec ${rel}`] : [`/maat:spec ${rel}`];
 }

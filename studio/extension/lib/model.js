@@ -51,44 +51,68 @@ function mergeRegistry(reg, disk) {
   return reg;
 }
 
-// Lucchetto con una cartella (mkdir è atomico anche su Windows); scade da solo se chi lo teneva è sparito.
-function withFileLock(lock, fn, { waitMs = 4000, staleMs = 15000 } = {}) {
-  const until = Date.now() + waitMs;
-  let held = false;
-  for (;;) {
-    try { fs.mkdirSync(lock); held = true; break; } catch (e) {
-      if (e.code !== 'EEXIST') break; // cartella non creabile: si procede senza
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > staleMs) { fs.rmdirSync(lock); continue; } } catch { continue; }
-      if (Date.now() > until) break; // meglio salvare che bloccare il pannello
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-    }
-  }
-  try { return fn(); } finally { if (held) { try { fs.rmdirSync(lock); } catch { /* già tolto */ } } }
-}
+// Lucchetto per le scritture brevi (registro, consumi): in studio.js, che non dipende da questo file.
+const { withFileLock, pidAlive } = S;
 
 // Operazioni lunghe visibili a tutte le finestre di VS Code (test, prova insieme, unioni): un file per operazione con il
 // processo che la fa. Vale finché quel processo è vivo (e al massimo qualche ora, per un riavvio con lo stesso pid).
+// Tabella delle esclusioni (le chiavi; nessuna è rientrante, nemmeno nella stessa finestra):
+//   merge      il ramo principale: unione, «Unisci tutte» per l'intera sequenza, annullamento di un'unione
+//   task-<id>  unione o rimozione di quella task      ⟷ incompatibile con test-<id>
+//   test-<id>  i test di quella task                  ⟷ incompatibile con task-<id>
+//   insieme    la prova insieme (lavora su una copia temporanea: un'unione nel frattempo ne rende scaduto l'esito)
 const BUSY_MAX_MS = 3 * 60 * 60 * 1000;
 async function busyDir(repo) { return path.join(await G.commonDir(repo), 'maat-studio', 'busy'); }
 const busyFile = (dir, key) => path.join(dir, `${String(key).replace(/[^\w.-]/g, '_')}.json`);
-function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
 function busyValid(j) { return j && j.pid && Date.now() - (j.at || 0) < BUSY_MAX_MS && pidAlive(j.pid); }
-// Restituisce { ok: true, release } oppure { ok: false, by } se la fa già un'altra finestra.
+const heldHere = new Map(); // file → token delle operazioni che questa finestra tiene adesso
+// Valida e non mia da riprendere: di un'altra finestra viva, o di questa e ancora in corso. Un file con il mio pid ma che
+// non tengo è di una vita precedente dello stesso pid (riavvio): si riprende.
+const holds = (f, j) => busyValid(j) && (j.pid !== process.pid || (!!j.token && heldHere.get(f) === j.token));
+const incompatible = key => { const m = /^(test|task)-(.+)$/.exec(key); return m ? [`${m[1] === 'test' ? 'task' : 'test'}-${m[2]}`] : []; };
+function readBusy(f) {
+  let raw; try { raw = fs.readFileSync(f, 'utf8'); } catch { return { gone: true }; }
+  try { return { raw, j: JSON.parse(raw) }; } catch { return { raw, j: null }; }
+}
+// Restituisce { ok: true, release } oppure { ok: false, by, here, error? }: by = chi la tiene (here se questa finestra),
+// error se il segnale non si può scrivere. Mai via libera senza segnale scritto.
 async function claimBusy(repo, key, what = '') {
-  const dir = await busyDir(repo);
-  fs.mkdirSync(dir, { recursive: true });
+  let dir;
+  try { dir = await busyDir(repo); fs.mkdirSync(dir, { recursive: true }); } catch (error) { return { ok: false, by: null, error }; }
   const f = busyFile(dir, key);
-  const mine = { pid: process.pid, at: Date.now(), what };
-  for (let i = 0; i < 2; i++) {
-    try { fs.writeFileSync(f, JSON.stringify(mine), { flag: 'wx' }); return { ok: true, release: () => { try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (j.pid === process.pid && j.at === mine.at) fs.unlinkSync(f); } catch { /* già tolto */ } } }; }
-    catch (e) {
-      if (e.code !== 'EEXIST') return { ok: true, release: () => {} }; // non scrivibile: si procede come prima
-      let j = null; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* a metà scrittura o rotto */ }
-      if (busyValid(j) && j.pid !== process.pid) return { ok: false, by: j };
-      try { fs.unlinkSync(f); } catch { /* tolto da altri */ }
+  const mine = { pid: process.pid, at: Date.now(), what, token: Math.random().toString(36).slice(2) };
+  const release = () => {
+    if (heldHere.get(f) === mine.token) heldHere.delete(f);
+    const b = readBusy(f);
+    if (b.j && b.j.pid === process.pid && b.j.token === mine.token) { try { fs.unlinkSync(f); } catch { /* già tolto */ } }
+  };
+  let got = false;
+  for (let i = 0; i < 3 && !got; i++) {
+    try { fs.writeFileSync(f, JSON.stringify(mine), { flag: 'wx' }); got = true; break; } catch (error) {
+      if (error.code !== 'EEXIST') return { ok: false, by: null, error };
     }
+    const b = readBusy(f);
+    if (b.gone) continue;
+    if (holds(f, b.j)) return { ok: false, by: b.j, here: b.j.pid === process.pid };
+    if (!b.j) { // vuoto o a metà: forse lo sta scrivendo un altro adesso
+      let age = Infinity; try { age = Date.now() - fs.statSync(f).mtimeMs; } catch { continue; }
+      if (age < 5000) { await new Promise(r => setTimeout(r, 30)); continue; }
+    }
+    // abbandonato: si sposta via in un colpo solo; se nel frattempo era cambiato (preso da un altro), si rimette
+    const tomb = `${f}.${process.pid}.${mine.token}.stale`;
+    try { fs.renameSync(f, tomb); } catch { continue; }
+    let raw = null; try { raw = fs.readFileSync(tomb, 'utf8'); } catch { /* sparito */ }
+    if (raw != null && raw !== b.raw) { try { fs.writeFileSync(f, raw, { flag: 'wx' }); } catch { /* ne è nato un altro */ } }
+    try { fs.unlinkSync(tomb); } catch { /* già tolto */ }
   }
-  return { ok: false, by: null };
+  if (!got) return { ok: false, by: null };
+  heldHere.set(f, mine.token);
+  // prima scritto il mio, poi guardo gli incompatibili: due richieste incrociate al più si rifiutano entrambe
+  for (const k of incompatible(String(key))) {
+    const g = busyFile(dir, k), b = readBusy(g);
+    if (holds(g, b.j)) { release(); return { ok: false, by: b.j, here: b.j.pid === process.pid, conflict: k }; }
+  }
+  return { ok: true, release };
 }
 // Le operazioni in corso in altre finestre (le chiavi), per il pannello.
 async function busyElsewhere(repo) {
@@ -325,11 +349,14 @@ function progressOf(t) {
   return { pct, basis: 'phase', estimated: true, label: L('Stima dalla fase {0}', PHASE_LABEL()[at]) };
 }
 
+// La media dell'avanzamento, la stessa per il progetto, la pagina dei progetti e la barra di stato: le task attive
+// (non ancora unite) con una percentuale misurabile. Le native senza piano (pct null) non entrano nella media.
 function projectPercent(tasks) {
-  // le task senza percentuale (native senza piano) non entrano nella media
-  const known = tasks.filter(t => !(t.progress && t.progress.pct == null));
+  const known = (tasks || []).filter(t => t && t.st !== 'merged')
+    .map(t => (t.progress ? t.progress.pct : t.percent))
+    .filter(v => typeof v === 'number' && isFinite(v));
   if (!known.length) return null;
-  return Math.round(known.reduce((n, t) => n + t.percent, 0) / known.length);
+  return Math.round(known.reduce((n, v) => n + v, 0) / known.length);
 }
 
 // Tempo passato in ogni fase, dalla cronologia degli stati.
@@ -405,7 +432,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     };
     // l'esito dei test vale per il codice provato: se la cartella è cambiata dopo, decade (per ogni suite)
     const frozen = !!r.merged || !wt;
-    const sv = S.suitesState(suites, t.testRuns, t.testRuns.length && !frozen ? await G.contentTree(r.worktree).catch(() => null) : null, frozen);
+    const sv = await taskTestState(r.worktree, suites, t.testRuns, frozen);
     t.testState = sv.state; t.lastTest = sv.last; t.suites = sv.suites;
     liveExtras(t);
     t.recordText = null;
@@ -464,7 +491,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   const sim = simulateMerges ? await simulate(repo, base, ordered) : {};
   // il comando «principale» (il primo che decide), per chi controlla solo se i test ci sono
   const testCommand = (S.requiredSuites(suites)[0] || suites.find(x => x.enabled) || {}).command || null;
-  const combined = await combinedOf(repo, base, ordered);
+  const combined = await combinedOf(repo, base, ordered, S.requiredSuites(suites));
   const sync = await G.syncState(mainWt).catch(() => null);
   if (sync && sync.remote) sync.github = !!(await require('./issues').remoteRepo(mainWt, sync.remote).catch(() => null)); // pulsante «Issue»
   return {
@@ -474,8 +501,33 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   };
 }
 
-// La prova insieme delle task pronte: vale finché il ramo principale e il contenuto di ognuna restano quelli provati.
-async function combinedOf(repo, base, ordered) {
+// L'esito dei test di una task adesso, per suite (vedi S.suitesState). Gli artefatti dei test (file che una corsa ha
+// creato, o riscritto dopo averli creati, registrati in `artifacts`) non contano: una corsa la cui impronta differisce
+// da quella attuale solo per artefatti vale ancora. Un solo diff-tree per impronta diversa, solo se ci sono artefatti.
+async function taskTestState(wt, suites, runs, frozen = false) {
+  runs = runs || [];
+  if (!runs.length || frozen || !wt) return S.suitesState(suites, runs, null, frozen || !wt);
+  const current = await G.contentTree(wt).catch(() => null);
+  const equiv = new Set();
+  const arts = new Set(runs.flatMap(r => Array.isArray(r.artifacts) ? r.artifacts : []));
+  if (current && arts.size) {
+    const trees = new Set(runs.map(r => r.tree).filter(x => x && x !== current));
+    for (const tr of trees) {
+      const ch = await G.treeChanges(wt, tr, current).catch(() => null);
+      if (ch && ch.length && ch.every(c => arts.has(c.file))) equiv.add(tr);
+    }
+  }
+  return S.suitesState(suites, runs, current, false, equiv);
+}
+// Le suite del progetto come sono adesso nelle impostazioni (per riverificare subito prima di unire).
+async function suitesNow(repo) {
+  const wts = await G.worktrees(repo).catch(() => []);
+  return S.testSuites(await S.loadSettings(repo), S.detectTestCommand(wts[0] ? wts[0].path : repo));
+}
+
+// La prova insieme delle task pronte: vale finché il ramo principale (nome e commit), il contenuto di ognuna, l'ordine
+// e le suite che decidono restano quelli provati (stesso calcolo di combine.combinedState).
+async function combinedOf(repo, base, ordered, suites = null) {
   const ready = ordered.filter(t => t.st === 'done' && t.worktree && !t.merged);
   const last = S.readJson(path.join(await S.home(repo), 'tests', 'insieme.json'), null);
   if (ready.length < 2 && !last) return { state: 'none', ready: ready.length };
@@ -485,7 +537,7 @@ async function combinedOf(repo, base, ordered) {
       const baseSha = await G.revParse(repo, base);
       const parts = [];
       for (const t of ready) parts.push({ id: t.id, tree: await G.contentTree(t.worktree) });
-      state = S.combinedKey(baseSha, parts) === last.key ? 'fresh' : 'stale';
+      state = S.combinedKey(baseSha, parts, base) === last.key && (!suites || last.config === S.suitesKey(suites)) ? 'fresh' : 'stale';
     } catch { state = 'stale'; }
   }
   const brief = last ? { ok: !!last.ok, at: last.at, ms: last.ms, passed: last.passed ?? null, failed: last.failed ?? null, titles: (last.tasks || []).map(x => x.title), suites: (last.suites || []).map(x => ({ name: x.name, ok: !!x.ok, passed: x.passed ?? null, failed: x.failed ?? null })), stoppedAt: last.stoppedAt || null, conflicts: last.conflicts || [], tail: String(last.tail || '').split('\n').slice(-30).join('\n') } : null;
@@ -522,5 +574,5 @@ function predictOverlap(request, tasks) {
 
 module.exports = {
   STEPS, loadRegistry, saveRegistry, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder,
-  simulate, snapshotCommit, collectProject, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, outOfPlan,
+  simulate, snapshotCommit, collectProject, taskTestState, suitesNow, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, outOfPlan,
 };

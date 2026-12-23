@@ -271,7 +271,19 @@ function launchClaude(t, { resume = false, say = null } = {}) {
     if (resume) sid = t.sessionId || null;
     else { sid = crypto.randomUUID(); A.setSession(t.worktree || t.repo || '', t.id, sid).catch(() => {}); }
   }
-  const args = resume ? N.resumeArgs(id, say, id === 'codex' ? (t.worktree ? codexResumeId(t.worktree, { store: CX.taskStore(t.worktree) }) : null) : sid) : [...(sid ? ['--session-id', sid] : []), ...N.taskArgs(id, A.claudeArgs(t))];
+  // Codex: la sessione della task è la prima che nasce nel worktree dopo l'avvio (lib/codex.js); se non è certa, si
+  // chiede quale riprendere invece di aprirne una a caso
+  let cxId = null;
+  if (id === 'codex' && resume) {
+    const store = t.worktree ? CX.taskStore(t.worktree) : null;
+    cxId = store ? codexResumeId(t.worktree, { store }) : null;
+    if (!cxId) {
+      chooseCodexSession(`«${t.title}»`, t.worktree, { store }, { resume: s => launchClaude(t, { resume: true, say }), fresh: () => launchClaude(t) });
+      return null;
+    }
+  }
+  if (id === 'codex' && !resume && t.worktree) CX.markStart(CX.taskStore(t.worktree));
+  const args = resume ? N.resumeArgs(id, say, id === 'codex' ? cxId : sid) : [...(sid ? ['--session-id', sid] : []), ...N.taskArgs(id, A.claudeArgs(t))];
   // Agganci (interfaccia pubblica di Claude Code, invece dei dettagli interni): per ogni task con Claude, all'avvio
   // il percorso esatto del trascritto e, dopo ogni strumento, l'ora e lo strumento. In modalità nativa anche lo stato:
   // fine turno e messaggio nuovo. Codex, solo in modalità nativa: «notify» a fine turno.
@@ -357,15 +369,44 @@ function nativeHooks({ native = true } = {}) {
 function draftArgs(p, d, { resume = false, say = null } = {}) {
   const rel = path.relative(p.repo, path.join(S.draftWorkDir(p.repo, d.id), 'brief.md')).split(path.sep).join('/');
   const id = draftEngine(d);
-  const codexId = id === 'codex' && resume ? codexResumeId(p.repo, { contains: rel, store: path.join(S.draftWorkDir(p.repo, d.id), 'codex-session.json') }) : null;
+  const codexId = id === 'codex' && resume ? codexResumeId(p.repo, codexDraftOpts(p, d)) : null;
   return N.draftArgs(id, { rel, sessionId: d.sessionId, resume, say, codexId });
 }
+// Dove si cerca e si annota la sessione di Codex di una bozza: nella cartella principale, quella che nomina il brief.
+function codexDraftOpts(p, d) {
+  const rel = path.relative(p.repo, path.join(S.draftWorkDir(p.repo, d.id), 'brief.md')).split(path.sep).join('/');
+  return { contains: rel, store: path.join(S.draftWorkDir(p.repo, d.id), 'codex-session.json') };
+}
 
-// La sessione di Codex da riprendere, trovata per cartella (lib/codex.js); se non c'è, «--last» e lo si scrive nel registro.
+// La sessione di Codex da riprendere, solo se certa (lib/codex.js); altrimenti null, e lo si scrive nel registro.
 function codexResumeId(cwd, opts) {
   const s = CX.findSession(cwd, opts);
-  if (!s) out.appendLine(L('Codex: nessuna sessione trovata per {0}, riprendo l\'ultima di Codex (--last).', cwd));
+  if (!s) out.appendLine(L('Codex: nessuna sessione certa per {0}: chiedo quale riprendere (mai --last).', cwd));
   return s ? s.id : null;
+}
+
+// Una sessione di Codex non identificabile con certezza: nessuna ripresa automatica. Si mostrano le sessioni della
+// cartella (dalla più recente) e «Nuova sessione»; la scelta si annota e vale da lì in poi. Una domanda per volta.
+let choosing = Promise.resolve();
+function chooseCodexSession(what, cwd, { store = null, contains = null } = {}, { resume, fresh }) {
+  choosing = choosing.then(async () => {
+    const list = cwd ? CX.candidates(cwd, { contains }).reverse().slice(0, 15) : [];
+    const when = ms => new Date(ms).toLocaleString();
+    const items = [
+      ...list.map(c => ({ label: `$(history) ${when(c.start)}`, description: L('ultima attività {0}', when(c.t)), detail: CX.firstAsk(c.file) || c.id, c })),
+      { label: `$(add) ${L('Nuova sessione di Codex')}`, description: L('riparte dalla richiesta, senza la conversazione di prima'), fresh: true },
+    ];
+    const pick = await vscode.window.showQuickPick(items, {
+      placeHolder: list.length ? L('{0}: non so con certezza quale sessione di Codex sia la sua. Quale riprendo?', what) : L('{0}: nessuna sessione di Codex trovata per la sua cartella.', what),
+      ignoreFocusOut: true,
+    });
+    if (!pick) return;
+    if (pick.fresh) { fresh(); return refresh(); }
+    if (store) CX.annotate(store, pick.c);
+    resume(pick.c);
+    return refresh();
+  }).catch(e => out.appendLine(L('Codex: scelta della sessione non riuscita: {0}', e.message)));
+  return choosing;
 }
 
 // la bozza resta con il motore con cui è partita la sessione (le bozze di prima erano tutte di Claude)
@@ -376,7 +417,13 @@ function launchDraft(p, d, opts = {}) {
   const old = alive(key);
   if (old) { old.show(); return old; }
   if (opts.resume && READY[draftEngine(d)] === false) { engineGate(draftEngine(d), L('La specifica «{0}»', Q.titleOf(d) || L('bozza')), p.repo); return null; }
-  return openTerminal(key, L('Maat · specifica · {0}', Q.titleOf(d) || L('bozza')), p.repo, draftArgs(p, d, opts), {}, agentExe(draftEngine(d)));
+  const args = draftArgs(p, d, opts);
+  if (!args) { // Codex, sessione non certa
+    chooseCodexSession(L('La specifica «{0}»', Q.titleOf(d) || L('bozza')), p.repo, codexDraftOpts(p, d), { resume: () => launchDraft(p, d, opts), fresh: () => launchDraft(p, d) });
+    return null;
+  }
+  if (draftEngine(d) === 'codex' && !opts.resume) CX.markStart(codexDraftOpts(p, d).store);
+  return openTerminal(key, L('Maat · specifica · {0}', Q.titleOf(d) || L('bozza')), p.repo, args, {}, agentExe(draftEngine(d)));
 }
 
 // Parla invece di scrivere: il microfono è quello di Claude Code (/voice), che vive nella sua sessione.
@@ -1063,7 +1110,8 @@ async function doRefresh({ simulate = false, select = null } = {}) {
   if (doSim) lastSim = Date.now();
   for (const p of projects) for (const it of [...(p.tasks || []), ...(p.drafts || [])]) { const g = ghLinks.get(`${p.repo}|${it.id}`); if (g) it.gh = g; }
   const setup = setupState(projects);
-  model = { projects, busy: null, claude: claudeExecutable(), setup };
+  // l'avanzamento medio di tutti i progetti: lo stesso calcolo per la pagina dei progetti e la barra di stato
+  model = { projects, busy: null, claude: claudeExecutable(), setup, percent: M.projectPercent(projects.flatMap(p => p.tasks || [])) };
   vscode.commands.executeCommand('setContext', 'maatStudio.ready', !!setup.ready);
   post({ type: 'model', data: model, select });
   maybeWelcome(setup);
@@ -1126,6 +1174,12 @@ async function track(p) {
 // uno solo; altrimenti i nomi.
 function hasTests(p) { return S.requiredSuites(p.testSuites || []).length > 0; }
 function testsText(p) { const r = S.requiredSuites(p.testSuites || []); return r.length === 1 ? r[0].command : r.map(s => s.name).join(' + '); }
+// Vale ancora, adesso, l'esito dei test di questa task? Ricalcolato dal disco: impronta della cartella, corse salvate
+// e suite come sono ora nelle impostazioni (non quelle dell'ultimo aggiornamento del pannello).
+async function testsStillFresh(p, t) {
+  try { return (await M.taskTestState(t.worktree, await M.suitesNow(p.repo), await S.testRuns(p.repo, t.id))).state === 'fresh'; }
+  catch { return false; }
+}
 
 // Unisce in ordine tutte le task fatte con la simulazione pulita. Si ferma al primo problema.
 // «Prova insieme»: le task pronte unite in ordine in una cartella temporanea e i test lì. Restituisce true se verdi.
@@ -1138,7 +1192,7 @@ async function combineTest(repo, only = null) {
   const k = `${p.repo}|insieme`;
   if (runningTests.has(k)) { post({ type: 'toast', text: L('La prova insieme è già in corso') }); return false; }
   const claim = await M.claimBusy(p.repo, 'insieme');
-  if (!claim.ok) { post({ type: 'toast', text: L('La prova insieme è già in corso in un\'altra finestra di VS Code'), ms: 6000 }); return false; }
+  if (!claim.ok) { post({ type: 'toast', text: claim.error ? L('Non riesco a segnare l\'operazione come in corso ({0}): non procedo.', claim.error.message) : claim.here ? L('La prova insieme è già in corso') : L('La prova insieme è già in corso in un\'altra finestra di VS Code'), ms: 6000 }); return false; }
   runningTests.add(k);
   post({ type: 'toast', text: L('Provo insieme {0} task: {1}', ready.length, testsText(p)) });
   out.appendLine('\n' + L('─── Prova insieme: {0} su {1} · {2}', ready.map(t => `«${t.title}»`).join(' + '), p.base, testsText(p)));
@@ -1168,17 +1222,24 @@ async function mergeAll(repo, { tested = false, together = false } = {}) {
   const unver = hasTests(p) ? go.filter(t => !fresh(t) && t.worktree) : [];
   if (!go.length) { vscode.window.showInformationMessage(red.length ? L('Le task pronte hanno i test rossi: nessuna da unire.') : L('Nessuna task pronta da unire.')); return; }
   const lines = go.map((t, i) => { const r = lastOf(t); return `${i + 1}. ${t.title} · +${t.adds || 0} −${t.dels || 0}${r && fresh(t) ? L(' · test verdi') : r ? L(' · test da rifare (il codice è cambiato)') : L(' · test non eseguiti')}`; });
-  // insieme: se le task da unire sono più di una e la prova insieme non è verde per questo codice, si propone
-  const cb = go.length >= 2 && go.every(t => t.worktree) ? await C.combinedState(p.repo, p.base, go).catch(() => ({})) : {};
+  // insieme: con più task da unire (e dei test), la prova insieme verde su questo codice (task, contenuto, ordine, ramo e
+  // suite) è la condizione predefinita. Senza, i pulsanti sono solo «Prova insieme, poi unisci» e la deroga esplicita
+  // «Unisci senza prova insieme…», che riapre la conferma con l'avviso e si registra nella cronologia all'unione.
+  const cb = go.length >= 2 && go.every(t => t.worktree) ? await C.combinedState(p.repo, p.base, go, S.requiredSuites(p.testSuites)).catch(() => ({})) : {};
   const togetherOk = cb.state === 'fresh' && cb.last && cb.last.ok;
-  const offerTogether = hasTests(p) && go.length >= 2 && !togetherOk && !together;
-  const B_TOGETHER = L('Prova insieme, poi unisci'), B_RUN = L('Esegui i test e unisci'), B_NORUN = L('Unisci senza rifare i test'), B_ALL = L('Unisci tutte');
-  const btns = [...(offerTogether ? [B_TOGETHER] : []), ...(unver.length && !tested ? [B_RUN, B_NORUN] : [B_ALL])];
-  const togetherLine = go.length < 2 ? '' : togetherOk ? '\n\n' + L('Provate insieme: test verdi su questo codice.') : cb.state === 'fresh' && cb.last ? '\n\n' + L('ATTENZIONE: provate insieme, i test erano rossi.') : cb.last ? '\n\n' + L('La prova insieme è di un codice diverso: va rifatta.') : '';
+  const needTogether = hasTests(p) && go.length >= 2 && !togetherOk;
+  const waived = together === 'waived';
+  const B_TOGETHER = L('Prova insieme, poi unisci'), B_WAIVE = L('Unisci senza prova insieme…'), B_RUN = L('Esegui i test e unisci'), B_NORUN = L('Unisci senza rifare i test'), B_ALL = L('Unisci tutte');
+  // dopo «Esegui i test e unisci», quelle ancora da verificare (es. i test hanno cambiato il sorgente) si uniscono solo
+  // con «Unisci senza rifare i test», che dice cosa fa
+  const btns = needTogether && !waived ? [B_TOGETHER, B_WAIVE] : unver.length && !tested ? [B_RUN, B_NORUN] : unver.length ? [B_NORUN] : [B_ALL];
+  const togetherLine = go.length < 2 ? '' : togetherOk ? '\n\n' + L('Provate insieme: test verdi su questo codice.') : cb.state === 'fresh' && cb.last ? '\n\n' + L('ATTENZIONE: provate insieme, i test erano rossi.') : cb.last && cb.why === 'config' ? '\n\n' + L('Le suite di verifica sono cambiate dopo la prova insieme: va rifatta.') : cb.last ? '\n\n' + L('La prova insieme è di un codice diverso: va rifatta.') : '';
+  const needLine = !needTogether ? '' : waived ? '\n\n' + L('DEROGA: unisci senza una prova insieme verde. Le regressioni che nascono solo dall\'unione non sono state cercate; la scelta resta nella cronologia.') : '\n\n' + L('Prima di unire più task serve la prova insieme verde: «{0}» la esegue (prima i test di ognuna da verificare). «{1}» unisce lo stesso, come deroga.', B_TOGETHER, B_WAIVE);
   const redLine = red.length ? '\n\n' + L('Saltate perché con i test rossi: {0}.', red.map(t => t.title).join(', ')) : '';
-  const runLine = unver.length && !tested ? '\n\n' + L('«{0}»: prima i test di {1}; le rosse si saltano.', B_RUN, unver.length === 1 ? L('quella da verificare') : L('quelle {0} da verificare', unver.length)) : '';
-  const pick = await vscode.window.showWarningMessage(L('Unire {0} task in {1}, in quest\'ordine?', go.length, p.base), { modal: true, detail: `${lines.join('\n')}${togetherLine}${redLine}${runLine}\n\n${L('Ogni unione è controllata e simulata subito prima; al primo problema mi fermo.')}` }, ...btns);
+  const runLine = btns.includes(B_RUN) ? '\n\n' + L('«{0}»: prima i test di {1}; le rosse si saltano.', B_RUN, unver.length === 1 ? L('quella da verificare') : L('quelle {0} da verificare', unver.length)) : '';
+  const pick = await vscode.window.showWarningMessage(L('Unire {0} task in {1}, in quest\'ordine?', go.length, p.base), { modal: true, detail: `${lines.join('\n')}${togetherLine}${needLine}${redLine}${runLine}\n\n${L('Ogni unione è controllata e simulata subito prima; al primo problema mi fermo.')}` }, ...btns);
   if (!pick) return;
+  if (pick === B_WAIVE) return mergeAll(repo, { tested, together: 'waived' });
   if (pick === B_RUN) {
     for (const t of unver) await runTests(p, t);
     return mergeAll(repo, { tested: true, together });
@@ -1191,16 +1252,34 @@ async function mergeAll(repo, { tested = false, together = false } = {}) {
     if (keep.length >= 2 && !(await combineTest(repo, keep))) return;
     return mergeAll(repo, { tested: true, together: true });
   }
-  const done = [];
-  for (const t of go) {
-    const c = await A.mergeCheck(p.repo, t.id);
-    if (c.problems.length) {
-      vscode.window.showWarningMessage(L('Mi sono fermato a «{0}»: {1}', t.title, c.problems.join(' ')) + (done.length ? L(' Unite: {0}.', done.map(x => x.title).join(', ')) : ''));
-      break;
+  if (needTogether && !waived) return; // senza prova insieme verde si unisce solo dopo la deroga esplicita
+  // riverifica subito prima di unire: la prova insieme e gli esiti di cui ci si fida devono valere adesso
+  if (togetherOk) {
+    const now = await C.combinedState(p.repo, p.base, go, S.requiredSuites(await M.suitesNow(p.repo))).catch(() => ({}));
+    if (!(now.state === 'fresh' && now.last && now.last.ok)) {
+      vscode.window.showWarningMessage(L('Non unisco: dopo la prova insieme sono cambiati il codice, il ramo o le suite. Rifai la prova insieme.'));
+      await refresh();
+      return;
     }
-    await busy(L('Unisco «{0}»…', t.title), () => A.mergeTask(p.repo, t.id));
-    done.push(t);
   }
+  if (needTogether && waived) await S.logEvent(p.repo, { type: 'tests', title: 'Prova insieme', ok: false, waiver: true, text: `Deroga: unione di ${go.length} task senza prova insieme verde (${go.map(t => `«${t.title}»`).join(', ')})` });
+  const done = [];
+  // il ramo principale resta preso per tutta la sequenza: nessun'altra unione o annullamento si infila in mezzo
+  await A.withMainLock(p.repo, 'all', async ({ merge }) => {
+    for (const t of go) {
+      const c = await A.mergeCheck(p.repo, t.id);
+      if (c.problems.length) {
+        vscode.window.showWarningMessage(L('Mi sono fermato a «{0}»: {1}', t.title, c.problems.join(' ')) + (done.length ? L(' Unite: {0}.', done.map(x => x.title).join(', ')) : ''));
+        break;
+      }
+      if (hasTests(p) && t.worktree && fresh(t) && !(await testsStillFresh(p, t))) {
+        vscode.window.showWarningMessage(L('Mi sono fermato a «{0}»: dopo gli ultimi test il codice o le suite sono cambiati, quell\'esito non vale più.', t.title) + (done.length ? L(' Unite: {0}.', done.map(x => x.title).join(', ')) : ''));
+        break;
+      }
+      await busy(L('Unisco «{0}»…', t.title), () => merge(t.id));
+      done.push(t);
+    }
+  });
   await refresh({ simulate: true });
   if (!done.length) return;
   const B_CLEAN = L('Togli worktree e rami');
@@ -1239,7 +1318,7 @@ function updateStatusBar() {
   const you = all.filter(t => t.st === 'you').length + drafts.filter(d => d.st === 'you').length;
   const run = all.filter(t => t.st === 'run').length + drafts.filter(d => d.st === 'run').length;
   const active = all.filter(t => t.st !== 'merged');
-  const pct = active.length ? Math.round(active.reduce((n, t) => n + t.percent, 0) / active.length) : null;
+  const pct = M.projectPercent(all); // la stessa media del pannello (senza le task non misurabili)
   statusItem.text = `$(layers) Maat${pct !== null ? ` ${pct}%` : ''}${run ? ` $(sync~spin) ${run}` : ''}${you ? ` $(bell-dot) ${you}` : ''}`;
   statusItem.tooltip = new vscode.MarkdownString(`**Maat Studio**\n\n${L('{0} task attive', active.length)}${pct !== null ? L(', completamento medio {0}%', pct) : ''}\n\n${L('{0} al lavoro · {1} aspettano te', run, you)}\n\n${L('Clic per aprire.')}`);
   statusItem.backgroundColor = you ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
@@ -1852,7 +1931,12 @@ async function runTests(p, t, only = null) {
   const k = `${p.repo}|${t.id}`;
   if (runningTests.has(k)) { post({ type: 'toast', text: L('I test sono già in corso') }); return; }
   const claim = await M.claimBusy(p.repo, `test-${t.id}`, t.title);
-  if (!claim.ok) { post({ type: 'toast', text: L('I test di «{0}» sono già in corso in un\'altra finestra di VS Code', t.title), ms: 6000 }); return; }
+  if (!claim.ok) {
+    const text = claim.error ? L('Non riesco a segnare l\'operazione come in corso ({0}): non procedo.', claim.error.message)
+      : claim.conflict ? (claim.here ? L('Non lancio i test di «{0}»: la task si sta unendo o togliendo in questa finestra. Aspetta che finisca.', t.title) : L('Non lancio i test di «{0}»: un\'altra finestra di VS Code sta unendo o togliendo questa task. Riprova tra poco.', t.title))
+      : claim.here ? L('I test sono già in corso') : L('I test di «{0}» sono già in corso in un\'altra finestra di VS Code', t.title);
+    post({ type: 'toast', text, ms: 6000 }); return;
+  }
   runningTests.add(k);
   post({ type: 'toast', text: L('Test in corso: {0}', list.map(label).join(' · ')) });
   await refresh();
@@ -1860,21 +1944,27 @@ async function runTests(p, t, only = null) {
   try {
     for (const s of list) {
       out.appendLine('\n' + L('─── Test di «{0}»: {1} ({2})', t.title, label(s), t.worktree));
-      let treeAfter = null, artifacts = [];
-      // l'impronta del codice provato: l'esito vale solo finché la cartella resta così
+      let treeAfter = null, artifacts = [], sourceChanged = [];
+      // l'impronta del codice provato, presa PRIMA della corsa: l'esito vale solo finché la cartella resta così
       const tree = await G.contentTree(t.worktree).catch(() => null);
       const r = await S.runCommand(t.worktree, s.command, { onData: x => out.append(x) });
       const after = await G.contentTree(t.worktree).catch(() => null);
+      // artefatti già noti, di qualunque suite di questa task: i test possono riscriverli o toglierli
+      const known = new Set((await S.testRuns(p.repo, t.id)).flatMap(x => Array.isArray(x.artifacts) ? x.artifacts : []));
       if (tree && after && after !== tree) {
         const ch = await G.treeChanges(t.worktree, tree, after);
-        // i test hanno solo creato file (report, coverage), o riscritto quelli che avevano creato le volte prima: vale anche
-        // così; se è cambiato del codice, no
-        const known = new Set(((await S.testRuns(p.repo, t.id)).filter(x => (x.suite || S.DEFAULT_SUITE) === s.name).slice(-1)[0] || {}).artifacts || []);
-        if (ch.length && ch.every(c => c.status === 'A' || known.has(c.file))) { treeAfter = after; artifacts = [...new Set([...known, ...ch.map(c => c.file)])].slice(0, 40); }
-        else out.appendLine(L('─── Attenzione: durante i test sono cambiati dei file ({0}): l\'esito vale per il codice di partenza.', ch.map(c => c.file).slice(0, 5).join(', ')));
-      }
+        // artefatto: un file che prima della corsa non c'era (report, coverage) e che git non traccia, o uno già noto
+        // come artefatto. Tutto il resto (un file tracciato, o un file nuovo della task che c'era già) è sorgente: la corsa
+        // ha cambiato il codice che provava, quindi l'esito non vale e va rifatto.
+        const tracked = new Set(await G.trackedFiles(t.worktree, Infinity).catch(() => []));
+        const isArtifact = c => known.has(c.file) || (c.status === 'A' && !tracked.has(c.file));
+        sourceChanged = ch.filter(c => !isArtifact(c)).map(c => c.file).slice(0, 20);
+        artifacts = [...new Set([...known, ...ch.filter(isArtifact).map(c => c.file)])].slice(0, 500);
+        if (!sourceChanged.length) treeAfter = after;
+        else out.appendLine(L('─── Attenzione: durante i test sono cambiati dei file del sorgente ({0}): l\'esito non vale, i test vanno rifatti.', sourceChanged.slice(0, 5).join(', ')));
+      } else artifacts = [...known].slice(0, 500);
       const sum = S.summarizeTests(r.tail);
-      await S.saveTestRun(p.repo, t.id, { ...r, ...sum, tail: r.tail.slice(-6000), tree, treeAfter, artifacts, suite: s.name });
+      await S.saveTestRun(p.repo, t.id, { ...r, ...sum, tail: r.tail.slice(-6000), tree, treeAfter, artifacts, sourceChanged, config: S.suiteKey(s), suite: s.name });
       await S.logEvent(p.repo, { type: 'tests', task: t.id, title: t.title, ok: r.ok, text: `Test ${multi ? `«${s.name}» ` : ''}${r.ok ? 'verdi' : 'rossi'}${sum.passed != null ? ` · ${sum.passed} passati` : ''}${sum.failed ? ` · ${sum.failed} falliti` : ''} · ${Math.round(r.ms / 1000)} s` });
       out.appendLine(L('─── Esito: {0} in {1} s', r.ok ? L('verdi') : L('rossi (uscita {0})', r.code), Math.round(r.ms / 1000)));
       results.push({ s, r });
@@ -1938,7 +2028,11 @@ async function doMerge(p, t, extra = '') {
   // l'esito dei test vale solo per il codice provato: scaduto o mai avuto ⇒ si propone di rifarli prima di unire
   if (hasTests(p) && t.worktree && t.testState !== 'fresh') {
     const todo = (t.suites || []).filter(x => x.enabled && !x.onDemand && x.state !== 'fresh').map(x => x.name);
-    const why = S.requiredSuites(p.testSuites).length > 1 ? L('suite da eseguire o da rifare su questo codice: {0}.', todo.join(', ')) : t.testState === 'stale' && last ? L('il codice è cambiato dopo gli ultimi test ({0}, {1}): quell\'esito non vale più.', last.ok ? L('verdi') : L('rossi'), new Date(last.at).toLocaleTimeString()) : L('i test non sono mai stati eseguiti su questo codice.');
+    const cause = ((t.suites || []).find(x => x.enabled && !x.onDemand && x.state === 'stale') || {}).why;
+    const why = S.requiredSuites(p.testSuites).length > 1 ? L('suite da eseguire o da rifare su questo codice: {0}.', todo.join(', ')) + (cause === 'config' ? ' ' + L('(il comando di una suite è cambiato dopo gli ultimi test)') : cause === 'source' ? ' ' + L('(durante i test sono cambiati dei file del sorgente)') : '')
+      : t.testState === 'stale' && last && cause === 'config' ? L('il comando dei test è cambiato dopo gli ultimi test: quell\'esito non vale più.')
+      : t.testState === 'stale' && last && cause === 'source' ? L('durante gli ultimi test sono cambiati dei file del sorgente: quell\'esito non vale, vanno rifatti.')
+      : t.testState === 'stale' && last ? L('il codice è cambiato dopo gli ultimi test ({0}, {1}): quell\'esito non vale più.', last.ok ? L('verdi') : L('rossi'), new Date(last.at).toLocaleTimeString()) : L('i test non sono mai stati eseguiti su questo codice.');
     const B_RUN = L('Esegui i test');
     const pick = await vscode.window.showWarningMessage(L('Prima di unire «{0}»: {1}', t.title, why), { modal: true, detail: L('Li eseguo adesso nella cartella della task ({0}); se sono verdi, proseguo con l\'unione.', testsText(p)) }, B_RUN, L('Unisci senza test'));
     if (!pick) return;
@@ -1955,6 +2049,13 @@ async function doMerge(p, t, extra = '') {
     { modal: true, detail: L('{0} file, +{1} −{2} righe. ', n, t.adds || 0, t.dels || 0) + ((t.outOfPlan || []).length ? L('Fuori dal piano: {0}. ', t.outOfPlan.join(', ')) : '') + tests + (c.dirty ? L('Le modifiche della task vengono prima salvate in un commit sul suo ramo. ') : '') + L('Poi: git merge --no-ff {0} nella cartella principale. La simulazione dice che è pulita.', t.branch) + (extra ? `\n\n${extra}` : '') },
     L('Unisci'));
   if (!ok) return;
+  // l'unione si fida di un esito «di questo codice»: lo si riverifica adesso (codice e suite com'erano all'ultimo
+  // aggiornamento possono essere cambiati, anche mentre la conferma era aperta)
+  if (hasTests(p) && t.worktree && t.testState === 'fresh' && !(await testsStillFresh(p, t))) {
+    vscode.window.showWarningMessage(L('Non unisco «{0}»: dopo gli ultimi test il codice o le suite sono cambiati, quell\'esito non vale più. Rifai i test.', t.title));
+    await refresh();
+    return;
+  }
   const r = await busy(L('Unisco…'), () => A.mergeTask(p.repo, t.id));
   const term = terminals.get(t.id);
   const B_CLEAN = L('Togli worktree e ramo');

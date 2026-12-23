@@ -151,12 +151,13 @@ test('Unisci con test scaduti che ora sono rossi: non unisce; «Unisci tutte» l
     fs.writeFileSync(path.join(byTitle('Due').worktree, 'Due.js'), '// due bis\n');
     await refresh();
     assert.strictEqual(byTitle('Due').testState, 'stale');
-    answers.push({ match: /^Unire 2 task/, reply: 'Esegui i test e unisci' }, { match: /Test rossi per «Due»/, reply: undefined }, { match: /^Unire 1 task/, reply: 'Unisci tutte' }, { match: /^Unite in /, reply: 'Più tardi' });
+    answers.push({ match: /^Unire 2 task/, reply: 'Unisci senza prova insieme…' }, { match: /^Unire 2 task/, reply: 'Esegui i test e unisci' }, { match: /Test rossi per «Due»/, reply: undefined }, { match: /^Unire 1 task/, reply: 'Unisci tutte' }, { match: /^Unite in /, reply: 'Più tardi' });
     await f.send({ type: 'action', action: 'mergeAll', project: repo });
     await sleep(50);
     const log = sh(repo, 'log', '--format=%s', 'main');
     assert.match(log, /Maat: Uno/, f.shown.join('\n'));
     assert.ok(!/Maat: Due/.test(log), 'la rossa (di questo codice) si salta');
+    assert.deepStrictEqual(f.buttons.filter(b => /^Unire \d task/.test(b.msg)).map(b => b.items), [['Prova insieme, poi unisci', 'Unisci senza prova insieme…'], ['Esegui i test e unisci', 'Unisci senza rifare i test'], ['Unisci tutte']], 'i pulsanti offerti a ogni passo');
     assert.ok(f.shown.some(m => /test da rifare \(il codice è cambiato\)/.test(m)), 'l\'elenco dice quale è da rifare:\n' + f.shown.join('\n'));
     assert.ok(f.shown.some(m => /Saltate perché con i test rossi: Due/.test(m)), f.shown.join('\n'));
   } finally {

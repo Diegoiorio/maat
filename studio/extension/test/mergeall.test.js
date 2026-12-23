@@ -63,9 +63,14 @@ test('test automatici quando una task è fatta; Unisci tutte in ordine, saltando
     assert.strictEqual(runs.Rotta && runs.Rotta.ok, false, 'test automatici rossi');
     await refresh();
 
-    // Unisci tutte: conferma, poi «Togli worktree e rami»
-    answers.push({ match: /^Unire 2 task/, reply: 'Unisci tutte' }, { match: /^Unite in /, reply: 'Togli worktree e rami' });
+    // Unisci tutte senza prova insieme: è una deroga esplicita (pulsante a parte, poi la conferma con l'avviso), poi
+    // «Togli worktree e rami»
+    answers.push({ match: /^Unire 2 task/, reply: 'Unisci senza prova insieme…' }, { match: /^Unire 2 task/, reply: 'Unisci tutte' }, { match: /^Unite in /, reply: 'Togli worktree e rami' });
     await f.send({ type: 'action', action: 'mergeAll', project: repo });
+    const asks = f.buttons.filter(b => /^Unire 2 task/.test(b.msg)).map(b => b.items);
+    assert.deepStrictEqual(asks, [['Prova insieme, poi unisci', 'Unisci senza prova insieme…'], ['Unisci tutte']], f.shown.join('\n'));
+    assert.ok(f.shown.some(m => /DEROGA: unisci senza una prova insieme verde/.test(m)), f.shown.join('\n'));
+    assert.ok((await S.readEvents(repo)).some(e => e.waiver && /Deroga: unione di 2 task senza prova insieme verde/.test(e.text)), 'la deroga resta nella cronologia');
     const log = sh(repo, 'log', '--format=%s', 'main');
     assert.match(log, /Maat: Esporta CSV/, `messaggi mostrati:\n${f.shown.join('\n')}`);
     assert.match(log, /Maat: Coupon/);

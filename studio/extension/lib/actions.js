@@ -177,10 +177,31 @@ async function mergeCheck(repoIn, id) {
 
 // Unisce la task nel ramo principale. Salva prima in un commit le modifiche della task, se ce ne sono.
 async function mergeTask(repoIn, id) {
-  // un'unione per volta nel progetto, anche fra finestre diverse di VS Code
-  const claim = await M.claimBusy(await mainWorktree(repoIn), 'merge', id);
-  if (!claim.ok) throw new UserError(L('Un\'altra finestra di VS Code sta unendo una task in questo progetto: riprova tra poco.'));
-  try { return await mergeTaskNow(repoIn, id); } finally { claim.release(); }
+  return withMainLock(repoIn, id, ({ merge }) => merge(id));
+}
+
+// Esclusioni (tabella in model.js, claimBusy): niente parte senza il suo segnale scritto, e nessuna è rientrante.
+function busyText(key, c) {
+  if (c.error) return L('Non riesco a segnare l\'operazione come in corso ({0}): non procedo.', c.error.message);
+  if (c.conflict && c.conflict.startsWith('test-')) return L('Sono in corso i test di «{0}»: aspetta che finiscano, poi riprova.', (c.by && c.by.what) || c.conflict.slice(5));
+  if (key === 'merge') return c.here ? L('Un\'unione o un annullamento è già in corso in questa finestra: aspetta che finisca, poi riprova.') : L('Un\'altra finestra di VS Code sta unendo una task o annullando un\'unione in questo progetto: riprova tra poco.');
+  return c.here ? L('Questa task è già in fase di unione o rimozione in questa finestra: aspetta che finisca.') : L('Un\'altra finestra di VS Code sta unendo o togliendo questa task: riprova tra poco.');
+}
+async function holdBusy(repo, key, what) {
+  const c = await M.claimBusy(repo, key, what);
+  if (!c.ok) throw new UserError(busyText(key, c));
+  return c;
+}
+// Tiene il ramo principale (chiave «merge») per tutto fn: unione, unioni in sequenza, annullamento. fn riceve merge(id),
+// che unisce una task sotto questo stesso lucchetto (con anche quello della task: non mentre girano i suoi test).
+async function withMainLock(repoIn, what, fn) {
+  const repo = await mainWorktree(repoIn);
+  const main = await holdBusy(repo, 'merge', what);
+  const merge = async (id) => {
+    const t = await holdBusy(repo, `task-${id}`, id);
+    try { return await mergeTaskNow(repoIn, id); } finally { t.release(); }
+  };
+  try { return await fn({ merge }); } finally { main.release(); }
 }
 async function mergeTaskNow(repoIn, id) {
   const c = await mergeCheck(repoIn, id);
@@ -191,14 +212,42 @@ async function mergeTaskNow(repoIn, id) {
     await G.git(t.worktree, ['add', '-A']);
     await G.git(t.worktree, ['commit', '-m', t.title, '-m', `Richiesta: ${t.request}`, ...refs]);
   }
+  // Il commit d'unione è solo quello creato da questa unione: genitori = cima di prima + cima della task. Se la task
+  // non porta niente (già contenuta), git non crea commit e non si registra niente da annullare.
+  const before = await G.revParse(repo, 'HEAD');
+  const tip = await G.revParse(repo, t.branch);
   await G.git(repo, ['merge', '--no-ff', '-m', `Maat: ${t.title}`, ...refs, t.branch]);
   const reg = await M.loadRegistry(repo);
   const r = reg.tasks.find(x => x.id === id);
   const commit = await G.revParse(repo, 'HEAD');
-  r.merged = true; r.mergedAt = Date.now(); r.mergeCommit = commit; r.mergedInto = base;
-  await M.saveRegistry(repo, reg);
+  const parents = commit === before ? [] : (await G.git(repo, ['rev-list', '--parents', '-n', '1', commit])).stdout.trim().split(/\s+/).slice(1);
+  let own = parents.length === 2 && parents[0] === before && parents[1] === tip;
+  let mc = own ? commit : null, mb = before;
+  if (!own && commit === before) {
+    // nessun commit nuovo: la task è già contenuta. Se è perché un'unione precedente di questa stessa cima non era stata
+    // annotata (registro bloccato), la si ritrova nella storia: secondo genitore = cima esatta della task.
+    const lines = (await G.git(repo, ['rev-list', '--merges', '--parents', '-n', '200', 'HEAD'])).stdout.trim().split('\n');
+    const hit = lines.map(l => l.trim().split(/\s+/)).find(x => x.length === 3 && x[2] === tip);
+    if (hit) { own = true; mc = hit[0]; mb = hit[1]; }
+  }
+  r.merged = true; r.mergedAt = Date.now(); r.mergeCommit = mc; r.mergedInto = base;
+  r.mergeBase = mb; r.mergedTip = tip; r.emptyMerge = !own;
+  await saveAfterGit(repo, reg, L('Unione di «{0}»', t.title), commit);
   await S.logEvent(repo, { type: 'merged', task: id, title: t.title, text: L('Unita in {0}', base) });
   return { base, commit };
+}
+
+// Dopo un'operazione git riuscita il registro va salvato: se un'altra finestra lo tiene bloccato si riprova (di solito
+// dura millisecondi); se non si riesce, lo si dice chiaramente: git l'ha fatta, il pannello non l'ha annotata.
+async function saveAfterGit(repo, reg, what, commit) {
+  const tries = Number(process.env.MAAT_STUDIO_SAVE_RETRIES || 2);
+  for (let i = 0; ; i++) {
+    try { return await M.saveRegistry(repo, reg); } catch (e) {
+      if (e.code !== 'EMAATLOCK') throw e;
+      if (i >= tries) throw new UserError(L('{0}: fatto in git (commit {1}), ma il registro di Maat Studio è bloccato da un\'altra finestra e non l\'ho annotato. Il pannello può mostrarla come prima: chiudi le altre finestre di VS Code su questo progetto e riprova l\'operazione, che lo annota.', what, String(commit).slice(0, 8)));
+      await new Promise(res => setTimeout(res, 1000));
+    }
+  }
 }
 
 // Annulla l'unione di una task unita dal pannello: un commit nuovo che toglie le sue modifiche (git revert del
@@ -209,6 +258,7 @@ async function revertTask(repoIn, id) {
   const r = reg.tasks.find(x => x.id === id);
   if (!r || !r.merged) throw new UserError(L('La task non risulta unita.'));
   if (r.reverted) throw new UserError(L('L\'unione è già stata annullata.'));
+  if (!r.mergeCommit && r.emptyMerge) throw new UserError(L('«{0}» è stata unita senza portare nessuna modifica: niente da annullare.', r.title));
   if (!r.mergeCommit) throw new UserError(L('Questa task non è stata unita dal pannello: non so quale commit annullare.'));
   if (await isDirty(repo)) throw new UserError(L('La cartella principale ha modifiche non salvate in un commit: salvale o mettile da parte, poi riprova.'));
   // Prima di toccare la storia: operazione git a metà, ramo giusto, commit d'unione che esiste ed è nella storia.
@@ -221,9 +271,14 @@ async function revertTask(repoIn, id) {
   if (cur !== target) throw new UserError(L('La cartella principale è sul ramo «{0}», ma «{1}» è stata unita in «{2}»: passa a «{2}» e riprova.', cur || L('nessuno'), r.title, target));
   if ((await G.git(repo, ['cat-file', '-e', `${r.mergeCommit}^{commit}`], { allowFail: true })).code !== 0) throw new UserError(L('Il commit d\'unione di «{0}» non esiste più in questo repository: non annullo niente.', r.title));
   if ((await G.git(repo, ['merge-base', '--is-ancestor', r.mergeCommit, 'HEAD'], { allowFail: true })).code !== 0) throw new UserError(L('Il commit d\'unione di «{0}» non è nella storia di «{1}» (storia riscritta?): non annullo niente.', r.title, target));
-  const parents = (await G.git(repo, ['rev-list', '--parents', '-n', '1', r.mergeCommit])).stdout.trim().split(/\s+/).length - 1;
+  // Deve essere proprio l'unione di questa task: due genitori, il secondo la cima della task (registri nuovi) oppure,
+  // nei registri vecchi senza la cima, il messaggio «Maat: titolo» che Maat Studio scrive unendo.
+  const parents = (await G.git(repo, ['rev-list', '--parents', '-n', '1', r.mergeCommit])).stdout.trim().split(/\s+/).slice(1);
+  const subject = (await G.git(repo, ['log', '-1', '--format=%s', r.mergeCommit])).stdout.trim();
+  const own = parents.length === 2 && (r.mergedTip ? parents[1] === r.mergedTip && (!r.mergeBase || parents[0] === r.mergeBase) : subject === `Maat: ${r.title}`);
+  if (!own) throw new UserError(L('Il commit registrato ({0}) non è l\'unione di «{1}»: non annullo niente, per non togliere lavoro che con la task non c\'entra.', r.mergeCommit.slice(0, 8), r.title));
   const before = await G.revParse(repo, 'HEAD');
-  const run = await G.git(repo, ['revert', '--no-edit', ...(parents > 1 ? ['-m', '1'] : []), r.mergeCommit], { allowFail: true });
+  const run = await G.git(repo, ['revert', '--no-edit', '-m', '1', r.mergeCommit], { allowFail: true });
   if (run.code !== 0) {
     await G.git(repo, ['revert', '--abort'], { allowFail: true });
     const why = /conflict/i.test(run.stdout + run.stderr) ? L('le sue modifiche si intrecciano con lavori arrivati dopo (conflitti)') : (run.stderr || run.stdout).trim().split('\n').pop();
@@ -232,13 +287,22 @@ async function revertTask(repoIn, id) {
   const commit = await G.revParse(repo, 'HEAD');
   if (commit === before) throw new UserError(L('git non ha creato il commit di annullamento per «{0}»: non ho cambiato niente.', r.title));
   r.reverted = true; r.revertedAt = Date.now(); r.revertCommit = commit;
-  await M.saveRegistry(repo, reg);
+  await saveAfterGit(repo, reg, L('Annullamento di «{0}»', r.title), commit);
   await S.logEvent(repo, { type: 'reverted', task: id, title: r.title, text: L('Unione annullata (git revert)') });
   return { commit };
 }
+// L'annullamento tiene il ramo principale come l'unione: mai insieme a un'unione o a un altro annullamento.
+async function revertTaskLocked(repoIn, id) {
+  return withMainLock(repoIn, id, () => revertTask(repoIn, id));
+}
 
 // Toglie worktree e ramo di una task. Si rifiuta se ci sono modifiche non unite, a meno di force.
-async function removeTask(repoIn, id, { force = false } = {}) {
+// Mai mentre la stessa task si unisce o girano i suoi test (chiave task-<id>).
+async function removeTask(repoIn, id, opts) {
+  const c = await holdBusy(await mainWorktree(repoIn), `task-${id}`, id);
+  try { return await removeTaskNow(repoIn, id, opts); } finally { c.release(); }
+}
+async function removeTaskNow(repoIn, id, { force = false } = {}) {
   const repo = await mainWorktree(repoIn);
   const reg = await M.loadRegistry(repo);
   const t = reg.tasks.find(x => x.id === id);
@@ -294,3 +358,5 @@ async function setWaiting(repoIn, id, waitForId) {
 }
 
 module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, createTask, createAlternative, startReady, mergeCheck, mergeTask, revertTask, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty };
+// sotto lucchetto (vedi withMainLock): fuori si vede solo la versione protetta
+Object.assign(module.exports, { revertTask: revertTaskLocked, withMainLock });

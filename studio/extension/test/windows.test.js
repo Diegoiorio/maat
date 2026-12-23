@@ -117,6 +117,15 @@ test('pannello: i test in corso in un\'altra finestra si vedono sulla task e non
     await sleep(200);
     await refresh();
     assert.ok(!last(f).projects[0].running.includes(t.id));
+    // un'altra finestra unisce o toglie questa task: l'avviso dice questo, non «test già in corso»
+    const ht = await holder(repo, `task-${t.id}`);
+    f.posted.length = 0;
+    await f.send({ type: 'action', action: 'runTests', project: repo, id: t.id });
+    assert.ok(f.posted.some(m => m.type === 'toast' && /un'altra finestra di VS Code sta unendo o togliendo questa task/.test(m.text)), 'dice il motivo vero');
+    assert.ok(!f.posted.some(m => m.type === 'toast' && /già in corso/.test(m.text)), 'non dice «già in corso»');
+    assert.strictEqual((await S.testRuns(repo, t.id)).length, 0, 'non li lancia');
+    ht.ch.kill();
+    await sleep(200);
     const hm = await holder(repo, 'merge');
     await refresh();
     assert.strictEqual(last(f).projects[0].mergingElsewhere, true, 'unione in corso altrove');

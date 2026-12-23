@@ -16,16 +16,18 @@ test('comandi di Maat: in Claude Code invariati, in Codex le skill per nome', ()
   assert.deepStrictEqual(N.taskArgs('codex', ['/maat:spec .maat/x.md']), ['Usa la skill «spec» del plugin Maat ($spec) con questa richiesta: .maat/x.md']);
 });
 
-test('avvio e ripresa: --continue / --session-id per Claude, resume --last per Codex', () => {
+test('avvio e ripresa: --continue / --session-id per Claude; Codex solo con l\'id, mai --last', () => {
   assert.deepStrictEqual(N.resumeArgs('claude', 'ciao'), ['--continue', 'ciao'], 'task vecchie senza sessione nota');
   assert.deepStrictEqual(N.resumeArgs('claude', 'ciao', 's-1'), ['--resume', 's-1', 'ciao']);
-  assert.deepStrictEqual(N.resumeArgs('codex', 'ciao'), ['resume', '--last', 'ciao']);
-  assert.deepStrictEqual(N.resumeArgs('codex'), ['resume', '--last']);
+  assert.strictEqual(N.resumeArgs('codex', 'ciao'), null, 'senza sessione certa nessun comando: si chiede all\'utente');
+  assert.strictEqual(N.resumeArgs('codex'), null);
+  assert.deepStrictEqual(N.resumeArgs('codex', 'ciao', 'cx-1'), ['resume', 'cx-1', 'ciao']);
   const d = { rel: '.maat/studio/drafts/a/brief.md', sessionId: 'u-1' };
   assert.deepStrictEqual(N.draftArgs('claude', d), ['--session-id', 'u-1', '/maat:spec .maat/studio/drafts/a/brief.md']);
   assert.deepStrictEqual(N.draftArgs('claude', { ...d, resume: true, say: 'x' }), ['--resume', 'u-1', 'x']);
   assert.deepStrictEqual(N.draftArgs('codex', d), ['Usa la skill «spec» del plugin Maat ($spec) con questa richiesta: .maat/studio/drafts/a/brief.md']);
-  assert.deepStrictEqual(N.draftArgs('codex', { ...d, resume: true, say: 'x' }), ['resume', '--last', 'x']);
+  assert.strictEqual(N.draftArgs('codex', { ...d, resume: true, say: 'x' }), null);
+  assert.deepStrictEqual(N.draftArgs('codex', { ...d, resume: true, say: 'x', codexId: 'cx-2' }), ['resume', 'cx-2', 'x']);
 });
 
 test('accesso: JSON di claude, testo e codice di uscita di codex; un programma che non parte resta «non noto»', () => {

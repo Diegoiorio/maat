@@ -16,6 +16,56 @@ function writeJson(p, obj) {
   fs.renameSync(tmp, p);
 }
 function readJson(p, dflt) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return dflt; } }
+
+// ---------- lucchetti fra finestre di VS Code ----------
+function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+const lockOwner = lock => readJson(path.join(lock, 'owner.json'), null);
+function lockError(lock) {
+  const e = new Error(L('Non riesco a scrivere {0}: un\'altra finestra di VS Code lo sta scrivendo da troppo tempo. Non ho salvato niente: riprova tra poco.', path.basename(lock, '.lock')));
+  e.code = 'EMAATLOCK';
+  return e;
+}
+// Un lucchetto abbandonato (processo morto, o più vecchio di staleMs) si toglie spostandolo via in un colpo solo; se
+// nel frattempo era diventato di un altro, si rimette com'era. true = si può riprovare subito a prenderlo.
+function takeStale(lock, staleMs) {
+  const o = lockOwner(lock);
+  let st; try { st = fs.statSync(lock); } catch { return true; } // già tolto
+  if (!(o && o.pid && !pidAlive(o.pid)) && Date.now() - st.mtimeMs <= staleMs) return false;
+  const tomb = `${lock}.${process.pid}.${Math.random().toString(36).slice(2)}.stale`;
+  try { fs.renameSync(lock, tomb); } catch { return true; } // tolto o preso da altri nel frattempo
+  const o2 = lockOwner(tomb);
+  if ((o2 && o2.token) !== (o && o.token)) { try { fs.renameSync(tomb, lock); return false; } catch { /* ne è nato un altro */ } }
+  try { fs.rmSync(tomb, { recursive: true, force: true }); } catch { /* resta un avanzo innocuo */ }
+  return true;
+}
+// Lucchetto con una cartella (mkdir è atomico anche su Windows) con dentro chi lo tiene. Se non si ottiene entro waitMs
+// lancia un errore (code EMAATLOCK) e fn non gira: meglio non salvare che sovrascrivere alla cieca un'altra finestra.
+// fn è sincrona; il lucchetto non è rientrante.
+function withFileLock(lock, fn, { waitMs = 4000, staleMs = 15000 } = {}) {
+  const until = Date.now() + waitMs;
+  const token = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+  let parent = false;
+  for (;;) {
+    try { fs.mkdirSync(lock); break; } catch (e) {
+      if (e.code === 'ENOENT' && !parent) { fs.mkdirSync(path.dirname(lock), { recursive: true }); parent = true; continue; }
+      if (!['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; // su Windows EPERM se la sta togliendo un altro
+      if (e.code === 'EEXIST' && takeStale(lock, staleMs)) continue;
+      if (Date.now() > until) throw lockError(lock);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try { fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, token, at: Date.now() })); } catch { /* senza: scade per età */ }
+  try { return fn(); } finally {
+    const o = lockOwner(lock);
+    if (!o || o.token === token) { try { fs.rmSync(lock, { recursive: true, force: true }); } catch { /* già tolto */ } }
+  }
+}
+// Legge, cambia e riscrive un file JSON condiviso fra finestre, sotto lucchetto: nessun aggiornamento perso.
+// fn(data) cambia data e restituisce true se c'è da salvare. Restituisce data.
+function updateJson(p, dflt, fn) {
+  return withFileLock(p + '.lock', () => { const data = readJson(p, dflt); if (fn(data)) writeJson(p, data); return data; });
+}
+
 const newId = p => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 // ---------- cronologia (un file per progetto, solo in aggiunta) ----------
@@ -127,13 +177,27 @@ function summarizeTests(tail) {
 
 // Vale ancora l'esito dei test? Sì solo se la cartella della task ha esattamente il contenuto che è stato provato
 // (impronta di prima, o quella di dopo se i test hanno solo aggiunto file). Le corse senza impronta non valgono più.
-function testState(run, current) {
+// equiv: impronte di corse che differiscono da quella attuale solo per artefatti dei test (le calcola il modello).
+// Una corsa durante la quale è cambiato il sorgente (sourceChanged) non vale mai: va rifatta.
+function testState(run, current, equiv = null) {
   if (!run) return 'none';
+  if (Array.isArray(run.sourceChanged) && run.sourceChanged.length) return 'stale';
   if (!run.tree || !current) return 'stale';
-  return current === run.tree || (run.treeAfter && current === run.treeAfter) ? 'fresh' : 'stale';
+  return current === run.tree || (run.treeAfter && current === run.treeAfter) || (equiv && equiv.has(run.tree)) ? 'fresh' : 'stale';
 }
-// L'impronta di una prova insieme: ramo principale + contenuto di ogni task, nell'ordine di unione.
-function combinedKey(baseSha, parts) { return require('crypto').createHash('sha1').update([baseSha, ...parts.map(p => `${p.id}:${p.tree}`)].join('\n')).digest('hex'); }
+// L'impronta della configurazione di una suite (nome e comando): un esito vale solo per la suite com'era.
+const sha1 = s => require('crypto').createHash('sha1').update(s).digest('hex');
+function suiteKey(s) { return sha1(JSON.stringify([String((s && s.name) || DEFAULT_SUITE), String((s && s.command) || '')])).slice(0, 16); }
+// Quella di un elenco di suite, nell'ordine: per la prova insieme.
+function suitesKey(list) { return sha1(JSON.stringify((list || []).map(suiteKey))).slice(0, 16); }
+// L'esito vale per la configurazione attuale della suite? Le corse di prima, senza impronta, si confrontano col comando.
+function configOk(run, s) {
+  if (!s || !s.command) return true;
+  if (run.config) return run.config === suiteKey(s);
+  return !run.command || run.command === s.command;
+}
+// L'impronta di una prova insieme: ramo principale (nome, se dato, e commit) + contenuto di ogni task, nell'ordine di unione.
+function combinedKey(baseSha, parts, baseName = null) { return sha1([...(baseName ? [`ref:${baseName}`] : []), baseSha, ...parts.map(p => `${p.id}:${p.tree}`)].join('\n')); }
 async function testRuns(repo, taskId) { return readJson(path.join(await home(repo), 'tests', `${taskId}.json`), []); }
 // Tiene le ultime 8 corse di ogni suite (le corse di prima, senza suite, sono della suite «Test»).
 async function saveTestRun(repo, taskId, run) {
@@ -172,12 +236,16 @@ function requiredSuites(suites) { return (suites || []).filter(s => s.enabled &&
 // illeggibile); frozen: task unita o senza cartella, vale l'esito salvato se aveva l'impronta.
 // Complessivo: «fresh» solo se tutte le suite richieste hanno un esito di questo codice; «stale» se almeno una ha un
 // esito scaduto; altrimenti «none». last: la corsa (una suite) o il riassunto delle suite richieste già eseguite.
-function suitesState(suites, runs, current, frozen = false) {
+// equiv: vedi testState. why (per le scadute): 'config' (suite cambiata), 'source' (i test hanno cambiato il
+// sorgente), 'code' (il codice è cambiato dopo).
+function suitesState(suites, runs, current, frozen = false, equiv = null) {
   const all = suites && suites.length ? suites : [{ name: DEFAULT_SUITE, enabled: true, onDemand: false }];
   const list = all.map(s => {
     const last = (runs || []).filter(r => runSuite(r) === s.name).slice(-1)[0] || null;
-    const state = !last ? 'none' : frozen ? (last.tree ? 'fresh' : 'stale') : testState(last, current);
-    return { name: s.name, command: s.command || null, kind: s.kind || null, onDemand: !!s.onDemand, enabled: s.enabled !== false, state, last };
+    const cfg = !last || frozen || configOk(last, s);
+    const state = !last ? 'none' : frozen ? (last.tree ? 'fresh' : 'stale') : !cfg ? 'stale' : testState(last, current, equiv);
+    const why = state !== 'stale' ? null : !cfg ? 'config' : !frozen && (last.sourceChanged || []).length ? 'source' : 'code';
+    return { name: s.name, command: s.command || null, kind: s.kind || null, onDemand: !!s.onDemand, enabled: s.enabled !== false, state, why, last };
   });
   const req = requiredSuites(list), done = req.filter(x => x.last);
   const state = !done.length ? 'none' : req.every(x => x.state === 'fresh') ? 'fresh' : req.some(x => x.state === 'stale') ? 'stale' : 'none';
@@ -316,8 +384,9 @@ function readCompare(mainWt, root) {
 }
 
 module.exports = {
+  withFileLock, updateJson, pidAlive,
   compareRel, compareFile, comparePrompt, readCompare,
-  home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testState, combinedKey, testRuns, saveTestRun,
+  home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testState, combinedKey, suiteKey, suitesKey, configOk, testRuns, saveTestRun,
   SUITE_KINDS, DEFAULT_SUITE, testSuites, requiredSuites, suitesState, suiteFromCandidate,
   suiteCandidates: root => testCandidates(root, 3, 600, true).map(suiteFromCandidate),
   listDrafts, getDraft, saveDraft, deleteDraft, draftWorkDir, draftState, questionsOf, answersMarkdown, writeAnswers, writeJson, readJson, newId,

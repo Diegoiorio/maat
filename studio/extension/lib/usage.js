@@ -2,16 +2,28 @@
 // Cruscotto dei token: quanti ne ha usati ogni task (la sua sessione di Claude Code o di Codex) e il progetto, oggi e
 // negli ultimi 7 giorni, anche per modello e per motore. I numeri vengono dai trascritti (lib/sessions.js, lib/codex.js); qui se ne tiene un riepilogo per sessione in
 // <cartella git comune>/maat-studio/usage.json, così restano anche dopo l'unione o quando il trascritto sparisce.
-// La crescita del totale fra un giro e l'altro va nel giorno in cui la si vede: due finestre di VS Code che leggono
-// lo stesso totale non contano due volte. Nessun prezzo: con un abbonamento il costo non dipende dai token.
+// Nessun prezzo: con un abbonamento il costo non dipende dai token.
+//
+// Per ogni sessione: «parts», i token per «periodo|modello», dove il periodo è un giorno (AAAA-MM-GG, ultimi 31
+// giorni), un mese (AAAA-MM, oltre) o «?» (non noto: conteggi di versioni precedenti); «approx» segna le parti stimate.
+// «days» (i giorni, senza modello) resta per le versioni precedenti che leggono lo stesso file.
+// - trascritto letto tutto: le parti sono quelle dei messaggi (giorno e modello di ognuno), esatte, e si riscrivono
+//   ogni volta (due finestre di VS Code che leggono lo stesso trascritto non contano due volte);
+// - altrimenti (trascritto letto solo in coda): la crescita del totale va nel giorno dell'ultima attività, esatta se
+//   anche l'ultima attività di prima era di quel giorno, stimata se no.
+// Le sessioni ferme da più di 120 giorni escono da «sessions», ma i loro token restano in «archive», per mese, task,
+// motore e modello: i totali non calano.
 const path = require('path');
 const S = require('./studio');
 
-const KEEP_DAYS = 31;      // i conteggi per giorno più vecchi si tolgono
-const KEEP_SESSION_DAYS = 120; // e le sessioni ferme da più di così
+const KEEP_DAYS = 31;      // oltre, i conteggi per giorno diventano per mese
+const KEEP_SESSION_DAYS = 120; // le sessioni ferme da più di così passano nell'archivio
 
 const dayKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const dayStart = (ms, back = 0) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - back); return d.getTime(); };
+const isDay = k => /^\d{4}-\d{2}-\d{2}$/.test(k);
+const splitKey = k => { const i = k.indexOf('|'); return i < 0 ? [k, ''] : [k.slice(0, i), k.slice(i + 1)]; };
+const sumOf = o => Object.values(o || {}).reduce((n, x) => n + (+x || 0), 0);
 
 async function usageFile(repo) { return path.join(await S.home(repo), 'usage.json'); }
 
@@ -23,66 +35,134 @@ function sessionsOf(p) {
   return out;
 }
 
+// Le parti di una sessione, anche da un riepilogo di una versione precedente (solo «days») o scritto da una finestra
+// con una versione precedente (giorni cresciuti senza parti): quello che non torna diventa una parte stimata.
+function partsOf(rec) {
+  const parts = { ...(rec.parts || {}) }, approx = { ...(rec.approx || {}) };
+  const byDay = {};
+  for (const [k, n] of Object.entries(parts)) { const [p] = splitKey(k); byDay[p] = (byDay[p] || 0) + n; }
+  for (const [d, n] of Object.entries(rec.days || {})) {
+    const diff = (+n || 0) - (byDay[d] || 0);
+    if (diff > 0) { const k = `${d}|${rec.model || ''}`; parts[k] = (parts[k] || 0) + diff; approx[k] = 1; }
+  }
+  const rest = (rec.total || 0) - sumOf(parts);
+  if (rest > 0) { const k = `?|${rec.model || ''}`; parts[k] = (parts[k] || 0) + rest; approx[k] = 1; }
+  return { parts, approx };
+}
+const daysOf = parts => { const d = {}; for (const [k, n] of Object.entries(parts)) { const [p] = splitKey(k); if (isDay(p)) d[p] = (d[p] || 0) + n; } return d; };
+
 // Aggiorna data (in memoria) con le sessioni viste adesso. Restituisce true se è cambiato qualcosa da salvare.
 function absorb(data, seen, now = Date.now()) {
-  let changed = false;
+  const before = JSON.stringify(data);
   data.sessions = data.sessions || {};
-  for (const s of seen) {
-    const tk = s.live.tokens, total = tk.total || 0;
-    const rec = data.sessions[s.live.id] || (data.sessions[s.live.id] = { key: s.key, title: s.title, total: 0, days: {} });
-    // la prima volta tutto va nel giorno dell'ultima attività; poi la crescita va nel giorno in cui si vede
-    const delta = total - rec.total;
-    if (delta > 0) {
-      const k = dayKey(rec.total ? now : (s.live.lastAt || now));
-      rec.days[k] = (rec.days[k] || 0) + delta;
-      Object.assign(rec, { total, input: tk.input || 0, output: tk.output || 0, cacheRead: tk.cacheRead || 0, cacheWrite: tk.cacheWrite || 0 });
-      changed = true;
-    }
-    if (rec.title !== s.title || rec.key !== s.key) { rec.title = s.title; rec.key = s.key; changed = true; }
-    const engine = s.live.engine === 'codex' ? 'codex' : 'claude';
-    if (rec.engine !== engine) { rec.engine = engine; changed = true; }
-    if (s.live.model && rec.model !== s.live.model) { rec.model = s.live.model; changed = true; }
-    if (s.live.lastAt && s.live.lastAt !== rec.lastAt) { rec.lastAt = s.live.lastAt; changed = true; }
-  }
   const oldDay = dayKey(dayStart(now, KEEP_DAYS)), oldSession = now - KEEP_SESSION_DAYS * 86400000;
-  for (const [id, rec] of Object.entries(data.sessions)) {
-    if ((rec.lastAt || 0) < oldSession) { delete data.sessions[id]; changed = true; continue; }
-    for (const k of Object.keys(rec.days || {})) if (k < oldDay) { delete rec.days[k]; changed = true; }
+  // una parte al suo posto: i giorni troppo vecchi diventano il loro mese
+  const fold = (parts, approx, k, n, a) => {
+    let [p, m] = splitKey(k);
+    if (isDay(p) && p < oldDay) p = p.slice(0, 7);
+    const key = `${p}|${m}`;
+    parts[key] = (parts[key] || 0) + n;
+    if (a || p === '?') approx[key] = 1;
+  };
+  const settle = (rec, parts, approx) => {
+    const P = {}, A = {};
+    for (const [k, n] of Object.entries(parts)) if (n > 0) fold(P, A, k, n, !!approx[k]);
+    rec.parts = P; rec.approx = A; rec.days = daysOf(P);
+  };
+  for (const s of seen) {
+    const lv = s.live, tk = lv.tokens, total = tk.total || 0;
+    const rec = data.sessions[lv.id] || (data.sessions[lv.id] = { key: s.key, title: s.title, total: 0, days: {} });
+    const model = lv.model || rec.model || '';
+    const split = lv.split && typeof lv.split === 'object' ? lv.split : null;
+    if (split && !lv.partial && total > 0 && total >= (rec.total || 0) && sumOf(split) === total) {
+      // i messaggi, ognuno nel suo giorno e con il suo modello: si riscrive tutto, esatto
+      settle(rec, split, {});
+    } else {
+      const { parts, approx } = partsOf(rec);
+      if (total > (rec.total || 0)) {
+        const at = lv.lastAt || now, d = dayKey(at), delta = total - (rec.total || 0);
+        // esatta se la crescita sta tutta in un giorno: dall'ultima attività di prima (o dall'inizio) a quella di adesso
+        const from = rec.total ? rec.lastAt : lv.started;
+        const exact = !!from && dayKey(from) === d && (!rec.total || (rec.model || '') === model);
+        const k = `${d}|${model}`;
+        parts[k] = (parts[k] || 0) + delta;
+        if (!exact) approx[k] = 1;
+      }
+      settle(rec, parts, approx);
+    }
+    if (total > (rec.total || 0)) Object.assign(rec, { total, input: tk.input || 0, output: tk.output || 0, cacheRead: tk.cacheRead || 0, cacheWrite: tk.cacheWrite || 0 });
+    rec.title = s.title; rec.key = s.key;
+    rec.engine = lv.engine === 'codex' ? 'codex' : 'claude';
+    if (lv.model) rec.model = lv.model;
+    if (lv.lastAt) rec.lastAt = lv.lastAt;
   }
-  return changed;
+  for (const [id, rec] of Object.entries(data.sessions)) {
+    const { parts, approx } = partsOf(rec);
+    settle(rec, parts, approx);
+    if ((rec.lastAt || 0) < oldSession) { archive(data, rec); delete data.sessions[id]; }
+  }
+  return JSON.stringify(data) !== before;
 }
 
-// Il riepilogo per il pannello: totali del progetto, una riga per task (più sessioni della stessa task si sommano) e le
-// suddivisioni per modello e per motore (una sessione conta tutta sotto l'ultimo modello visto; le vecchie senza motore
-// erano di Claude Code).
+// Una sessione ferma da troppo: i suoi token per mese, task, motore e modello, che non si tolgono più.
+function archive(data, rec) {
+  const ar = data.archive || (data.archive = {});
+  const engine = rec.engine || 'claude';
+  for (const [k, n] of Object.entries(rec.parts || {})) {
+    const [p, m] = splitKey(k);
+    const month = p === '?' ? dayKey(rec.lastAt || 0).slice(0, 7) : p.slice(0, 7);
+    const key = [month, rec.key, engine, m].join('\t');
+    const e = ar[key] || (ar[key] = { n: 0 });
+    e.n += n;
+    if ((rec.approx || {})[k] || p === '?') e.approx = 1;
+  }
+  (data.titles || (data.titles = {}))[rec.key] = rec.title;
+}
+
+// Il riepilogo per il pannello: totali del progetto, una riga per task (più sessioni della stessa task si sommano), le
+// suddivisioni per modello e per motore (per messaggio quando si sa; le sessioni vecchie senza motore erano di Claude
+// Code), i mesi, e per ognuno se una parte è stimata (approx: { today, week, total }).
 function summarize(data, { now = Date.now() } = {}) {
   const today = dayKey(now), weekFrom = dayKey(dayStart(now, 6));
-  const by = new Map(), byModel = new Map(), byEngine = new Map();
-  const add = (m, k, td, wk, tot) => { const r = m.get(k) || { key: k, total: 0, today: 0, week: 0 }; r.total += tot; r.today += td; r.week += wk; m.set(k, r); };
-  const sum = { total: 0, today: 0, week: 0, sessions: 0 };
+  const by = new Map(), byModel = new Map(), byEngine = new Map(), months = {};
+  const row = (m, k, extra) => { if (!m.has(k)) m.set(k, { key: k, total: 0, today: 0, week: 0, approx: { today: false, week: false, total: false }, ...extra }); return m.get(k); };
+  const add = (r, td, wk, tot, a) => { r.total += tot; r.today += td; r.week += wk; if (a) { r.approx.total = true; if (td) r.approx.today = true; if (wk) r.approx.week = true; } };
+  const sum = { total: 0, today: 0, week: 0, sessions: 0, archived: 0, approx: { today: false, week: false, total: false } };
+  const count = (r, engine, period, model, n, a) => {
+    const td = period === today ? n : 0, wk = isDay(period) && period >= weekFrom && period <= today ? n : 0;
+    add(r, td, wk, n, a); add(sum, td, wk, n, a);
+    add(row(byModel, model || ''), td, wk, n, a);
+    add(row(byEngine, engine || 'claude'), td, wk, n, a);
+    if (period !== '?') months[period.slice(0, 7)] = (months[period.slice(0, 7)] || 0) + n;
+  };
   for (const rec of Object.values((data && data.sessions) || {})) {
-    let td = 0, wk = 0;
-    for (const [k, n] of Object.entries(rec.days || {})) { if (k === today) td += n; if (k >= weekFrom && k <= today) wk += n; }
-    const row = by.get(rec.key) || { key: rec.key, title: rec.title, total: 0, today: 0, week: 0, lastAt: 0 };
-    row.total += rec.total || 0; row.today += td; row.week += wk; row.lastAt = Math.max(row.lastAt, rec.lastAt || 0);
-    if ((rec.lastAt || 0) >= row.lastAt) row.title = rec.title;
-    by.set(rec.key, row);
-    sum.total += rec.total || 0; sum.today += td; sum.week += wk; sum.sessions++;
-    add(byModel, rec.model || '', td, wk, rec.total || 0);
-    add(byEngine, rec.engine || 'claude', td, wk, rec.total || 0);
+    const { parts, approx } = partsOf(rec);
+    sum.sessions++;
+    const r = row(by, rec.key, { title: rec.title, lastAt: 0 });
+    if ((rec.lastAt || 0) >= r.lastAt) { r.lastAt = rec.lastAt || 0; r.title = rec.title; }
+    for (const [k, n] of Object.entries(parts)) { const [p, m] = splitKey(k); count(r, rec.engine, p, m, n, !!approx[k]); }
+  }
+  for (const [k, e] of Object.entries((data && data.archive) || {})) {
+    const [month, key, engine, model] = k.split('\t');
+    const r = row(by, key, { title: ((data.titles || {})[key]) || '', lastAt: 0 });
+    count(r, engine, month, model, e.n || 0, !!e.approx);
+    sum.archived += e.n || 0;
   }
   const order = (a, b) => b.week - a.week || b.total - a.total;
   sum.tasks = [...by.values()].sort(order);
   sum.models = [...byModel.values()].sort(order);
   sum.engines = [...byEngine.values()].sort(order);
+  sum.months = months;
   return sum;
 }
 
 // Da chiamare a ogni aggiornamento del modello di un progetto: salva solo se è cambiato qualcosa.
 async function track(repo, p, { now = Date.now() } = {}) {
   const f = await usageFile(repo);
-  const data = S.readJson(f, { sessions: {} });
-  if (absorb(data, sessionsOf(p), now)) S.writeJson(f, data);
+  // sotto lucchetto: due finestre che aggiornano insieme non si cancellano le sessioni a vicenda
+  let data;
+  try { data = S.updateJson(f, { sessions: {} }, d => absorb(d, sessionsOf(p), now)); }
+  catch (e) { if (e.code !== 'EMAATLOCK') throw e; data = S.readJson(f, { sessions: {} }); absorb(data, sessionsOf(p), now); } // si salva la prossima volta
   return summarize(data, { now });
 }
 
