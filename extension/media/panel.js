@@ -220,7 +220,7 @@
       const act = active(p), waiting = inboxItems(p.repo).filter(x => x.color === 'amber').length;
       const drafts = (p.drafts || []).filter(d => d.st !== 'task');
       return `<div class="proj"><div class="row ${p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}"${tipAttr(p.name, `${act.length} task attive${waiting ? `, ${waiting} aspettano te` : ''}${p.percent != null ? `, completamento ${p.percent}%` : ''}`, p.repo)}>${ring(p.percent, 22, 3)}<span class="grow">${esc(p.name)}</span>${(p.env || []).some(x => x.level === 'error') ? `<span class="c-red"${tipAttr('Da sistemare', (p.env || []).filter(x => x.level === 'error').map(x => x.title).join(' · '))}>⚠</span>` : ''}${waiting ? `<span class="badge amber">${waiting}</span>` : `<span class="count">${act.length}</span>`}</div>` +
-        act.map(t => `<div class="row task ${t.id === selTask && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-task="${t.id}"${tipAttr(t.title, `${t.idleMin ? `Nessuna attività da ${t.idleMin} min` : STLABEL[t.st]} · ${PHASES[t.at]} · ${t.percent}%`)}><span class="dot s-${t.idleMin ? 'stop' : t.st}"></span><span class="grow">${esc(t.title)}</span><span class="pct">${t.percent}%</span></div>`).join('') +
+        act.map(t => `<div class="row task ${t.id === selTask && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-task="${t.id}"${tipAttr(t.title, `${t.idleMin ? `Nessuna attività da ${t.idleMin} min` : STLABEL[t.st]} · ${PHASES[t.at]} · ${t.percent}%`)}><span class="dot s-${t.idleMin ? 'stop' : t.st}"></span><span class="grow">${esc(t.title.replace(/ · proposta \d+$/, ''))}</span>${altNum(p, t)}<span class="pct">${t.percent}%</span></div>`).join('') +
         drafts.map(d => `<div class="row task ${d.id === selDraft && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-draft="${d.id}"${tipAttr(dtitle(d), `Specifica · ${DSTATE[d.st][0]}`)}><span class="dpen c-${DSTATE[d.st][1]}">${ICON.pen}</span><span class="grow">${esc(dtitle(d))}</span></div>`).join('') + '</div>';
     }).join('');
     h += `<button class="btn small add" data-act="addProject"${tipAttr('Aggiungi progetto', 'Scegli la cartella di un repository git. Le sue task compariranno qui.')}>+ Progetto</button>`;
@@ -832,6 +832,13 @@
         <span class="grow"></span><span class="danger-zone">${t.alive ? `<button class="btn small" style="color:var(--red)" data-act="stop" data-id="${t.id}"${tipAttr('Ferma Claude', 'Chiude il terminale di Claude per questa task. Il worktree resta com\'è.')}>Ferma</button>` : ''}
         ${t.st !== 'merged' ? `<button class="btn small" style="color:var(--red)" data-act="remove" data-id="${t.id}"${tipAttr('Elimina task', 'Rimuove worktree e ramo. Chiede conferma, e una seconda se ci sono modifiche non unite.')}>Elimina</button>` : ''}</span>
       </div>`;
+  }
+  // Numero della proposta (1, 2, …) accanto al titolo, che troncato sarebbe uguale per tutte.
+  function altNum(p, t) {
+    if (!(t.alts || []).length) return '';
+    const root = t.altOf || t.id;
+    const n = p.tasks.filter(x => (x.altOf || x.id) === root).sort((a, b) => a.created - b.created).indexOf(t) + 1;
+    return `<span class="altn"${tipAttr(`Proposta ${n}`, 'Una delle proposte per la stessa richiesta.')}>P${n}</span>`;
   }
   // Proposte della stessa richiesta, una sotto l'altra: numeri, prima frase del riassunto, «Tieni questa».
   function altsBox(p, t, wide) {

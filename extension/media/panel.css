@@ -558,6 +558,7 @@ a.tlink:hover { text-decoration: underline; }
 .hlink { cursor: pointer; border-radius: 8px; }
 .hlink:hover b { text-decoration: underline; }
 /* Proposte a confronto */
+.altn { font-size: 10px; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 4px; }
 .altc { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; }
 .altc.me { background: var(--bg3); border-color: #4a4f57; }
 .altc-h { display: flex; align-items: center; gap: 8px; min-height: 26px; }
