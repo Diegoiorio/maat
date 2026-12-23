@@ -244,7 +244,7 @@
     const p = proj();
     let h;
     if (!p) {
-      h = `<div class="top"><h1>${view === 'inbox' ? 'Da fare per te' : view === 'focus' ? 'Una alla volta' : view === 'tasks' ? 'Task' : 'Tutti i progetti'}</h1><span class="sub">${view === 'tasks' ? 'In tutti i progetti · clic su una task per aprirla' : view === 'focus' ? 'Le cose che aspettano te, in ordine: rispondi, unisci, poi passa alla prossima' : view === 'inbox' ? 'In ordine di urgenza, in tutti i progetti' : plural(projects().length, 'progetto', 'progetti')}</span><span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
+      h = `<div class="top"><h1>${view === 'welcome' ? 'Benvenuto in Maat Studio' : view === 'inbox' ? 'Da fare per te' : view === 'focus' ? 'Una alla volta' : view === 'tasks' ? 'Task' : 'Tutti i progetti'}</h1><span class="sub">${view === 'welcome' ? 'Tre passi e sei pronto: li faccio io' : view === 'tasks' ? 'In tutti i progetti · clic su una task per aprirla' : view === 'focus' ? 'Le cose che aspettano te, in ordine: rispondi, unisci, poi passa alla prossima' : view === 'inbox' ? 'In ordine di urgenza, in tutti i progetti' : plural(projects().length, 'progetto', 'progetti')}</span><span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
         <button class="btn ghost" data-report${tipAttr('Resoconto', 'Cosa è stato unito oggi, cosa è fatto, al lavoro o in attesa, in un documento markdown da copiare.')}>≡ Resoconto</button><button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button>${projects().length ? `<button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button>` : ''}</div>`;
     } else {
       const nd = (p.drafts || []).filter(d => d.st !== 'task').length, ny = inboxItems(p.repo).length;
@@ -914,8 +914,8 @@
     if (selProject !== '*' && !proj()) selProject = '*';
     if (view === 'focus') selProject = '*'; // la fila è di tutti i progetti
     const p = proj();
-    if (!p && !['home', 'inbox', 'focus', 'tasks'].includes(view)) view = 'home';
-    if (p && ['home', 'inbox', 'tasks'].includes(view)) view = 'overview';
+    if (!p && !['home', 'inbox', 'focus', 'tasks', 'welcome'].includes(view)) view = 'home';
+    if (p && ['home', 'inbox', 'tasks', 'welcome'].includes(view)) view = 'overview';
     if (selTask && !task(selTask)) selTask = null;
     if (view === 'draft' && !(selDraft && draft(selDraft))) view = 'specs';
     if (view === 'studio' && !studio) view = 'specs';
@@ -927,7 +927,7 @@
     app.classList.toggle('nodetail', !withDetail);
     side(); header();
     let main = '';
-    if (!p) main = view === 'inbox' ? inboxView() : view === 'focus' ? focusView() : view === 'tasks' ? tasksView() : homeView();
+    if (!p) main = view === 'welcome' ? welcomeView() : view === 'inbox' ? inboxView() : view === 'focus' ? focusView() : view === 'tasks' ? tasksView() : homeView();
     else if (view === 'overview') main = overviewView(p);
     else if (view === 'specs') main = specsView(p);
     else if (view === 'studio') main = studioView(p);
@@ -1001,6 +1001,32 @@
     el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>${esc(title)}</h3><div class="muted" style="margin:6px 0 10px">${esc(text)}</div><textarea id="pm" rows="${initial ? 8 : 4}" style="width:100%">${esc(initial)}</textarea><div class="end"><button class="btn" data-modal="no">Annulla</button><button class="btn primary" data-modal="ok">${esc(okLabel)}</button></div></div></div>`;
     const ta = document.getElementById('pm'); ta.focus();
     el.onclick = e => { const b = e.target.closest('[data-modal]'); if (!b) return; const v = ta.value; el.innerHTML = ''; if (b.dataset.modal === 'ok' && (v.trim() || allowEmpty)) fn(v); };
+  }
+
+  // ---------- benvenuto: i tre passi per cominciare ----------
+  let setupLive = {}, setupRunning = false, setupError = '';
+  function welcomeView() {
+    const st = data.setup || {};
+    const live = k => setupLive[k] || {};
+    // il controllo vero vince: un passo fatto non resta «in corso» per un avviso rimasto indietro
+    const state = (k, done) => done === true || live(k).state === 'ok' ? 'ok' : live(k).state === 'run' ? 'run' : done === false ? 'todo' : 'unk';
+    const steps = [
+      ['claude', 'Claude Code', st.claude, 'Il motore: lavora nel terminale di VS Code.', 'Lo installo dalle estensioni di VS Code.'],
+      ['login', 'Accesso a Claude', st.login, st.login && st.method && st.method !== 'claude.ai' ? `Fatto con «${st.method}»: per il microfono di Claude serve l'account claude.ai.` : 'Con il tuo account claude.ai: è l\'unica cosa che fai tu, nel browser.', 'Apro il browser e aspetto che tu finisca.'],
+      ['maat', `Maat ${st.maatMin || ''}`, st.maat, st.maat ? `Installato (${st.maatVersion}), per tutti i tuoi progetti.` : st.maatVersion ? `Hai la ${st.maatVersion}: la aggiorno.` : 'Il metodo: piano, revisione indipendente, prova reale.', 'Lo installo per te: nessun file del progetto cambia.'],
+    ];
+    const ico = { ok: '✓', run: '<span class="spin"></span>', todo: '', unk: '' };
+    const allOk = st.ready || (steps.every(([k, , d]) => state(k, d) === 'ok') && st.project);
+    const cards = steps.map(([k, title, done, txt, how], i) => { const s0 = state(k, done); return `<div class="wstep w-${s0}"><div class="wico">${ico[s0] || i + 1}</div><div class="grow"><b>${esc(title)}</b><div class="small muted">${esc(s0 === 'run' && live(k).text ? live(k).text : txt)}</div>${s0 === 'todo' ? `<div class="small faint">${esc(how)}</div>` : ''}</div><span class="wst small">${s0 === 'ok' ? 'pronto' : s0 === 'run' ? 'in corso…' : s0 === 'todo' ? 'da fare' : 'controllo…'}</span></div>`; }).join('');
+    const proj = st.project ? '' : `<div class="wstep w-todo"><div class="wico">4</div><div class="grow"><b>Un progetto</b><div class="small muted">Apri in VS Code la cartella di un repository git, o sceglila qui.</div></div><button class="btn small" data-act="addProject">Scegli la cartella…</button></div>`;
+    const main = allOk
+      ? `<button class="btn primary big-cta" data-act="newSpec">Scrivi la prima specifica →</button><div class="small muted wnote">Tutto pronto. Puoi anche dettarla: clic in un campo, poi 🎙.</div>`
+      : `<button class="btn primary big-cta" data-act="setup"${setupRunning ? ' disabled' : ''}>${setupRunning ? '<span class="spin"></span> Preparo…' : '✦ Prepara tutto'}</button><div class="small muted wnote">Ti chiedo solo l'accesso nel browser. Il resto lo faccio io, saltando quello che c'è già.</div>`;
+    return `<div class="welcome"><div class="wsteps">${cards}${proj}</div>
+      ${setupError ? `<div class="info small werr">${esc(setupError)}</div>` : ''}
+      <div class="wcta">${main}</div>
+      ${allOk ? '' : `<details class="small wmanual"><summary>Preferisco farlo a mano</summary><div class="muted">In un terminale, dopo aver installato Claude Code e fatto l'accesso (claude auth login):</div>${['claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v' + (st.maatMin || '2.1.0') + ' --scope user', 'claude plugin install maat@maat --scope user'].map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">Copia</button></div>`).join('')}</details><div class="wlater"><button class="btn small ghost" data-act="welcomeLater">Più tardi</button></div>`}
+    </div>`;
   }
 
   // ---------- dettatura in ogni campo ----------
@@ -1225,6 +1251,8 @@
     if (a) {
       const action = a.dataset.act, id = a.dataset.id, arg = a.dataset.arg;
       if (action === 'select') { selTask = id; const pp = projOfTask(id); if (pp) selProject = pp.repo; if (a.dataset.tab) dtab = a.dataset.tab; if (a.dataset.view) view = a.dataset.view; else if (!['flow', 'merge', 'prev', 'overview'].includes(view)) view = 'flow'; document.getElementById('detail').__force = true; return render(); }
+      if (action === 'setup') { setupRunning = true; setupLive = {}; setupError = ''; act('setup', null, null, proj() ? proj().repo : (projects()[0] || {}).repo || ''); document.getElementById('main').__force = true; return render(); }
+      if (action === 'welcomeLater') { act('welcomeLater', null, null, ''); view = 'home'; return render(); }
       if (action === 'newSpec') return newStudio(a.dataset.how);
       if (action === 'closeStudio') { const id0 = studio && studio.id; studio = null; if (id0) { selDraft = id0; view = 'draft'; } else view = 'specs'; return render(); }
       if (action === 'studioGo') return studioGo();
@@ -1274,6 +1302,7 @@
     else if (m.type === 'toast') toast(m.text, m.ms);
     else if (m.type === 'dictated') dictated(m);
     else if (m.type === 'micTarget') { micSel = m.sel; markMic(); }
+    else if (m.type === 'setupStep') { if (m.step === 'error') { setupError = m.text; setupRunning = false; } else { setupLive[m.step] = { state: m.state, text: m.text }; if (m.step === 'maat' && m.state === 'ok') setupRunning = false; } if (view === 'welcome') { document.getElementById('main').__force = true; render(); } }
     else if (m.type === 'answersSent') { if (view === 'focus') focusDone++; delete forms[m.key]; clearTimeout(sending[m.key]); delete sending[m.key]; persist(); rerenderMain(); }
   });
   // ---------- tavolozza dei comandi (Ctrl+K o /) e tasti rapidi ----------
@@ -1284,6 +1313,7 @@
     const stopped = ps.reduce((n, p) => n + p.tasks.filter(t => t.st === 'stop' && !t.alive && t.worktree).length + (p.drafts || []).filter(d => d.st === 'stop').length, 0);
     items.push({ g: 'Azioni', label: 'Nuova specifica', hint: 'n', icon: '+', run: () => { if (!proj() && ps.length) selProject = ps[0].repo; newStudio(); } });
     items.push({ g: 'Azioni', label: 'Da fare per te', hint: 'i', icon: '!', run: () => goTo({ project: '*', view: 'inbox' }) });
+    items.push({ g: 'Azioni', label: 'Benvenuto: prepara tutto', sub: 'Claude Code, accesso e Maat in un clic', icon: '✦', run: () => { view = 'welcome'; selProject = '*'; render(); } });
     { const ct = selTask && task(selTask); if (ct && ct.st !== 'merged' && ct.worktree) items.push({ g: 'Azioni', label: `Parla con Claude in «${ct.title}»`, sub: 'microfono di Claude Code: tieni premuto Spazio nel terminale', icon: '🎙', run: () => send('action', { action: 'voice', project: projOfTask(ct.id).repo, arg: { kind: 'task', id: ct.id } }) }); }
     { const ct = selTask && task(selTask); if (ct && ct.st !== 'merged' && ct.worktree && ct.altState !== 'superseded') items.push({ g: 'Azioni', label: `${(ct.alts || []).length ? 'Altra' : 'Seconda'} proposta per «${ct.title}»`, sub: 'un altro tentativo in parallelo, poi tieni il migliore', icon: '+', run: () => act('alt', ct.id, null, projOfTask(ct.id).repo) }); }
     items.push({ g: 'Azioni', label: 'Tutte le task', sub: 'di tutti i progetti, per stato', icon: '≡', run: () => { tasksFilter = 'active'; goTo({ project: '*', view: 'tasks' }); } });

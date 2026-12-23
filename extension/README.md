@@ -2,6 +2,12 @@
 
 Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in parallelo, test e unioni in un solo pannello.
 
+**Per cominciare basta installare l'estensione.** Al primo avvio si apre la pagina **Benvenuto**: tre passi (Claude
+Code, accesso a Claude, Maat) che si controllano da soli e un solo pulsante, **✦ Prepara tutto**. L'unica cosa che fai tu
+è l'accesso nel browser con il tuo account claude.ai; il resto lo fa l'estensione, saltando quello che c'è già. Se
+preferisci, la stessa strada è nella guida di VS Code (*Guida introduttiva → Maat Studio: per cominciare*) e
+nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimanda finché non la riapri tu.
+
 - **Studio delle specifiche.** Scrivi la richiesta in modo guidato (titolo, obiettivo, cosa deve succedere, criteri di
   accettazione, fuori ambito, vincoli, dove) oppure tutta insieme. A fianco, mentre scrivi:
   - la qualità della bozza, da 0 a 100;
@@ -50,7 +56,7 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
   danno l'avviso dei file in comune fra loro.
   «✦ Fatti consigliare» apre una sessione di Claude che legge le differenze di ogni proposta, in sola lettura, e
   scrive quale consiglia e perché: il verdetto compare sopra le schede, con la proposta consigliata evidenziata.
-- **Prepara tutto.** Se manca qualcosa, l'avviso «Prima di cominciare» ha «✦ Prepara tutto» (anche dalla palette dei
+- **Prepara tutto.** Dalla pagina Benvenuto o, se manca qualcosa, dall'avviso «Prima di cominciare» con «✦ Prepara tutto» (anche dalla palette dei
   comandi: «Maat Studio: Prepara tutto»): installa Claude Code se manca, apre l'accesso nel browser e aspetta che tu
   finisca, installa Maat per te (`--scope user`: vale in tutti i progetti e nei worktree, nessun file del progetto cambia).
 - **Voce, con il microfono di Claude.** Clicca in un qualunque campo di testo: nell'angolo compare 🎙. Si apre (o si
@@ -86,7 +92,8 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
 
 - **Git 2.38 o successivo**, per la simulazione delle unioni.
 - **L'estensione Claude Code.** Maat Studio usa il suo `claude`; un altro si indica in `maatStudio.claudePath`.
-- **Maat 2.1.0 o successivo**, per le specifiche (`/maat:spec`) e per il piano, i test e il riepilogo nel pannello. Con
+  «Prepara tutto» la installa se manca.
+- **Maat 2.1.0 o successivo** (anche questo lo installa «Prepara tutto»), per le specifiche (`/maat:spec`) e per il piano, i test e il riepilogo nel pannello. Con
   Maat 2.0.2 si vedono solo le fasi.
 
 ## Come si usa

@@ -2,7 +2,7 @@
   "name": "maat-studio",
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -33,6 +33,36 @@
         }
       ]
     },
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Maat Studio: per cominciare",
+        "description": "Tre passi, quasi tutti automatici: tu fai solo l'accesso nel browser.",
+        "steps": [
+          {
+            "id": "prepare",
+            "title": "Prepara tutto",
+            "description": "Claude Code, l'accesso a Claude e Maat, in un clic. Salta quello che c'è già.\n[✦ Prepara tutto](command:maatStudio.setup)",
+            "media": { "markdown": "media/walkthrough/prepara.md" },
+            "completionEvents": ["onContext:maatStudio.ready"]
+          },
+          {
+            "id": "panel",
+            "title": "Apri il pannello",
+            "description": "Le task, a che punto sono, cosa aspetta te.\n[Apri Maat Studio](command:maatStudio.open)",
+            "media": { "markdown": "media/walkthrough/pannello.md" },
+            "completionEvents": ["onCommand:maatStudio.open"]
+          },
+          {
+            "id": "spec",
+            "title": "Scrivi la prima specifica",
+            "description": "Scritta o dettata con il microfono di Claude.\n[Nuova specifica](command:maatStudio.newTask)",
+            "media": { "markdown": "media/walkthrough/specifica.md" },
+            "completionEvents": ["onCommand:maatStudio.newTask"]
+          }
+        ]
+      }
+    ],
     "viewsWelcome": [
       {
         "view": "maatStudio.tasks",
@@ -40,6 +70,11 @@
       }
     ],
     "commands": [
+      {
+        "command": "maatStudio.welcome",
+        "title": "Benvenuto (i passi per cominciare)",
+        "category": "Maat Studio"
+      },
       {
         "command": "maatStudio.setup",
         "title": "Prepara tutto (Claude Code, accesso, Maat)",

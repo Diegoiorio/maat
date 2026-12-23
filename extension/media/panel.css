@@ -662,3 +662,17 @@ a.tlink:hover { text-decoration: underline; }
 @media (max-width: 1300px) { .hstats { display: grid; grid-template-columns: repeat(3, minmax(0, auto)); gap: 14px 26px; } }
 .envh h4 { flex: 1; } .envh .btn.primary { margin-right: 6px; }
 .envteam { margin-top: 6px; } .envteam summary { cursor: pointer; color: var(--muted); }
+.welcome { max-width: 680px; margin: 26px auto; }
+.wsteps { display: flex; flex-direction: column; gap: 10px; }
+.wstep { display: flex; gap: 14px; align-items: center; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); }
+.wico { width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; border: 2px solid var(--line); color: var(--muted); font-weight: 600; }
+.w-ok .wico { border-color: var(--green); color: var(--green); background: rgba(63,185,80,.12); }
+.w-run .wico { border-color: var(--blue); }
+.w-run { border-color: rgba(76,154,255,.55); }
+.w-todo .wico { border-color: var(--amber); color: var(--amber); }
+.wst { color: var(--faint); white-space: nowrap; } .w-ok .wst { color: var(--green); } .w-run .wst { color: var(--blue); } .w-todo .wst { color: var(--amber); }
+.wcta { text-align: center; margin: 22px 0 8px; }
+.big-cta { font-size: 15px; padding: 11px 26px; border-radius: 10px; }
+.wnote { margin-top: 8px; } .werr { margin-top: 12px; border-color: rgba(248,81,73,.55); }
+.wmanual { margin-top: 18px; } .wmanual summary { cursor: pointer; color: var(--muted); }
+.wlater { text-align: center; margin-top: 10px; }
