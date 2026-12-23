@@ -41,6 +41,9 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
   per te, `h` home, `j`/`k` task successiva e precedente, `t` terminale, `d` differenze, `1`–`6` schede, `?` l'elenco.
 - **Regole del progetto.** Scritte una volta nella scheda Specifiche, finiscono in fondo a ogni specifica: per esempio
   «i test si scrivono con vitest» o «non toccare legacy/».
+- **Prima di cominciare.** Il pannello controlla da solo se Maat è installato per il progetto (e in che versione), se
+  git è abbastanza recente, se trova `claude` e se c'è un comando per i test. Se qualcosa manca lo dice nella
+  Panoramica, con i comandi da copiare, e chiede conferma prima di avviare Claude senza Maat.
 - **Meno clic:**
   - **Accetta le consigliate** riempie il modulo con le risposte consigliate da Claude;
   - **Riprendi tutte** riapre insieme le sessioni chiuse;

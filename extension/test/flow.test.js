@@ -39,6 +39,10 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     // 0. ambiente: Maat manca (cartella di Claude finta e vuota), poi c'è; il comando si copia
     let env = last(f).projects[0].env.map(e => `${e.level}:${e.key}`);
     assert.deepStrictEqual(env, ['error:maat', 'warn:tests']);
+    answers.push('Mostrami come installarlo');
+    await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Prova senza Maat' } });
+    assert.strictEqual(f.terminals.length, 0, 'senza Maat non parte, se non lo chiedi');
+    assert.strictEqual(f.posted.filter(m => m.type === 'model').pop().select.view, 'overview', 'porta alla scheda con i comandi');
     fs.mkdirSync(path.join(claudeHome, 'plugins'));
     fs.writeFileSync(path.join(claudeHome, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'maat@maat': [{ scope: 'user', version: '2.1.0' }] } }));
     await f.send({ type: 'action', action: 'envRecheck', project: repo });

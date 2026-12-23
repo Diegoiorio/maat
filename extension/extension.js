@@ -343,6 +343,17 @@ async function busy(text, fn) {
   try { return await fn(); } finally { await refresh({ simulate: true }); }
 }
 
+// Prima di avviare Claude: se Maat manca, /maat:change e /maat:spec non esisterebbero. Si chiede, non si blocca.
+async function maatGate(repo) {
+  const p = findProject(repo);
+  const e = p && (p.env || []).find(x => (x.key === 'maat' || x.key === 'maat-old') && x.level === 'error');
+  if (!e) return true;
+  const b = await vscode.window.showWarningMessage(`${e.title} (${p.name})`, { modal: true, detail: `${e.text}\n\nClaude partirà lo stesso, ma senza Maat non scriverà lo stato e il pannello non vedrà le fasi.` }, 'Mostrami come installarlo', 'Avvia lo stesso');
+  if (b === 'Avvia lo stesso') return true;
+  if (b === 'Mostrami come installarlo') await refresh({ select: { project: p.repo, view: 'overview' } });
+  return false;
+}
+
 async function startTask(repo, opts, select = true) {
   const created = await busy('Creo il worktree…', () => A.createTask(repo, opts));
   if (created.worktree) {
@@ -393,8 +404,8 @@ async function onMessage(m) {
   switch (m.action) {
     case 'addProject': return addProject();
     case 'simulate': return busy('Simulo le unioni…', async () => {});
-    case 'createTask': return startTask(m.project, { request: a.request, mode: a.mode, depth: a.depth, ...startOpts(a) });
-    case 'specStart': return specStart(m.project, a);
+    case 'createTask': if (!await maatGate(m.project)) return; return startTask(m.project, { request: a.request, mode: a.mode, depth: a.depth, ...startOpts(a) });
+    case 'specStart': if (!await maatGate(m.project)) return; return specStart(m.project, a);
     case 'resumeAll': return resumeAll(m.project || null);
     case 'report': return openReport(m.project || null);
     case 'mergeAll': return mergeAll(m.project);
@@ -406,7 +417,7 @@ async function onMessage(m) {
       post({ type: 'toast', text: s.rules ? 'Regole salvate: valgono per le prossime specifiche' : 'Regole tolte' });
       return refresh();
     }
-    case 'draftToTask': return draftToTask(m.project, a);
+    case 'draftToTask': if (!await maatGate(m.project)) return; return draftToTask(m.project, a);
     case 'draftResume': { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: !alive('d:' + d.id) }); return refresh(); }
     case 'draftTerminal': { const t = alive('d:' + a.id); if (t) t.show(); else { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: true }); } return; }
     case 'draftSay': {
