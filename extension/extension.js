@@ -189,6 +189,49 @@ async function voice(project, a) {
   post({ type: 'toast', text: voiceHint({ ...v, enabled: true, mode: 'hold' }), ms: 9000 });
 }
 
+// Dettatura in un campo del pannello: la dettatura di VS Code funziona negli editor, non nei campi delle webview.
+// Si apre un editor accanto con il testo del campo, si avvia la dettatura; «Inserisci» rimanda il testo al campo.
+let dictation = null, dictItem = null;
+async function dictate(a) {
+  if (dictation) await finishDictation(false);
+  const label = String(a.label || 'Testo').slice(0, 60);
+  const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: String(a.text || '') });
+  const ed = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: false });
+  const last = doc.lineAt(Math.max(0, doc.lineCount - 1)).range.end;
+  ed.selection = new vscode.Selection(last, last);
+  dictation = { doc, sel: a.sel, label };
+  if (!dictItem) { dictItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100); dictItem.command = 'maatStudio.dictationDone'; }
+  dictItem.text = `$(check) Inserisci in «${label}»`; dictItem.tooltip = 'Rimanda il testo dettato al campo di Maat Studio'; dictItem.show();
+  let started = true;
+  try { await vscode.commands.executeCommand('workbench.action.editorDictation.start'); } catch { started = false; }
+  const msg = started
+    ? `Detta «${label}»: parla (anche tenendo premuto Ctrl+Alt+V), correggi se serve, poi «Inserisci».`
+    : `La dettatura di VS Code non è partita (servono le funzioni AI di VS Code accese). Puoi scrivere qui o usare Win+H, poi «Inserisci».`;
+  const mine = dictation;
+  vscode.window.showInformationMessage(msg, 'Inserisci', 'Annulla').then(b => { if (dictation === mine && b) return finishDictation(b === 'Inserisci'); });
+}
+
+async function finishDictation(insert) {
+  const d = dictation;
+  if (!d) return;
+  dictation = null;
+  if (dictItem) dictItem.hide();
+  try { await vscode.commands.executeCommand('workbench.action.editorDictation.stop'); } catch { /* già ferma */ }
+  const text = d.doc.getText().replace(/\s+$/, '');
+  // Chiude l'editor senza chiedere di salvare: è un documento senza nome, il testo vive nel campo.
+  const ed = vscode.window.visibleTextEditors.find(e => e.document === d.doc);
+  if (ed) {
+    await vscode.window.showTextDocument(d.doc, { viewColumn: ed.viewColumn, preserveFocus: false });
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+  }
+  if (!insert) return;
+  if (panel) panel.reveal(undefined, false);
+  post({ type: 'dictated', sel: d.sel, text });
+}
+
+// «Racconta a voce»: la specifica nasce da un racconto al microfono di Claude, nella sessione della bozza.
+const VOICE_BRIEF = 'La richiesta te la racconto a voce, nel terminale. Prima di leggere il codice aspetta il mio racconto: rispondi solo «Ti ascolto: raccontami cosa vuoi.» e fermati. Quando ho parlato, procedi come sempre: domande, poi la specifica. Il racconto è dettato: ignora ripetizioni ed esitazioni e chiedimi conferma dei termini tecnici che sembrano trascritti male.';
+
 function adoptTerminals() {
   for (const term of vscode.window.terminals) {
     const id = term.creationOptions && term.creationOptions.env && term.creationOptions.env.MAAT_STUDIO_TASK;
@@ -511,6 +554,7 @@ async function onMessage(m) {
     case 'draftDelete': return draftDelete(m.project, a.id);
     case 'answers': return sendAnswers(m.project, a);
     case 'voice': return voice(m.project, a);
+    case 'dictate': return dictate(a);
     case 'setTestCommand': return setTestCommand(m.project);
     case 'copy': await vscode.env.clipboard.writeText(String(a.text || '')); post({ type: 'toast', text: 'Copiato: incollalo in un terminale' }); return;
     case 'envRecheck': E._reset(); return refresh();
@@ -608,7 +652,12 @@ async function specStart(repo, a) {
   const p = findProject(repo);
   if (!p) throw new A.UserError('Progetto non trovato');
   const depth = A.DEPTHS.includes(a.depth) ? a.depth : 'medium';
-  const draftIn = { ...a.draft, depth };
+  let draftIn = { ...a.draft, depth };
+  if (a.voice) {
+    const had = Q.fullText(draftIn).trim();
+    draftIn = { id: draftIn.id, depth, kind: 'free', fields: { title: (draftIn.fields && draftIn.fields.title) || 'Racconto a voce' }, free: `${VOICE_BRIEF}${had ? `\n\n## Quello che ho già scritto\n\n${had}` : ''}` };
+    a = { ...a, how: 'questions' };
+  }
   if (!Q.fullText(draftIn).trim()) throw new A.UserError('Scrivi almeno l\'idea, anche in una riga.');
   const rules = p.rules || '';
   if (a.how === 'task') {
@@ -626,9 +675,16 @@ async function specStart(repo, a) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'brief.md'), Q.compose(d, { depth, mode, rules }));
   for (const f of ['spec.md', 'answers.md']) { try { fs.unlinkSync(path.join(dir, f)); } catch { /* assente */ } }
-  S.writeJson(path.join(dir, 'status.json'), { step: mode === 'brainstorm' ? 'ideas' : 'read', state: 'running', note: mode === 'brainstorm' ? 'Claude legge il codice e prepara delle idee' : 'Claude legge l\'idea e il codice coinvolto', depth, mode });
-  await S.logEvent(p.repo, { type: 'spec', draft: d.id, title: Q.titleOf(d), text: mode === 'brainstorm' ? 'Brainstorming avviato' : `Domande avviate (profondità ${({ minimal: 'minima', medium: 'media', deep: 'massima' })[depth]})` });
+  S.writeJson(path.join(dir, 'status.json'), a.voice
+    ? { step: 'read', state: 'you', note: 'Racconta a voce a Claude cosa vuoi, nel terminale', depth, mode }
+    : { step: mode === 'brainstorm' ? 'ideas' : 'read', state: 'running', note: mode === 'brainstorm' ? 'Claude legge il codice e prepara delle idee' : 'Claude legge l\'idea e il codice coinvolto', depth, mode });
+  if (!a.voice) await S.logEvent(p.repo, { type: 'spec', draft: d.id, title: Q.titleOf(d), text: mode === 'brainstorm' ? 'Brainstorming avviato' : `Domande avviate (profondità ${({ minimal: 'minima', medium: 'media', deep: 'massima' })[depth]})` });
   launchDraft(p, d);
+  if (a.voice) {
+    await S.logEvent(p.repo, { type: 'spec', draft: d.id, title: Q.titleOf(d), text: 'Racconto a voce avviato' });
+    await refresh({ select: { project: p.repo, draft: d.id, view: 'draft' } });
+    return voice(p.repo, { kind: 'draft', id: d.id });
+  }
   post({ type: 'toast', text: mode === 'brainstorm' ? 'Brainstorming avviato: le idee arrivano qui' : 'Claude legge e prepara le domande' });
   return refresh({ select: { project: p.repo, draft: d.id, view: 'specs' } });
 }
@@ -907,6 +963,7 @@ function activate(context) {
     vscode.commands.registerCommand('maatStudio.inbox', () => openPanel({ project: '*', view: 'inbox' })),
     vscode.commands.registerCommand('maatStudio.addProject', () => addProject().catch(showError)),
     vscode.commands.registerCommand('maatStudio.removeProject', it => it && it.repo && removeProject(it.repo)),
+    vscode.commands.registerCommand('maatStudio.dictationDone', () => finishDictation(true)),
     vscode.commands.registerCommand('maatStudio.refresh', () => refresh({ simulate: true })),
     vscode.window.onDidCloseTerminal(term => { for (const [id, t] of terminals) if (t === term) { terminals.delete(id); refresh(); } }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => refresh({ simulate: true })),

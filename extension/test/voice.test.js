@@ -18,6 +18,7 @@ const setUser = o => fs.writeFileSync(path.join(home, 'settings.json'), JSON.str
 
 const { fakeVscode } = require('./helpers');
 const E = require('../lib/env');
+const S = require('../lib/studio');
 
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const last = f => f.posted.filter(m => m.type === 'model').pop().data;
@@ -108,4 +109,98 @@ test('Parla con Claude: terminale della task, accensione con /voice hold, istruz
     for (const s of subs) try { s.dispose(); } catch {}
     Module._load = orig;
   }
+});
+
+async function until(fn, ms = 5000) { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise(r => setTimeout(r, 10)); } }
+
+function boot(tag) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `maat-studio-${tag}-`));
+  const repo = path.join(root, 'negozio');
+  fs.mkdirSync(repo);
+  sh(root, 'init', '-q', '-b', 'main', repo);
+  sh(repo, 'config', 'user.email', 't@example.com'); sh(repo, 'config', 'user.name', 'T');
+  fs.writeFileSync(path.join(repo, 'a.js'), 'uno\n'); sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'inizio');
+  const answers = [];
+  const f = fakeVscode(repo, answers);
+  const orig = Module._load;
+  Module._load = function (req, ...rest) { return req === 'vscode' ? f.vscode : orig.call(this, req, ...rest); };
+  delete require.cache[require.resolve('../extension.js')];
+  const ext = require('../extension.js');
+  const subs = [];
+  ext.activate({ subscriptions: subs, extensionUri: f.vscode.Uri.file(path.join(__dirname, '..')), globalState: { get: (k, d) => d, update: async () => {} } });
+  const done = () => { for (const s of subs) try { s.dispose(); } catch {} Module._load = orig; };
+  return { repo, answers, f, done };
+}
+
+test('Detta in un campo: editor accanto con la dettatura di VS Code, «Inserisci» rimanda il testo al campo', async () => {
+  const { repo, answers, f, done } = boot('dict');
+  const dictated = () => f.posted.filter(m => m.type === 'dictated');
+  const ran = c => f.executed.filter(a => a[0] === c).length;
+  try {
+    await f.vscode._cmds['maatStudio.open']();
+    await f.send({ type: 'ready' });
+    // la «voce»: quando parte la dettatura, il testo arriva nell'editor aperto
+    f.vscode._onCommand = c => { if (c === 'workbench.action.editorDictation.start') f.vscode.window.visibleTextEditors[0].document.text += ' e il coupon vale una volta\n\n'; };
+    answers.push('Inserisci');
+    await f.send({ type: 'action', action: 'dictate', project: '', arg: { sel: '[data-f="goal"]', label: 'Obiettivo', text: 'Sconto' } });
+    await until(() => dictated().length === 1);
+    assert.deepStrictEqual(dictated()[0], { type: 'dictated', sel: '[data-f="goal"]', text: 'Sconto e il coupon vale una volta' }, 'testo di partenza + dettato, senza spazi in coda');
+    assert.strictEqual(ran('workbench.action.editorDictation.start'), 1);
+    assert.strictEqual(ran('workbench.action.editorDictation.stop'), 1, 'la dettatura si ferma');
+    assert.strictEqual(f.vscode.window.visibleTextEditors.length, 0, 'l\'editor si chiude senza salvare');
+    assert.ok(f.shown.some(m => /Detta «Obiettivo»/.test(m)), f.shown.join('\n'));
+
+    // Annulla: niente torna al campo
+    answers.push('Annulla');
+    await f.send({ type: 'action', action: 'dictate', project: '', arg: { sel: '#pm', label: 'Testo', text: '' } });
+    await until(() => ran('workbench.action.editorDictation.stop') === 2);
+    assert.strictEqual(dictated().length, 1);
+    assert.strictEqual(f.vscode.window.visibleTextEditors.length, 0);
+
+    // dettatura che non parte (funzioni AI spente): lo dice, e si può comunque scrivere e inserire
+    f.vscode._onCommand = c => { if (c === 'workbench.action.editorDictation.start') throw new Error('comando assente'); };
+    answers.push(undefined); // la notifica si chiude da sola: resta il pulsante nella barra di stato
+    await f.send({ type: 'action', action: 'dictate', project: '', arg: { sel: '[data-say="t1"]', label: 'Scrivi a Claude', text: 'scritto a mano' } });
+    assert.ok(f.shown.some(m => /non è partita/.test(m)));
+    await f.vscode._cmds['maatStudio.dictationDone']();
+    assert.deepStrictEqual(dictated()[1], { type: 'dictated', sel: '[data-say="t1"]', text: 'scritto a mano' }, 'dalla barra di stato');
+
+    // una seconda dettatura chiude la prima senza inserirla
+    f.vscode._onCommand = null;
+    answers.push(undefined, 'Inserisci');
+    await f.send({ type: 'action', action: 'dictate', project: '', arg: { sel: '[data-crit="0"]', label: 'Criterio', text: 'primo' } });
+    await f.send({ type: 'action', action: 'dictate', project: '', arg: { sel: '[data-crit="1"]', label: 'Criterio', text: 'secondo' } });
+    await until(() => dictated().length === 3);
+    assert.strictEqual(dictated()[2].sel, '[data-crit="1"]', 'solo la seconda torna al campo');
+    assert.strictEqual(f.vscode.window.visibleTextEditors.length, 0);
+    assert.ok(!f.shown.some(s => String(s).startsWith('ERRORE')), f.shown.join('\n'));
+  } finally { done(); }
+});
+
+test('Racconta a voce: bozza con sessione di Claude che aspetta il racconto, poi il microfono', async () => {
+  setUser({});
+  const { repo, answers, f, done } = boot('racconto');
+  try {
+    await f.vscode._cmds['maatStudio.open']();
+    await f.send({ type: 'ready' });
+    await f.vscode._cmds['maatStudio.refresh']();
+    answers.push('Più tardi'); // il microfono di Claude è spento: per ora no
+    await f.send({ type: 'action', action: 'specStart', project: repo, arg: { draft: { kind: 'guided', fields: { title: 'Coupon', goal: 'Sconto una volta sola' }, depth: 'medium' }, how: 'brainstorm', depth: 'medium', voice: true } });
+    const d = last(f).projects[0].drafts.find(x => x.title === 'Coupon' || (x.fields && x.fields.title === 'Coupon'));
+    assert.ok(d, `bozza creata: ${JSON.stringify(last(f).projects[0].drafts.map(x => x.title))}`);
+    const brief = fs.readFileSync(path.join(S.draftWorkDir(repo, d.id), 'brief.md'), 'utf8');
+    assert.ok(brief.includes('aspetta il mio racconto') && brief.includes('Quello che ho già scritto') && brief.includes('Sconto una volta sola'), brief);
+    const st = JSON.parse(fs.readFileSync(path.join(S.draftWorkDir(repo, d.id), 'status.json'), 'utf8'));
+    assert.strictEqual(st.state, 'you', 'aspetta te, non Claude');
+    assert.strictEqual(st.mode, 'questions', 'a voce: domande, non brainstorming');
+    const term = f.terminals.find(t => /^Maat · specifica · /.test(t.creationOptions.name));
+    assert.ok(term && term.creationOptions.shellArgs.some(x => /^\/maat:spec /.test(x)), 'sessione della bozza avviata');
+    assert.ok(f.shown.some(m => /microfono di Claude è spento/.test(m)), 'poi porta al microfono');
+    assert.deepStrictEqual(term.sent, [], '«Più tardi»: nessun /voice');
+    // senza niente di scritto va bene lo stesso
+    answers.push('Più tardi');
+    await f.send({ type: 'action', action: 'specStart', project: repo, arg: { draft: { kind: 'guided', fields: {}, depth: 'minimal' }, how: 'questions', depth: 'minimal', voice: true } });
+    assert.ok(last(f).projects[0].drafts.length === 2, 'seconda bozza a voce');
+    assert.ok(!f.shown.some(s => String(s).startsWith('ERRORE')) && !f.shown.some(m => /Scrivi almeno/.test(m)), f.shown.join('\n'));
+  } finally { done(); }
 });

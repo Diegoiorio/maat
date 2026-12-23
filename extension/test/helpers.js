@@ -24,8 +24,11 @@ function fakeVscode(repo, answers) {
     from: o => o,
   };
   const ask = async (msg) => { shown.push(msg); const a = answers.shift(); return a; };
+  // Documenti ed editor di testo, quanto basta: un documento senza nome con il suo testo, gli editor visibili.
+  const editors = [];
+  const mkDoc = text => ({ text, isDirty: false, getText() { return this.text; }, get lineCount() { return this.text.split('\n').length; }, lineAt(i) { const l = this.text.split('\n')[i] || ''; return { range: { end: { line: i, character: l.length } } }; } });
   const vscode = {
-    Uri, ViewColumn: { One: 1 }, StatusBarAlignment: { Left: 1 }, TreeItemCollapsibleState: { None: 0, Expanded: 2 },
+    Uri, ViewColumn: { One: 1, Beside: -2 }, Selection: class { constructor(a, b) { this.anchor = a; this.active = b; } }, StatusBarAlignment: { Left: 1 }, TreeItemCollapsibleState: { None: 0, Expanded: 2 },
     ThemeIcon: class { constructor(id, c) { this.id = id; this.color = c; } }, ThemeColor: class { constructor(id) { this.id = id; } },
     MarkdownString: class { constructor(s) { this.value = s; } },
     TreeItem: class { constructor(label, st) { this.label = label; this.collapsibleState = st; } },
@@ -33,7 +36,7 @@ function fakeVscode(repo, answers) {
     window: {
       terminals: [],
       createOutputChannel: () => ({ appendLine: l => process.env.DEBUG && console.log(l), append: l => process.env.DEBUG && process.stdout.write(l), show() {}, dispose() {} }),
-      createStatusBarItem: () => ({ show() {}, dispose() {} }),
+      createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
       registerTreeDataProvider: () => ({ dispose() {} }),
       createTerminal: o => { const t = { creationOptions: o, exitStatus: undefined, sent: [], show() {}, sendText(x) { this.sent.push(x); }, dispose() { this.exitStatus = { code: 0 }; closeEv.fire(this); } }; terminals.push(t); return t; },
       createWebviewPanel: () => ({
@@ -43,16 +46,23 @@ function fakeVscode(repo, answers) {
       showInformationMessage: ask, showWarningMessage: ask, showErrorMessage: async m => { shown.push('ERRORE ' + m); },
       showQuickPick: async () => answers.shift(), showInputBox: async () => answers.shift(), showOpenDialog: async () => answers.shift(),
       onDidCloseTerminal: closeEv,
+      visibleTextEditors: editors,
+      showTextDocument: async (doc, o = {}) => { let e = editors.find(x => x.document === doc); if (!e) { e = { document: doc, viewColumn: o.viewColumn, selection: null }; editors.push(e); } vscode._active = e; return e; },
     },
     workspace: {
       workspaceFolders: [{ uri: Uri.file(repo) }],
       textDocuments: [],
+      openTextDocument: async o => mkDoc(String((o && o.content) || '')),
       getConfiguration: () => ({ get: (k, d) => k === 'claudePath' ? 'claude-finto' : d }),
       registerTextDocumentContentProvider: () => ({ dispose() {} }),
       createFileSystemWatcher: () => ({ onDidChange() {}, onDidCreate() {}, dispose() {} }),
       onDidChangeWorkspaceFolders: () => ({ dispose() {} }),
     },
-    commands: { registerCommand: (id, fn) => { vscode._cmds[id] = fn; return { dispose() {} }; }, executeCommand: async (...a) => { executed.push(a); } },
+    commands: { registerCommand: (id, fn) => { vscode._cmds[id] = fn; return { dispose() {} }; }, executeCommand: async (...a) => {
+      executed.push(a);
+      if (a[0] === 'workbench.action.revertAndCloseActiveEditor' && vscode._active) { editors.splice(editors.indexOf(vscode._active), 1); vscode._active = null; }
+      if (vscode._onCommand) return vscode._onCommand(...a);
+    } },
     extensions: { getExtension: () => undefined },
     env: { openExternal: async u => executed.push(['openExternal', u.toString()]), clipboard: { writeText: async t => executed.push(['clipboard', t]) } },
     _cmds: {},

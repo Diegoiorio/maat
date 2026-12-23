@@ -658,7 +658,7 @@
     const byTask = [...new Map(hits.map(h => [h.task, h])).values()];
     const tpl = Object.entries(Q.TEMPLATES).map(([k, t]) => `<button class="chip btnchip" data-tpl="${k}"${tipAttr(t.label, 'Riempie i campi con una traccia da completare: le parti tra [parentesi] vanno sostituite.')}>${t.icon} ${t.label}</button>`).join('');
     // Qui non c'è ancora una sessione di Claude: per dettare, la dettatura di Windows (Win+H) scrive dove c'è il cursore.
-    const dict = `<span class="dict small"${tipAttr('Dettare invece di scrivere', 'Clicca nel campo e premi Win+H: si apre la dettatura di Windows, che scrive dove c\'è il cursore. Non è il microfono di Claude: quello funziona nella sessione di Claude (pulsante 🎙 nelle risposte e in «Scrivi a Claude»). La prima volta Windows chiede il permesso di usare il microfono.', 'Win+H')}>${ICON.mic} Win+H per dettare</span>`;
+    const dict = `<span class="dict small"${tipAttr('Dettare invece di scrivere', 'Clicca in un campo: nell\'angolo compare 🎙. Si apre un editor accanto con la dettatura di VS Code (sul PC, anche in italiano): parli, poi «Inserisci» e il testo torna nel campo. In alternativa la dettatura di Windows, Win+H, scrive dove c\'è il cursore.', 'Ctrl+Alt+V nell\'editor · Win+H')}>${ICON.mic} Detta in ogni campo</span>`;
     const editor = s.kind === 'free'
       ? `<div class="field"><label>Titolo <span class="faint">(facoltativo: altrimenti la prima riga)</span></label><input data-f="title" value="${esc(f.title || '')}" placeholder="Una riga che dica cosa cambia"></div>
          <div class="field grow-field"><label>La specifica, con parole tue</label>
@@ -698,6 +698,7 @@
           ${sugg ? `<h4>Suggerimenti</h4><div class="sgs">${sugg}</div>` : ''}</div>
         <div class="panel"><h4>Quanto deve chiedere Claude<span class="qi"${tipAttr('Profondità delle domande', 'Vale per le domande sulla specifica e per quelle del piano. Il consiglio viene dalla qualità della bozza.')}>?</span></h4>
           <div class="depth">${Object.entries(DEPTH).map(([k, [l, d]]) => `<button class="${s.depth === k ? 'on' : ''}" data-depth="${k}"><b>${l}${q.advice.depth === k ? ' <span class="rec">consigliata</span>' : ''}</b><small>${d}</small></button>`).join('')}</div></div>
+        <button class="btn voice-start" data-voice-spec${tipAttr('Racconta a voce a Claude', 'Apre subito una sessione di Claude: racconti cosa vuoi con il microfono di Claude Code (tieni premuto Spazio), lui fa le domande e scrive la specifica, che poi rileggi qui. Quello che hai già scritto nei campi lo riceve anche lui.')}>${ICON.mic}<span><b>Racconta a voce</b><small>Parli con Claude: domande e specifica le scrive lui</small></span></button>
         <div class="panel"><h4>Come procedere</h4>
           <div class="how">${H.map(([k, ic, l, d]) => `<button class="${how === k ? 'on' : ''}" data-how="${k}">${ic}<span><b>${l}${q.advice.how === k ? ' <span class="rec">consigliato</span>' : ''}</b><small>${esc(d)}</small></span></button>`).join('')}</div>
           ${how === 'task' ? `<div class="seg small" style="margin-top:10px"><button class="${s.mode !== 'free' ? 'on' : ''}" data-mode="change"${tipAttr('Maat completo', 'Piano, codice e test, revisione indipendente, prova reale, registro.')}>Maat completo</button><button class="${s.mode === 'free' ? 'on' : ''}" data-mode="free"${tipAttr('Claude libero', 'Senza piano Maat: la revisione la lanci tu quando vuoi.')}>Claude libero</button></div>` : ''}
@@ -997,6 +998,51 @@
     el.onclick = e => { const b = e.target.closest('[data-modal]'); if (!b) return; const v = ta.value; el.innerHTML = ''; if (b.dataset.modal === 'ok' && (v.trim() || allowEmpty)) fn(v); };
   }
 
+  // ---------- dettatura in ogni campo ----------
+  // Il campo con il cursore mostra 🎙 nell'angolo: la dettatura di VS Code (sul PC) scrive in un editor accanto, poi il
+  // testo torna qui. Il campo si ritrova con un selettore fatto dei suoi attributi, perché il pannello si ridisegna.
+  const DICT_ATTRS = ['f', 'crit', 'say', 'anote', 'qtext'];
+  const kebab = k => k.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
+  function dictTarget(el) {
+    if (!el || !['TEXTAREA', 'INPUT'].includes(el.tagName) || (el.tagName === 'INPUT' && el.type && el.type !== 'text')) return null;
+    if (el.id === 'pm') return { sel: '#pm', label: (document.querySelector('.modal h3') || {}).textContent || 'Testo' };
+    const k = DICT_ATTRS.find(a => el.dataset[a] !== undefined); if (!k) return null;
+    const v = el.dataset[k], q = (x, a) => `[data-${a}${x ? `="${CSS.escape(x)}"` : ''}]`;
+    let sel = q(v, kebab(k));
+    const qc = el.closest('[data-q]'), form = el.closest('[data-form]');
+    if (qc) sel = q(qc.dataset.q, 'q') + ' ' + sel;
+    if (form) sel = q(form.dataset.form, 'form') + ' ' + sel;
+    const fl = el.closest('.field'), lab = fl && fl.querySelector('label');
+    const label = (qc && qc.querySelector('.qt') ? qc.querySelector('.qt').textContent : lab ? lab.childNodes[0].textContent : el.placeholder || 'Testo').trim();
+    return { sel, label: label.length > 48 ? label.slice(0, 46) + '…' : label };
+  }
+  const fab = document.createElement('button');
+  fab.className = 'dfab'; fab.type = 'button'; fab.innerHTML = ICON.mic; fab.setAttribute('aria-label', 'Detta in questo campo');
+  fab.title = 'Detta in questo campo (dettatura di VS Code)';
+  document.body.appendChild(fab);
+  let fabFor = null;
+  function placeFab(el) {
+    const t = dictTarget(el); if (!t) { fab.classList.remove('on'); fabFor = null; return; }
+    const r = el.getBoundingClientRect();
+    fab.style.left = (r.right - 28) + 'px'; fab.style.top = (r.top + 4) + 'px';
+    fab.classList.add('on'); fabFor = el;
+  }
+  document.addEventListener('focusin', e => placeFab(e.target));
+  document.addEventListener('focusout', () => setTimeout(() => { if (document.activeElement !== fabFor) { fab.classList.remove('on'); fabFor = null; } }, 0));
+  window.addEventListener('scroll', () => { if (fabFor) placeFab(fabFor); }, true);
+  fab.addEventListener('mousedown', e => e.preventDefault()); // il cursore resta nel campo
+  fab.addEventListener('click', () => {
+    const t = fabFor && dictTarget(fabFor); if (!t) return;
+    send('action', { action: 'dictate', project: '', arg: { sel: t.sel, label: t.label, text: fabFor.value } });
+  });
+  function dictated(m) {
+    const el = document.querySelector(m.sel);
+    if (!el) { toast('Il campo non c\'è più: il testo dettato è negli appunti', 5000); send('action', { action: 'copy', project: '', arg: { text: m.text } }); return; }
+    el.value = m.text; el.dispatchEvent(new Event('input', { bubbles: true })); el.focus();
+    el.selectionStart = el.selectionEnd = el.value.length;
+    toast('Testo dettato inserito');
+  }
+
   // ---------- eventi ----------
   document.addEventListener('input', e => {
     const el = e.target;
@@ -1154,6 +1200,7 @@
     if (T.closest('[data-resume-all]')) return send('action', { action: 'resumeAll', project: '' });
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }
     const sy = T.closest('[data-say-send]'); if (sy) return saySend(sy.dataset.saySend);
+    if (T.closest('[data-voice-spec]') && studio) { const st = studio; clearTimeout(saveTimer); act('specStart', null, { draft: { id: st.id || undefined, kind: st.kind, fields: st.fields, free: st.free, depth: st.depth }, how: 'questions', depth: st.depth, mode: st.mode, voice: true }); studio = null; view = 'specs'; return render(); }
     const vo = T.closest('[data-voice]');
     if (vo) { const [kind, id] = vo.dataset.voice.split(':'); const p = kind === 'draft' ? projOfDraft(id) : projOfTask(id); if (p) send('action', { action: 'voice', project: p.repo, arg: { kind, id } }); return; }
     const ir = T.closest('.irow, .nrow, .nextmove');
@@ -1215,6 +1262,7 @@
     else if (m.type === 'draftSaved') { if (studio && (studio.tmp === m.tmp || studio.id === m.id)) { studio.id = m.id; persist(); } }
     else if (m.type === 'newSpec') newStudio();
     else if (m.type === 'toast') toast(m.text, m.ms);
+    else if (m.type === 'dictated') dictated(m);
     else if (m.type === 'answersSent') { if (view === 'focus') focusDone++; delete forms[m.key]; clearTimeout(sending[m.key]); delete sending[m.key]; persist(); rerenderMain(); }
   });
   // ---------- tavolozza dei comandi (Ctrl+K o /) e tasti rapidi ----------
