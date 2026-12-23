@@ -10,6 +10,7 @@ const A = require('./lib/actions');
 const S = require('./lib/studio');
 const R = require('./lib/report');
 const E = require('./lib/env');
+const U = require('./lib/update');
 const Q = require('./media/specq');
 
 const PROJECTS_KEY = 'maatStudio.projects';
@@ -347,6 +348,61 @@ async function claudeDictate(a) {
 }
 function micStop() { micTarget = null; if (micItem) micItem.hide(); post({ type: 'micTarget', sel: null }); }
 
+// I tre passi per cominciare: true fatto, false da fare, null non ancora noto (l'accesso si legge in background).
+function setupState(projects) {
+  const exe = claudeExecutable();
+  const claude = authCache ? true : path.isAbsolute(exe) ? fs.existsSync(exe) : null;
+  const login = authCache ? !!authCache.loggedIn : claude === false ? false : null;
+  const m = E.maatFor(projects[0] ? projects[0].repo : '');
+  const maat = !!m.version && E.cmpVer(m.version, E.MAAT_MIN) >= 0;
+  const project = projects.length > 0;
+  return { claude, login, maat, maatVersion: m.version || '', maatMin: E.MAAT_MIN, project, method: authCache ? authCache.method : '', ready: claude === true && login === true && maat && project };
+}
+// Al primo avvio, se manca qualcosa, la pagina «Benvenuto» si apre da sola: una volta per sessione, mai dopo «Più tardi».
+let welcomeDone = false;
+function maybeWelcome(st) {
+  if (welcomeDone || !ctx) return;
+  const missing = st.claude === false || st.login === false || !st.maat;
+  const known = st.claude === false || st.login !== null;
+  if (!missing && !known) return; // aspetta di sapere dell'accesso
+  welcomeDone = true;
+  if (!missing || ctx.globalState.get('maatStudio.welcomeLater', false)) return;
+  openPanel({ project: '*', view: 'welcome' });
+}
+
+// Aggiornamenti senza Marketplace: una volta al giorno guarda le Releases del repo di Maat; con «Aggiorna» scarica il
+// .vsix e lo installa. «Cerca aggiornamenti» lo fa subito e dice anche quando non c'è niente di nuovo.
+function myVersion() { try { return require('./package.json').version; } catch { return '0.0.0'; } }
+async function checkUpdate(manual = false) {
+  if (!ctx) return;
+  const cfg = vscode.workspace.getConfiguration('maatStudio');
+  const now = Date.now();
+  if (!manual) {
+    if (cfg.get('updates', true) === false) return;
+    if (now - ctx.globalState.get('maatStudio.updateChecked', 0) < 20 * 3600000) return;
+  }
+  await ctx.globalState.update('maatStudio.updateChecked', now);
+  const mine = myVersion();
+  let up;
+  try { up = await U.latest(mine); } catch (e) {
+    out.appendLine('Aggiornamenti: ' + e.message);
+    if (manual) vscode.window.showWarningMessage(`Non riesco a controllare gli aggiornamenti: ${e.message}.`);
+    return;
+  }
+  if (!up) { if (manual) vscode.window.showInformationMessage(`Maat Studio è aggiornato (${mine}).`); return; }
+  if (!manual && ctx.globalState.get('maatStudio.updateSkip', '') === up.version) return;
+  const pick = await vscode.window.showInformationMessage(`È uscita Maat Studio ${up.version} (tu hai la ${mine}).`, 'Aggiorna', 'Novità', 'Non ora');
+  if (pick === 'Novità') { if (up.page) vscode.env.openExternal(vscode.Uri.parse(up.page)); return; }
+  if (pick !== 'Aggiorna') { if (pick === 'Non ora') await ctx.globalState.update('maatStudio.updateSkip', up.version); return; }
+  try {
+    const file = path.join(require('os').tmpdir(), `maat-studio-${up.version}.vsix`);
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Scarico Maat Studio ${up.version}…` }, () => U.download(up.url, file));
+    await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(file));
+    const r = await vscode.window.showInformationMessage(`Maat Studio ${up.version} è installata: ricarica la finestra per usarla.`, 'Ricarica');
+    if (r === 'Ricarica') await vscode.commands.executeCommand('workbench.action.reloadWindow');
+  } catch (e) { vscode.window.showErrorMessage(`Aggiornamento non riuscito: ${e.message}. Puoi rilanciare il comando di installazione dal README.`); }
+}
+
 // «Prepara tutto»: Claude Code, l'accesso e Maat, nell'ordine, saltando quello che c'è già. L'unica cosa che fa l'utente
 // è l'accesso nel browser. Maat va installato «per te» (--scope user): nessun file del progetto cambia.
 async function claudeWorks(exe) {
@@ -373,7 +429,9 @@ async function setupAll(repo) {
   const done = [];
   const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Maat Studio · Prepara tutto', cancellable: true }, async (prog, token) => {
     // 1. Claude Code
+    const step = (k, state, text) => post({ type: 'setupStep', step: k, state, text: text || '' });
     let exe = claudeExecutable();
+    step('claude', 'run');
     if (!await claudeWorks(exe)) {
       prog.report({ message: 'installo Claude Code…' });
       try { await vscode.commands.executeCommand('workbench.extensions.installExtension', 'anthropic.claude-code'); } catch (e) { return { error: `Non sono riuscito a installare Claude Code (${e.message}). Installalo dalle estensioni di VS Code, poi premi di nuovo «Prepara tutto».` }; }
@@ -381,9 +439,12 @@ async function setupAll(repo) {
       if (!await claudeWorks(exe)) return { error: 'Claude Code è installato, ma non trovo ancora claude: ricarica la finestra di VS Code e premi di nuovo «Prepara tutto».' };
       done.push('Claude Code installato');
     }
+    step('claude', 'ok');
     // 2. Accesso
+    step('login', 'run');
     let au = await authStatus(exe);
     if (!au.known || !au.loggedIn) {
+      step('login', 'run', 'Accedi nel browser che si è aperto, poi torna qui');
       prog.report({ message: 'accedi a Claude nel browser che si apre, poi torna qui…' });
       openTerminal('login', 'Maat · Accesso a Claude', p ? p.repo : require('os').homedir(), ['auth', 'login', '--claudeai']);
       au = await waitLogin(exe, token);
@@ -392,24 +453,28 @@ async function setupAll(repo) {
       done.push('accesso fatto');
     }
     authCache = au;
+    step('login', 'ok');
+    step('maat', 'run');
     // 3. Maat
     const need = r => { const m = E.maatFor(r); return !m.version || E.cmpVer(m.version, E.MAAT_MIN) < 0; };
-    if (p && need(p.repo)) {
+    const repoOf = p ? p.repo : '';
+    if (need(p ? p.repo : '')) {
       prog.report({ message: `installo Maat ${E.MAAT_MIN}…` });
       const mk = await runClaude(exe, ['plugin', 'marketplace', 'add', E.MAAT_SOURCE, '--scope', 'user', '--json']);
       const ins = await runClaude(exe, ['plugin', 'install', 'maat@maat', '--scope', 'user', '--json']);
       E._reset();
-      if (need(p.repo)) {
+      if (need(repoOf)) {
         const why = (ins.err || ins.out || mk.err || mk.out).trim().split('\n').slice(-2).join(' ');
         return { error: `Maat non risulta installato (${why || 'nessun messaggio'}). Prova i comandi a mano dall'avviso «Prima di cominciare».` };
       }
-      done.push(`Maat ${E.maatFor(p.repo).version} installato`);
+      done.push(`Maat ${E.maatFor(repoOf).version} installato`);
     }
+    step('maat', 'ok');
     return { ok: true };
   });
   E._reset();
   await refresh();
-  if (result.error) { vscode.window.showWarningMessage(result.error); return; }
+  if (result.error) { post({ type: 'setupStep', step: 'error', state: 'err', text: result.error }); vscode.window.showWarningMessage(result.error); return; }
   const mic = authCache && authCache.method && authCache.method !== 'claude.ai' ? ' Il microfono di Claude chiede l\'account claude.ai.' : '';
   post({ type: 'toast', text: (done.length ? `Pronto: ${done.join(' · ')}.` : 'Era già tutto pronto.') + mic, ms: 7000 });
 }
@@ -478,8 +543,11 @@ async function doRefresh({ simulate = false, select = null } = {}) {
     }
   }
   if (doSim) lastSim = Date.now();
-  model = { projects, busy: null, claude: claudeExecutable() };
+  const setup = setupState(projects);
+  model = { projects, busy: null, claude: claudeExecutable(), setup };
+  vscode.commands.executeCommand('setContext', 'maatStudio.ready', !!setup.ready);
   post({ type: 'model', data: model, select });
+  maybeWelcome(setup);
   treeProvider.changed();
   updateStatusBar();
   firstRefresh = false;
@@ -744,6 +812,7 @@ async function onMessage(m) {
     case 'copy': await vscode.env.clipboard.writeText(String(a.text || '')); post({ type: 'toast', text: 'Copiato: incollalo in un terminale' }); return;
     case 'envRecheck': E._reset(); authCache = null; return refresh();
     case 'setup': return setupAll(m.project);
+    case 'welcomeLater': await ctx.globalState.update('maatStudio.welcomeLater', true); return;
   }
   const { p, t } = findTask(m.project, m.id);
   if (!t) throw new A.UserError('La task non esiste più');
@@ -1151,6 +1220,8 @@ function activate(context) {
     vscode.commands.registerCommand('maatStudio.removeProject', it => it && it.repo && removeProject(it.repo)),
     vscode.commands.registerCommand('maatStudio.dictationDone', () => finishDictation(true)),
     vscode.commands.registerCommand('maatStudio.micStop', () => micStop()),
+    vscode.commands.registerCommand('maatStudio.welcome', () => openPanel({ project: '*', view: 'welcome' })),
+    vscode.commands.registerCommand('maatStudio.checkUpdate', () => checkUpdate(true).catch(showError)),
     vscode.commands.registerCommand('maatStudio.setup', () => setupAll((model.projects[0] || {}).repo).catch(showError)),
     { dispose: stopWatchSaid },
     vscode.commands.registerCommand('maatStudio.refresh', () => refresh({ simulate: true })),
@@ -1163,8 +1234,11 @@ function activate(context) {
   context.subscriptions.push(watcher);
   refresh({ simulate: true }).catch(e => out.appendLine(e.stack || e.message));
   startPolling();
+  const upTimer = setTimeout(() => checkUpdate().catch(e => out.appendLine(e.message)), Number(process.env.MAAT_STUDIO_UPDATE_DELAY_MS) || 15000);
+  if (upTimer.unref) upTimer.unref();
+  context.subscriptions.push({ dispose: () => clearTimeout(upTimer) });
   // per i test d'integrazione in un VS Code vero
-  return { _test: { onMessage, refresh, model: () => model, terminals, treeProvider } };
+  return { _test: { onMessage, refresh, model: () => model, terminals, treeProvider, checkUpdate } };
 }
 
 function deactivate() {}

@@ -84,6 +84,13 @@ test('Prepara tutto: accesso nel browser atteso, poi Maat per te; la seconda vol
     await f.vscode._cmds['maatStudio.refresh']();
     await until(() => (last(f).projects[0].env || []).some(e => e.key === 'login'));
     assert.ok(last(f).projects[0].env.some(e => e.key === 'maat' && e.setup), 'Maat manca, con «Prepara tutto»');
+    const st0 = last(f).setup;
+    assert.deepStrictEqual([st0.claude, st0.login, st0.maat, st0.project, st0.ready], [true, false, false, true, false], JSON.stringify(st0));
+    assert.ok(f.posted.some(m => m.type === 'model' && m.select && m.select.view === 'welcome'), 'manca qualcosa: il Benvenuto si apre da solo');
+    const welcomes = () => f.posted.filter(m => m.type === 'model' && m.select && m.select.view === 'welcome').length;
+    const w0 = welcomes();
+    await f.vscode._cmds['maatStudio.refresh']();
+    assert.strictEqual(welcomes(), w0, 'una volta sola per sessione');
 
     const run = f.send({ type: 'action', action: 'setup', project: repo });
     await until(() => f.terminals.some(t => t.creationOptions.name === 'Maat · Accesso a Claude'));
@@ -98,11 +105,22 @@ test('Prepara tutto: accesso nel browser atteso, poi Maat per te; la seconda vol
     assert.ok(L.includes('plugin install maat@maat --scope user --json'), L.join('\n'));
     assert.ok(!L.some(l => /--scope project/.test(l)), 'nessun file del progetto toccato');
     assert.strictEqual(toasts(f).pop(), 'Pronto: accesso fatto · Maat 2.1.0 installato.');
+    const steps = f.posted.filter(m => m.type === 'setupStep').map(m => `${m.step}:${m.state}`);
+    assert.deepStrictEqual(steps.filter((x, i) => x !== steps[i - 1]), ['claude:run', 'claude:ok', 'login:run', 'login:ok', 'maat:run', 'maat:ok'], 'il pannello segue i passi');
+    assert.ok(f.posted.some(m => m.type === 'setupStep' && m.step === 'login' && /browser/.test(m.text)), 'dice cosa fare durante l\'accesso');
+    assert.strictEqual(last(f).setup.ready, true, 'tutto pronto');
+    assert.ok(f.executed.some(a => a[0] === 'setContext' && a[1] === 'maatStudio.ready' && a[2] === true), 'la guida di VS Code si spunta');
     assert.ok(!(last(f).projects[0].env || []).some(e => e.level === 'error'), JSON.stringify(last(f).projects[0].env));
 
     resetLog();
     await f.send({ type: 'action', action: 'setup', project: repo });
     assert.strictEqual(toasts(f).pop(), 'Era già tutto pronto.');
+    // tutto installato, ma l'accesso è scaduto: non è «pronto»
+    setAuth(false);
+    await f.send({ type: 'action', action: 'envRecheck', project: repo });
+    await until(() => last(f).setup.login === false);
+    assert.strictEqual(last(f).setup.ready, false, 'senza accesso non si è pronti');
+    setAuth(true);
     assert.ok(!log().some(l => l.startsWith('plugin')), 'niente da installare');
     assert.ok(!f.shown.some(s => String(s).startsWith('ERRORE')), f.shown.join('\n'));
   } finally { done(); }
@@ -129,6 +147,8 @@ test('Prepara tutto: installa Claude Code se manca; se Maat non si installa lo d
     assert.ok(f.executed.some(a => a[0] === 'workbench.extensions.installExtension' && a[1] === 'anthropic.claude-code'));
     assert.ok(log().includes('plugin install maat@maat --scope user --json'), 'Maat provato con il claude appena installato');
     assert.ok(f.shown.some(m => /Maat non risulta installato \(boom: rete assente\)/.test(m)), f.shown.join('\n'));
+    assert.ok(f.posted.some(m => m.type === 'setupStep' && m.step === 'error' && /Maat non risulta installato/.test(m.text)), 'l\'errore arriva anche al Benvenuto');
+    await f.send({ type: 'action', action: 'welcomeLater', project: '' });
     assert.ok(!toasts(f).some(t => /^Pronto/.test(t)), 'nessun «Pronto» se manca Maat');
     // accesso con la Console: le sessioni vanno, il microfono no
     fs.unlinkSync(path.join(fake, 'install-fails'));

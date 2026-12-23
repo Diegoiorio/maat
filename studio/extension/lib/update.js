@@ -1,0 +1,56 @@
+'use strict';
+// Aggiornamenti senza Marketplace: le versioni di Maat Studio sono pubblicate fra le Releases del repo di Maat,
+// con un tag «studio-vX.Y.Z» e il pacchetto .vsix allegato. Qui si sceglie la più nuova e la si scarica.
+const fs = require('fs');
+const https = require('https');
+const { fileURLToPath } = require('url');
+
+const RELEASES_URL = 'https://api.github.com/repos/Diegoiorio/maat/releases?per_page=30';
+const TAG = /^studio-v(\d+\.\d+\.\d+)$/;
+
+function parts(v) { return String(v || '').split('.').map(n => parseInt(n, 10) || 0); }
+function cmpVer(a, b) {
+  const x = parts(a), y = parts(b);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return 0;
+}
+
+// La versione più nuova di quella installata, con il suo .vsix; null se non ce n'è.
+function pickUpdate(releases, current) {
+  let best = null;
+  for (const r of Array.isArray(releases) ? releases : []) {
+    const m = TAG.exec(r && r.tag_name || '');
+    if (!m || r.draft) continue;
+    const asset = (r.assets || []).find(a => /\.vsix$/i.test(a.name || ''));
+    if (!asset || cmpVer(m[1], current) <= 0) continue;
+    if (!best || cmpVer(m[1], best.version) > 0) best = { version: m[1], url: asset.browser_download_url, page: r.html_url || '' };
+  }
+  return best;
+}
+
+// GET con i rinvii di GitHub (i pacchetti stanno su un altro dominio); file:// per i test.
+function get(url, hops = 5) {
+  if (url.startsWith('file:')) return Promise.resolve(fs.readFileSync(fileURLToPath(url)));
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'maat-studio', Accept: 'application/vnd.github+json, application/octet-stream' }, timeout: 20000 }, res => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops > 0) { res.resume(); return resolve(get(new URL(res.headers.location, url).toString(), hops - 1)); }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error(`GitHub ha risposto ${res.statusCode}`)); }
+      const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve(Buffer.concat(chunks))); res.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new Error('GitHub non risponde')));
+    req.on('error', reject);
+  });
+}
+
+async function latest(current, url = process.env.MAAT_STUDIO_RELEASES_URL || RELEASES_URL) {
+  return pickUpdate(JSON.parse((await get(url)).toString('utf8')), current);
+}
+
+async function download(url, dest) {
+  const buf = await get(url);
+  if (buf.length < 4 || buf.readUInt32LE(0) !== 0x04034b50) throw new Error('il file scaricato non è un pacchetto .vsix');
+  fs.writeFileSync(dest, buf);
+  return dest;
+}
+
+module.exports = { RELEASES_URL, cmpVer, pickUpdate, latest, download };
