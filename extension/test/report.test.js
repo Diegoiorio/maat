@@ -42,3 +42,22 @@ test('resoconto: unite oggi, fatte, al lavoro, risposte, ferme, specifiche, tota
   assert.ok(!md.includes('## vuoto'), 'i progetti senza niente da dire non compaiono');
   assert.match(report([], { now }), /Niente da riferire/);
 });
+
+test('resoconto: proposte da scegliere raggruppate, fuori da «da unire»; superate da scartare', () => {
+  const now = new Date(2026, 11, 24, 18, 0).getTime();
+  const T = (o) => ({ title: 'T', st: 'run', at: 1, percent: 30, todo: [], testRuns: [], questions: [], ...o });
+  const p = {
+    name: 'app', tasks: [
+      T({ id: 'a', title: 'Calendario', st: 'done', at: 4, percent: 100, created: 1, altState: 'choose', adds: 3, dels: 1, summary: 'File .ics a mano.', testRuns: [{ ok: true, passed: 12 }] }),
+      T({ id: 'b', title: 'Calendario · proposta 2', altOf: 'a', st: 'run', at: 2, percent: 60, created: 2, altState: 'choose', adds: 5 }),
+      T({ id: 'c', title: 'Orari', altOf: 'z', st: 'done', at: 4, altState: 'superseded', supersededBy: 'Orari · proposta 2' }),
+      T({ id: 'd', title: 'Solo', st: 'done', at: 4 }),
+    ], drafts: [],
+  };
+  const md = report([p], { now });
+  const sec = name => (md.split(`**${name}**`)[1] || '').split('\n**')[0];
+  assert.match(sec('Fatte, da unire'), /- Solo/);
+  assert.doesNotMatch(sec('Fatte, da unire'), /Calendario|Orari/);
+  assert.match(sec('Da scegliere fra più proposte'), /- Calendario · 2 proposte\n  P1: fatta · test verdi \(12 passati\) · \+3 −1 · File \.ics a mano\.\n  P2: Revisione 60% · \+5 −0/);
+  assert.match(sec('Proposte superate, da scartare'), /- Orari · unita al suo posto: Orari · proposta 2/);
+});

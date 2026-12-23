@@ -22,14 +22,19 @@ function report(projects, { now = Date.now(), since = null } = {}) {
   for (const p of projects) {
     const tasks = p.tasks || [], drafts = (p.drafts || []).filter(d => d.st !== 'task');
     const merged = tasks.filter(t => t.st === 'merged' && t.mergedAt && t.mergedAt >= start);
-    const done = tasks.filter(t => t.st === 'done');
+    const done = tasks.filter(t => t.st === 'done' && !t.altState);
+    // proposte della stessa richiesta: un gruppo per radice, se almeno una è fatta
+    const groups = new Map();
+    for (const t of tasks) if (t.altState === 'choose') { const r = t.altOf || t.id; if (!groups.has(r)) groups.set(r, []); groups.get(r).push(t); }
+    const choose = [...groups.values()].filter(g => g.some(t => t.st === 'done')).map(g => g.sort((a, b) => (a.created || 0) - (b.created || 0)));
+    const dropped = tasks.filter(t => t.altState === 'superseded');
     const run = tasks.filter(t => t.st === 'run');
     const you = tasks.filter(t => t.st === 'you');
     const stop = tasks.filter(t => t.st === 'stop' || t.st === 'block');
     for (const t of tasks) if (t.live) totTok += t.live.tokens.total;
     for (const d of drafts) if (d.live) totTok += d.live.tokens.total;
     nMerged += merged.length; nOpen += tasks.filter(t => t.st !== 'merged').length; nYou += you.length + drafts.filter(d => d.st === 'you').length;
-    if (!merged.length && !done.length && !run.length && !you.length && !stop.length && !drafts.length) continue;
+    if (!merged.length && !done.length && !choose.length && !dropped.length && !run.length && !you.length && !stop.length && !drafts.length) continue;
     out.push(`## ${p.name}${p.percent != null ? ` · ${p.percent}%` : ''}`, '');
     const D = DAY.lanes(p.events || [], { now, since: start });
     if (D.totals.work || D.totals.you) {
@@ -39,6 +44,8 @@ function report(projects, { now = Date.now(), since = null } = {}) {
     const sec = (title, list, line) => { if (list.length) out.push(`**${title}**`, '', ...list.map(line), ''); };
     sec('Unite', merged, t => `- ${t.title} · alle ${hm(t.mergedAt)}${t.adds || t.dels ? ` · +${t.adds || 0} −${t.dels || 0} righe` : ''}`);
     sec('Fatte, da unire', done, t => `- ${t.title}${lastTest(t) ? ` · ${lastTest(t)}` : ''}${(t.outOfPlan || []).length ? ` · ${t.outOfPlan.length} file fuori dal piano` : ''}${t.summary ? `\n  ${one(t.summary)}` : ''}`);
+    sec('Da scegliere fra più proposte', choose, g => `- ${g[0].title.replace(/ · proposta \d+$/, '')} · ${g.length} proposte${g.map((t, i) => `\n  P${i + 1}: ${t.st === 'done' ? 'fatta' : `${PHASES[t.at]} ${t.percent}%`}${lastTest(t) ? ` · ${lastTest(t)}` : ''} · +${t.adds || 0} −${t.dels || 0}${t.summary ? ` · ${one(t.summary)}` : ''}`).join('')}`);
+    sec('Proposte superate, da scartare', dropped, t => `- ${t.title} · unita al suo posto: ${t.supersededBy}`);
     sec('Al lavoro', run, t => {
       const d = (t.todo || []).filter(x => x.done).length;
       return `- ${t.title} · ${PHASES[t.at]} · ${t.percent}%${t.todo && t.todo.length ? ` · piano ${d}/${t.todo.length}` : ''}${t.now ? `\n  Adesso: ${one(t.now)}` : ''}${t.idleMin ? `\n  ⚠ nessuna attività da ${t.idleMin} min` : ''}`;
