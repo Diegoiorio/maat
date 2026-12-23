@@ -2,7 +2,7 @@
   "name": "maat-studio",
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "publisher": "diegoiorio",
   "license": "MIT",
   "preview": true,
@@ -133,6 +133,16 @@
         "title": "Resoconto della giornata",
         "category": "Maat Studio",
         "icon": "$(output)"
+      },
+      {
+        "command": "maatStudio.dictateStop",
+        "title": "Finisci la dettatura",
+        "category": "Maat Studio"
+      },
+      {
+        "command": "maatStudio.setOpenAIKey",
+        "title": "Imposta la chiave API di OpenAI (dettatura)",
+        "category": "Maat Studio"
       }
     ],
     "menus": {
@@ -186,10 +196,10 @@
         },
         "maatStudio.dictation": {
           "type": "string",
-          "enum": ["claude", "vscode"],
-          "enumDescriptions": ["Il microfono di Claude Code, in una sessione dedicata che passa il testo al campo senza farlo leggere al modello", "La dettatura di VS Code (sul PC), in un editor accanto"],
-          "default": "claude",
-          "description": "Con quale microfono dettare nei campi di Maat Studio (il 🎙 nell'angolo del campo)."
+          "enum": ["auto", "claude", "openai", "windows", "vscode"],
+          "enumDescriptions": ["Segue il motore in uso: Claude → microfono di Claude, Codex → OpenAI; se non si può, la dettatura di Windows (o di VS Code)", "Il microfono di Claude Code (account claude.ai), in una sessione nascosta che passa il testo al campo senza farlo leggere al modello", "La trascrizione di OpenAI (gpt-transcribe) con la tua chiave API", "La dettatura di Windows (Win+H), che scrive direttamente nel campo", "La dettatura di VS Code, in un editor accanto"],
+          "default": "auto",
+          "description": "Con quale microfono dettare nei campi di Maat Studio (il 🎙 nell'angolo del campo). Si sceglie anche dalla pagina Configurazione."
         },
         "maatStudio.engine": {
           "type": "string",

@@ -77,12 +77,18 @@ nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimand
 - **Configura automaticamente.** Dalla pagina Benvenuto o, se manca qualcosa, dall'avviso «Prima di cominciare» con «✦ Configura automaticamente» (anche dalla palette dei
   comandi: «Maat Studio: Configura automaticamente»): installa Claude Code se manca, apre l'accesso nel browser e aspetta che tu
   finisca, installa Maat per te (`--scope user`: vale in tutti i progetti e nei worktree, nessun file del progetto cambia).
-- **Voce, con il microfono di Claude.** Clicca in un qualunque campo di testo: nell'angolo compare 🎙. Si apre (o si
-  riusa) la sessione «Maat · Microfono di Claude»: tieni premuto Spazio e parla; al rilascio il testo va nel campo,
-  in coda a quello che c'è, e puoi continuare con altre frasi. La sessione ha un aggancio (hook `UserPromptSubmit`)
-  che passa il testo a Maat Studio e blocca il messaggio: il modello non lo legge e non risponde. Il campo che riceve
-  è evidenziato; «Detti in…» nella barra di stato smette. In alternativa, impostazione `maatStudio.dictation` =
-  `vscode`: la dettatura di VS Code (sul PC) in un editor accanto. Serve l'accesso con l'account claude.ai.
+- **Voce in ogni campo.** Nell'angolo di ogni campo c'è 🎙: clic, parla, clic di nuovo (o Invio) e il testo arriva nel
+  campo, in coda a quello che c'è. Esc annulla. Mentre ascolta il campo pulsa in rosso, mentre trascrive è azzurro.
+  Il microfono si sceglie in Configurazione («🎙 Microfono nei campi», impostazione `maatStudio.dictation`):
+  - **Automatico** (predefinito): segue il motore in uso. Claude → microfono di Claude, Codex → OpenAI; se non si può, la
+    dettatura di Windows (altrove quella di VS Code), e il pannello dice perché.
+  - **Claude**: la dettatura di Claude Code, pilotata in una sessione nascosta (modalità *tap*). Un aggancio (hook
+    `UserPromptSubmit`) passa il testo a Maat Studio e blocca il messaggio: il modello non lo legge, nessun token.
+    Serve l'accesso con l'account claude.ai.
+  - **OpenAI**: registra sul PC e trascrive con `gpt-transcribe` usando la tua chiave API, conservata nel portachiavi di
+    VS Code (o nella variabile `OPENAI_API_KEY`). Si paga a minuto. Fuori da Windows serve sox (o arecord o ffmpeg).
+  - **Windows**: preme Win+H per te; la dettatura di Windows scrive direttamente nel campo. Gratuita.
+  - **VS Code**: la dettatura di VS Code in un editor accanto, poi «Inserisci».
 - **Parla con Claude e Racconta a voce.** «Parla», «Rispondi a voce» e «Dilla a voce» portano nella sessione di Claude
   della task o della bozza, con il microfono acceso. «Racconta a voce», in Nuova specifica, apre una sessione che ti
   ascolta e poi fa le domande e scrive la specifica.

@@ -206,66 +206,90 @@ test('Racconta a voce: bozza con sessione di Claude che aspetta il racconto, poi
   } finally { done(); }
 });
 
-test('Microfono di Claude nei campi: sessione dedicata, aggancio che passa il testo al campo e blocca il messaggio', async () => {
+test('Microfono di Claude nei campi: sessione nascosta in modo «tap», clic → parla → clic, il testo va al campo e il modello non lo legge', async () => {
   const vdir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-voce-')));
   process.env.MAAT_STUDIO_VOICE_DIR = vdir;
+  process.env.MAAT_STUDIO_MIC_READY_MS = '3000';
+  process.env.MAAT_STUDIO_MIC_ENTER_MS = '200';
   const { repo, f, done } = boot('mic');
   const dictated = () => f.posted.filter(m => m.type === 'dictated');
-  // Quello che farebbe Claude Code all'invio: esegue l'aggancio con il JSON del messaggio su stdin, con l'ambiente del terminale.
-  const say = (term, prompt) => {
-    const cfg = JSON.parse(fs.readFileSync(term.creationOptions.shellArgs[1], 'utf8'));
-    const h = cfg.hooks.UserPromptSubmit[0].hooks[0];
-    return execFileSync('sh', ['-c', h.command], { input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt }), env: { ...process.env, ...term.creationOptions.env }, encoding: 'utf8' });
+  const states = () => f.posted.filter(m => m.type === 'micState');
+  const micTerm = () => f.terminals.filter(t => t.creationOptions.name === 'Maat · Microfono di Claude').pop();
+  const cfgOf = term => JSON.parse(fs.readFileSync(term.creationOptions.shellArgs[1], 'utf8'));
+  const hook = (term, ev, input) => {
+    const h = cfgOf(term).hooks[ev][0].hooks[0];
+    return execFileSync('sh', ['-c', h.command], { input: JSON.stringify(input), env: { ...process.env, ...term.creationOptions.env }, encoding: 'utf8' });
   };
+  // Quello che farebbe Claude Code: all'avvio l'aggancio SessionStart, all'invio UserPromptSubmit con il testo detto.
+  const start = term => hook(term, 'SessionStart', { hook_event_name: 'SessionStart' });
+  const say = (term, prompt) => hook(term, 'UserPromptSubmit', { hook_event_name: 'UserPromptSubmit', prompt });
+  const click = (sel, label = 'Obiettivo') => f.send({ type: 'action', action: 'dictate', project: '', arg: { sel, label, text: '', project: repo } });
   try {
     await f.vscode._cmds['maatStudio.open']();
     await f.send({ type: 'ready' });
     await f.vscode._cmds['maatStudio.refresh']();
-    await f.send({ type: 'action', action: 'dictate', project: '', arg: { sel: '[data-f="goal"]', label: 'Obiettivo', text: '', project: repo } });
-    const term = f.terminals.find(t => t.creationOptions.name === 'Maat · Microfono di Claude');
-    assert.ok(term, 'sessione del microfono avviata');
+    assert.strictEqual(last(f).setup.dictation.id, 'claude', 'in automatico, con Claude come motore: il microfono di Claude');
+
+    // primo clic: la sessione parte nascosta; lo Spazio arriva solo quando la sessione è pronta
+    const p1 = click('[data-f="goal"]');
+    await until(() => micTerm());
+    const term = micTerm();
+    assert.strictEqual(term.creationOptions.hideFromUser, true, 'nessun terminale in vista');
     assert.strictEqual(path.resolve(term.creationOptions.cwd), path.resolve(repo), 'nella cartella del progetto, già fidata');
     const args = term.creationOptions.shellArgs;
     assert.deepStrictEqual(args.slice(2), ['--setting-sources', 'user', '--strict-mcp-config']);
-    assert.ok(!args.includes('--no-session-persistence'), 'dalla 2.1.3xx vale solo con --print: la sessione uscirebbe con codice 1');
-    assert.ok(!args.includes('--bare'), '--bare spegnerebbe gli agganci');
-    const cfg = JSON.parse(fs.readFileSync(args[1], 'utf8'));
-    assert.deepStrictEqual(cfg.voice, { enabled: true, mode: 'hold', autoSubmit: true });
-    assert.ok(term.creationOptions.env.MAAT_STUDIO_VOICE_OUT, 'l\'aggancio sa dove scrivere');
-    assert.ok(f.posted.some(m => m.type === 'micTarget' && m.sel === '[data-f="goal"]'), 'il pannello segna il campo');
+    assert.ok(!args.includes('--no-session-persistence') && !args.includes('--bare'));
+    assert.deepStrictEqual(cfgOf(term).voice, { enabled: true, mode: 'tap', autoSubmit: true });
+    assert.ok(states().some(s => s.state === 'starting' && s.sel === '[data-f="goal"]'), 'il campo mostra che si accende');
+    await new Promise(r => setTimeout(r, 150));
+    assert.deepStrictEqual(term.sent, [], 'niente Spazio prima che la sessione sia pronta');
+    start(term);
+    await p1;
+    assert.deepStrictEqual(term.sent, [' '], 'uno Spazio: comincia ad ascoltare');
+    assert.strictEqual(states().pop().state, 'listening');
 
-    // si parla: l'aggancio blocca il messaggio (il modello non lo riceve) e il testo arriva al campo, in coda
+    // secondo clic sullo stesso campo: lo Spazio ferma e invia; l'aggancio blocca il messaggio e il testo va al campo
+    await click('[data-f="goal"]');
+    assert.deepStrictEqual(term.sent, [' ', ' ']);
+    assert.strictEqual(states().pop().state, 'working');
     const outp = JSON.parse(say(term, '  Perché il coupon vale una volta sola  '));
     assert.strictEqual(outp.decision, 'block');
-    assert.strictEqual(outp.hookSpecificOutput.suppressOriginalPrompt, true);
+    assert.strictEqual(outp.hookSpecificOutput.suppressOriginalPrompt, true, 'il modello non lo riceve');
     await until(() => dictated().length === 1);
     assert.deepStrictEqual(dictated()[0], { type: 'dictated', sel: '[data-f="goal"]', text: 'Perché il coupon vale una volta sola', append: true });
-    say(term, 'e non per i coupon aziendali');
-    await until(() => dictated().length === 2);
-    assert.strictEqual(dictated()[1].text, 'e non per i coupon aziendali', 'più frasi di fila nello stesso campo');
+    await until(() => states().pop().state === null);
+    await new Promise(r => setTimeout(r, 300));
+    assert.deepStrictEqual(term.sent, [' ', ' '], 'arrivato il testo, nessun Invio in più');
 
-    // un altro campo: stessa sessione, nuovo bersaglio
-    await f.send({ type: 'action', action: 'dictate', project: '', arg: { sel: '[data-crit="0"]', label: 'Criterio', text: '', project: repo } });
+    // un altro campo, sessione già pronta: subito in ascolto; poche parole ⇒ niente invio automatico, allora Invio
+    await click('[data-crit="0"]', 'Criterio');
     assert.strictEqual(f.terminals.filter(t => t.creationOptions.name === 'Maat · Microfono di Claude').length, 1, 'la sessione si riusa');
-    say(term, 'il secondo uso mostra un errore');
-    await until(() => dictated().length === 3);
-    assert.strictEqual(dictated()[2].sel, '[data-crit="0"]');
+    assert.deepStrictEqual(term.sent.slice(2), [' ']);
+    await f.send({ type: 'action', action: 'dictateStop', project: '', arg: null });
+    await until(() => term.sent.length === 5);
+    assert.deepStrictEqual(term.sent.slice(3), [' ', '\r'], 'dopo un attimo senza testo: Invio');
+    say(term, 'una volta');
+    await until(() => dictated().length === 2);
+    assert.strictEqual(dictated()[1].sel, '[data-crit="0"]');
 
-    // smesso: quello che si dice va negli appunti, non in un campo
-    await f.vscode._cmds['maatStudio.micStop']();
-    assert.ok(f.posted.some(m => m.type === 'micTarget' && m.sel === null));
-    say(term, 'detto senza campo');
-    await until(() => f.executed.some(a => a[0] === 'clipboard' && a[1] === 'detto senza campo'));
-    assert.strictEqual(dictated().length, 3);
+    // Esc annulla: Esc alla sessione, niente al campo
+    await click('[data-f="goal"]');
+    await f.send({ type: 'action', action: 'dictateCancel', project: '', arg: null });
+    assert.strictEqual(term.sent.pop(), '\x1b');
+    assert.strictEqual(states().pop().state, null);
     assert.ok(!f.shown.some(s => String(s).startsWith('ERRORE')), f.shown.join('\n'));
 
-    // il microfono si chiude con un errore appena aperto: si dice perché e si offre la via d'uscita
-    term.exitStatus = { code: 0 }; f.vscode.window.onDidCloseTerminal.fire(term); // chiusura normale: niente avvisi
+    // la sessione non dà segni di vita: si mostra la sua finestra invece di aspettare a vuoto
+    term.exitStatus = { code: 0 }; f.vscode.window.onDidCloseTerminal.fire(term);
+    process.env.MAAT_STUDIO_MIC_READY_MS = '300';
+    await click('[data-f="goal"]');
+    assert.ok(toasts(f).some(t => /non risponde: ti mostro la sua finestra/.test(t)), toasts(f).join('\n'));
+    assert.strictEqual(states().pop().state, null);
+
+    // il microfono si chiude con un errore appena aperto: si dice perché e si offre la riserva
     const n0 = f.shown.length;
-    await f.send({ type: 'action', action: 'dictate', project: '', arg: { sel: '[data-f="goal"]', label: 'Obiettivo', text: '', project: repo } });
-    const t2 = f.terminals.filter(t => t.creationOptions.name === 'Maat · Microfono di Claude').pop();
-    assert.notStrictEqual(t2, term, 'sessione nuova');
+    const t2 = micTerm();
     t2.exitStatus = { code: 1 }; f.vscode.window.onDidCloseTerminal.fire(t2);
     await until(() => f.shown.slice(n0).some(x => /Il microfono di Claude non è partito/.test(x)));
-  } finally { done(); delete process.env.MAAT_STUDIO_VOICE_DIR; }
+  } finally { done(); delete process.env.MAAT_STUDIO_VOICE_DIR; delete process.env.MAAT_STUDIO_MIC_READY_MS; delete process.env.MAAT_STUDIO_MIC_ENTER_MS; }
 });

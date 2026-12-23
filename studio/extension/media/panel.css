@@ -705,3 +705,9 @@ a.tlink:hover { text-decoration: underline; }
 .weng .wgo { align-self: center; }
 .weready { text-align: center; }
 .wchoose { display: flex; align-items: center; gap: 10px; max-width: 1100px; margin: 0 auto 14px; padding: 12px 14px; border: 1px solid rgba(210,153,34,.6); border-radius: 10px; background: rgba(210,153,34,.08); }
+/* microfono: il campo che ascolta pulsa in rosso, quello che trascrive in azzurro */
+textarea.mic-listen, input.mic-listen { border-color: #e5534b !important; animation: micpulse 1.2s ease-in-out infinite; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5' fill='%23e5534b'/%3E%3C/svg%3E") !important; background-repeat: no-repeat; background-position: right 10px top 7px; background-size: 14px 14px; }
+textarea.mic-work, input.mic-work { border-color: var(--cyan) !important; box-shadow: 0 0 0 3px rgba(57,197,207,.18); cursor: progress; }
+@keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 2px rgba(229,83,75,.25); } 50% { box-shadow: 0 0 0 6px rgba(229,83,75,.08); } }
+.wdict { margin-top: 12px; }
+.wdchips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }

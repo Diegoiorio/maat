@@ -12,6 +12,7 @@ const R = require('./lib/report');
 const E = require('./lib/env');
 const U = require('./lib/update');
 const N = require('./lib/engine');
+const V = require('./lib/voice');
 const Q = require('./media/specq');
 
 const PROJECTS_KEY = 'maatStudio.projects';
@@ -208,13 +209,13 @@ function refreshAuth(id = currentEngine()) {
   }, unknown);
 }
 
-function openTerminal(key, name, cwd, args, env = {}, exe = agentExe()) {
+function openTerminal(key, name, cwd, args, env = {}, exe = agentExe(), o = {}) {
   const term = vscode.window.createTerminal({
     name, cwd, shellPath: exe, shellArgs: args,
-    env: { MAAT_STUDIO_TASK: key, ...env }, iconPath: new vscode.ThemeIcon('hubot'), isTransient: false,
+    env: { MAAT_STUDIO_TASK: key, ...env }, iconPath: new vscode.ThemeIcon('hubot'), isTransient: !!o.hide, hideFromUser: !!o.hide,
   });
   terminals.set(key, term);
-  term.show();
+  if (!o.hide) term.show();
   out.appendLine(`[${new Date().toLocaleTimeString()}] ${name}: ${path.basename(exe)} ${args.join(' ')} in ${cwd}`);
   return term;
 }
@@ -294,11 +295,138 @@ async function voice(project, a) {
 // Dettatura in un campo del pannello: la dettatura di VS Code funziona negli editor, non nei campi delle webview.
 // Si apre un editor accanto con il testo del campo, si avvia la dettatura; «Inserisci» rimanda il testo al campo.
 let dictation = null, dictItem = null;
+// Il 🎙 nei campi: clic, parla, clic di nuovo (o Invio nel campo) e il testo arriva. Il fornitore si sceglie in Configurazione:
+// in automatico segue il motore (Claude → microfono di Claude, Codex → OpenAI), con la riserva di Windows o VS Code.
+let voiceSess = null, voiceItem = null, keyCache = false;
+const OPENAI_SECRET = 'maatStudio.openaiKey';
+async function openaiKey() {
+  if (process.env.OPENAI_API_KEY) return process.env.OPENAI_API_KEY;
+  try { return (ctx && ctx.secrets && await ctx.secrets.get(OPENAI_SECRET)) || ''; } catch { return ''; }
+}
+async function refreshKey() { const k = !!(await openaiKey()); if (k !== keyCache) { keyCache = k; refresh(); } return k; }
+// Il microfono di Claude vuole Claude Code con l'account claude.ai: false se si sa che non c'è, null se non si sa ancora.
+function claudeMicOk() {
+  const exe = claudeExecutable();
+  if (path.isAbsolute(exe) && !fs.existsSync(exe)) return false;
+  const c = AU.claude.c;
+  if (c && (!c.loggedIn || (c.method && c.method !== 'claude.ai'))) return false;
+  return c ? true : null;
+}
+function dictSetting() { return vscode.workspace.getConfiguration('maatStudio').get('dictation', 'auto'); }
+function dictChoice() { return V.pickDictation({ setting: dictSetting(), engine: currentEngine(), claudeOk: claudeMicOk(), openaiKey: keyCache }); }
+function voiceState(state, msg) {
+  const v = voiceSess;
+  post({ type: 'micState', sel: v && state ? v.sel : null, state: state || null, provider: v ? v.id : null });
+  if (!voiceItem) { voiceItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100); voiceItem.command = 'maatStudio.dictateStop'; }
+  if (state === 'listening') { voiceItem.text = `$(record) Ascolto (${V.DICTATION[v.id].label}) · clic per finire`; voiceItem.tooltip = `Detti in «${v.label}». Clic qui, sul 🎙 o Invio nel campo: finisci.`; voiceItem.show(); }
+  else if (state) { voiceItem.text = `$(sync~spin) ${state === 'starting' ? 'Accendo il microfono…' : 'Trascrivo…'}`; voiceItem.tooltip = ''; voiceItem.show(); }
+  else voiceItem.hide();
+  if (msg) post({ type: 'toast', text: msg, ms: 7000 });
+}
+function voiceEnd(msg) { const v = voiceSess; voiceSess = null; if (v && v.timer) clearTimeout(v.timer); voiceState(null, msg); }
+
 async function dictate(a) {
-  let engine = a.engine === 'vscode' ? 'vscode' : vscode.workspace.getConfiguration('maatStudio').get('dictation', 'claude');
-  // con Codex come motore il microfono di Claude serve solo se Claude Code c'è; altrimenti la dettatura di VS Code
-  if (engine === 'claude' && currentEngine() === 'codex' && !(path.isAbsolute(claudeExecutable()) && fs.existsSync(claudeExecutable()))) engine = 'vscode';
-  if (engine !== 'vscode') return claudeDictate(a);
+  if (voiceSess) {
+    // un secondo clic sullo stesso campo finisce; su un altro campo, quello di prima si annulla
+    if (voiceSess.sel === a.sel) return voiceSess.state === 'listening' ? dictateStop() : undefined;
+    await dictateCancel(true);
+  }
+  await refreshKey();
+  const id = a.engine || dictChoice().id;
+  if (id === 'vscode') return vscodeDictate(a);
+  if (id === 'windows') return windowsDictate(a);
+  if (id === 'openai') return openaiDictate(a);
+  return claudeDictate(a);
+}
+async function dictateStop() {
+  const v = voiceSess;
+  if (!v || v.state !== 'listening') return;
+  if (v.id === 'claude') return claudeStop(v);
+  if (v.id === 'openai') return openaiStop(v);
+}
+async function dictateCancel(quiet) {
+  const v = voiceSess;
+  if (!v) return;
+  if (v.id === 'claude') { const term = alive(VOICE_KEY); if (term) term.sendText('\x1b', false); micTarget = null; }
+  if (v.rec) v.rec.cancel();
+  voiceEnd(quiet ? null : 'Dettatura annullata');
+}
+// Quando un fornitore non va: si dice perché e si offre la riserva.
+async function voiceFailed(a, id, why) {
+  voiceEnd();
+  const spare = dictChoice().spare;
+  out.appendLine(`[voce] ${V.DICTATION[id].label}: ${why}`);
+  const opts = id === 'openai' && /chiave/.test(why) ? ['Imposta la chiave', `Usa ${V.DICTATION[spare].label}`] : ['Riprova', `Usa ${V.DICTATION[spare].label}`, 'Scegli il microfono'];
+  const pick = await vscode.window.showWarningMessage(`Dettatura con ${V.DICTATION[id].label} non riuscita: ${why}.`, ...opts);
+  if (pick === 'Riprova') return dictate({ ...a, engine: id });
+  if (pick === 'Imposta la chiave') { if (await setOpenAIKey()) return dictate({ ...a, engine: 'openai' }); return; }
+  if (pick === 'Scegli il microfono') return openPanel({ project: '*', view: 'welcome' });
+  if (pick && pick.startsWith('Usa ')) return dictate({ ...a, engine: spare });
+}
+
+async function setOpenAIKey() {
+  if (!ctx || !ctx.secrets) { vscode.window.showWarningMessage('Questa versione di VS Code non conserva segreti: imposta la variabile d\'ambiente OPENAI_API_KEY.'); return false; }
+  const k = await vscode.window.showInputBox({ title: 'Chiave API di OpenAI', prompt: 'Serve per la trascrizione (gpt-transcribe). La crei su platform.openai.com/api-keys. Resta nel portachiavi di VS Code, non nei file. Vuoto: la tolgo.', password: true, ignoreFocusOut: true, placeHolder: 'sk-…' });
+  if (k === undefined) return false;
+  if (!k.trim()) { await ctx.secrets.delete(OPENAI_SECRET); await refreshKey(); post({ type: 'toast', text: 'Chiave di OpenAI tolta' }); return false; }
+  await ctx.secrets.store(OPENAI_SECRET, k.trim());
+  await refreshKey();
+  post({ type: 'toast', text: 'Chiave di OpenAI salvata nel portachiavi di VS Code' });
+  return true;
+}
+async function setDictation(id) {
+  const ok = ['auto', 'claude', 'openai', 'windows', 'vscode'].includes(id) ? id : 'auto';
+  if (ok === 'openai' && !(await refreshKey()) && !(await setOpenAIKey())) return;
+  await vscode.workspace.getConfiguration('maatStudio').update('dictation', ok, vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : true);
+  const c = dictChoice();
+  post({ type: 'toast', text: `Microfono: ${c.label} (${c.why}).`, ms: 6000 });
+  return refresh();
+}
+
+function voiceLang() { return String((vscode.env && vscode.env.language) || 'it').slice(0, 2).toLowerCase(); }
+
+// OpenAI: si registra sul PC, poi si manda il file a gpt-transcribe.
+async function openaiDictate(a) {
+  const key = await openaiKey();
+  if (!key) { if (!(await setOpenAIKey())) return; return openaiDictate(a); }
+  const label = String(a.label || 'Testo').slice(0, 60);
+  voiceSess = { id: 'openai', sel: a.sel, label, state: 'starting', a };
+  voiceState('starting');
+  const file = path.join(voiceDir(), `voce-${Date.now()}.wav`);
+  try { fs.mkdirSync(voiceDir(), { recursive: true }); voiceSess.rec = await V.record(file, { dir: voiceDir() }); }
+  catch (e) { return voiceFailed(a, 'openai', e.message); }
+  voiceSess.file = file; voiceSess.state = 'listening';
+  // al massimo cinque minuti per volta
+  voiceSess.timer = setTimeout(() => dictateStop().catch(showError), 5 * 60000);
+  voiceState('listening', `Parla: scrivo in «${label}». Clic di nuovo sul 🎙 (o Invio) per finire.`);
+}
+async function openaiStop(v) {
+  v.state = 'working'; clearTimeout(v.timer); voiceState('working');
+  try {
+    const file = await v.rec.stop();
+    const p = findProject(v.a.project);
+    const text = await V.transcribeOpenAI(file, await openaiKey(), { languages: [voiceLang()], prompt: p ? `Progetto ${p.name}.` : '' });
+    try { fs.unlinkSync(file); } catch { /* già tolto */ }
+    if (voiceSess !== v) return; // annullata nel frattempo
+    voiceEnd();
+    if (!text) { post({ type: 'toast', text: 'Non ho sentito parole: riprova un po\' più vicino al microfono', ms: 6000 }); return; }
+    if (panel) panel.reveal(undefined, true);
+    post({ type: 'dictated', sel: v.sel, text, append: true });
+  } catch (e) { try { fs.unlinkSync(v.file); } catch { /* non c'era */ } if (voiceSess === v) return voiceFailed(v.a, 'openai', e.message); }
+}
+
+// Windows: Win+H apre la dettatura di sistema, che scrive nel campo che ha il cursore. Un clic apre, un altro chiude.
+async function windowsDictate(a) {
+  if (process.platform !== 'win32') return vscodeDictate(a);
+  try {
+    const h = await V.winHelper(voiceDir());
+    const r = await h.ask('winh', 5000);
+    if (r !== 'OK winh') throw new Error(r);
+  } catch (e) { return voiceFailed(a, 'windows', e.message); }
+  post({ type: 'toast', text: `Dettatura di Windows: parla, scrive in «${String(a.label || 'Testo').slice(0, 40)}». Per chiuderla: di nuovo 🎙 o Win+H.`, ms: 7000 });
+}
+
+async function vscodeDictate(a) {
   if (dictation) await finishDictation(false);
   const label = String(a.label || 'Testo').slice(0, 60);
   const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: String(a.text || '') });
@@ -346,8 +474,8 @@ function hookOutput() { return JSON.stringify({ decision: 'block', reason: HOOK_
 function writeVoiceFiles() {
   const dir = voiceDir();
   fs.mkdirSync(dir, { recursive: true });
-  const out = path.join(dir, 'detto.json');
-  let command, shell;
+  const out = path.join(dir, 'detto.json'), ready = path.join(dir, 'pronto');
+  let command, shell, readyCmd;
   if (process.platform === 'win32') {
     // I byte di stdin così come arrivano (UTF-8): niente conversioni della console, gli accenti restano.
     const ps1 = path.join(dir, 'aggancio.ps1');
@@ -361,19 +489,27 @@ function writeVoiceFiles() {
       '',
     ].join('\r\n'));
     command = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${ps1}"`;
+    const rp = path.join(dir, 'pronto.ps1');
+    fs.writeFileSync(rp, 'if ($env:MAAT_STUDIO_VOICE_READY) { [System.IO.File]::WriteAllText($env:MAAT_STUDIO_VOICE_READY, "1") }\r\n');
+    readyCmd = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${rp}"`;
     shell = 'powershell';
   } else {
     const sh = path.join(dir, 'aggancio.sh');
     fs.writeFileSync(sh, `#!/bin/sh\ncat > "$MAAT_STUDIO_VOICE_OUT.tmp" && mv -f "$MAAT_STUDIO_VOICE_OUT.tmp" "$MAAT_STUDIO_VOICE_OUT"\nprintf '%s' '${hookOutput()}'\n`, { mode: 0o755 });
     command = `sh "${sh}"`;
+    readyCmd = `sh -c ': > "$MAAT_STUDIO_VOICE_READY"'`;
     shell = 'bash';
   }
   const settings = path.join(dir, 'impostazioni.json');
   S.writeJson(settings, {
-    voice: { enabled: true, mode: 'hold', autoSubmit: true },
-    hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', shell, command, timeout: 15 }] }] },
+    // «tap»: uno Spazio accende, un altro spegne e invia. Lo Spazio lo manda Maat Studio: il terminale resta nascosto.
+    voice: { enabled: true, mode: 'tap', autoSubmit: true },
+    hooks: {
+      UserPromptSubmit: [{ hooks: [{ type: 'command', shell, command, timeout: 15 }] }],
+      SessionStart: [{ hooks: [{ type: 'command', shell, command: readyCmd, timeout: 15 }] }],
+    },
   });
-  return { dir, out, settings };
+  return { dir, out, ready, settings };
 }
 // Niente --no-session-persistence: dalla 2.1.3xx vale solo con --print e una sessione normale esce con codice 1.
 function micArgs(settings) { return ['--settings', settings, '--setting-sources', 'user', '--strict-mcp-config']; }
@@ -382,17 +518,19 @@ let micStartedAt = 0, micLast = null;
 async function micFailed(code) {
   if (micItem) micItem.hide();
   stopWatchSaid();
+  if (voiceSess && voiceSess.id === 'claude') voiceEnd();
   const exe = claudeExecutable();
+  const spare = V.DICTATION[dictChoice().spare].label;
   const a = await authStatus(exe, 'claude').catch(() => ({ known: false }));
   if (a.known) AU.claude = { c: a, asking: false, unk: 0 };
   const noLogin = a.known && !a.loggedIn;
-  const opts = noLogin ? ['Accedi a Claude', 'Usa la dettatura di VS Code'] : ['Riprova', 'Usa la dettatura di VS Code', 'Apri il registro'];
+  const opts = noLogin ? ['Accedi a Claude', `Usa ${spare}`] : ['Riprova', `Usa ${spare}`, 'Apri il registro'];
   const why = noLogin ? 'manca l\'accesso a Claude (account claude.ai).' : !path.isAbsolute(exe) || fs.existsSync(exe) ? `Claude Code è uscito con il codice ${code}.` : 'non trovo il programma di Claude Code.';
   out.appendLine(`[microfono] il terminale si è chiuso con il codice ${code}; ${why} (${exe})`);
   const pick = await vscode.window.showWarningMessage(`Il microfono di Claude non è partito: ${why}`, { modal: false }, ...opts);
   if (pick === 'Accedi a Claude') { openTerminal('login', 'Maat · Accesso a Claude', require('os').homedir(), N.loginArgs('claude'), {}, exe); post({ type: 'toast', text: 'Accedi nel browser che si apre, poi premi di nuovo 🎙.', ms: 9000 }); }
   else if (pick === 'Riprova' && micLast) return claudeDictate(micLast);
-  else if (pick === 'Usa la dettatura di VS Code' && micLast) return dictate({ ...micLast, engine: 'vscode' });
+  else if (pick === `Usa ${spare}` && micLast) return dictate({ ...micLast, engine: dictChoice().spare });
   else if (pick === 'Apri il registro') out.show(true);
 }
 
@@ -404,6 +542,7 @@ function readSaid(out) {
 function onSaid(out) {
   const text = readSaid(out);
   if (!text) return;
+  if (voiceSess && voiceSess.id === 'claude') voiceEnd();
   if (micTarget) {
     if (panel) panel.reveal(undefined, true);
     post({ type: 'dictated', sel: micTarget.sel, text, append: true });
@@ -420,26 +559,67 @@ function watchSaid(out) {
 }
 function stopWatchSaid() { if (micWatching) { fs.unwatchFile(micWatching); micWatching = ''; } }
 
+function waitFile(f, ms) {
+  return new Promise(res => {
+    const t0 = Date.now();
+    const tick = () => { if (fs.existsSync(f)) return res(true); if (Date.now() - t0 > ms) return res(false); setTimeout(tick, 150); };
+    tick();
+  });
+}
+const micReadyMs = () => Number(process.env.MAAT_STUDIO_MIC_READY_MS) || 25000;
+const micSettleMs = () => process.env.MAAT_STUDIO_MIC_READY_MS ? 0 : 1200;
 async function claudeDictate(a) {
   micLast = a;
   const label = String(a.label || 'Testo').slice(0, 60);
   const files = writeVoiceFiles();
   watchSaid(files.out);
   micTarget = { sel: a.sel, label };
-  let term = alive(VOICE_KEY), fresh = false;
+  voiceSess = { id: 'claude', sel: a.sel, label, state: 'starting', a };
+  const mine = voiceSess;
+  let term = alive(VOICE_KEY);
   if (!term) {
+    voiceState('starting', 'Accendo il microfono di Claude…');
+    try { fs.unlinkSync(files.ready); } catch { /* non c'era */ }
     const p = findProject(a.project) || model.projects[0];
     const cwd = p ? p.repo : (vscode.workspace.workspaceFolders || [])[0] ? vscode.workspace.workspaceFolders[0].uri.fsPath : require('os').homedir();
-    term = openTerminal(VOICE_KEY, 'Maat · Microfono di Claude', cwd, micArgs(files.settings), { MAAT_STUDIO_VOICE_OUT: files.out }, claudeExecutable());
-    fresh = true; micStartedAt = Date.now();
+    term = openTerminal(VOICE_KEY, 'Maat · Microfono di Claude', cwd, micArgs(files.settings), { MAAT_STUDIO_VOICE_OUT: files.out, MAAT_STUDIO_VOICE_READY: files.ready }, claudeExecutable(), { hide: true });
+    micStartedAt = Date.now();
+    const ok = await waitFile(files.ready, micReadyMs());
+    if (voiceSess !== mine) return;
+    if (!ok) {
+      // qualcosa la ferma (un avviso, una domanda): si mostra la sua finestra invece di aspettare a vuoto
+      voiceEnd();
+      if (alive(VOICE_KEY)) { term.show(false); post({ type: 'toast', text: 'Il microfono di Claude non risponde: ti mostro la sua finestra per vedere cosa chiede.', ms: 9000 }); }
+      return;
+    }
+    if (micSettleMs()) await new Promise(r => setTimeout(r, micSettleMs()));
+    if (voiceSess !== mine) return;
   }
-  term.show(false);
-  if (!micItem) { micItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100); micItem.command = 'maatStudio.micStop'; }
-  micItem.text = `$(mic) Detti in «${label}»`; micItem.tooltip = 'Il microfono di Claude scrive in questo campo. Clic: smetti.'; micItem.show();
-  post({ type: 'micTarget', sel: a.sel, label });
-  post({ type: 'toast', text: `${fresh ? 'Avvio il microfono di Claude… ' : ''}Nel terminale tieni premuto Spazio e parla: il testo va in «${label}».`, ms: 9000 });
+  term.sendText(' ', false);
+  mine.state = 'listening';
+  mine.timer = setTimeout(() => { if (voiceSess === mine) voiceEnd('Il microfono di Claude si è fermato da solo (un minuto senza parole).'); }, 10 * 60000);
+  voiceState('listening', `Parla: scrivo in «${label}». Clic di nuovo sul 🎙 (o Invio) per finire.`);
 }
-function micStop() { micTarget = null; if (micItem) micItem.hide(); post({ type: 'micTarget', sel: null }); }
+// Fine: lo Spazio spegne e invia (con almeno tre parole); con meno, Invio. Il testo arriva dall'aggancio.
+const micEnterMs = () => Number(process.env.MAAT_STUDIO_MIC_ENTER_MS) || 3500;
+async function claudeStop(v) {
+  const term = alive(VOICE_KEY);
+  if (!term) return voiceEnd();
+  v.state = 'working'; clearTimeout(v.timer); voiceState('working');
+  term.sendText(' ', false);
+  v.timer = setTimeout(() => {
+    if (voiceSess !== v) return;
+    term.sendText('\r', false);
+    v.timer = setTimeout(async () => {
+      if (voiceSess !== v) return;
+      voiceEnd();
+      const pick = await vscode.window.showWarningMessage('Il microfono di Claude non mi ha passato niente: forse non ha sentito parole.', 'Riprova', 'Mostra il microfono di Claude');
+      if (pick === 'Riprova') return dictate(v.a);
+      if (pick) { const t = alive(VOICE_KEY); if (t) t.show(false); }
+    }, 3 * micEnterMs());
+  }, micEnterMs());
+}
+function micStop() { micTarget = null; if (micItem) micItem.hide(); post({ type: 'micTarget', sel: null }); if (voiceSess && voiceSess.id === 'claude') dictateCancel(true); }
 
 // I tre passi per cominciare: true fatto, false da fare, null non ancora noto (l'accesso si legge in background).
 // Lo stato di un motore per la pagina Configurazione: installato, accesso, Maat. Si guarda anche quello non in uso,
@@ -468,7 +648,9 @@ function setupState(projects) {
   lastEngine = pair;
   const s0 = engines[id], project = projects.length > 0;
   const needChoice = engines.claude.ready && engines.codex.ready && !(ctx && ctx.globalState.get('maatStudio.engineChosen', false));
-  return { loginCheck: s0.loginCheck, engine: id, engineLabel: s0.label, account: s0.account, loginTitle: s0.loginTitle, install: s0.install, claude: s0.claude, login: s0.login, maat: s0.maat, maatVersion: s0.maatVersion, maatMin: s0.maatMin, project, method: s0.method, ready: s0.ready && project, engines, needChoice };
+  const dc = dictChoice();
+  const dictationInfo = { setting: dictSetting(), id: dc.id, label: dc.label, why: dc.why, spare: dc.spare, hasKey: keyCache, windows: process.platform === 'win32' };
+  return { dictation: dictationInfo, loginCheck: s0.loginCheck, engine: id, engineLabel: s0.label, account: s0.account, loginTitle: s0.loginTitle, install: s0.install, claude: s0.claude, login: s0.login, maat: s0.maat, maatVersion: s0.maatVersion, maatMin: s0.maatMin, project, method: s0.method, ready: s0.ready && project, engines, needChoice };
 }
 // Al primo avvio, se manca qualcosa, la pagina «Benvenuto» si apre da sola: una volta per sessione, mai dopo «Più tardi».
 let welcomeDone = false;
@@ -927,6 +1109,10 @@ async function onMessage(m) {
     case 'answers': return sendAnswers(m.project, a);
     case 'voice': return voice(m.project, a);
     case 'dictate': return dictate(a);
+    case 'dictateStop': return dictateStop();
+    case 'dictateCancel': return dictateCancel();
+    case 'setDictation': return setDictation(a && a.id);
+    case 'setOpenAIKey': return setOpenAIKey();
     case 'setTestCommand': return setTestCommand(m.project);
     case 'gitPush': return gitSync(m.project, 'push');
     case 'gitPull': return gitSync(m.project, 'pull');
@@ -1418,6 +1604,9 @@ function activate(context) {
     vscode.commands.registerCommand('maatStudio.removeProject', it => it && it.repo && removeProject(it.repo)),
     vscode.commands.registerCommand('maatStudio.dictationDone', () => finishDictation(true)),
     vscode.commands.registerCommand('maatStudio.micStop', () => micStop()),
+    vscode.commands.registerCommand('maatStudio.dictateStop', () => dictateStop().catch(showError)),
+    vscode.commands.registerCommand('maatStudio.setOpenAIKey', () => setOpenAIKey().catch(showError)),
+    { dispose: () => V.stopHelper() },
     vscode.commands.registerCommand('maatStudio.welcome', () => openPanel({ project: '*', view: 'welcome' })),
     vscode.commands.registerCommand('maatStudio.checkUpdate', () => checkUpdate(true).catch(showError)),
     vscode.commands.registerCommand('maatStudio.setup', () => setupAll((model.projects[0] || {}).repo).catch(showError)),
@@ -1437,6 +1626,7 @@ function activate(context) {
   const watcher = vscode.workspace.createFileSystemWatcher('**/.maat/**/status.json');
   watcher.onDidChange(() => refresh()); watcher.onDidCreate(() => refresh());
   context.subscriptions.push(watcher);
+  refreshKey().catch(() => {});
   refresh({ simulate: true }).catch(e => out.appendLine(e.stack || e.message));
   startPolling();
   const upTimer = setTimeout(() => checkUpdate().catch(e => out.appendLine(e.message)), Number(process.env.MAAT_STUDIO_UPDATE_DELAY_MS) || 15000);

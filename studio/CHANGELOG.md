@@ -3,6 +3,22 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.14.0
+
+- **A real microphone in every field**: click 🎙, speak, click again (or press Enter) and the text lands in the field.
+  Esc cancels. The field pulses red while listening and turns blue while transcribing; the status bar says the same.
+- **Three providers, chosen in Configurazione** (block «🎙 Microfono nei campi», setting `maatStudio.dictation`):
+  - **Claude**: Claude Code's own dictation, driven in *tap* mode inside a hidden session. No terminal to hold keys in;
+    the dictated text goes to the field and is never sent to the model (no tokens). Needs a claude.ai sign-in.
+  - **OpenAI**: records on your computer and sends the audio to `gpt-transcribe` with your API key, kept in VS Code's
+    secret storage (or `OPENAI_API_KEY`). Recording uses Windows' own audio API; elsewhere sox, arecord or ffmpeg.
+  - **Windows**: presses Win+H for you, so Windows dictation types straight into the field. Free; the fallback on Windows.
+  - VS Code dictation (editor beside the panel) stays available.
+- **Automatic by default**: follows the default engine (Claude → Claude's microphone, Codex → OpenAI). If that one
+  cannot be used, it falls back to Windows dictation (VS Code dictation elsewhere) and says why. A failure offers
+  «Riprova», the fallback, or changing the key.
+- If the hidden Claude session stops on a question at start-up, its window is shown instead of waiting silently.
+
 ## 0.13.0
 
 - **Configurazione** page, always in the sidebar with the engine in use and a green/amber dot. Claude Code and Codex

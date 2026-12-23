@@ -968,7 +968,7 @@
     if (view === 'flow') requestAnimationFrame(drawLinks);
     if (studio && studio.focus && view === 'studio') { const el = document.querySelector(`[data-f="${studio.focus}"]`); studio.focus = null; if (el) { el.focus(); autoGrow(el); } }
     document.querySelectorAll('textarea').forEach(autoGrow);
-    markMic();
+    markMic(); markMicState();
     markDictable();
   }
   function autoGrow(el) { if (el.tagName !== 'TEXTAREA' || el.classList.contains('big-ta')) return; el.style.height = 'auto'; el.style.height = Math.min(600, el.scrollHeight + 2) + 'px'; }
@@ -1056,6 +1056,20 @@
     if (!st.needChoice) return '';
     return `<div class="wchoose"><div class="grow"><b>Hai configurato sia Claude Code sia Codex.</b><div class="small muted">Quale usi di default per le specifiche e le task nuove? Lo cambi quando vuoi da Configurazione.</div></div><button class="btn primary" data-act="setEngine" data-engine="claude">Claude Code</button><button class="btn primary" data-act="setEngine" data-engine="codex">Codex</button></div>`;
   }
+  // Il microfono dei campi: quale si usa e perché, e la scelta in un clic.
+  function dictBlock(st) {
+    const d = st.dictation; if (!d) return '';
+    const opts = [['auto', 'Automatico', 'Segue il motore: Claude → microfono di Claude, Codex → OpenAI. Se non si può, la riserva.'],
+      ['claude', 'Claude', 'Il microfono di Claude Code (account claude.ai). Nessun token: il testo non arriva al modello.'],
+      ['openai', 'OpenAI', 'gpt-transcribe con la tua chiave API: si paga a minuto (pochi centesimi).'],
+      ...(d.windows ? [['windows', 'Windows', 'La dettatura di Windows (Win+H): scrive direttamente nel campo. Gratuita.']] : []),
+      ['vscode', 'VS Code', 'La dettatura di VS Code, in un editor accanto.']];
+    const chips = opts.map(([id, lab, tipx]) => d.setting === id ? `<span class="etag on"${tipAttr(lab, tipx)}>✓ ${lab}</span>` : `<button class="btn small" data-act="setDictation" data-id="${id}"${tipAttr(lab, tipx)}>${lab}</button>`).join('');
+    const key = `<button class="btn small ghost" data-act="setOpenAIKey">${d.hasKey ? 'Cambia la chiave OpenAI' : 'Imposta la chiave OpenAI'}</button>`;
+    return `<div class="weng wdict"><div class="wengh"><b>🎙 Microfono nei campi</b><span class="small muted">in uso: <b>${esc(d.label)}</b> · ${esc(d.why)}</span></div>
+      <div class="small muted">Clic sul 🎙 di un campo, parla, clic di nuovo (o Invio): il testo arriva nel campo. Esc annulla.</div>
+      <div class="wdchips">${chips}${key}</div></div>`;
+  }
   function welcomeView() {
     const st = data.setup || {};
     const ready = st.ready;
@@ -1065,6 +1079,7 @@
       <div class="wintro muted">Basta <b>uno</b> dei due per cominciare: <b>Claude Code</b> (account claude.ai) oppure <b>Codex</b> (account ChatGPT). Se li configuri entrambi, scegli quale usare di default; quelle già avviate restano con il loro.</div>
       ${choiceBar(st)}
       <div class="wengs">${engBlock('claude', st)}${engBlock('codex', st)}</div>
+      ${dictBlock(st)}
       ${proj ? `<div class="wsteps">${proj}</div>` : ''}
       ${setupError ? `<div class="info small werr">${esc(setupError)}</div>` : ''}
       ${main}
@@ -1097,14 +1112,34 @@
     const t = dictTarget(el); if (!t) return;
     send('action', { action: 'dictate', project: '', arg: { sel: t.sel, label: t.label, text: el.value, project: selProject !== '*' ? selProject : (proj() ? proj().repo : '') } });
   }
+  // Stato del microfono (dall'estensione): il campo che ascolta pulsa, quello che trascrive gira.
+  let mic = { sel: null, state: null };
+  const micEl = () => mic.sel && document.querySelector(mic.sel);
+  function markMicState() {
+    document.querySelectorAll('.mic-listen, .mic-work').forEach(e => e.classList.remove('mic-listen', 'mic-work'));
+    const el = micEl(); if (!el) return;
+    el.classList.add(mic.state === 'listening' ? 'mic-listen' : 'mic-work');
+  }
+  function micClick(el) {
+    const t = dictTarget(el);
+    if (t && mic.sel === t.sel && mic.state) { if (mic.state === 'listening') send('action', { action: 'dictateStop', project: '', arg: null }); return; }
+    startDictate(el);
+  }
   document.addEventListener('mousedown', e => {
     const el = e.target; if (!el.classList || !el.classList.contains('dictable') || !onDictIcon(el, e)) return;
-    e.preventDefault(); el.focus(); startDictate(el);
+    e.preventDefault(); el.focus(); micClick(el);
   });
+  // mentre ascolta: Invio finisce, Esc annulla (nel campo che ascolta)
+  document.addEventListener('keydown', e => {
+    if (!mic.state) return;
+    const el = micEl(); if (!el || e.target !== el) return;
+    if (e.key === 'Enter' && mic.state === 'listening' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); send('action', { action: 'dictateStop', project: '', arg: null }); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); send('action', { action: 'dictateCancel', project: '', arg: null }); }
+  }, true);
   document.addEventListener('mousemove', e => { const el = e.target; if (el.classList && el.classList.contains('dictable')) el.classList.toggle('dict-hot', onDictIcon(el, e)); });
   const fab = document.createElement('button');
   fab.className = 'dfab'; fab.type = 'button'; fab.innerHTML = ICON.mic; fab.setAttribute('aria-label', 'Detta in questo campo');
-  fab.title = 'Detta in questo campo (dettatura di VS Code)';
+  fab.title = "Detta in questo campo: clic, parla, clic di nuovo (o Invio)";
   document.body.appendChild(fab);
   let fabFor = null;
   function placeFab(el) {
@@ -1117,7 +1152,7 @@
   document.addEventListener('focusout', () => setTimeout(() => { if (document.activeElement !== fabFor) { fab.classList.remove('on'); fabFor = null; } }, 0));
   window.addEventListener('scroll', () => { if (fabFor) placeFab(fabFor); }, true);
   fab.addEventListener('mousedown', e => e.preventDefault()); // il cursore resta nel campo
-  fab.addEventListener('click', () => { if (fabFor) startDictate(fabFor); });
+  fab.addEventListener('click', () => { if (fabFor) micClick(fabFor); });
   function dictated(m) {
     const el = document.querySelector(m.sel);
     if (!el) { toast('Il campo non c\'è più: il testo dettato è negli appunti', 5000); send('action', { action: 'copy', project: '', arg: { text: m.text } }); return; }
@@ -1305,6 +1340,8 @@
       if (action === 'select') { selTask = id; const pp = projOfTask(id); if (pp) selProject = pp.repo; if (a.dataset.tab) dtab = a.dataset.tab; if (a.dataset.view) view = a.dataset.view; else if (!['flow', 'merge', 'prev', 'overview'].includes(view)) view = 'flow'; document.getElementById('detail').__force = true; return render(); }
       if (action === 'setup') { const en = a.dataset.engine || (data.setup || {}).engine || 'claude'; setupRunning = en; setupLive = {}; setupError = ''; act('setup', null, { engine: en }, proj() ? proj().repo : (projects()[0] || {}).repo || ''); document.getElementById('main').__force = true; return render(); }
       if (action === 'envRecheck') { act('envRecheck', null, { engine: a.dataset.engine || '' }, ''); return; }
+      if (action === 'setDictation') { act('setDictation', null, { id }, ''); return; }
+      if (action === 'setOpenAIKey') { act('setOpenAIKey', null, null, ''); return; }
       if (action === 'setEngine') { setupLive = {}; setupError = ''; act('setEngine', null, { engine: a.dataset.engine }, ''); return; }
       if (action === 'welcomeLater') { act('welcomeLater', null, null, ''); view = 'home'; return render(); }
       if (action === 'newSpec') return newStudio(a.dataset.how);
@@ -1358,6 +1395,7 @@
     else if (m.type === 'toast') toast(m.text, m.ms);
     else if (m.type === 'dictated') dictated(m);
     else if (m.type === 'micTarget') { micSel = m.sel; markMic(); }
+    else if (m.type === 'micState') { mic = { sel: m.sel, state: m.state }; markMicState(); }
     else if (m.type === 'setupStep') { if (m.step === 'error') { setupError = m.text; setupRunning = ''; } else { setupLive[(m.engine || '') + ':' + m.step] = { state: m.state, text: m.text }; if (m.step === 'maat' && m.state === 'ok') setupRunning = ''; } if (view === 'welcome') { document.getElementById('main').__force = true; render(); } }
     else if (m.type === 'answersSent') { if (view === 'focus') focusDone++; delete forms[m.key]; clearTimeout(sending[m.key]); delete sending[m.key]; persist(); rerenderMain(); }
   });
