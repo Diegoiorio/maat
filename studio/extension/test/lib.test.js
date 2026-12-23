@@ -105,11 +105,67 @@ test('unione: commit delle modifiche, merge in main, poi rimozione', async () =>
   assert.match(sh(repo, 'log', '-1', '--format=%s'), /^Maat: Esporta ordini in CSV/);
   let p = await M.collectProject(repo, { simulateMerges: false });
   assert.strictEqual(p.tasks[0].st, 'merged');
+  assert.strictEqual(p.tasks[0].mergeCommit, r.commit, 'il commit d\'unione resta registrato');
   await A.removeTask(repo, a.id);
   assert.ok(!fs.existsSync(a.worktree));
   assert.strictEqual(sh(repo, 'branch', '--list', a.branch), '');
   p = await M.collectProject(repo, { simulateMerges: false });
-  assert.strictEqual(p.tasks.length, 0);
+  assert.deepStrictEqual(p.tasks.map(t => [t.st, t.worktree]), [['merged', null]], 'unita: resta in elenco, senza worktree, annullabile');
+});
+
+test('annullare l\'unione: commit che toglie le modifiche; rifiuti senza toccare niente', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'Esporta ordini in CSV' });
+  fs.writeFileSync(path.join(a.worktree, 'src', 'export.ts'), 'export const csv = 1;\n');
+  fs.writeFileSync(path.join(a.worktree, 'src', 'orders.ts'), 'export const orders = [1];\n');
+  await A.mergeTask(repo, a.id);
+  await A.removeTask(repo, a.id);
+  // cartella sporca: rifiuto
+  fs.writeFileSync(path.join(repo, 'src', 'orders.ts'), 'appunti\n');
+  await assert.rejects(A.revertTask(repo, a.id), /modifiche non salvate/);
+  sh(repo, 'checkout', '--', 'src/orders.ts');
+  // conflitto: un lavoro successivo tocca le stesse righe → si ferma e lascia tutto com'era
+  fs.writeFileSync(path.join(repo, 'src', 'orders.ts'), 'export const orders = [1, 2];\n');
+  sh(repo, 'commit', '-q', '-am', 'lavoro dopo');
+  const before = sh(repo, 'rev-parse', 'HEAD');
+  await assert.rejects(A.revertTask(repo, a.id), /si intrecciano.*Non ho cambiato niente/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), before);
+  assert.strictEqual(sh(repo, 'status', '--porcelain'), '', 'nessun revert a metà');
+  sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
+  // riuscito
+  const r = await A.revertTask(repo, a.id);
+  assert.ok(!fs.existsSync(path.join(repo, 'src', 'export.ts')), 'il file aggiunto dalla task se ne va');
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), r.commit);
+  assert.match(sh(repo, 'log', '-1', '--format=%s'), /^Revert "Maat: Esporta ordini in CSV"/);
+  const p = await M.collectProject(repo, { simulateMerges: false });
+  assert.strictEqual(p.tasks[0].reverted, true);
+  await assert.rejects(A.revertTask(repo, a.id), /già stata annullata/);
+});
+
+test('annullare l\'unione: solo per le task unite dal pannello', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'Vecchia' });
+  const reg = await M.loadRegistry(repo); reg.tasks[0].merged = true; await M.saveRegistry(repo, reg);
+  await assert.rejects(A.revertTask(repo, a.id), /non è stata unita dal pannello/);
+});
+
+test('Invia/Ricevi: ramo, remoto e commit da inviare e ricevere, senza rete', async () => {
+  const { repo, root } = fixture();
+  let s = await G.syncState(repo);
+  assert.deepStrictEqual([s.branch, s.remote, s.upstream], ['main', null, null], 'nessun remoto');
+  const bare = path.join(root, 'remoto.git');
+  sh(root, 'init', '-q', '--bare', bare);
+  sh(repo, 'remote', 'add', 'origin', bare);
+  s = await G.syncState(repo);
+  assert.deepStrictEqual([s.remote, s.upstream], ['origin', null], 'remoto senza ramo collegato');
+  sh(repo, 'push', '-q', '-u', 'origin', 'main');
+  fs.writeFileSync(path.join(repo, 'n.txt'), '1'); sh(repo, 'add', 'n.txt'); sh(repo, 'commit', '-q', '-m', 'n1');
+  fs.writeFileSync(path.join(repo, 'n.txt'), '2'); sh(repo, 'commit', '-q', '-am', 'n2');
+  s = await G.syncState(repo);
+  assert.deepStrictEqual([s.upstream, s.ahead, s.behind], ['origin/main', 2, 0]);
+  sh(repo, 'push', '-q'); sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
+  s = await G.syncState(repo);
+  assert.deepStrictEqual([s.ahead, s.behind], [0, 1]);
 });
 
 test('unione rifiutata: main sporco, conflitto', async () => {

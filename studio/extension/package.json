@@ -49,8 +49,8 @@
         "steps": [
           {
             "id": "prepare",
-            "title": "Prepara tutto",
-            "description": "Claude Code, l'accesso a Claude e Maat, in un clic. Salta quello che c'è già.\n[✦ Prepara tutto](command:maatStudio.setup)",
+            "title": "Configura automaticamente",
+            "description": "Claude Code, l'accesso a Claude e Maat, in un clic. Salta quello che c'è già.\n[✦ Configura automaticamente](command:maatStudio.setup)",
             "media": { "markdown": "media/walkthrough/prepara.md" },
             "completionEvents": ["onContext:maatStudio.ready"]
           },
@@ -90,7 +90,7 @@
       },
       {
         "command": "maatStudio.setup",
-        "title": "Prepara tutto (Claude Code, accesso, Maat)",
+        "title": "Configura automaticamente (Claude Code, accesso, Maat)",
         "category": "Maat Studio"
       },
       {

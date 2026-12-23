@@ -156,3 +156,24 @@ test('Prepara tutto: installa Claude Code se manca; se Maat non si installa lo d
     assert.ok(/Maat 2\.1\.0 installato\. Il microfono di Claude chiede l'account claude\.ai\./.test(toasts(f).pop()));
   } finally { done(); }
 });
+
+test('Accesso: risposta illeggibile = «da verificare», non si richiede a ogni giro; «Ricontrolla» richiede', async () => {
+  fs.writeFileSync(path.join(fake, 'auth.json'), 'Benvenuto! formato nuovo, non JSON'); resetLog();
+  const { repo, f, done } = boot('authunk');
+  const asks = () => log().filter(l => l === 'auth status').length;
+  try {
+    await f.vscode._cmds['maatStudio.open']();
+    await f.send({ type: 'ready' });
+    await until(() => last(f).setup && last(f).setup.loginCheck === 'unknown');
+    assert.strictEqual(last(f).setup.login, null, 'non si sa: né sì né no');
+    const n = asks();
+    await f.vscode._cmds['maatStudio.refresh']();
+    await f.vscode._cmds['maatStudio.refresh']();
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(asks(), n, 'non richiede a ogni aggiornamento');
+    setAuth(true);
+    await f.send({ type: 'action', action: 'envRecheck', project: repo });
+    await until(() => last(f).setup.loginCheck === 'done');
+    assert.strictEqual(last(f).setup.login, true);
+  } finally { done(); }
+});

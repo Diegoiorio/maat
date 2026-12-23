@@ -32,7 +32,7 @@ test('install.sh: sceglie la versione più nuova fra le Releases, la installa in
   assert.match(r.stdout, /Downloading Maat Studio 3\.10\.0/);
   assert.match(r.stdout, /Maat Studio 3\.10\.0: installed/);
   assert.match(r.stdout, /Git: 2\.45\.1/);
-  assert.match(r.stdout, /Prepara tutto/);
+  assert.match(r.stdout, /Configura automaticamente/);
   assert.strictEqual(r.log.length, 1);
   assert.match(r.log[0], /^ARGS --install-extension .*maat-studio\.vsix --force$/);
   assert.deepStrictEqual(fs.readFileSync(path.join(dir, 'installato.vsix')), zip);

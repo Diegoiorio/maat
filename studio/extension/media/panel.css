@@ -249,6 +249,9 @@ svg.links path { fill: none; stroke-width: 2; }
 .dict:hover { color: var(--cyan); border-color: var(--cyan); }
 .dfab { position: fixed; z-index: 50; display: none; width: 24px; height: 22px; padding: 0; border-radius: 6px; border: 1px solid var(--line); background: var(--bg3); color: var(--muted); cursor: pointer; align-items: center; justify-content: center; }
 .dfab.on { display: inline-flex; }
+textarea.dictable, input.dictable { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238a8f98' stroke-width='1.4' stroke-linecap='round'%3E%3Crect x='6' y='2' width='4' height='7.5' rx='2'/%3E%3Cpath d='M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2M5.8 14h4.4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px top 7px; background-size: 14px 14px; padding-right: 34px; }
+textarea.dictable.dict-hot, input.dictable.dict-hot { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2339c5cf' stroke-width='1.4' stroke-linecap='round'%3E%3Crect x='6' y='2' width='4' height='7.5' rx='2'/%3E%3Cpath d='M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2M5.8 14h4.4'/%3E%3C/svg%3E"); cursor: pointer; }
+textarea.dictable:focus, input.dictable:focus { background-image: none; }
 textarea.mic-target, input.mic-target { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(57,197,207,.18); }
 .just-dictated { animation: dictflash .9s ease-out; }
 @keyframes dictflash { from { background: rgba(57,197,207,.22); } to { background: var(--bg); } }
@@ -506,7 +509,8 @@ kbd { font-family: var(--vscode-editor-font-family, Consolas, monospace); font-s
 /* studio: azione sempre visibile, anteprima */
 .sside { padding-bottom: 0; }
 .sfoot { position: sticky; bottom: 0; margin-top: auto; background: var(--bg2); border-top: 1px solid var(--line); padding: 12px 0 14px; z-index: 2; }
-.sfoot .end { margin: 0; }
+.sfoot .end { margin: 0; align-items: center; gap: 8px; }
+.sfoot .sgo { width: 100%; margin-bottom: 10px; justify-content: center; }
 .shead { gap: 10px; }
 .shead .btn.on { border-color: var(--blue); color: var(--blue); }
 .specprev { background: var(--bg); line-height: 1.6; }
@@ -677,3 +681,11 @@ a.tlink:hover { text-decoration: underline; }
 .wmanual { margin-top: 18px; } .wmanual summary { cursor: pointer; color: var(--muted); }
 .wlater { text-align: center; margin-top: 10px; }
 .wengine { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 14px; }
+.dcard .dtrash { opacity: 0; padding: 2px 5px; color: var(--muted); }
+.dcard:hover .dtrash, .dcard .dtrash:focus-visible { opacity: 1; }
+.dcard .dtrash:hover { color: var(--red); }
+.row .rtrash { margin-left: 4px; padding: 1px 3px; border: 0; background: none; color: var(--muted); opacity: .55; cursor: pointer; display: inline-flex; border-radius: 4px; }
+.row .rtrash:hover, .row .rtrash:focus-visible { opacity: 1; color: var(--red); background: var(--bg3); }
+.sdel { display: flex; align-items: center; gap: 10px; margin: 18px 0 8px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.sync { display: inline-flex; gap: 2px; margin-right: 8px; }
+.sync .badge { margin-left: 4px; }

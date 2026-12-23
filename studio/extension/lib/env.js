@@ -74,13 +74,13 @@ function checks(input) {
   const en = input.engine || {};
   const label = en.label || 'Claude Code', min = en.maatMin || MAAT_MIN, codex = en.id === 'codex';
   const install = en.install || INSTALL, team = en.id && en.id !== 'claude' ? undefined : INSTALL_TEAM;
-  const upd = codex ? 'Aggiorna il plugin Maat in Codex: «Prepara tutto», oppure codex plugin marketplace upgrade maat.' : 'Aggiorna il plugin Maat dal menu /plugin di Claude Code.';
+  const upd = codex ? 'Aggiorna il plugin Maat in Codex: «Configura automaticamente», oppure codex plugin marketplace upgrade maat.' : 'Aggiorna il plugin Maat dal menu /plugin di Claude Code.';
   if (!m.version) {
     const elsewhere = (m.others || []).length;
     out.push({
       short: 'Maat manca', key: 'maat', level: 'error', title: 'Maat non è installato per questo progetto',
       text: elsewhere ? `${label} ha Maat solo per un'altra cartella. Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano di fase.` : 'Senza Maat, /maat:change e /maat:spec non esistono e le task non avanzano di fase.',
-      fix: '«Prepara tutto» lo installa per te: vale in tutti i tuoi progetti e nei worktree delle task, senza toccare i file del progetto. A mano, in un terminale:',
+      fix: '«Configura automaticamente» lo installa per te: vale in tutti i tuoi progetti e nei worktree delle task, senza toccare i file del progetto. A mano, in un terminale:',
       copy: install, team, setup: true,
     });
   } else {
@@ -93,11 +93,11 @@ function checks(input) {
   else if (input.git && cmpVer(input.git, GIT_MIN) < 0) out.push({ key: 'git', level: 'warn', title: `git ${input.git} è vecchio`, text: `La simulazione delle unioni chiede git ${GIT_MIN.replace(/\.0$/, '')} o successivo.`, fix: 'Aggiorna git.' });
   const c = input.claude || {};
   const prog = codex ? 'codex' : 'claude';
-  if (c.found === false) out.push({ short: `${prog} non trovato`, key: 'claude', level: 'error', setup: true, title: `Non trovo ${prog}`, text: `Ho cercato «${c.path}».`, fix: codex ? '«Prepara tutto» installa l\'estensione Codex di VS Code; se il programma codex non si trova ancora, installa la CLI di Codex o indica il percorso in maatStudio.codexPath.' : '«Prepara tutto» installa l\'estensione Claude Code; oppure indica il percorso in maatStudio.claudePath.' });
+  if (c.found === false) out.push({ short: `${prog} non trovato`, key: 'claude', level: 'error', setup: true, title: `Non trovo ${prog}`, text: `Ho cercato «${c.path}».`, fix: codex ? '«Configura automaticamente» installa l\'estensione Codex di VS Code; se il programma codex non si trova ancora, installa la CLI di Codex o indica il percorso in maatStudio.codexPath.' : '«Configura automaticamente» installa l\'estensione Claude Code; oppure indica il percorso in maatStudio.claudePath.' });
   const au = input.auth;
-  if (au && au.loggedIn === false) out.push({ short: 'Accesso mancante', key: 'login', level: 'error', setup: true, title: `${label} non ha un accesso`, text: `Senza accesso le sessioni di ${codex ? 'Codex' : 'Claude'} non partono.`, fix: '«Prepara tutto» apre l\'accesso nel browser e aspetta che tu finisca.' });
+  if (au && au.loggedIn === false) out.push({ short: 'Accesso mancante', key: 'login', level: 'error', setup: true, title: `${label} non ha un accesso`, text: `Senza accesso le sessioni di ${codex ? 'Codex' : 'Claude'} non partono.`, fix: '«Configura automaticamente» apre l\'accesso nel browser e aspetta che tu finisca.' });
   else if (!codex && au && au.loggedIn && au.method && au.method !== 'claude.ai') out.push({ key: 'login-method', level: 'warn', title: 'Il microfono di Claude chiede l\'account claude.ai', text: `Claude Code usa «${au.method}»: le sessioni funzionano, ma la dettatura di Claude no.`, fix: 'In un terminale: claude auth login --claudeai. In alternativa, impostazione maatStudio.dictation = vscode.' });
-  if (!input.testCommand) out.push({ key: 'tests', level: 'warn', title: 'Nessun comando per i test', text: 'Senza, il pannello non può eseguire i test delle task né saltare quelle rosse quando unisce.', fix: 'Indicalo nelle impostazioni del progetto (per esempio npm test).', action: 'setTestCommand' });
+  if (!input.testCommand) out.push({ key: 'tests', level: 'warn', title: 'Nessun comando per i test', text: 'Non l\'ho riconosciuto dai file del progetto. Senza, il pannello non può eseguire i test delle task né saltare quelle rosse quando unisce.', fix: 'Scegli: ti propongo i comandi trovati nelle sottocartelle, con il motivo, ed esempi (npm test, python -m pytest -q, go test ./…).', action: 'setTestCommand' });
   return out.sort((a, b) => (a.level === 'error' ? 0 : 1) - (b.level === 'error' ? 0 : 1));
 }
 

@@ -34,6 +34,7 @@
     spark: '<svg class="i" viewBox="0 0 16 16"><path d="M8 2v3M8 11v3M2 8h3M11 8h3M4 4l2 2M10 10l2 2M12 4l-2 2M6 10l-2 2"/></svg>',
     test: '<svg class="i" viewBox="0 0 16 16"><path d="M6 2.5h4M7 2.5v4L3.5 12.5a1 1 0 0 0 .9 1.5h7.2a1 1 0 0 0 .9-1.5L9 6.5v-4"/></svg>',
     bolt: '<svg class="i" viewBox="0 0 16 16"><path d="M9 2 4 9h4l-1 5 5-7H8z"/></svg>',
+    trash: '<svg class="i" viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4"/></svg>',
     mic: '<svg class="i" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2M5.8 14h4.4"/></svg>',
     chat: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>',
   };
@@ -230,7 +231,7 @@
       const drafts = (p.drafts || []).filter(d => d.st !== 'task');
       return `<div class="proj"><div class="row ${p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}"${tipAttr(p.name, `${act.length} task attive${waiting ? `, ${waiting} da fare per te` : ''}${p.percent != null ? `, completamento ${p.percent}%` : ''}`, p.repo)}>${ring(p.percent, 22, 3)}<span class="grow">${esc(p.name)}</span>${(p.env || []).some(x => x.level === 'error') ? `<span class="c-red"${tipAttr('Da sistemare', (p.env || []).filter(x => x.level === 'error').map(x => x.title).join(' · '))}>⚠</span>` : ''}${waiting ? `<span class="badge amber">${waiting}</span>` : `<span class="count">${act.length}</span>`}</div>` +
         act.map(t => `<div class="row task ${t.id === selTask && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-task="${t.id}"${tipAttr(t.title, `${t.idleMin ? `Nessuna attività da ${t.idleMin} min` : STLABEL[ds(t)]} · ${PHASES[t.at]} · ${t.percent}%`)}><span class="dot s-${ds(t)}"></span><span class="grow">${esc(t.title.replace(/ · proposta \d+$/, ''))}</span>${altNum(p, t)}<span class="pct">${t.percent}%</span></div>`).join('') +
-        drafts.map(d => `<div class="row task ${d.id === selDraft && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-draft="${d.id}"${tipAttr(dtitle(d), `Specifica · ${DSTATE[d.st][0]}`)}><span class="dpen c-${DSTATE[d.st][1]}">${ICON.pen}</span><span class="grow">${esc(dtitle(d))}</span></div>`).join('') + '</div>';
+        drafts.map(d => `<div class="row task ${d.id === selDraft && p.repo === selProject ? 'sel' : ''}" data-project="${esc(p.repo)}" data-draft="${d.id}"${tipAttr(dtitle(d), `Specifica · ${DSTATE[d.st][0]}`)}><span class="dpen c-${DSTATE[d.st][1]}">${ICON.pen}</span><span class="grow">${esc(dtitle(d))}</span><button class="rtrash" data-act="draftDelete" data-id="${d.id}" aria-label="Elimina la bozza"${tipAttr('Elimina la bozza', 'Chiede conferma.')}>${ICON.trash}</button></div>`).join('') + '</div>';
     }).join('');
     h += `<button class="btn small add" data-act="addProject"${tipAttr('Aggiungi progetto', 'Scegli la cartella di un repository git. Le sue task compariranno qui.')}>+ Progetto</button>`;
     setHTML(document.getElementById('side'), h);
@@ -240,6 +241,13 @@
 
   // ---------- intestazione ----------
   const TABS = [['overview', 'Panoramica', 'Lo stato del progetto in una pagina: chi lavora, chi aspetta te, cosa è pronto.'], ['specs', 'Specifiche', 'Le richieste in preparazione: scritte da te, con le domande e le idee di Claude.'], ['flow', 'Flusso', 'Ogni riga è una task, da sinistra a destra le sue fasi.'], ['merge', 'Unioni', 'In che ordine unire le task e cosa succederebbe, simulato prima di farlo.'], ['prev', 'Anteprime', 'Le app avviate dalle task, da vedere qui o nel browser.'], ['activity', 'Attività', 'Tutto quello che è successo, in ordine di tempo.']];
+  // Invia / Ricevi: il ramo rispetto al remoto (conteggi all'ultimo aggiornamento da Git).
+  function syncBox(p) {
+    const sy = p.sync; if (!sy || !sy.branch) return '';
+    if (!sy.remote) return `<button class="btn ghost small sync" data-act="gitPush"${tipAttr('Nessun repository remoto', 'Il progetto non è collegato a GitHub, GitLab o simili. Clic: VS Code lo collega e pubblica il ramo.')}>☁ Collega…</button>`;
+    const up = sy.upstream ? sy.ahead : null;
+    return `<span class="sync"><button class="btn ghost small" data-act="gitPull"${tipAttr('Ricevi (pull)', `Porta qui i commit nuovi di ${sy.upstream || sy.remote}. Solo avanzamento semplice: se servirebbe fondere, Git si ferma e lo dice.`)}>↓ Ricevi${sy.behind ? ` <span class="badge">${sy.behind}</span>` : ''}</button><button class="btn ghost small" data-act="gitPush"${tipAttr('Invia (push)', sy.upstream ? `Invia a ${sy.upstream} i commit di ${sy.branch} non ancora inviati. Chiede conferma.` : `Il ramo ${sy.branch} non è ancora su ${sy.remote}: lo pubblica. Chiede conferma.`)}>↑ Invia${up ? ` <span class="badge">${up}</span>` : up === null ? ' <span class="badge">nuovo</span>' : ''}</button></span>`;
+  }
   function header() {
     const p = proj();
     let h;
@@ -251,7 +259,7 @@
       h = `<div class="top has2"><h1>${esc(p.name)}</h1><span class="sub mono"${tipAttr('Cartella e ramo principale', '', p.repo)}>${esc(p.base)}</span>
         ${p.percent != null ? `<span class="ptot"${tipAttr('Completamento del progetto', 'Media delle task registrate: le fasi pesano 15 piano, 45 codice e test, 20 revisione, 15 prova reale, 5 registro. Unite e fatte contano 100.')}>${bar(p.percent)}<b>${p.percent}%</b></span>` : ''}
         <span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
-        <button class="btn ghost" data-report${tipAttr('Resoconto', 'Cosa è stato unito oggi, cosa è fatto, al lavoro o in attesa, in un documento markdown da copiare.')}>≡ Resoconto</button><button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button><button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button></div>
+        ${syncBox(p)}<button class="btn ghost" data-report${tipAttr('Resoconto', 'Cosa è stato unito oggi, cosa è fatto, al lavoro o in attesa, in un documento markdown da copiare.')}>≡ Resoconto</button><button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button><button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button></div>
         <div class="top2"><div class="tabs" id="tabs">${TABS.map(([v, l, tip]) => `<button data-v="${v}" class="${view === v || (v === 'specs' && (view === 'studio' || view === 'draft')) ? 'on' : ''}"${tipAttr(l, tip)}>${l}${v === 'specs' && nd ? ` <span class="badge">${nd}</span>` : ''}${v === 'overview' && ny ? ` <span class="badge amber">${ny}</span>` : ''}</button>`).join('')}</div></div>`;
     }
     setHTML(document.getElementById('head'), h);
@@ -409,13 +417,13 @@
     const list = p.env || [];
     if (!list.length) return '';
     const err = list.some(x => x.level === 'error');
-    return `<div class="panel env ${err ? 'err' : ''}"><div class="envh"><h4>${err ? 'Prima di cominciare' : 'Da sistemare'}</h4>${list.some(x => x.setup) ? `<button class="btn small primary" data-act="setup"${tipAttr('Prepara tutto', 'In ordine, saltando quello che c\'è già: installa Claude Code, apre l\'accesso nel browser e aspetta che tu finisca, installa Maat per te (vale in tutti i progetti, nessun file del progetto cambia).')}>✦ Prepara tutto</button>` : ''}<button class="btn small" data-act="envRecheck"${tipAttr('Ricontrolla', 'Rilegge i plugin di Claude Code e la versione di git.')}>↻ Ricontrolla</button></div>
+    return `<div class="panel env ${err ? 'err' : ''}"><div class="envh"><h4>${err ? 'Prima di cominciare' : 'Da sistemare'}</h4>${list.some(x => x.setup) ? `<button class="btn small primary" data-act="setup"${tipAttr('Configura automaticamente', 'In ordine, saltando quello che c\'è già: installa Claude Code, apre l\'accesso nel browser e aspetta che tu finisca, installa Maat per te (vale in tutti i progetti, nessun file del progetto cambia).')}>✦ Configura automaticamente</button>` : ''}<button class="btn small" data-act="envRecheck"${tipAttr('Ricontrolla', 'Rilegge i plugin di Claude Code e la versione di git.')}>↻ Ricontrolla</button></div>
       ${list.map(e => `<div class="envi ${e.level}"><span class="envk">${e.level === 'error' ? '✕' : '!'}</span><div class="grow"><b>${esc(e.title)}</b><div class="muted small">${esc(e.text)}</div>
         ${e.fix ? `<div class="small" style="margin-top:4px">${esc(e.fix)}</div>` : ''}
         ${(e.copy || []).map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">Copia</button></div>`).join('')}
         ${e.copy && e.copy.length > 1 ? `<button class="btn small" data-copy="${esc(e.copy.join('\n'))}" style="margin-top:4px">Copia tutti</button>` : ''}
         ${e.team ? `<details class="small envteam"><summary>Per il team: installalo nel progetto</summary><div class="muted">Scrive in .claude/settings.json, da committare: lo trova chiunque cloni il progetto.</div>${e.team.map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">Copia</button></div>`).join('')}</details>` : ''}
-        ${e.action ? `<button class="btn small primary" data-act="${e.action}" style="margin-top:6px">Imposta…</button>` : ''}</div></div>`).join('')}</div>`;
+        ${e.action ? `<button class="btn small primary" data-act="${e.action}" style="margin-top:6px">${e.action === 'setTestCommand' ? 'Scegli il comando…' : 'Imposta…'}</button>` : ''}</div></div>`).join('')}</div>`;
   }
   function emptyProject(p) {
     return `<div class="empty"><h2>Nessuna task in ${esc(p.name)}</h2>Comincia da una specifica: scrivi cosa vuoi, anche in una riga. Maat Studio:<ol>
@@ -633,7 +641,7 @@
     const q = Q.analyze(d);
     const t = d.taskId && task(d.taskId);
     return `<div class="dcard ${d.id === selDraft ? 'sel' : ''}" data-draft="${d.id}" data-project="${esc(projOfDraft(d.id).repo)}">
-      <div class="dh"><span class="dot" style="background:var(--${col})"></span><b class="grow ell">${esc(dtitle(d))}</b></div>
+      <div class="dh"><span class="dot" style="background:var(--${col})"></span><b class="grow ell">${esc(dtitle(d))}</b><button class="btn small ghost dtrash" data-act="draftDelete" data-id="${d.id}" aria-label="Elimina la bozza"${tipAttr('Elimina la bozza', d.taskId ? 'La task creata da questa specifica resta. Chiede conferma.' : 'Testo, domande e risposte vanno persi. Chiede conferma.')}>${ICON.trash}</button></div>
       <div class="muted small">${lab}${d.st === 'you' ? ` · ${d.questions.length ? plural(d.questions.length, 'domanda', 'domande') : plural(d.ideas.length, 'idea', 'idee')}` : ''}${t ? ` · ${t.percent}% (${esc(PHASES[t.at])})` : ''}</div>
       ${d.spec ? `<div class="dq small c-green">✓ Specifica completa, scritta con Claude</div>` : `<div class="dq"><span${tipAttr('Qualità della bozza', `${q.score}/100, ${q.level}. Calcolata qui, senza Claude.`)}>${bar(q.score, q.score >= 85 ? 'good' : q.score >= 55 ? '' : 'weak')}</span><span class="small muted">qualità ${q.score}/100</span></div>`}
       <div class="faint small">${ago(d.updated)}${d.how === 'brainstorm' ? ' · brainstorming' : ''}</div></div>`;
@@ -692,7 +700,7 @@
           <button class="btn small ${s.preview ? 'on' : ''}" data-spreview${tipAttr('Anteprima', 'Il testo esatto che riceverà Claude, composto dai campi.')}>${s.preview ? '✎ Torna a scrivere' : '◉ Anteprima'}</button>
           <div class="seg"><button class="${s.kind === 'free' ? 'on' : ''}" data-kind="free"${tipAttr('Un unico testo', 'Scrivi o detta tutto di seguito, come un solo prompt: Claude lo riceve così com\'è. Il controllo di qualità resta attivo. Maat Studio ricorda la scelta per le prossime specifiche.')}>Un unico testo</button><button class="${s.kind === 'guided' ? 'on' : ''}" data-kind="guided"${tipAttr('Per sezioni', 'Un campo per ogni parte di una buona specifica: obiettivo, comportamento, criteri, fuori ambito. Passando a «Un unico testo» le sezioni scritte diventano un testo solo.')}>Per sezioni</button></div></div>
         ${s.kind === 'guided' ? `<div class="chips tpl"><span class="faint small">Parti da un modello:</span>${tpl}<span class="grow"></span>${dict}</div>` : ''}
-        ${s.preview ? `<div class="info small" style="margin-bottom:10px">Questo è il testo che riceve Claude. Le domande e la specifica completa partono da qui.</div><div class="panel md specprev">${MD.render(Q.compose(s, { depth: s.depth, mode: how === 'brainstorm' ? 'brainstorm' : 'questions', rules: p.rules }))}</div>` : `<div class="fields">${editor}</div>`}
+        ${s.preview ? `<div class="info small" style="margin-bottom:10px">Questo è il testo che riceve Claude. Le domande e la specifica completa partono da qui.</div><div class="panel md specprev">${MD.render(Q.compose(s, { depth: s.depth, mode: how === 'brainstorm' ? 'brainstorm' : 'questions', rules: p.rules }))}</div>` : `<div class="fields">${editor}</div>`}${s.id ? `<div class="sdel"><button class="btn small" style="color:var(--red)" data-act="draftDelete" data-id="${s.id}">${ICON.trash} Elimina questa bozza</button><span class="faint small">Testo, domande e risposte vanno persi. Chiede conferma.</span></div>` : ''}
       </div>
       <div class="sside">
         <div class="panel qpanel"><div class="qhead">${ring(q.score, 64, 6, qcol)}<div><b>Qualità ${esc(q.level)}</b><div class="muted small">${q.words} parole · calcolata qui, senza Claude</div></div></div>
@@ -707,7 +715,7 @@
           ${how === 'task' && byTask.length ? `<div class="check"><b style="color:var(--orange)">⚠ Probabile sovrapposizione</b><br>Potrebbe toccare ${hits.slice(0, 3).map(h => `<span class="mono">${esc(h.file)}</span>`).join(', ')}, già ${byTask.length > 1 ? 'in altre task' : `in «${esc(byTask[0].title)}»`}.
             <div class="btnrow" style="margin-top:8px"><button class="btn small ${s.start === 'wait' ? 'on' : ''}" data-start="wait"${tipAttr('Aspetta che finisca', 'La task resta in attesa e parte da sola quando l\'altra è unita.')}>Aspetta</button><button class="btn small ${s.start === 'from' ? 'on' : ''}" data-start="from"${tipAttr('Parti dal suo ramo', 'Il worktree parte dal ramo dell\'altra task.')}>Parti dal suo ramo</button><button class="btn small ${s.start === 'go' ? 'on' : ''}" data-start="go"${tipAttr('Parti comunque', 'Dal ramo principale. Potresti avere conflitti all\'unione.')}>Parti comunque</button></div></div>` : ''}
         </div>
-        <div class="sfoot"><div class="end"><button class="btn" data-act="closeStudio">${s.id ? 'Chiudi' : 'Annulla'}</button><span class="grow" style="text-align:right"${tipAttr(s.id ? 'Bozza salvata' : 'Salvataggio automatico', 'La bozza si salva mentre scrivi. Ctrl+Invio avvia.')}><kbd>Ctrl+Invio</kbd></span><button class="btn primary" data-act="studioGo">${{ questions: 'Fammi le domande', brainstorm: 'Avvia il brainstorming', task: byTask.length && s.start === 'wait' ? 'Metti in attesa' : 'Crea worktree e avvia' }[how]} →</button></div></div>
+        <div class="sfoot"><button class="btn primary sgo" data-act="studioGo"${tipAttr('Avvia', 'Scorciatoia: Ctrl+Invio. La bozza si salva da sola mentre scrivi.')}>${{ questions: 'Fammi le domande', brainstorm: 'Avvia il brainstorming', task: byTask.length && s.start === 'wait' ? 'Metti in attesa' : 'Crea worktree e avvia' }[how]} →</button><div class="end"><button class="btn" data-act="closeStudio">${s.id ? 'Chiudi' : 'Annulla'}</button><span class="grow faint small" style="text-align:center">${s.id ? 'Salvata' : 'Salvataggio automatico'} · <kbd>Ctrl+Invio</kbd></span>${s.id ? `<button class="btn" style="color:var(--red)" data-act="draftDelete" data-id="${s.id}"${tipAttr('Elimina la bozza', 'Testo, domande e risposte vanno persi. Chiede conferma.')}>${ICON.trash} Elimina</button>` : ''}</div></div>
       </div></div>`;
   }
   function whereSuggestions(p, where) {
@@ -826,7 +834,12 @@
     } else if (t.st === 'block') {
       box = `<div class="info" style="border-color:rgba(176,131,240,.5)"><b>In attesa.</b> Parte da sola quando «${esc(t.waitingForTitle)}» è unita.<div class="btnrow" style="margin-top:8px"><button class="btn small" data-act="unwait" data-id="${t.id}"${tipAttr('Non aspettare più', 'La task parte subito dal ramo principale com\'è adesso.')}>Non aspettare più</button></div></div>`;
     } else if (t.st === 'merged') {
-      box = `<div class="info" style="border-color:rgba(63,185,80,.5)"><b>Unita</b> in ${esc(t.base)} ${ago(t.mergedAt)}.<div class="btnrow" style="margin-top:8px"><button class="btn small" data-act="remove" data-id="${t.id}">Togli worktree e ramo</button></div></div>`;
+      const undo = t.reverted ? '' : t.mergeCommit
+        ? `<button class="btn small" data-act="revert" data-id="${t.id}"${tipAttr('Annulla l\'unione', 'Aggiunge un commit che toglie le modifiche di questa task (git revert). La storia resta. Se si intrecciano con lavori arrivati dopo, si ferma senza cambiare niente.')}>↶ Annulla l'unione…</button>`
+        : `<span class="faint small"${tipAttr('Annulla l\'unione', 'Si può solo per le task unite dal pannello (da questa versione in poi): di queste so quale commit togliere.')}>Annullare l'unione non è disponibile per questa task</span>`;
+      box = t.reverted
+        ? `<div class="info" style="border-color:rgba(210,153,34,.5)"><b>Unione annullata</b> ${ago(t.revertedAt)}: le sue modifiche sono state tolte da ${esc(t.base)} con un commit nuovo.</div>`
+        : `<div class="info" style="border-color:rgba(63,185,80,.5)"><b>Unita</b> in ${esc(t.base)} ${ago(t.mergedAt)}.<div class="btnrow" style="margin-top:8px">${t.worktree ? `<button class="btn small" data-act="remove" data-id="${t.id}">Togli worktree e ramo</button>` : ''}${undo}</div></div>`;
     }
     const steps = t.phase.map((x, i) => `<li class="${x === 'merged' ? 'done' : x}"><span class="d"></span><span class="name">${PHASES[i]}</span>${x === 'done' ? '<span class="when">fatto</span>' : x === 'run' ? '<span class="when">adesso</span>' : x === 'you' ? '<span class="when">aspetta te</span>' : ''}${t.phaseTimes && t.phaseTimes[i] ? `<span class="when">${dur(t.phaseTimes[i])}</span>` : ''}${i === t.at && s.note && t.st !== 'done' && t.st !== 'merged' ? `<div class="ops">${esc(s.note)}</div>` : ''}</li>`).join('');
     const todoDone = t.todo.filter(x => x.done).length;
@@ -945,6 +958,7 @@
     if (studio && studio.focus && view === 'studio') { const el = document.querySelector(`[data-f="${studio.focus}"]`); studio.focus = null; if (el) { el.focus(); autoGrow(el); } }
     document.querySelectorAll('textarea').forEach(autoGrow);
     markMic();
+    markDictable();
   }
   function autoGrow(el) { if (el.tagName !== 'TEXTAREA' || el.classList.contains('big-ta')) return; el.style.height = 'auto'; el.style.height = Math.min(600, el.scrollHeight + 2) + 'px'; }
   function toast(text, ms) { const t = document.getElementById('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), ms || 2600); }
@@ -1009,19 +1023,20 @@
     const st = data.setup || {};
     const live = k => setupLive[k] || {};
     // il controllo vero vince: un passo fatto non resta «in corso» per un avviso rimasto indietro
-    const state = (k, done) => done === true || live(k).state === 'ok' ? 'ok' : live(k).state === 'run' ? 'run' : done === false ? 'todo' : 'unk';
+    const state = (k, done) => done === true || live(k).state === 'ok' ? 'ok' : live(k).state === 'run' ? 'run' : done === false ? 'todo' : k === 'login' && st.loginCheck === 'unknown' ? 'unk' : 'chk';
     const steps = [
       ['claude', st.engineLabel || 'Claude Code', st.claude, 'Il motore: lavora nel terminale di VS Code.', 'Lo installo dalle estensioni di VS Code.'],
       ['login', st.loginTitle || 'Accesso a Claude', st.login, st.engine !== 'codex' && st.login && st.method && st.method !== 'claude.ai' ? `Fatto con «${st.method}»: per il microfono di Claude serve l'account claude.ai.` : `Con il tuo account ${st.account || 'claude.ai'}: è l'unica cosa che fai tu, nel browser.`, 'Apro il browser e aspetto che tu finisca.'],
       ['maat', `Maat ${st.maatMin || ''}`, st.maat, st.maat ? `Installato (${st.maatVersion}), per tutti i tuoi progetti.` : st.maatVersion ? `Hai la ${st.maatVersion}: la aggiorno.` : 'Il metodo: piano, revisione indipendente, prova reale.', 'Lo installo per te: nessun file del progetto cambia.'],
     ];
-    const ico = { ok: '✓', run: '<span class="spin"></span>', todo: '', unk: '' };
+    const ico = { ok: '✓', run: '<span class="spin"></span>', chk: '<span class="spin"></span>', todo: '', unk: '?' };
+    const UNK = 'Non riesco a leggerlo da ' + (st.engineLabel || 'Claude Code') + ': lo verifico io quando configuri.';
     const allOk = st.ready || (steps.every(([k, , d]) => state(k, d) === 'ok') && st.project);
-    const cards = steps.map(([k, title, done, txt, how], i) => { const s0 = state(k, done); return `<div class="wstep w-${s0}"><div class="wico">${ico[s0] || i + 1}</div><div class="grow"><b>${esc(title)}</b><div class="small muted">${esc(s0 === 'run' && live(k).text ? live(k).text : txt)}</div>${s0 === 'todo' ? `<div class="small faint">${esc(how)}</div>` : ''}</div><span class="wst small">${s0 === 'ok' ? 'pronto' : s0 === 'run' ? 'in corso…' : s0 === 'todo' ? 'da fare' : 'controllo…'}</span></div>`; }).join('');
+    const cards = steps.map(([k, title, done, txt, how], i) => { const s0 = state(k, done); return `<div class="wstep w-${s0}"><div class="wico">${ico[s0] || i + 1}</div><div class="grow"><b>${esc(title)}</b><div class="small muted">${esc(s0 === 'run' && live(k).text ? live(k).text : s0 === 'unk' ? UNK : txt)}</div>${s0 === 'unk' ? `<button class="btn small" data-act="envRecheck" style="margin-top:6px">Ricontrolla</button>` : ''}${s0 === 'todo' ? `<div class="small faint">${esc(how)}</div>` : ''}</div><span class="wst small">${s0 === 'ok' ? 'pronto' : s0 === 'run' ? 'in corso…' : s0 === 'todo' ? 'da fare' : s0 === 'unk' ? 'da verificare' : 'sto controllando…'}</span></div>`; }).join('');
     const proj = st.project ? '' : `<div class="wstep w-todo"><div class="wico">4</div><div class="grow"><b>Un progetto</b><div class="small muted">Apri in VS Code la cartella di un repository git, o sceglila qui.</div></div><button class="btn small" data-act="addProject">Scegli la cartella…</button></div>`;
     const main = allOk
       ? `<button class="btn primary big-cta" data-act="newSpec">Scrivi la prima specifica →</button><div class="small muted wnote">Tutto pronto. Puoi anche dettarla: clic in un campo, poi 🎙.</div>`
-      : `<button class="btn primary big-cta" data-act="setup"${setupRunning ? ' disabled' : ''}>${setupRunning ? '<span class="spin"></span> Preparo…' : '✦ Prepara tutto'}</button><div class="small muted wnote">Ti chiedo solo l'accesso nel browser. Il resto lo faccio io, saltando quello che c'è già.</div>`;
+      : `<button class="btn primary big-cta" data-act="setup"${setupRunning ? ' disabled' : ''}>${setupRunning ? '<span class="spin"></span> Configuro…' : '✦ Configura automaticamente'}</button><div class="small muted wnote">Ti chiedo solo l'accesso nel browser. Il resto lo faccio io, saltando quello che c'è già.</div>`;
     const eng = st.engine === 'codex' ? 'codex' : 'claude';
     const pickEngine = `<div class="wengine small"><span class="muted">Con quale agente lavori?</span><div class="seg">${[['claude', 'Claude Code'], ['codex', 'Codex (beta)']].map(([k, l]) => `<button class="${k === eng ? 'on' : ''}" data-act="setEngine" data-engine="${k}"${setupRunning ? ' disabled' : ''}>${l}</button>`).join('')}</div></div>`;
     return `<div class="welcome">${pickEngine}<div class="wsteps">${cards}${proj}</div>
@@ -1049,6 +1064,18 @@
     const label = (qc && qc.querySelector('.qt') ? qc.querySelector('.qt').textContent : lab ? lab.childNodes[0].textContent : el.placeholder || 'Testo').trim();
     return { sel, label: label.length > 48 ? label.slice(0, 46) + '…' : label };
   }
+  // Ogni campo dove si può dettare mostra sempre un 🎙 tenue nell'angolo (si vede senza cercarlo); un clic lì detta subito.
+  function markDictable() { document.querySelectorAll('textarea, input').forEach(el => el.classList.toggle('dictable', !!dictTarget(el))); }
+  const onDictIcon = (el, e) => { const r = el.getBoundingClientRect(); return e.clientX > r.right - 32 && e.clientY < r.top + 28; };
+  function startDictate(el) {
+    const t = dictTarget(el); if (!t) return;
+    send('action', { action: 'dictate', project: '', arg: { sel: t.sel, label: t.label, text: el.value, project: selProject !== '*' ? selProject : (proj() ? proj().repo : '') } });
+  }
+  document.addEventListener('mousedown', e => {
+    const el = e.target; if (!el.classList || !el.classList.contains('dictable') || !onDictIcon(el, e)) return;
+    e.preventDefault(); el.focus(); startDictate(el);
+  });
+  document.addEventListener('mousemove', e => { const el = e.target; if (el.classList && el.classList.contains('dictable')) el.classList.toggle('dict-hot', onDictIcon(el, e)); });
   const fab = document.createElement('button');
   fab.className = 'dfab'; fab.type = 'button'; fab.innerHTML = ICON.mic; fab.setAttribute('aria-label', 'Detta in questo campo');
   fab.title = 'Detta in questo campo (dettatura di VS Code)';
@@ -1064,10 +1091,7 @@
   document.addEventListener('focusout', () => setTimeout(() => { if (document.activeElement !== fabFor) { fab.classList.remove('on'); fabFor = null; } }, 0));
   window.addEventListener('scroll', () => { if (fabFor) placeFab(fabFor); }, true);
   fab.addEventListener('mousedown', e => e.preventDefault()); // il cursore resta nel campo
-  fab.addEventListener('click', () => {
-    const t = fabFor && dictTarget(fabFor); if (!t) return;
-    send('action', { action: 'dictate', project: '', arg: { sel: t.sel, label: t.label, text: fabFor.value, project: selProject !== '*' ? selProject : (proj() ? proj().repo : '') } });
-  });
+  fab.addEventListener('click', () => { if (fabFor) startDictate(fabFor); });
   function dictated(m) {
     const el = document.querySelector(m.sel);
     if (!el) { toast('Il campo non c\'è più: il testo dettato è negli appunti', 5000); send('action', { action: 'copy', project: '', arg: { text: m.text } }); return; }
@@ -1290,6 +1314,8 @@
     const m = e.data || {};
     if (m.type === 'model') {
       data = m.data;
+      if (studio && studio.id && !draft(studio.id)) { studio = null; if (view === 'studio') view = 'specs'; }
+      if (selDraft && !draft(selDraft)) { selDraft = null; if (view === 'draft') view = 'specs'; }
       if (m.select) {
         if (m.select.project) selProject = m.select.project;
         if (m.select.task !== undefined) selTask = m.select.task;

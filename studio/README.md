@@ -17,7 +17,7 @@ VS Code at the end:
 - **macOS and Linux**: `curl -fsSL https://raw.githubusercontent.com/Diegoiorio/maat/main/studio/install.sh | sh`
 
 On first start the **Benvenuto** (welcome) page checks the three things Maat Studio needs and sets them up with one
-button, **Prepara tutto**: the Claude Code extension, your Claude sign-in (the only step you do yourself, in the
+button, **Configura automaticamente**: the Claude Code extension, your Claude sign-in (the only step you do yourself, in the
 browser) and Maat, installed for your user (`--scope user`, no project file changes).
 
 Without the script: download the `.vsix` from the [Releases](https://github.com/Diegoiorio/maat/releases) (tags

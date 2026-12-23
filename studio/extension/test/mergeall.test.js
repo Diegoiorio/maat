@@ -72,8 +72,8 @@ test('test automatici quando una task è fatta; Unisci tutte in ordine, saltando
     assert.ok(fs.existsSync(path.join(repo, 'csv.js')) && fs.existsSync(path.join(repo, 'coupon.js')));
     assert.ok(f.shown.some(s => /Unire 2 task in main/.test(s)), f.shown.join('\n'));
     await refresh();
-    const left = tasks().map(t => `${t.title}:${t.st}`);
-    assert.deepStrictEqual(left.sort(), ['Rotta:done'], 'le unite sono tolte, la rossa resta');
+    const left = tasks().map(t => `${t.title}:${t.st}:${t.worktree ? 'wt' : '-'}`);
+    assert.deepStrictEqual(left.sort(), ['Coupon:merged:-', 'Esporta CSV:merged:-', 'Rotta:done:wt'].sort(), 'le unite perdono worktree e ramo ma restano annullabili, la rossa resta');
   } finally {
     for (const s of subs) { try { s.dispose(); } catch { /* finto */ } }
     Module._load = orig;

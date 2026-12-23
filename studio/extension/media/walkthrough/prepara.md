@@ -1,4 +1,4 @@
-# Prepara tutto, in un clic
+# Configura tutto in un clic
 
 Maat Studio controlla tre cose e fa quelle che mancano, nell'ordine:
 
