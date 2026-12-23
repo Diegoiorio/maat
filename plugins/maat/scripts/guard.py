@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Maat guard: asks for a confirmation before commands that cannot be undone or that leave the machine.
 
-PreToolUse hook for Bash and PowerShell. It reads the text of the command, it does not run or parse it: it is a safety
+PreToolUse hook for Bash and PowerShell (Claude Code) and for Bash (Codex). It reads the text of the command, it does not run or parse it: it is a safety
 net against mistakes, not a sandbox. When in doubt it asks; it never denies and never approves on its own.
 
 Optional project rules in .claude/maat.json (regular expressions, case-insensitive):
@@ -48,7 +48,29 @@ RULES = [(re.compile(p, re.I | re.M), why) for p, why in [
 ]]
 
 
+# Codex parses "ask" but does not support it yet: it reports the hook as failed and runs the command. There the guard
+# stops the command instead, and the agent asks the user in the chat; a confirmed command carries CONFIRMED at the end
+# (a comment, the same in bash and PowerShell).
+CONFIRMED = re.compile(r"#\s*maat:\s*confirmed by the user\s*$", re.I)
+
+
+def host():
+    """claude or codex. Claude Code always sets CLAUDE_PROJECT_DIR for hooks; Codex sets PLUGIN_ROOT (and CLAUDE_PLUGIN_ROOT)."""
+    forced = os.environ.get("MAAT_HOST", "").strip().lower()
+    if forced in ("claude", "codex"):
+        return forced
+    if os.environ.get("CLAUDE_PROJECT_DIR"):
+        return "claude"
+    return "codex" if os.environ.get("PLUGIN_ROOT") else "claude"
+
+
 def answer(reason):
+    if host() == "codex":
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "Maat guard: " + reason
+            + " Ask the user to confirm this exact command. Only if they say yes, run it again with this comment at the end:"
+            " # maat: confirmed by the user"}}))
+        return
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "Maat guard: " + reason}}))
 
@@ -90,6 +112,10 @@ def check(command, config):
 def main():
     data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     command = (data.get("tool_input") or {}).get("command") or ""
+    if isinstance(command, list):  # an argument list, just in case: the guard reads text
+        command = " ".join(str(c) for c in command)
+    if host() == "codex" and CONFIRMED.search(command):
+        return
     try:
         config = load_config(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or ".")
     except (OSError, ValueError, TypeError, AttributeError, re.error) as e:

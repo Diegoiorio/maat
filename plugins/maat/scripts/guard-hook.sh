@@ -3,7 +3,14 @@
 # a guard that is broken must not look like a guard that approves.
 here=$(cd "$(dirname "$0")" && pwd)
 ask() {
-  printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "Maat guard: %s"}}\n' "$1"
+  # Codex does not support "ask" (it would run the command): there the command is stopped. Same rule as guard.py.
+  decision=ask
+  case "${MAAT_HOST:-}" in
+    codex) decision=deny ;;
+    claude) ;;
+    *) [ -z "${CLAUDE_PROJECT_DIR:-}" ] && [ -n "${PLUGIN_ROOT:-}" ] && decision=deny ;;
+  esac
+  printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "%s", "permissionDecisionReason": "Maat guard: %s"}}\n' "$decision" "$1"
   exit 0
 }
 for py in "${MAAT_PYTHON:-}" python3 python "py -3"; do

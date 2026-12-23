@@ -5,13 +5,13 @@
     "url": "https://github.com/Diegoiorio"
   },
   "metadata": {
-    "description": "Controlled AI development for Claude Code. Maat — Multi-Agent Assurance Toolkit, a Claude Code plugin."
+    "description": "Controlled AI development for Claude Code and Codex. Maat — Multi-Agent Assurance Toolkit."
   },
   "plugins": [
     {
       "name": "maat",
       "source": "./plugins/maat",
-      "description": "Controlled AI development for Claude Code: a short plan, an independent review and a real try for delicate changes, with a guard on dangerous commands."
+      "description": "Controlled AI development for Claude Code and Codex: a short plan, an independent review and a real try for delicate changes, with a guard on dangerous commands."
     }
   ]
 }

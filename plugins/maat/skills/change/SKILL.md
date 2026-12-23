@@ -9,6 +9,8 @@ disable-model-invocation: true
 
 The request: $ARGUMENTS
 
+(If the line above is empty or shows a placeholder, as in Codex, the request is the user's message that started this skill.)
+
 Five steps, in this conversation. The aim is a change that works, not paperwork: if a step has nothing to say, one line is
 enough. Write to the user, and write the record, in the language of the request.
 
@@ -64,7 +66,8 @@ If you discover that the plan is wrong, say so and correct it. Ask again only if
 
 ## 3. Independent review
 
-Follow `${CLAUDE_PLUGIN_ROOT}/skills/review/SKILL.md`, steps 1 to 4, on your change. Fix the confirmed serious defects, and
+Follow the `review` skill of this plugin (`${CLAUDE_PLUGIN_ROOT}/skills/review/SKILL.md`; in Codex `../review/SKILL.md`
+from this file), steps 1 to 4, on your change. Fix the confirmed serious defects, and
 the minor ones that cost little; run the tests again. If you fixed a serious defect launch **one** more reviewer, on the
 corrections only. Do not go beyond two rounds: what is still open goes to the user.
 
