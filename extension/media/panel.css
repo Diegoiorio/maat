@@ -1,6 +1,6 @@
 :root {
-  --bg: #1e1f22; --bg2: #252629; --bg3: #2d2f33; --line: #3a3d42; --text: #e6e6e6; --muted: #9aa0a6; --faint: #6b7178;
-  --blue: #4c9aff; --green: #3fb950; --amber: #e3a008; --red: #f85149; --violet: #b083f0; --orange: #f0883e;
+  --bg: #1e1f22; --bg2: #252629; --bg3: #2d2f33; --line: #3a3d42; --text: #e6e6e6; --muted: #9aa0a6; --faint: #8b9199;
+  --blue: #4c9aff; --green: #3fb950; --amber: #e3a008; --red: #f85149; --violet: #b083f0; --cyan: #39c5cf; --orange: #f0883e;
   --radius: 10px;
   font-size: 13px; color: var(--text);
 }
@@ -47,6 +47,8 @@ button:disabled { opacity: .5; cursor: default; }
 .dot.s-run { background: var(--blue); animation: pulse 1.6s infinite; }
 .dot.s-you { background: var(--amber); }
 .dot.s-done { background: var(--green); }
+.dot.s-choose { background: var(--cyan); } .dot.s-superseded { background: var(--faint); }
+.c-cyan { color: var(--cyan); }
 .dot.s-block { background: var(--violet); }
 .dot.s-stop { background: var(--red); }
 .dot.s-merged { background: #2f7a3a; }
@@ -561,7 +563,9 @@ a.tlink:hover { text-decoration: underline; }
 .altn { font-size: 10px; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 4px; }
 .altc { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; }
 .altc.me { background: var(--bg3); border-color: #4a4f57; }
-.altc-h { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.altc-h { display: flex; align-items: center; gap: 6px 8px; min-height: 26px; flex-wrap: wrap; }
+.altc-h b, .altc-h .btn { white-space: nowrap; }
+.altme { font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 .altc-s { margin: 4px 0 2px; color: var(--text); }
 .altc-n { color: var(--muted); margin-top: 3px; }
 .altgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
@@ -628,3 +632,9 @@ a.tlink:hover { text-decoration: underline; }
 .focus-cta kbd { margin-left: 6px; }
 .focus-end { text-align: center; }
 .fbody:has(> .aform) { background: none; border: 0; padding: 0; }
+
+/* Revisione UX 0.5: niente testi che spingono fuori le colonne, badge su una riga, numeri a griglia quando stringe */
+.mini .grow, .row .grow { min-width: 0; }
+.ikind { white-space: nowrap; }
+.nmk .tlink { white-space: nowrap; }
+@media (max-width: 1300px) { .hstats { display: grid; grid-template-columns: repeat(3, minmax(0, auto)); gap: 14px 26px; } }

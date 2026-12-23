@@ -730,7 +730,7 @@ class BaseContent {
   }
 }
 
-async function doMerge(p, t) {
+async function doMerge(p, t, extra = '') {
   const c = await A.mergeCheck(p.repo, t.id);
   if (c.problems.length) {
     const choice = c.conflicts.length
@@ -744,7 +744,7 @@ async function doMerge(p, t) {
   const tests = last ? (last.ok ? `Ultimi test: verdi (${new Date(last.at).toLocaleTimeString()}). ` : 'ATTENZIONE: gli ultimi test eseguiti erano rossi. ') : '';
   const ok = await vscode.window.showWarningMessage(
     `Unire «${t.title}» in ${c.base}?`,
-    { modal: true, detail: `${n} file, +${t.adds || 0} −${t.dels || 0} righe. ${(t.outOfPlan || []).length ? `Fuori dal piano: ${t.outOfPlan.join(', ')}. ` : ''}${tests}${c.dirty ? 'Le modifiche della task vengono prima salvate in un commit sul suo ramo. ' : ''}Poi: git merge --no-ff ${t.branch} nella cartella principale. La simulazione dice che è pulita.` },
+    { modal: true, detail: `${n} file, +${t.adds || 0} −${t.dels || 0} righe. ${(t.outOfPlan || []).length ? `Fuori dal piano: ${t.outOfPlan.join(', ')}. ` : ''}${tests}${c.dirty ? 'Le modifiche della task vengono prima salvate in un commit sul suo ramo. ' : ''}Poi: git merge --no-ff ${t.branch} nella cartella principale. La simulazione dice che è pulita.${extra ? `\n\n${extra}` : ''}` },
     'Unisci');
   if (!ok) return;
   const r = await busy('Unisco…', () => A.mergeTask(p.repo, t.id));
@@ -755,7 +755,8 @@ async function doMerge(p, t) {
 
 // Tieni una proposta: la unisce (con i soliti controlli), poi offre di scartare le altre della stessa richiesta.
 async function keepAlt(p, t) {
-  await doMerge(p, t);
+  const rest = ((findProject(p.repo) || {}).tasks || []).filter(o => (t.alts || []).includes(o.id) && o.st !== 'merged');
+  await doMerge(p, t, rest.length ? `Proposta scelta. Le altre (${rest.map(o => `«${o.title}»`).join(', ')}) per ora restano: dopo l'unione ti chiedo se scartarle.` : '');
   const x = (await M.loadRegistry(p.repo)).tasks.find(r => r.id === t.id);
   if (x && !x.merged) return refresh(); // annullata o non unibile
   await refresh();

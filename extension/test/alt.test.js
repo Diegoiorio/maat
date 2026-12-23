@@ -72,6 +72,7 @@ test('proposte: fuori dall\'ordine e dai file in comune; Tieni questa unisce e s
     const one = byTitle('Coupon');
     await f.send({ type: 'action', action: 'alt', project: repo, id: one.id });
     const two = byTitle('Coupon · proposta 2');
+    assert.ok(byTitle('Coupon · proposta 1'), 'anche la prima si chiama «proposta 1»');
     assert.ok(two, 'creata la seconda proposta');
     const term = f.terminals.find(t => t.creationOptions.name === 'Maat · Coupon · proposta 2');
     assert.ok(term && /^\/maat:change Coupon — /.test(term.creationOptions.shellArgs[0]), 'Claude avviato con la nota');

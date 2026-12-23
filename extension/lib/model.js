@@ -304,9 +304,11 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     const won = sib.find(x => x.st === 'merged');
     // da scegliere: fuori dall'ordine di unione finché non ne tieni una; superata: un'altra è stata unita
     t.altState = t.st === 'merged' || !sib.length ? null : won ? 'superseded' : 'choose';
-    t.supersededBy = won ? won.title : null;
+    t.supersededBy = won ? won.title.replace(/ · proposta \d+$/, '') + (won.altOf ? (won.title.match(/ · proposta \d+$/) || [''])[0] : ' · proposta 1') : null;
+    // la prima, accanto alle altre, si chiama anche lei «proposta 1»: nomi coerenti in tutte le viste
+    if (sib.length && !t.altOf && !/ · proposta \d+$/.test(t.title)) t.title += ' · proposta 1';
     if (t.altState === 'choose' && t.st === 'done') t.state = `Fatta · una di ${sib.length + 1} proposte, da scegliere`;
-    if (t.altState === 'superseded') t.state = `Superata: è stata unita «${won.title}»`;
+    if (t.altState === 'superseded') t.state = `Superata: è stata unita «${t.supersededBy}»`;
   }
   const links = overlaps(tasks);
   const ordered = mergeOrder(tasks);
