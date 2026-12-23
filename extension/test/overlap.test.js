@@ -13,6 +13,7 @@ const M = require('../lib/model');
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const last = f => f.posted.filter(m => m.type === 'model').pop().data;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const until = async (fn, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { try { if (await fn()) return; } catch { /* ancora no */ } await sleep(25); } };
 
 test('file in comune: avviso al primo cambio vero, non per quelli solo previsti, una volta sola', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ov-'));
@@ -48,7 +49,7 @@ test('file in comune: avviso al primo cambio vero, non per quelli solo previsti,
     answers.push('Metti in fila');
     await refresh();
     assert.deepStrictEqual(warned(), ['«Coupon» e «IVA» modificano lo stesso file: cart.js.']);
-    await sleep(100);
+    await until(async () => (await M.loadRegistry(repo)).tasks.find(t => t.id === iva.id).waitingFor);
     const reg = await M.loadRegistry(repo);
     assert.strictEqual(reg.tasks.find(t => t.id === iva.id).waitingFor, coupon.id, 'la più recente aspetta la più vecchia');
     await refresh();
@@ -60,7 +61,8 @@ test('file in comune: avviso al primo cambio vero, non per quelli solo previsti,
     fs.writeFileSync(path.join(sped.worktree, 'cart.js'), 'spedizione\n');
     answers.push('Avvisa Claude', 'Avvisa Claude');
     await refresh();
-    await sleep(100);
+    const sent = () => (f.terminals.find(t => t.creationOptions.name === 'Maat · Spedizione') || { sent: [] }).sent;
+    await until(() => sent().some(x => /^Nota da Maat Studio/.test(x)));
     const term = f.terminals.find(t => t.creationOptions.name === 'Maat · Spedizione');
     assert.ok(term.sent.some(x => /^Nota da Maat Studio: anche la task «(Coupon|IVA)»/.test(x)), `avviso nel terminale: ${JSON.stringify(term.sent)}`);
   } finally {
