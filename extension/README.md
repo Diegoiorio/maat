@@ -24,6 +24,9 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
   - i file toccati con le righe +/−, i commit, i test (con lo storico) e la cronologia.
 - **Più progetti insieme.** La pagina **Tutti i progetti** mostra la percentuale di ogni progetto, «Da fare per te» e
   l'attività recente.
+- **File in comune, subito.** Appena due task cambiano davvero lo stesso file arriva un avviso, non solo nella vista
+  Unioni: **Metti in fila** fa unire la più recente dopo l'altra, **Avvisa Claude** scrive alla più recente di tenere
+  piccole le modifiche a quel file.
 - **Unioni senza sorprese.** Il pannello segnala i file in comune tra le task, propone l'ordine di unione e lo simula
   senza toccare niente. Prima di unire mostra le righe e l'esito dei test.
 - **Notifiche** quando Claude aspetta te, quando una specifica è pronta e quando una task è fatta.

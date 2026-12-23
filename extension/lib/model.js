@@ -110,7 +110,7 @@ function overlaps(tasks) {
     const a = act[i], b = act[j];
     const fa = new Map(a.files.map(f => [f.file, f])), common = [];
     for (const f of b.files) if (fa.has(f.file)) common.push({ file: f.file, planned: fa.get(f.file).planned || f.planned });
-    if (common.length) res.push({ kind: 'overlap', a: a.id, b: b.id, files: common.map(c => c.file), planned: common.every(c => c.planned) });
+    if (common.length) res.push({ kind: 'overlap', a: a.id, b: b.id, files: common.map(c => c.file), real: common.filter(c => !c.planned).map(c => c.file), planned: common.every(c => c.planned) });
   }
   for (const t of tasks) if (t.waitingFor && tasks.some(x => x.id === t.waitingFor)) res.push({ kind: 'dep', a: t.waitingFor, b: t.id });
   return res;

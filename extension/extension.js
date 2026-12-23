@@ -20,6 +20,7 @@ let model = { projects: [], busy: null };
 const terminals = new Map(); // id task (o «d:<id bozza>») -> Terminal
 const lastKey = new Map();   // ultimo stato registrato nella cronologia, per task e bozze
 const lastSt = new Map();    // ultimo stato visto, per le notifiche
+const seenOverlaps = new Map(); // per progetto: sovrapposizioni vere già segnalate
 const idleWarned = new Set(); // task già segnalate come ferme
 const runningTests = new Set();
 let lastSim = 0, pollTimer = null, firstRefresh = true;
@@ -60,6 +61,38 @@ async function removeProject(repo) {
   const list = ctx.globalState.get(PROJECTS_KEY, []).filter(p => path.normalize(p).toLowerCase() !== path.normalize(repo).toLowerCase());
   await ctx.globalState.update(PROJECTS_KEY, list);
   await refresh({ simulate: true });
+}
+
+// Due task cominciano a modificare lo stesso file: si avvisa subito, non quando si arriva alle unioni.
+// Le sovrapposizioni solo «previste» dal piano non contano; ognuna si segnala una volta.
+async function warnOverlaps(p) {
+  const real = (p.links || []).filter(l => l.kind === 'overlap' && !l.planned);
+  const key = l => [l.a, l.b].sort().join('|') + ':' + [...(l.real || l.files)].sort().join(',');
+  const seen = seenOverlaps.get(p.repo);
+  seenOverlaps.set(p.repo, new Set(real.map(key)));
+  if (!seen || firstRefresh) return; // al primo giro si prende nota di quelle che ci sono già
+  if (!vscode.workspace.getConfiguration('maatStudio').get('notifications', true)) return;
+  for (const l of real.filter(x => !seen.has(key(x)))) {
+    const a = p.tasks.find(t => t.id === l.a), b = p.tasks.find(t => t.id === l.b);
+    if (!a || !b) continue;
+    const [older, newer] = (a.created || 0) <= (b.created || 0) ? [a, b] : [b, a];
+    const fl = l.real || l.files;
+    const files = fl.length > 3 ? `${fl.slice(0, 3).join(', ')} e altri ${fl.length - 3}` : fl.join(', ');
+    vscode.window.showWarningMessage(`«${older.title}» e «${newer.title}» modificano lo stesso file: ${files}.`, 'Metti in fila', 'Avvisa Claude', 'Vedi le unioni').then(async b2 => {
+      try {
+        if (b2 === 'Metti in fila') {
+          await A.setWaiting(p.repo, newer.id, older.id);
+          post({ type: 'toast', text: `«${newer.title}» si unirà dopo «${older.title}»` });
+          await refresh({ simulate: true });
+        } else if (b2 === 'Avvisa Claude') {
+          const term = alive(newer.id);
+          if (!term) { vscode.window.showInformationMessage(`La sessione di «${newer.title}» è chiusa: riprendila per avvisare Claude.`); return; }
+          term.sendText(`Nota da Maat Studio: anche la task «${older.title}» (ramo ${older.branch}) sta modificando ${files}. Tieni le modifiche a questi file piccole e mirate, così l'unione resta semplice.`, true);
+          await S.logEvent(p.repo, { type: 'answer', task: newer.id, title: newer.title, text: `Avvisato: file in comune con «${older.title}»` });
+        } else if (b2 === 'Vedi le unioni') await refresh({ select: { project: p.repo, view: 'merge' } });
+      } catch (e) { vscode.window.showErrorMessage(e.message); }
+    });
+  }
 }
 
 // Controllo dell'ambiente: Maat, git, claude, comando dei test. Solo letture.
@@ -171,6 +204,7 @@ async function doRefresh({ simulate = false, select = null } = {}) {
       }
       if (!doSim && prev) p.sim = prev.sim;
       await track(p);
+      await warnOverlaps(p);
       p.running = [...runningTests].filter(k => k.startsWith(p.repo + '|')).map(k => k.split('|')[1]);
       p.env = await envChecks(p).catch(e => { out.appendLine(`Controllo dell'ambiente: ${e.message}`); return []; });
       projects.push(p);
