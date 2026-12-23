@@ -177,7 +177,7 @@
     if (!it) return `<div class="nextmove calm-nm"><div class="nmk">Prossima mossa</div><div class="nmt">Niente da fare per te</div><div class="muted small">Claude lavora da solo: quando servi, arriva una notifica.</div></div>`;
     const why = { question: 'Claude è fermo finché non rispondi', dquestion: 'La specifica non va avanti senza le tue risposte', merge: 'È pronta: unirla libera la strada alle altre', dready: 'Rileggila e falla diventare una task', stop: 'La sessione è ferma', idle: 'Forse aspetta un permesso nel terminale', tests: 'I test sono rossi', dstop: 'La sessione è ferma', env: 'Senza Maat le task non avanzano di fase' }[it.kind] || '';
     return `<div class="nextmove k-${it.color}" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
-      <div class="nmk">Prossima mossa${items.length > 1 ? ` <span class="faint">· poi altre ${items.length - 1}</span>` : ''}</div>
+      <div class="nmk">Prossima mossa${items.length > 1 ? ` <span class="faint">· poi altre ${items.length - 1} · <a class="tlink" data-focus>una alla volta</a></span>` : ''}</div>
       <div class="nmt ell">${esc(it.title)}</div>
       <div class="small muted">${esc(why)}${it.since ? ` · da ${dur(Date.now() - it.since)}` : ''}</div>
       <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"` : `data-open="1"`}>${esc(it.btn)} →</button></div>`;
@@ -214,7 +214,7 @@
     const p = proj();
     let h;
     if (!p) {
-      h = `<div class="top"><h1>${view === 'inbox' ? 'Da fare per te' : 'Tutti i progetti'}</h1><span class="sub">${view === 'inbox' ? 'In ordine di urgenza, in tutti i progetti' : plural(projects().length, 'progetto', 'progetti')}</span><span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
+      h = `<div class="top"><h1>${view === 'inbox' ? 'Da fare per te' : view === 'focus' ? 'Una alla volta' : 'Tutti i progetti'}</h1><span class="sub">${view === 'focus' ? 'Le cose che aspettano te, in ordine: rispondi, unisci, poi passa alla prossima' : view === 'inbox' ? 'In ordine di urgenza, in tutti i progetti' : plural(projects().length, 'progetto', 'progetti')}</span><span id="busy">${data.busy ? `<span class="busy"><span class="spin"></span>${esc(data.busy)}</span>` : ''}</span><div class="spacer"></div>
         <button class="btn ghost" data-report${tipAttr('Resoconto', 'Cosa è stato unito oggi, cosa è fatto, al lavoro o in attesa, in un documento markdown da copiare.')}>≡ Resoconto</button><button class="btn ghost srch" data-palette${tipAttr('Cerca e comanda', 'Vai a una task, una specifica o un progetto, o lancia un comando. Premi ? per tutti i tasti rapidi.', 'Ctrl+K oppure /')}>⌕ Cerca <kbd>Ctrl K</kbd></button>${projects().length ? `<button class="btn primary" data-act="newSpec"${tipAttr('Nuova specifica', 'Scrivi cosa vuoi, con l\'aiuto della guida. Poi scegli: domande di Claude, brainstorming, o task subito.', 'Ctrl+Invio per avviare')}>+ Nuova specifica</button>` : ''}</div>`;
     } else {
       const nd = (p.drafts || []).filter(d => d.st !== 'task').length, ny = inboxItems(p.repo).length;
@@ -272,13 +272,41 @@
       ${running.map(t => `<div class="mini"><span class="dot s-${t.idleMin ? 'stop' : 'run'}"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${esc(PHASES[t.at])}</span>${bar(t.percent, 'sm')}</div>`).join('') || `<div class="muted small" style="margin-top:8px">${act.length ? 'Nessuna task al lavoro adesso.' : 'Nessuna task: crea una specifica.'}</div>`}
     </div>`;
   }
+  // «Una alla volta»: le cose che aspettano te, una per schermata, con quello che serve per sbrigarle lì.
+  let focusI = 0, focusDone = 0;
+  function focusView() {
+    const items = inboxItems();
+    if (!items.length) return `<div class="empty focus-end"><h2>${focusDone ? `Fatto: ${plural(focusDone, 'cosa sbrigata', 'cose sbrigate')}` : 'Niente che aspetti te'}</h2>Claude lavora da solo. Quando avrà bisogno di te arriva una notifica, e la trovi qui.<br><br><button class="btn primary" data-nav="home">Torna alla home</button></div>`;
+    focusI = Math.max(0, Math.min(focusI, items.length - 1));
+    const it = items[focusI];
+    const dots = `<div class="fdots">${items.map((x, n) => `<span class="fd k-${x.color} ${n === focusI ? 'on' : ''}" data-focus-go="${n}"${tipAttr(x.title, KIND_LABEL[x.kind])}></span>`).join('')}</div>`;
+    let body = '';
+    const t = it.task ? task(it.task) : null, d = it.draft ? draft(it.draft) : null;
+    if (it.kind === 'question' && t) body = answerForm('task', t);
+    else if (it.kind === 'dquestion' && d) body = answerForm('draft', d);
+    else if (it.kind === 'dready' && d) body = `<div class="md small-md fspec">${MD.render(d.spec || '')}</div><div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="draftToTask" data-id="${d.id}">Crea worktree e avvia /maat:change →</button><button class="btn" data-act="draftMore" data-id="${d.id}">Chiedi una modifica…</button></div>`;
+    else if (it.kind === 'merge' && t) {
+      const sim = (it.p.sim || {})[t.id] || {}, last = (t.testRuns || []).slice(-1)[0];
+      body = `<ul class="fcheck"><li class="${sim.kind === 'ok' ? 'ok' : sim.kind === 'ko' ? 'ko' : ''}">Simulazione su ${esc(t.base)}: ${esc(sim.text || 'in corso')}</li>
+        <li class="${last ? (last.ok ? 'ok' : 'ko') : ''}">${last ? `Test ${last.ok ? 'verdi' : 'rossi'}${last.passed != null ? ` · ${last.passed} passati` : ''} · ${ago(last.at)}` : 'Test non ancora eseguiti dal pannello'}</li>
+        <li>${plural(t.files.filter(f => !f.planned).length, 'file', 'file')} · <span class="c-green">+${t.adds || 0}</span> <span class="c-red">−${t.dels || 0}</span>${(t.outOfPlan || []).length ? ` · <span class="c-amber">${t.outOfPlan.length} fuori dal piano: ${t.outOfPlan.map(esc).join(', ')}</span>` : ''}</li></ul>
+        ${t.summary ? `<div class="md small-md">${MD.render(t.summary)}</div>` : ''}
+        <div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="merge" data-id="${t.id}">Unisci…</button><button class="btn" data-act="diff" data-id="${t.id}">Differenze</button></div>`;
+    } else body = `<div class="muted" style="margin-bottom:12px">${esc(it.text)}</div><div class="btnrow"><button class="btn primary" ${it.act ? `data-act="${it.act}" data-id="${it.task}"` : `data-focus-open`}>${esc(it.btn)}</button></div>`;
+    return `<div class="focus">${dots}
+      <div class="fhead"><span class="ikind k-${it.color}">${KIND_LABEL[it.kind]}</span><div class="grow"><h2>${esc(it.title)}</h2><div class="faint small">${esc(it.p.name)}${it.since ? ` · aspetta da ${dur(Date.now() - it.since)}` : ''}</div></div><span class="faint">${focusI + 1} di ${items.length}</span></div>
+      <div class="fbody">${body}</div>
+      <div class="fnav"><button class="btn small" data-focus-step="-1" ${focusI ? '' : 'disabled'}>← Precedente</button><span class="grow"></span><span class="faint small">← → per spostarti · Esc per uscire</span><button class="btn small" data-focus-step="1" ${focusI < items.length - 1 ? '' : 'disabled'}>Salta →</button></div></div>`;
+  }
+  function openFocus() { focusI = 0; focusDone = 0; selProject = '*'; view = 'focus'; render(); }
   function inboxView() {
     const items = inboxItems();
     if (!items.length) return `<div class="empty"><h2>Tutto a posto</h2>Nessuna domanda, nessuna task ferma, niente da unire. Quando Claude avrà bisogno di te, comparirà qui e in una notifica di VS Code.</div>`;
     const stopped = items.filter(x => (x.kind === 'stop' && x.act === 'resume') || x.kind === 'dstop').length;
     const resume = stopped > 1 ? `<div class="info" style="margin-top:14px;display:flex;align-items:center;gap:10px"><span class="grow">${stopped} sessioni di Claude sono chiuse (per esempio dopo un riavvio di VS Code).</span><button class="btn small primary" data-resume-all${tipAttr('Riprendi tutte', 'Riapre ogni sessione chiusa nel suo terminale, con la conversazione di prima.')}>▶ Riprendi tutte</button></div>` : '';
     const groups = [['Domande per te', items.filter(x => x.color === 'amber')], ['Pronte', items.filter(x => x.color === 'green')], ['Ferme o con problemi', items.filter(x => x.color === 'red')]];
-    return resume + groups.filter(g => g[1].length).map(([h, l]) => `<div class="panel" style="margin-top:14px"><h4>${h} · ${l.length}</h4>${l.map(it => inboxRow(it, true)).join('')}</div>`).join('');
+    const start = `<div class="focus-cta"><div class="grow"><b>${plural(items.length, 'cosa aspetta', 'cose aspettano')} te.</b> <span class="muted">Sbrigale una alla volta, senza cambiare schermata.</span></div><button class="btn primary" data-focus>▶ Una alla volta <kbd>Spazio</kbd></button></div>`;
+    return start + resume + groups.filter(g => g[1].length).map(([h, l]) => `<div class="panel" style="margin-top:14px"><h4>${h} · ${l.length}</h4>${l.map(it => inboxRow(it, true)).join('')}</div>`).join('');
   }
 
   // ---------- Panoramica di un progetto ----------
@@ -774,8 +802,9 @@
   function render() {
     if (!data) return;
     if (selProject !== '*' && !proj()) selProject = '*';
+    if (view === 'focus') selProject = '*'; // la fila è di tutti i progetti
     const p = proj();
-    if (!p && !['home', 'inbox'].includes(view)) view = 'home';
+    if (!p && !['home', 'inbox', 'focus'].includes(view)) view = 'home';
     if (p && ['home', 'inbox'].includes(view)) view = 'overview';
     if (selTask && !task(selTask)) selTask = null;
     if (view === 'draft' && !(selDraft && draft(selDraft))) view = 'specs';
@@ -788,7 +817,7 @@
     app.classList.toggle('nodetail', !withDetail);
     side(); header();
     let main = '';
-    if (!p) main = view === 'inbox' ? inboxView() : homeView();
+    if (!p) main = view === 'inbox' ? inboxView() : view === 'focus' ? focusView() : homeView();
     else if (view === 'overview') main = overviewView(p);
     else if (view === 'specs') main = specsView(p);
     else if (view === 'studio') main = studioView(p);
@@ -946,6 +975,10 @@
     const T = e.target;
     touch();
     if (T.closest('[data-away-ok]')) { awayFrom = awayTo = null; persist(); return render(); }
+    if (T.closest('[data-focus]')) return openFocus();
+    const fs = T.closest('[data-focus-step]'); if (fs) { focusI += Number(fs.dataset.focusStep); return rerenderDetailOrMain(); }
+    const fg = T.closest('[data-focus-go]'); if (fg) { focusI = Number(fg.dataset.focusGo); return rerenderDetailOrMain(); }
+    if (T.closest('[data-focus-open]')) { const it = inboxItems()[focusI]; if (it) { selProject = it.p.repo; if (it.task) { selTask = it.task; view = 'flow'; } else if (it.draft) { selDraft = it.draft; view = 'draft'; } else view = 'overview'; return render(); } }
     const nav = T.closest('[data-nav]'); if (nav) { selProject = '*'; view = nav.dataset.nav; return render(); }
     const tb = T.closest('#tabs button'); if (tb) { view = tb.dataset.v; if (view !== 'studio') studio = null; return render(); }
     const dt = T.closest('[data-dtab]'); if (dt && !dt.disabled) { dtab = dt.dataset.dtab; document.getElementById('detail').__force = true; return render(); }
@@ -1070,7 +1103,7 @@
     else if (m.type === 'draftSaved') { if (studio && (studio.tmp === m.tmp || studio.id === m.id)) { studio.id = m.id; persist(); } }
     else if (m.type === 'newSpec') newStudio();
     else if (m.type === 'toast') toast(m.text);
-    else if (m.type === 'answersSent') { delete forms[m.key]; clearTimeout(sending[m.key]); delete sending[m.key]; persist(); rerenderMain(); }
+    else if (m.type === 'answersSent') { if (view === 'focus') focusDone++; delete forms[m.key]; clearTimeout(sending[m.key]); delete sending[m.key]; persist(); rerenderMain(); }
   });
   // ---------- tavolozza dei comandi (Ctrl+K o /) e tasti rapidi ----------
   const goTo = o => { if (o.project) selProject = o.project; if (o.task !== undefined) selTask = o.task; if (o.draft !== undefined) selDraft = o.draft; if (o.view) view = o.view; if (o.dtab) dtab = o.dtab; document.getElementById('main').__force = true; render(); };
@@ -1080,6 +1113,7 @@
     const stopped = ps.reduce((n, p) => n + p.tasks.filter(t => t.st === 'stop' && !t.alive && t.worktree).length + (p.drafts || []).filter(d => d.st === 'stop').length, 0);
     items.push({ g: 'Azioni', label: 'Nuova specifica', hint: 'n', icon: '+', run: () => { if (!proj() && ps.length) selProject = ps[0].repo; newStudio(); } });
     items.push({ g: 'Azioni', label: 'Da fare per te', hint: 'i', icon: '!', run: () => goTo({ project: '*', view: 'inbox' }) });
+    items.push({ g: 'Azioni', label: 'Una alla volta', sub: 'le cose che aspettano te, in fila, da sbrigare lì', hint: 'Spazio', icon: '▶', run: openFocus });
     items.push({ g: 'Azioni', label: 'Tutti i progetti', hint: 'h', icon: '⌂', run: () => goTo({ project: '*', view: 'home' }) });
     if (stopped) items.push({ g: 'Azioni', label: `Riprendi tutte le sessioni chiuse (${stopped})`, icon: '▶', run: () => send('action', { action: 'resumeAll', project: '' }) });
     items.push({ g: 'Azioni', label: 'Resoconto della giornata', sub: 'unite, fatte, al lavoro, in attesa: in markdown', icon: '≡', run: () => send('action', { action: 'report', project: proj() ? proj().repo : '' }) });
@@ -1149,7 +1183,7 @@
   function pickPalette(n) { const x = pal && pal.shown[n]; closePalette(); if (x) x.it.run(); }
   function closePalette() { document.getElementById('modal').innerHTML = ''; pal = null; }
   function helpKeys() {
-    const K = [['Ctrl+K oppure /', 'Cerca e comanda: task, specifiche, progetti, azioni'], ['n', 'Nuova specifica'], ['i', 'Da fare per te'], ['h', 'Tutti i progetti'], ['j / k', 'Task successiva / precedente'], ['t', 'Terminale di Claude della task scelta'], ['d', 'Differenze della task scelta'], ['1 … 6', 'Schede del progetto'], ['Ctrl+Invio', 'Invia le risposte · avvia la specifica'], ['Esc', 'Chiude'], ['?', 'Questa guida']];
+    const K = [['Ctrl+K oppure /', 'Cerca e comanda: task, specifiche, progetti, azioni'], ['n', 'Nuova specifica'], ['Spazio', 'Una alla volta: le cose da fare, in fila'], ['i', 'Da fare per te'], ['h', 'Tutti i progetti'], ['j / k', 'Task successiva / precedente'], ['t', 'Terminale di Claude della task scelta'], ['d', 'Differenze della task scelta'], ['1 … 6', 'Schede del progetto'], ['Ctrl+Invio', 'Invia le risposte · avvia la specifica'], ['Esc', 'Chiude'], ['?', 'Questa guida']];
     const el = document.getElementById('modal');
     el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>Tasti rapidi</h3><table class="keys">${K.map(([k, v]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(v)}</td></tr>`).join('')}</table><div class="end"><button class="btn primary" data-modal="ok">Ho capito</button></div></div></div>`;
     el.onclick = e => { if (e.target.closest('[data-modal]') || e.target.classList.contains('modal-bg')) el.innerHTML = ''; };
@@ -1169,6 +1203,9 @@
     const p = proj();
     const go = k => { e.preventDefault(); k(); };
     if (e.key === '/') return go(openPalette);
+    if (view === 'focus' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) return go(() => { focusI += e.key === 'ArrowRight' ? 1 : -1; rerenderDetailOrMain(); });
+    if (view === 'focus' && e.key === 'Escape') return go(() => goTo({ project: '*', view: 'home' }));
+    if (e.key === ' ' && view !== 'focus') return go(openFocus);
     if (e.key === '?') return go(helpKeys);
     if (e.key === 'n') return go(() => { if (!p && projects().length) selProject = projects()[0].repo; newStudio(); });
     if (e.key === 'i') return go(() => goTo({ project: '*', view: 'inbox' }));

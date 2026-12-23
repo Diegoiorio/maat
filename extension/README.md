@@ -36,10 +36,13 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
   quando era ferma. In cima, il totale del lavoro, il totale dell'attesa e l'attesa più lunga.
 - **Mentre eri via.** Se il pannello resta nascosto o fermo per più di 10 minuti, al ritorno la home riassume cosa è
   successo nel frattempo: domande nuove, task fatte, test rossi, specifiche pronte. Quello già sistemato è in grigio.
+- **Una alla volta.** Premi Spazio: le cose che aspettano te arrivano in fila, una per schermata, con quello che
+  serve per sbrigarle lì (il modulo delle risposte, i controlli prima di unire, la specifica da approvare). ← → per
+  spostarti, Esc per uscire.
 - **Prossima mossa.** In cima alla home, la cosa più utile da fare adesso: rispondere, unire, riprendere.
 - **Resoconto.** Un markdown della giornata, per una riunione o un passaggio di consegne: unite, da unire, al lavoro,
   domande aperte, specifiche e tempo.
-- **Ricerca e tasti.** Ctrl+K (o `/`) cerca tra azioni, task, specifiche e progetti. `n` nuova specifica, `i` da fare
+- **Ricerca e tasti.** Ctrl+K (o `/`) cerca tra azioni, task, specifiche e progetti. `Spazio` una alla volta, `n` nuova specifica, `i` da fare
   per te, `h` home, `j`/`k` task successiva e precedente, `t` terminale, `d` differenze, `1`–`6` schede, `?` l'elenco.
 - **Regole del progetto.** Scritte una volta nella scheda Specifiche, finiscono in fondo a ogni specifica: per esempio
   «i test si scrivono con vitest» o «non toccare legacy/».
