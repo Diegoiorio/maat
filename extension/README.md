@@ -50,11 +50,17 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
   danno l'avviso dei file in comune fra loro.
   «✦ Fatti consigliare» apre una sessione di Claude che legge le differenze di ogni proposta, in sola lettura, e
   scrive quale consiglia e perché: il verdetto compare sopra le schede, con la proposta consigliata evidenziata.
-- **Parla invece di scrivere.** Il pulsante 🎙 («Parla», «Rispondi a voce», «Dilla a voce») in «Scrivi a Claude», nelle
-  risposte alle domande e nelle bozze apre la sessione di Claude con il cursore pronto: lì funziona il microfono di
-  Claude Code (`/voice`), tieni premuto Spazio e parla. Se il microfono è spento, Maat Studio offre di accenderlo
-  (`/voice hold`). Serve l'accesso con l'account claude.ai; la lingua della dettatura è quella di `language`.
-  Nei campi della specifica, dove una sessione non c'è ancora, «Win+H per dettare» ricorda la dettatura di Windows.
+- **Voce, con il microfono di Claude.** Clicca in un qualunque campo di testo: nell'angolo compare 🎙. Si apre (o si
+  riusa) la sessione «Maat · Microfono di Claude»: tieni premuto Spazio e parla; al rilascio il testo va nel campo,
+  in coda a quello che c'è, e puoi continuare con altre frasi. La sessione ha un aggancio (hook `UserPromptSubmit`)
+  che passa il testo a Maat Studio e blocca il messaggio: il modello non lo legge e non risponde. Il campo che riceve
+  è evidenziato; «Detti in…» nella barra di stato smette. In alternativa, impostazione `maatStudio.dictation` =
+  `vscode`: la dettatura di VS Code (sul PC) in un editor accanto. Serve l'accesso con l'account claude.ai.
+- **Parla con Claude e Racconta a voce.** «Parla», «Rispondi a voce» e «Dilla a voce» portano nella sessione di Claude
+  della task o della bozza, con il microfono acceso. «Racconta a voce», in Nuova specifica, apre una sessione che ti
+  ascolta e poi fa le domande e scrive la specifica.
+- **Un unico testo o per sezioni.** In Nuova specifica scegli se scrivere (o dettare) tutto in un testo solo o per
+  sezioni guidate; Maat Studio ricorda l'ultima scelta.
 - **Prossima mossa.** In cima alla home, la cosa più utile da fare adesso: rispondere, unire, riprendere.
 - **Resoconto.** Un markdown della giornata, per una riunione o un passaggio di consegne: unite, da unire, al lavoro,
   domande aperte, specifiche e tempo.

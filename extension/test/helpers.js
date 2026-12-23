@@ -53,7 +53,7 @@ function fakeVscode(repo, answers) {
       workspaceFolders: [{ uri: Uri.file(repo) }],
       textDocuments: [],
       openTextDocument: async o => mkDoc(String((o && o.content) || '')),
-      getConfiguration: () => ({ get: (k, d) => k === 'claudePath' ? 'claude-finto' : d }),
+      getConfiguration: () => ({ get: (k, d) => k === 'claudePath' ? 'claude-finto' : k in vscode._config ? vscode._config[k] : d }),
       registerTextDocumentContentProvider: () => ({ dispose() {} }),
       createFileSystemWatcher: () => ({ onDidChange() {}, onDidCreate() {}, dispose() {} }),
       onDidChangeWorkspaceFolders: () => ({ dispose() {} }),
@@ -65,7 +65,7 @@ function fakeVscode(repo, answers) {
     } },
     extensions: { getExtension: () => undefined },
     env: { openExternal: async u => executed.push(['openExternal', u.toString()]), clipboard: { writeText: async t => executed.push(['clipboard', t]) } },
-    _cmds: {},
+    _cmds: {}, _config: {},
   };
   return { vscode, posted, terminals, executed, shown, send: m => onMsg(m) };
 }

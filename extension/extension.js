@@ -117,10 +117,10 @@ function claudeExecutable() {
   return process.platform === 'win32' ? 'claude.exe' : 'claude';
 }
 
-function openTerminal(key, name, cwd, args) {
+function openTerminal(key, name, cwd, args, env = {}) {
   const term = vscode.window.createTerminal({
     name, cwd, shellPath: claudeExecutable(), shellArgs: args,
-    env: { MAAT_STUDIO_TASK: key }, iconPath: new vscode.ThemeIcon('hubot'), isTransient: false,
+    env: { MAAT_STUDIO_TASK: key, ...env }, iconPath: new vscode.ThemeIcon('hubot'), isTransient: false,
   });
   terminals.set(key, term);
   term.show();
@@ -193,6 +193,8 @@ async function voice(project, a) {
 // Si apre un editor accanto con il testo del campo, si avvia la dettatura; «Inserisci» rimanda il testo al campo.
 let dictation = null, dictItem = null;
 async function dictate(a) {
+  const engine = vscode.workspace.getConfiguration('maatStudio').get('dictation', 'claude');
+  if (engine !== 'vscode') return claudeDictate(a);
   if (dictation) await finishDictation(false);
   const label = String(a.label || 'Testo').slice(0, 60);
   const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: String(a.text || '') });
@@ -228,6 +230,92 @@ async function finishDictation(insert) {
   if (panel) panel.reveal(undefined, false);
   post({ type: 'dictated', sel: d.sel, text });
 }
+
+// Microfono di Claude nei campi: una sessione di Claude dedicata, «Microfono di Claude», con il microfono acceso e un
+// aggancio (hook UserPromptSubmit) che intercetta ogni messaggio dettato: lo scrive in un file e lo blocca, così il
+// modello non lo riceve (niente token, nessuna risposta). Maat Studio legge il file e mette il testo nel campo scelto.
+const VOICE_KEY = 'voice-mic';
+let micTarget = null, micItem = null, micWatching = '';
+function voiceDir() { return process.env.MAAT_STUDIO_VOICE_DIR || path.join(require('os').tmpdir(), 'maat-studio-voce'); }
+const HOOK_REASON = 'Testo inviato a Maat Studio';
+function hookOutput() { return JSON.stringify({ decision: 'block', reason: HOOK_REASON, hookSpecificOutput: { hookEventName: 'UserPromptSubmit', suppressOriginalPrompt: true } }); }
+function writeVoiceFiles() {
+  const dir = voiceDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const out = path.join(dir, 'detto.json');
+  let command, shell;
+  if (process.platform === 'win32') {
+    // I byte di stdin così come arrivano (UTF-8): niente conversioni della console, gli accenti restano.
+    const ps1 = path.join(dir, 'aggancio.ps1');
+    fs.writeFileSync(ps1, [
+      '$in = [Console]::OpenStandardInput()',
+      '$ms = New-Object System.IO.MemoryStream',
+      '$in.CopyTo($ms)',
+      '$out = $env:MAAT_STUDIO_VOICE_OUT',
+      'if ($out) { [System.IO.File]::WriteAllBytes($out + ".tmp", $ms.ToArray()); Move-Item -LiteralPath ($out + ".tmp") -Destination $out -Force }',
+      `[Console]::Out.Write('${hookOutput().replace(/'/g, "''")}')`,
+      '',
+    ].join('\r\n'));
+    command = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${ps1}"`;
+    shell = 'powershell';
+  } else {
+    const sh = path.join(dir, 'aggancio.sh');
+    fs.writeFileSync(sh, `#!/bin/sh\ncat > "$MAAT_STUDIO_VOICE_OUT.tmp" && mv -f "$MAAT_STUDIO_VOICE_OUT.tmp" "$MAAT_STUDIO_VOICE_OUT"\nprintf '%s' '${hookOutput()}'\n`, { mode: 0o755 });
+    command = `sh "${sh}"`;
+    shell = 'bash';
+  }
+  const settings = path.join(dir, 'impostazioni.json');
+  S.writeJson(settings, {
+    voice: { enabled: true, mode: 'hold', autoSubmit: true },
+    hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', shell, command, timeout: 15 }] }] },
+  });
+  return { dir, out, settings };
+}
+function micArgs(settings) { return ['--settings', settings, '--setting-sources', 'user', '--strict-mcp-config', '--no-session-persistence']; }
+
+function readSaid(out) {
+  let raw; try { raw = fs.readFileSync(out, 'utf8'); } catch { return null; }
+  try { fs.unlinkSync(out); } catch { /* già tolto */ }
+  try { const j = JSON.parse(raw.replace(/^\uFEFF/, '')); return typeof j.prompt === 'string' ? j.prompt.trim() : null; } catch { return null; }
+}
+function onSaid(out) {
+  const text = readSaid(out);
+  if (!text) return;
+  if (micTarget) {
+    if (panel) panel.reveal(undefined, true);
+    post({ type: 'dictated', sel: micTarget.sel, text, append: true });
+  } else {
+    vscode.env.clipboard.writeText(text);
+    post({ type: 'toast', text: `Detto: «${text.slice(0, 60)}» (copiato negli appunti: scegli un campo con 🎙)`, ms: 6000 });
+  }
+}
+function watchSaid(out) {
+  if (micWatching === out) return;
+  if (micWatching) fs.unwatchFile(micWatching);
+  micWatching = out;
+  fs.watchFile(out, { interval: 150 }, cur => { if (cur.size > 0) onSaid(out); });
+}
+function stopWatchSaid() { if (micWatching) { fs.unwatchFile(micWatching); micWatching = ''; } }
+
+async function claudeDictate(a) {
+  const label = String(a.label || 'Testo').slice(0, 60);
+  const files = writeVoiceFiles();
+  watchSaid(files.out);
+  micTarget = { sel: a.sel, label };
+  let term = alive(VOICE_KEY), fresh = false;
+  if (!term) {
+    const p = findProject(a.project) || model.projects[0];
+    const cwd = p ? p.repo : (vscode.workspace.workspaceFolders || [])[0] ? vscode.workspace.workspaceFolders[0].uri.fsPath : require('os').homedir();
+    term = openTerminal(VOICE_KEY, 'Maat · Microfono di Claude', cwd, micArgs(files.settings), { MAAT_STUDIO_VOICE_OUT: files.out });
+    fresh = true;
+  }
+  term.show(false);
+  if (!micItem) { micItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100); micItem.command = 'maatStudio.micStop'; }
+  micItem.text = `$(mic) Detti in «${label}»`; micItem.tooltip = 'Il microfono di Claude scrive in questo campo. Clic: smetti.'; micItem.show();
+  post({ type: 'micTarget', sel: a.sel, label });
+  post({ type: 'toast', text: `${fresh ? 'Avvio il microfono di Claude… ' : ''}Nel terminale tieni premuto Spazio e parla: il testo va in «${label}».`, ms: 9000 });
+}
+function micStop() { micTarget = null; if (micItem) micItem.hide(); post({ type: 'micTarget', sel: null }); }
 
 // «Racconta a voce»: la specifica nasce da un racconto al microfono di Claude, nella sessione della bozza.
 const VOICE_BRIEF = 'La richiesta te la racconto a voce, nel terminale. Prima di leggere il codice aspetta il mio racconto: rispondi solo «Ti ascolto: raccontami cosa vuoi.» e fermati. Quando ho parlato, procedi come sempre: domande, poi la specifica. Il racconto è dettato: ignora ripetizioni ed esitazioni e chiedimi conferma dei termini tecnici che sembrano trascritti male.';
@@ -964,6 +1052,8 @@ function activate(context) {
     vscode.commands.registerCommand('maatStudio.addProject', () => addProject().catch(showError)),
     vscode.commands.registerCommand('maatStudio.removeProject', it => it && it.repo && removeProject(it.repo)),
     vscode.commands.registerCommand('maatStudio.dictationDone', () => finishDictation(true)),
+    vscode.commands.registerCommand('maatStudio.micStop', () => micStop()),
+    { dispose: stopWatchSaid },
     vscode.commands.registerCommand('maatStudio.refresh', () => refresh({ simulate: true })),
     vscode.window.onDidCloseTerminal(term => { for (const [id, t] of terminals) if (t === term) { terminals.delete(id); refresh(); } }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => refresh({ simulate: true })),
@@ -980,4 +1070,4 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, _voice: { writeVoiceFiles, micArgs, hookOutput } };

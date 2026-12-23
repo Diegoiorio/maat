@@ -43,7 +43,8 @@
   let view = saved.view || 'home', selProject = saved.selProject || '*', selTask = saved.selTask || null, selDraft = saved.selDraft || null, dtab = saved.dtab || 'summary';
   let studio = saved.studio || null;           // editor della specifica aperto
   let actFilter = 'all';
-  let tasksFilter = saved.tasksFilter || 'active'; // lista delle task di tutti i progetti
+  let tasksFilter = saved.tasksFilter || 'active';
+  let prefKind = saved.prefKind === 'free' ? 'free' : 'guided'; // come scrivere le nuove specifiche: l'ultima scelta // lista delle task di tutti i progetti
   const forms = saved.forms || {};             // risposte in corso, per «task:<id>» o «draft:<id>»
   const files = {};                            // file tracciati per progetto, per il campo «Dove»
   let hits = [];
@@ -67,7 +68,7 @@
   let awayFrom = saved.awayFrom || (saved.lastActive && Date.now() - saved.lastActive > AWAY_MIN ? saved.lastActive : null);
   let awayTo = saved.awayTo || (awayFrom ? Date.now() : null); // il riassunto si ferma al ritorno
   let hiddenAt = null;
-  const persist = () => vscode.setState({ view, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo, tasksFilter });
+  const persist = () => vscode.setState({ view, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo, tasksFilter, prefKind });
   const touch = () => { const n = Date.now(); if (n - lastActive > 30000) { lastActive = n; persist(); } else lastActive = n; };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
@@ -642,7 +643,7 @@
     const p = proj() || projects()[0];
     if (!p) return;
     selProject = p.repo;
-    studio = { id: null, tmp: 'n' + Date.now(), kind: how === 'free' ? 'free' : 'guided', fields: { criteria: [''], delicate: [] }, free: '', depth: how === 'brainstorm' ? 'deep' : 'medium', depthTouched: false, mode: 'change', start: 'go', how: how === 'brainstorm' ? 'brainstorm' : null, focus: how === 'free' ? 'free' : 'title' };
+    studio = { id: null, tmp: 'n' + Date.now(), kind: how === 'free' ? 'free' : how === 'guided' ? 'guided' : prefKind, fields: { criteria: [''], delicate: [] }, free: '', depth: how === 'brainstorm' ? 'deep' : 'medium', depthTouched: false, mode: 'change', start: 'go', how: how === 'brainstorm' ? 'brainstorm' : null, focus: how === 'free' ? 'free' : 'title' };
     view = 'studio'; selDraft = null; hits = [];
     send('files', { project: p.repo });
     render();
@@ -688,7 +689,7 @@
       <div class="seditor">
         <div class="shead"><h2>${s.id ? 'Modifica la specifica' : 'Nuova specifica'} <span class="faint">in ${esc(p.name)}</span></h2>
           <button class="btn small ${s.preview ? 'on' : ''}" data-spreview${tipAttr('Anteprima', 'Il testo esatto che riceverà Claude, composto dai campi.')}>${s.preview ? '✎ Torna a scrivere' : '◉ Anteprima'}</button>
-          <div class="seg"><button class="${s.kind === 'guided' ? 'on' : ''}" data-kind="guided"${tipAttr('Con la guida', 'Un campo per ogni parte di una buona specifica.')}>Con la guida</button><button class="${s.kind === 'free' ? 'on' : ''}" data-kind="free"${tipAttr('Testo libero', 'Tutto in un testo. Il controllo di qualità resta attivo.')}>Testo libero</button></div></div>
+          <div class="seg"><button class="${s.kind === 'free' ? 'on' : ''}" data-kind="free"${tipAttr('Un unico testo', 'Scrivi o detta tutto di seguito, come un solo prompt: Claude lo riceve così com\'è. Il controllo di qualità resta attivo. Maat Studio ricorda la scelta per le prossime specifiche.')}>Un unico testo</button><button class="${s.kind === 'guided' ? 'on' : ''}" data-kind="guided"${tipAttr('Per sezioni', 'Un campo per ogni parte di una buona specifica: obiettivo, comportamento, criteri, fuori ambito. Passando a «Un unico testo» le sezioni scritte diventano un testo solo.')}>Per sezioni</button></div></div>
         ${s.kind === 'guided' ? `<div class="chips tpl"><span class="faint small">Parti da un modello:</span>${tpl}<span class="grow"></span>${dict}</div>` : ''}
         ${s.preview ? `<div class="info small" style="margin-bottom:10px">Questo è il testo che riceve Claude. Le domande e la specifica completa partono da qui.</div><div class="panel md specprev">${MD.render(Q.compose(s, { depth: s.depth, mode: how === 'brainstorm' ? 'brainstorm' : 'questions', rules: p.rules }))}</div>` : `<div class="fields">${editor}</div>`}
       </div>
@@ -942,6 +943,7 @@
     if (view === 'flow') requestAnimationFrame(drawLinks);
     if (studio && studio.focus && view === 'studio') { const el = document.querySelector(`[data-f="${studio.focus}"]`); studio.focus = null; if (el) { el.focus(); autoGrow(el); } }
     document.querySelectorAll('textarea').forEach(autoGrow);
+    markMic();
   }
   function autoGrow(el) { if (el.tagName !== 'TEXTAREA' || el.classList.contains('big-ta')) return; el.style.height = 'auto'; el.style.height = Math.min(600, el.scrollHeight + 2) + 'px'; }
   function toast(text, ms) { const t = document.getElementById('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), ms || 2600); }
@@ -954,7 +956,9 @@
     clearTimeout(saveTimer);
     const p = proj();
     if (!p || !studio) return;
-    const go = () => send('saveDraft', { project: p.repo, tmp: studio.tmp, draft: { id: studio.id || undefined, kind: studio.kind, fields: studio.fields, free: studio.free, depth: studio.depth } });
+    // Si salva la specifica di adesso, anche se nel frattempo l'editor si chiude; una nuova ancora vuota non diventa bozza.
+    const st = studio;
+    const go = () => { if (!st.id && !Q.fullText(st).trim()) return; send('saveDraft', { project: p.repo, tmp: st.tmp, draft: { id: st.id || undefined, kind: st.kind, fields: st.fields, free: st.free, depth: st.depth } }); };
     if (immediate) go(); else saveTimer = setTimeout(go, 700);
     clearTimeout(predictTimer);
     predictTimer = setTimeout(() => send('predict', { project: p.repo, request: Q.fullText(studio) }), 400);
@@ -1033,15 +1037,20 @@
   fab.addEventListener('mousedown', e => e.preventDefault()); // il cursore resta nel campo
   fab.addEventListener('click', () => {
     const t = fabFor && dictTarget(fabFor); if (!t) return;
-    send('action', { action: 'dictate', project: '', arg: { sel: t.sel, label: t.label, text: fabFor.value } });
+    send('action', { action: 'dictate', project: '', arg: { sel: t.sel, label: t.label, text: fabFor.value, project: selProject !== '*' ? selProject : (proj() ? proj().repo : '') } });
   });
   function dictated(m) {
     const el = document.querySelector(m.sel);
     if (!el) { toast('Il campo non c\'è più: il testo dettato è negli appunti', 5000); send('action', { action: 'copy', project: '', arg: { text: m.text } }); return; }
-    el.value = m.text; el.dispatchEvent(new Event('input', { bubbles: true })); el.focus();
+    el.value = m.append && el.value.trim() ? el.value.replace(/\s*$/, el.tagName === 'TEXTAREA' ? '\n' : ' ') + m.text : m.text;
+    el.dispatchEvent(new Event('input', { bubbles: true })); el.focus();
+    el.classList.add('just-dictated'); setTimeout(() => el.classList.remove('just-dictated'), 900);
     el.selectionStart = el.selectionEnd = el.value.length;
-    toast('Testo dettato inserito');
+    toast(m.append ? 'Aggiunto: continua a parlare, o scegli un altro campo' : 'Testo dettato inserito');
   }
+  // Il campo che riceve il microfono di Claude resta segnato, anche dopo che il pannello si ridisegna.
+  let micSel = null;
+  function markMic() { document.querySelectorAll('.mic-target').forEach(e => e.classList.remove('mic-target')); const el = micSel && document.querySelector(micSel); if (el) el.classList.add('mic-target'); }
 
   // ---------- eventi ----------
   document.addEventListener('input', e => {
@@ -1141,7 +1150,7 @@
     const fl = T.closest('[data-filter]'); if (fl) { actFilter = fl.dataset.filter; return render(); }
     // studio
     if (studio && view === 'studio') {
-      const k = T.closest('[data-kind]'); if (k) { if (k.dataset.kind === 'free' && studio.kind !== 'free' && !studio.free.trim()) studio.free = Q.compose({ kind: 'guided', fields: { ...studio.fields, title: '' } }).replace(/^# .*\n\n?/, '').replace(/^# Senza titolo\n\n?/, ''); studio.kind = k.dataset.kind; studioChanged(); return rerenderMain(); }
+      const k = T.closest('[data-kind]'); if (k) { if (k.dataset.kind === 'free' && studio.kind !== 'free' && !studio.free.trim()) studio.free = Q.compose({ kind: 'guided', fields: { ...studio.fields, title: '' } }).replace(/^# .*\n\n?/, '').replace(/^# Senza titolo\n\n?/, ''); studio.kind = prefKind = k.dataset.kind; studioChanged(); return rerenderMain(); }
       const tp = T.closest('[data-tpl]'); if (tp) return applyTemplate(tp.dataset.tpl);
       const dp = T.closest('[data-depth]'); if (dp) { studio.depth = dp.dataset.depth; studio.depthTouched = true; studioChanged(); return rerenderMain(); }
       const hw = T.closest('[data-how]'); if (hw && !hw.closest('.spec-cta')) { studio.how = hw.dataset.how; if (studio.how === 'brainstorm' && !studio.depthTouched) studio.depth = 'deep'; persist(); return rerenderMain(); }
@@ -1263,6 +1272,7 @@
     else if (m.type === 'newSpec') newStudio();
     else if (m.type === 'toast') toast(m.text, m.ms);
     else if (m.type === 'dictated') dictated(m);
+    else if (m.type === 'micTarget') { micSel = m.sel; markMic(); }
     else if (m.type === 'answersSent') { if (view === 'focus') focusDone++; delete forms[m.key]; clearTimeout(sending[m.key]); delete sending[m.key]; persist(); rerenderMain(); }
   });
   // ---------- tavolozza dei comandi (Ctrl+K o /) e tasti rapidi ----------

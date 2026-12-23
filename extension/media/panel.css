@@ -249,6 +249,9 @@ svg.links path { fill: none; stroke-width: 2; }
 .dict:hover { color: var(--cyan); border-color: var(--cyan); }
 .dfab { position: fixed; z-index: 50; display: none; width: 24px; height: 22px; padding: 0; border-radius: 6px; border: 1px solid var(--line); background: var(--bg3); color: var(--muted); cursor: pointer; align-items: center; justify-content: center; }
 .dfab.on { display: inline-flex; }
+textarea.mic-target, input.mic-target { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(57,197,207,.18); }
+.just-dictated { animation: dictflash .9s ease-out; }
+@keyframes dictflash { from { background: rgba(57,197,207,.22); } to { background: var(--bg); } }
 .dfab:hover, .dfab:focus-visible { color: var(--cyan); border-color: var(--cyan); }
 .voice-start { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; margin-bottom: 12px; padding: 10px 12px; border-color: rgba(57,197,207,.45); }
 .voice-start .i { width: 18px; height: 18px; color: var(--cyan); }
