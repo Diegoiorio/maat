@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ss-'));
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ss-')));
 process.env.MAAT_STUDIO_CLAUDE_PROJECTS = path.join(root, 'projects');
 const SS = require('../lib/sessions');
 

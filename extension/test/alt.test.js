@@ -17,7 +17,7 @@ const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }
 const last = f => f.posted.filter(m => m.type === 'model').pop().data;
 
 function newRepo(tag) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), `maat-studio-${tag}-`));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `maat-studio-${tag}-`)));
   const repo = path.join(root, 'negozio');
   fs.mkdirSync(repo);
   sh(root, 'init', '-q', '-b', 'main', repo);
@@ -138,7 +138,7 @@ test('proposte: fuori dall\'ordine e dai file in comune; Tieni questa unisce e s
 });
 
 test('verdetto del confronto: varianti della prima riga, assente, file mancante', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-cmp-'));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-cmp-')));
   const put = (root, text) => { const f = S.compareFile(dir, root); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
   put('a', 'Consiglio: P1\nmotivo'); put('b', '  **Consiglio**: P 3\n'); put('c', 'Nessuna scelta netta\n');
   assert.strictEqual(S.readCompare(dir, 'a').pick, 1);

@@ -8,7 +8,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const SCRIPT = path.join(__dirname, '..', '..', 'install.sh');
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-install-'));
+const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-install-')));
 const zip = Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.from('pacchetto')]);
 const asset = (ver, body = zip) => { const p = path.join(dir, 'download', `studio-v${ver}`, 'maat-studio.vsix'); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, body); return 'file://' + p; };
 const feed = (name, urls) => { const p = path.join(dir, name); fs.writeFileSync(p, JSON.stringify(urls.map((u, i) => ({ tag_name: `t${i}`, assets: [{ name: 'maat-studio.vsix', browser_download_url: u }] })), null, 2)); return 'file://' + p; };

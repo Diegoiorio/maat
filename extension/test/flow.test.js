@@ -14,7 +14,7 @@ const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }
 const last = f => f.posted.filter(m => m.type === 'model').pop().data;
 
 test('specifiche: domande, risposte dal pannello, task dalla specifica, test, messaggi a Claude', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-flow-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-flow-')));
   const claudeHome = path.join(root, 'claude-home'); fs.mkdirSync(claudeHome);
   process.env.MAAT_STUDIO_CLAUDE_HOME = claudeHome;
   const repo = path.join(root, 'negozio');

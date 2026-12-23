@@ -14,7 +14,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const { fakeVscode } = require('./helpers');
 
 test('giro completo dell\'estensione con un VS Code finto', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ext-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ext-')));
   const repo = path.join(root, 'negozio');
   fs.mkdirSync(repo);
   sh(root, 'init', '-q', '-b', 'main', repo);

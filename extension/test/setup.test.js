@@ -9,7 +9,7 @@ const path = require('path');
 const Module = require('module');
 const { execFileSync } = require('child_process');
 
-const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-setup-'));
+const fake = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-setup-')));
 const home = path.join(fake, 'claude-home');
 fs.mkdirSync(path.join(home, 'plugins'), { recursive: true });
 fs.writeFileSync(path.join(home, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: {} }));
@@ -57,7 +57,7 @@ test('checks: accesso mancante e metodo diverso da claude.ai; Maat «per te» pr
 });
 
 function boot(tag) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), `maat-studio-${tag}-`));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `maat-studio-${tag}-`)));
   const repo = path.join(root, 'negozio');
   fs.mkdirSync(repo);
   sh(root, 'init', '-q', '-b', 'main', repo);

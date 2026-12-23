@@ -11,7 +11,7 @@ const { execFileSync } = require('child_process');
 const U = require('../lib/update');
 const { fakeVscode } = require('./helpers');
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-update-'));
+const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-update-')));
 const vsix = path.join(dir, 'maat-studio-99.0.0.vsix');
 fs.writeFileSync(vsix, Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('pacchetto finto')]));
 const notZip = path.join(dir, 'rotto.vsix'); // si chiama .vsix ma è una pagina d'errore
@@ -44,7 +44,7 @@ test('download: accetta solo un pacchetto .vsix vero (zip), non una pagina d\'er
 });
 
 function boot() {
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-update-repo-'));
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-update-repo-')));
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
   const answers = [];
   const f = fakeVscode(repo, answers);

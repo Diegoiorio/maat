@@ -8,7 +8,7 @@ const path = require('path');
 const E = require('../lib/env');
 
 function home(plugins) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-env-'));
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-env-')));
   fs.mkdirSync(path.join(d, 'plugins'));
   if (plugins !== undefined) fs.writeFileSync(path.join(d, 'plugins', 'installed_plugins.json'), typeof plugins === 'string' ? plugins : JSON.stringify({ version: 2, plugins }));
   return d;
