@@ -13,10 +13,11 @@
         <div><b class="c-amber">${inbox.length}</b><span>${L('da fare per te')}</span></div><div><b class="c-green">${nMatch(act, 'done')}</b><span>${L('pronte da unire')}</span></div>
         <div><b>${p.links.filter(l => l.kind === 'overlap').length}</b><span${tipAttr(L('Sovrapposizioni'), L('Coppie di task che toccano gli stessi file.'))}>${L('sovrapposizioni')}</span></div>
         <div><b>${p.tasks.reduce((n, t) => n + (t.adds || 0), 0)}<small class="c-green"> +</small> ${p.tasks.reduce((n, t) => n + (t.dels || 0), 0)}<small class="c-red"> −</small></b><span>${L('righe cambiate')}</span></div></div>${nextMove(inbox)}</div>
+      ${taskMap(p)}
       ${inbox.length ? `<div class="panel" style="margin-top:14px"><h4>${L('Ti aspettano')} · ${inbox.length}</h4>${inbox.map(it => inboxRow(it, false)).join('')}</div>` : ''}
       <div class="cols2">
         <div class="panel"><h4>${L('Al lavoro adesso')}</h4>${working.length ? working.map(workCard).join('') : `<div class="muted">${L('Nessuna task al lavoro.')}</div>`}</div>
-        <div class="panel"><h4>${L('Tutte le task')}</h4>${act.length ? act.map(t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${t.st}"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`).join('') : `<div class="muted">${L('Nessuna task attiva.')}</div>`}
+        <div class="panel"><h4>${L('Tutte le task')}</h4>${act.length ? act.map(t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${t.st}"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`).join('') : `<div class="muted">${L('Nessuna task attiva.')} <button class="btn small" data-act="newSpec">${L('+ Nuova specifica')}</button></div>`}
           ${recent.length ? `<h4 style="margin-top:16px">${L('Unite di recente')}</h4>${recent.map(t => `<div class="mini"><span class="dot s-merged"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${ago(t.mergedAt)}</span></div>`).join('')}` : ''}</div>
       </div>
       ${drafts.length ? `<div class="panel" style="margin-top:14px"><h4>${L('Specifiche in preparazione')}</h4><div class="dgrid">${drafts.map(draftCard).join('')}</div></div>` : ''}
@@ -47,7 +48,7 @@
     const months = Object.entries(U.months || {}).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 12).map(([m, n]) => `${m}: ${fmtTok(n)}`).join('\n');
     const chip = (k, label, n) => `<span class="chip"${ax(U, k) || (k === 'total' && months) ? tipAttr(label, [k === 'total' && months ? L('Per mese:') + '\n' + months : '', ax(U, k) ? notes(U, k) : ''].filter(Boolean).join('\n\n')) : ''}>${label} <b>${ax(U, k)}${fmtTok(n)}</b></span>`;
     return `<div class="panel usage" style="margin-top:14px"><h4${tip}>${L('Token')}</h4>
-      <div class="chips">${chip('today', L('oggi'), U.today)}${chip('week', L('ultimi 7 giorni'), U.week)}${chip('total', L('in tutto'), U.total)}</div>
+      <div class="chips">${chip('today', L('oggi'), U.today)}${chip('week', L('ultimi 7 giorni'), U.week)}${chip('total', L('in tutto'), U.total)}${tokenSpark(U.daily)}</div>
       ${splits ? `<div style="margin-top:8px">${splits}</div>` : ''}
       <div style="margin-top:8px">${rows}</div>${U.tasks.length > 6 ? `<div class="faint small">${L('e altre {0}', U.tasks.length - 6)}</div>` : ''}</div>`;
   }

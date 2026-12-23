@@ -3,6 +3,48 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.15.0
+
+- **Review a task's changes and send comments to its agent.** Select lines in a file of a task (or on the starting
+  side of its comparison) and choose «Comment for the agent» from the editor's right-click menu: the comment keeps the
+  file, the lines and the quoted code. Comments pile up per task in the Files tab, next to the changed files (+/−, click
+  for the side-by-side diff with the base); one can be removed before sending. «Send the comments to the agent» puts
+  them in a single message (file:line, quoted code, request) and sends it to the task's agent, resuming the
+  conversation if its terminal is closed; sent comments are marked and never sent twice.
+- **PR description ready to copy.** «PR description» in a task prepares the pull request text in markdown, without AI
+  and without network: summary, request or spec, plan, changed files with +/−, test results per suite, the test
+  together when the task was part of it, and «Refs #n» for the linked Issue. It opens in an untitled document, with
+  «Copy» to the clipboard. Nothing is sent to GitHub.
+- **Fix with a task.** A new command, «Maat Studio: Fix with a task», creates a task with the context already in the
+  request: from the editor's context menu with a selection (file, lines and the selected code, plus the problems VS
+  Code reports on those lines), from the problems of the current line or file, and as a quick fix in the light bulb
+  on any diagnostic («Fix with a Maat Studio task»). Red tests get a «Fix this» button, both in a task's tests and in
+  the combined run: the request carries the command, the suite, the names of the failed tests when the output shows
+  them (node:test, TAP, Jest/Vitest, pytest, Go) and the last useful lines of the output. Before creating, a short
+  confirmation shows the first line of the request, which you can change; the request is capped in length. The
+  project is the one that contains the file; a fix for a task's red tests starts from that task's branch.
+- **Small visual improvements.** The project page shows a task map (open tasks as nodes coloured by state, in the
+  suggested merge order, with arcs for «starts from the branch of», «waits for» and shared files; click a node to
+  open the task; hidden with fewer than two tasks). The Token box has a 14-day sparkline with the values in its
+  tooltip and accessible label. The panel takes its base colours from the VS Code theme, so it reads well in light and
+  dark themes; state changes use short transitions, turned off when the system asks for reduced motion; empty lists
+  (no tasks, no tests yet) say what to do next, with the right button.
+- **Task timeline.** A new «Timeline» tab in the task panel shows, newest first, what happened in the task: each of
+  your requests with the agent's turn grouped under it (files read and modified, commands run, other actions, errors,
+  the agent's last sentence), with time, turn duration and turn tokens; test results, merges, undone merges and restore
+  points in the same stream. Click a file to open it in the task's folder. Filters: all, files, commands, tests, restore
+  points. Read from the local Claude Code transcript or Codex session (only the last 3 MB and 40 turns); an unknown
+  format shows what is there, without errors.
+- **Restore points per task.** Before each agent turn (task start or resume, a message or answers sent from the panel,
+  a message typed in the Claude Code terminal via a `UserPromptSubmit` hook) Maat Studio saves a snapshot of the task's
+  folder (tracked and untracked files, not ignored ones nor `.maat/`) as a private ref
+  `refs/maat-studio/checkpoints/<task>/<n>`, without touching the index, HEAD or the branch; identical snapshots are not
+  repeated and at most 30 are kept per task. In the timeline: «Compare» opens the diff between a point and now;
+  «Go back to this point» asks for confirmation, first saves a point of the current state (so it can be undone), then
+  puts the files back (added, removed, modified, untracked) without changing branch or commits. It refuses while the
+  agent is working, with a git operation halfway through, or while the task is being merged, removed or tested.
+  Removing a task removes its points.
+
 ## 0.14.4
 
 - **Each merge commit names its task.** Merges now end with a `Maat-Task: <id>` line. Recovering a merge that was not

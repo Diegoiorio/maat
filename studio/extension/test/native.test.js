@@ -132,7 +132,8 @@ test('predefinita nativa: parte senza Maat, con gli agganci; fine turno → tocc
     assert.deepStrictEqual(taskArgs(ma), ['/maat:change Sconto'], 'Maat');
     const mh = JSON.parse(fs.readFileSync(ma[1], 'utf8')).hooks;
     assert.ok(mh.SessionStart && mh.PostToolUse, 'anche con Maat: trascritto e attività dagli agganci');
-    assert.ok(!mh.Stop && !mh.UserPromptSubmit, 'lo stato lo scrive Maat, non gli agganci');
+    assert.ok(!mh.Stop, 'lo stato lo scrive Maat, non gli agganci');
+    assert.deepStrictEqual(mh.UserPromptSubmit[0].hooks.map(h => / prompt hook$/.test(h.command)), [true], 'al messaggio solo il punto di ripristino, non lo stato');
     assert.match(f.terminals[1].creationOptions.name, /^Maat · /);
   } finally {
     for (const s of subs) { try { s.dispose(); } catch { /* finto */ } }

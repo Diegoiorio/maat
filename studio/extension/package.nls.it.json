@@ -22,6 +22,8 @@
   "command.report": "Resoconto della giornata",
   "command.dictateStop": "Finisci la dettatura",
   "command.setOpenAIKey": "Imposta la chiave API di OpenAI (dettatura)",
+  "command.reviewComment": "Commenta per l'agente",
+  "command.fixWithTask": "Correggi con una task",
   "config.claudePath.description": "Percorso di claude da usare nei terminali delle task. Vuoto: quello dell'estensione Claude Code, altrimenti claude nel PATH.",
   "config.dictation.enum.auto": "Dal vivo se c'è Chrome o Edge; altrimenti segue il motore in uso (Claude → microfono di Claude, Codex → OpenAI), con la riserva della dettatura di Windows (o di VS Code)",
   "config.dictation.enum.browser": "Dal vivo: una finestrella di Chrome o Edge ascolta e il testo compare nel campo mentre parli (gratuita)",

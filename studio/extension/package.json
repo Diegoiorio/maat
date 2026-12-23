@@ -2,7 +2,7 @@
   "name": "maat-studio",
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
-  "version": "0.14.4",
+  "version": "0.15.0",
   "publisher": "diegoiorio",
   "license": "MIT",
   "preview": true,
@@ -148,6 +148,18 @@
         "command": "maatStudio.setOpenAIKey",
         "title": "%command.setOpenAIKey%",
         "category": "Maat Studio"
+      },
+      {
+        "command": "maatStudio.reviewComment",
+        "title": "%command.reviewComment%",
+        "category": "Maat Studio",
+        "icon": "$(comment)"
+      },
+      {
+        "command": "maatStudio.fixWithTask",
+        "title": "%command.fixWithTask%",
+        "category": "Maat Studio",
+        "icon": "$(wrench)"
       }
     ],
     "menus": {
@@ -178,6 +190,18 @@
           "group": "navigation@4"
         }
       ],
+      "editor/context": [
+        {
+          "command": "maatStudio.reviewComment",
+          "when": "maatStudio.taskFile",
+          "group": "9_maatStudio@1"
+        },
+        {
+          "command": "maatStudio.fixWithTask",
+          "when": "resourceScheme == file",
+          "group": "9_maatStudio@2"
+        }
+      ],
       "view/item/context": [
         {
           "command": "maatStudio.removeProject",
@@ -185,6 +209,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "maatStudio.reviewComment",
+          "when": "maatStudio.taskFile"
+        },
         {
           "command": "maatStudio.removeProject",
           "when": "false"

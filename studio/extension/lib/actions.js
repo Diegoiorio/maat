@@ -345,6 +345,8 @@ async function removeTaskNow(repoIn, id, { force = false } = {}) {
   if (del.code !== 0 && !force && !/not found/.test(del.stderr)) {
     throw new UserError(L('Il ramo {0} non è unito: non lo cancello. Usa l\'eliminazione forzata se sei sicuro.', t.branch));
   }
+  // i suoi punti di ripristino (lib/checkpoints.js) servono solo finché c'è la cartella
+  await require('./checkpoints').removeAll(repo, id).catch(() => {});
   // una task unita dal pannello resta nell'elenco (senza worktree e ramo): così l'unione si può ancora annullare
   if (t.merged && t.mergeCommit) t.worktree = null;
   else reg.tasks = reg.tasks.filter(x => x.id !== id);

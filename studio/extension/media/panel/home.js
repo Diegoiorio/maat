@@ -105,7 +105,7 @@
       const what = t.st === 'merged' ? L('unita {0}', ago(t.mergedAt)) : t.idleMin && t.st === 'run' ? L('ferma da {0} min', t.idleMin) : w ? L('aspetta «{0}»', w.title) : L(STLABEL[ds(t)]);
       return `<div class="trow click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${st}"></span><span class="grow ell"><b>${esc(t.title)}</b>${many ? ` <span class="faint small">· ${esc(p.name)}</span>` : ''}</span><span class="muted small tst ell" title="${esc(what)}">${esc(what)}</span><span class="muted small tph">${t.st === 'merged' ? '' : esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`;
     };
-    return `${chips}<div class="panel" style="margin-top:12px">${list.length ? list.map(row).join('') : `<div class="muted">${L('Nessuna task {0}.', esc(L((TFILTERS.find(x => x[0] === tasksFilter) || [, ''])[1]).toLowerCase()))}</div>`}</div>`;
+    return `${chips}<div class="panel" style="margin-top:12px">${list.length ? list.map(row).join('') : `<div class="muted">${L('Nessuna task {0}.', esc(L((TFILTERS.find(x => x[0] === tasksFilter) || [, ''])[1]).toLowerCase()))}${tasksFilter === 'active' && ps.length ? ` ${L('Scrivi cosa vuoi in una specifica: diventa una task.')} <button class="btn small primary" data-act="newSpec">${L('+ Nuova specifica')}</button>` : ''}</div>`}</div>`;
   }
   function inboxView() {
     const items = inboxItems();

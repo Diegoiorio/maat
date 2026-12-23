@@ -25,6 +25,7 @@
         if (m.select.draft !== undefined) { selDraft = m.select.draft; if (selDraft) view = 'draft'; }
         if (m.select.view) view = m.select.view === 'specs' && selDraft ? 'draft' : m.select.view;
         if (m.select.task) { const t = task(m.select.task); dtab = t && t.st === 'you' ? 'questions' : 'summary'; }
+        if (m.select.tab) dtab = m.select.tab;
       }
       render();
     } else if (m.type === 'predict') { hits = m.hits || []; if (studio && view === 'studio') refreshStudioSide(); }

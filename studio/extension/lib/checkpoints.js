@@ -1,0 +1,171 @@
+'use strict';
+// Punti di ripristino di una task: prima di ogni turno dell'agente, un'istantanea del contenuto del worktree (file
+// tracciati e non tracciati, senza gli ignorati e senza .maat/) salvata come commit senza genitori sotto un ref privato
+// refs/maat-studio/checkpoints/<task>/<n>. Non tocca l'indice, HEAD né il ramo della task; git gc non la cancella
+// finché il ref c'è. Se ne tengono al massimo MAX per task (i più vecchi si tolgono).
+// «Torna a questo punto» salva prima un punto dello stato attuale (così si può annullare), poi riscrive solo i file
+// che differiscono, con git checkout-index da un indice temporaneo: il ramo, i commit e l'indice vero restano com'erano.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const G = require('./git');
+const M = require('./model');
+const { L } = require('../media/i18n');
+
+const MAX = 30;
+const NS = 'refs/maat-studio/checkpoints';
+const ZERO = '0'.repeat(40);
+// chi firma i commit dei punti: il repository può non avere user.name/user.email
+const IDENT = { GIT_AUTHOR_NAME: 'Maat Studio', GIT_AUTHOR_EMAIL: 'maat-studio@localhost', GIT_COMMITTER_NAME: 'Maat Studio', GIT_COMMITTER_EMAIL: 'maat-studio@localhost' };
+// Operazioni di git a metà: durante queste il contenuto della cartella non è «uno stato» a cui tornare né da riscrivere.
+const MIDWAY = ['MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD', 'rebase-merge', 'rebase-apply', 'BISECT_LOG'];
+
+// L'errore da mostrare all'utente così com'è (lo stesso tipo di lib/actions.js, letto tardi: actions richiede questo file).
+const userError = msg => new (require('./actions').UserError)(msg);
+const validId = id => /^[\w-]{1,80}$/.test(String(id || ''));
+const oneLine = (s, n = 200) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+
+function parseBody(body) {
+  const o = {};
+  for (const l of String(body || '').split(/\r?\n/)) { const m = /^Maat-(\w+): (.*)$/.exec(l); if (m) o[m[1].toLowerCase()] = m[2]; }
+  return o;
+}
+
+// I punti di una task, dal più recente: [{ n, ref, commit, tree, at, reason, label }].
+async function list(dir, taskId) {
+  if (!validId(taskId)) return [];
+  const r = await G.git(dir, ['for-each-ref', '--format=%(refname)%1f%(objectname)%1f%(tree)%1f%(committerdate:unix)%1f%(contents:body)%1e', `${NS}/${taskId}/`], { allowFail: true });
+  if (r.code !== 0) return [];
+  const out = [];
+  for (const rec of r.stdout.split('\x1e')) {
+    const [ref, commit, tree, ct, body] = rec.replace(/^\s+/, '').split('\x1f');
+    const m = ref && new RegExp(`^${NS}/${taskId}/(\\d+)$`).exec(ref);
+    if (!m || !commit) continue;
+    const b = parseBody(body);
+    out.push({ n: Number(m[1]), ref, commit, tree, at: Number(b.at) || Number(ct) * 1000, reason: b.reason || '', label: b.label || '' });
+  }
+  return out.sort((a, b) => b.n - a.n);
+}
+
+// Un punto alla volta per task in questa finestra: due richieste ravvicinate (messaggio dal pannello e aggancio) non
+// prendono lo stesso numero e la seconda vede la prima.
+const chains = new Map();
+function serial(taskId, fn) {
+  const prev = chains.get(taskId) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  chains.set(taskId, next);
+  next.finally(() => { if (chains.get(taskId) === next) chains.delete(taskId); }).catch(() => {});
+  return next;
+}
+
+// Salva un punto del contenuto attuale del worktree. reason: prompt | say | start | resume | before-restore | manual.
+// Se il contenuto è uguale a quello dell'ultimo punto non ne crea un altro: { created: false, checkpoint: ultimo }; con
+// force sì (il punto «prima del ritorno» deve esserci, riconoscibile, anche se uguale all'ultimo).
+async function create(wt, taskId, { reason = 'manual', label = '', force = false } = {}) {
+  if (!validId(taskId)) throw new Error(`id di task non valido: ${taskId}`);
+  if (!wt || !fs.existsSync(wt)) throw userError(L('La cartella della task non c\'è più.'));
+  return serial(taskId, async () => {
+    const tree = await G.contentTree(wt);
+    const cps = await list(wt, taskId);
+    if (!force && cps[0] && cps[0].tree === tree) return { created: false, checkpoint: cps[0] };
+    const at = Date.now();
+    const msg = `Maat Studio: punto di ripristino\n\nMaat-Task: ${taskId}\nMaat-Reason: ${oneLine(reason, 40)}\nMaat-At: ${at}\nMaat-Label: ${oneLine(label)}\n`;
+    const commit = await G.out(wt, ['commit-tree', tree, '-m', msg], { env: IDENT });
+    let n = (cps[0] ? cps[0].n : 0) + 1;
+    // solo creazione (valore di prima: nessuno): se un'altra finestra ha appena preso quel numero, si passa al successivo
+    for (let i = 0; ; i++, n++) {
+      const r = await G.git(wt, ['update-ref', `${NS}/${taskId}/${n}`, commit, ZERO], { allowFail: true });
+      if (r.code === 0) break;
+      if (i >= 5) throw new Error(`git update-ref: ${r.stderr.trim()}`);
+    }
+    const all = await list(wt, taskId);
+    for (const old of all.slice(MAX)) await G.git(wt, ['update-ref', '-d', old.ref, old.commit], { allowFail: true });
+    return { created: true, checkpoint: all.find(c => c.n === n) || { n, commit, tree, at, reason, label: oneLine(label) } };
+  });
+}
+
+// I punti con i file che differiscono dal contenuto attuale (per il pannello): [{ ...punto, changes: [{ status, file }] }].
+async function listWithChanges(wt, taskId) {
+  const cps = await list(wt, taskId);
+  if (!cps.length || !wt || !fs.existsSync(wt)) return cps.map(c => ({ ...c, changes: null }));
+  const now = await G.contentTree(wt);
+  const out = [];
+  for (const c of cps) out.push({ ...c, current: c.tree === now, changes: (await G.treeChanges(wt, now, c.tree)).slice(0, 200) });
+  return out;
+}
+
+async function midway(wt) {
+  for (const f of MIDWAY) {
+    const gp = (await G.git(wt, ['rev-parse', '--git-path', f], { allowFail: true })).stdout.trim();
+    if (gp && fs.existsSync(path.resolve(wt, gp))) return f;
+  }
+  const u = await G.git(wt, ['ls-files', '-u'], { allowFail: true });
+  return u.stdout.trim() ? 'conflitti' : null;
+}
+
+function busyMessage(c) {
+  if (c.error) return L('Non riesco a segnare l\'operazione come in corso ({0}): non procedo.', c.error.message);
+  if (c.conflict && c.conflict.startsWith('test-')) return L('Sono in corso i test di questa task: aspetta che finiscano, poi riprova.');
+  return L('La task è in fase di unione, rimozione o ritorno a un punto: aspetta che finisca, poi riprova.');
+}
+
+// Riporta il worktree della task al contenuto del punto n. Prima salva un punto dello stato attuale (restituito in
+// before: tornando a quello si annulla il ritorno). Non tocca ramo, commit, indice, file ignorati né .maat/.
+// Rifiuta: task inesistente, unita o senza cartella; operazione di git a metà; task occupata (unione, rimozione, test).
+async function restore(repo, taskId, n) {
+  const reg = await M.loadRegistry(repo);
+  const t = reg.tasks.find(x => x.id === taskId);
+  if (!t) throw userError(L('La task non esiste più'));
+  if (t.merged) throw userError(L('«{0}» è già unita: i punti di ripristino valgono solo per le task in corso.', t.title));
+  if (!t.worktree || !fs.existsSync(t.worktree)) throw userError(L('La cartella della task non c\'è più.'));
+  const wt = t.worktree;
+  const claim = await M.claimBusy(repo, `task-${taskId}`, 'ripristino');
+  if (!claim.ok) throw userError(busyMessage(claim));
+  try {
+    const target = (await list(wt, taskId)).find(c => c.n === Number(n));
+    if (!target) throw userError(L('Il punto di ripristino non esiste più.'));
+    const mid = await midway(wt);
+    if (mid) throw userError(L('Nel worktree c\'è un\'operazione di git a metà ({0}): finiscila o annullala, poi riprova.', mid));
+    const when = new Date(target.at).toLocaleString();
+    const before = (await create(wt, taskId, { reason: 'before-restore', force: true, label: L('Prima del ritorno al punto delle {0}', when) })).checkpoint;
+    const changes = await G.treeChanges(wt, before.tree, target.tree);
+    const skipped = [];
+    // prima si tolgono i file che nel punto non c'erano (una cartella può diventare un file), poi si scrivono gli altri
+    for (const c of changes.filter(x => x.status === 'D')) {
+      const p = path.join(wt, c.file);
+      try { fs.unlinkSync(p); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      for (let d = path.dirname(p); d.length > wt.length && path.relative(wt, d) && !path.relative(wt, d).startsWith('..'); d = path.dirname(d)) {
+        try { fs.rmdirSync(d); } catch { break; } // non vuota: lì c'è altro (anche file ignorati), si lascia
+      }
+    }
+    const write = [];
+    for (const c of changes.filter(x => x.status !== 'D')) {
+      // un file nuovo per il punto ma già sul disco, fuori dall'impronta: oggi è ignorato. Non si tocca.
+      if (c.status === 'A') { try { if (fs.lstatSync(path.join(wt, c.file)).isFile()) { skipped.push(c.file); continue; } } catch { /* assente: si scrive */ } }
+      write.push(c.file);
+    }
+    if (write.length) {
+      const tmp = path.join(os.tmpdir(), `maat-studio-ripristino-${crypto.randomBytes(6).toString('hex')}`);
+      try {
+        const env = { GIT_INDEX_FILE: tmp };
+        await G.git(wt, ['read-tree', target.tree], { env });
+        await G.git(wt, ['checkout-index', '-f', '-z', '--stdin'], { env, input: write.join('\0') + '\0' });
+      } finally { try { fs.unlinkSync(tmp); } catch { /* già tolto */ } }
+    }
+    const after = await G.contentTree(wt);
+    return { target, before, changes, skipped, exact: after === target.tree };
+  } finally { claim.release(); }
+}
+
+// Toglie tutti i punti di una task (quando la task si toglie).
+async function removeAll(repo, taskId) {
+  for (const c of await list(repo, taskId)) await G.git(repo, ['update-ref', '-d', c.ref, c.commit], { allowFail: true });
+}
+
+// Il motivo per cui ora non si torna a un punto perché l'agente sta lavorando, o null. t: la task del modello del pannello.
+function agentWorking(t, termAlive) {
+  return termAlive && t.st === 'run' && !t.idleMin ? L('«{0}» sta lavorando adesso: aspetta che finisca il turno (o fermalo), poi riprova.', t.title) : null;
+}
+
+module.exports = { MAX, NS, list, create, listWithChanges, restore, removeAll, agentWorking, parseBody };

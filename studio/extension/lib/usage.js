@@ -158,7 +158,11 @@ function summarize(data, { now = Date.now() } = {}) {
     add(row(byModel, model || ''), td, wk, n, a, d);
     add(row(byEngine, engine || 'claude'), td, wk, n, a, d);
     if (period !== '?') months[period.slice(0, 7)] = (months[period.slice(0, 7)] || 0) + n;
+    if (period in daily) daily[period] += n;
   };
+  // gli ultimi 14 giorni, per il mini-grafico del pannello (oggi compreso)
+  const daily = {};
+  for (let i = 13; i >= 0; i--) daily[dayKey(dayStart(now, i))] = 0;
   for (const rec of Object.values((data && data.sessions) || {})) {
     const { parts, approx } = partsOf(rec);
     sum.sessions++;
@@ -178,6 +182,7 @@ function summarize(data, { now = Date.now() } = {}) {
   sum.models = [...byModel.values()].sort(order);
   sum.engines = [...byEngine.values()].sort(order);
   sum.months = months;
+  sum.daily = Object.entries(daily).map(([day, n]) => ({ day, n }));
   return sum;
 }
 

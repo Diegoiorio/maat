@@ -22,6 +22,8 @@
   "command.report": "Report of the day",
   "command.dictateStop": "Finish dictation",
   "command.setOpenAIKey": "Set the OpenAI API key (dictation)",
+  "command.reviewComment": "Comment for the agent",
+  "command.fixWithTask": "Fix with a task",
   "config.claudePath.description": "Path of claude to use in task terminals. Empty: the one from the Claude Code extension, otherwise claude on the PATH.",
   "config.dictation.enum.auto": "Live if Chrome or Edge is available; otherwise follows the engine in use (Claude → Claude's microphone, Codex → OpenAI), falling back to Windows (or VS Code) dictation",
   "config.dictation.enum.browser": "Live: a small Chrome or Edge window listens and the text appears in the field as you speak (free)",

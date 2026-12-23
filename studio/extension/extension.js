@@ -17,6 +17,9 @@ const LM = require('./lib/livemic');
 const C = require('./lib/combine');
 const GI = require('./lib/issues');
 const CX = require('./lib/codex');
+const RV = require('./lib/review');
+const FX = require('./lib/fix');
+const TH = require('./lib/timeline-host'); // cronologia e punti di ripristino delle task
 const Q = require('./media/specq');
 const I = require('./media/i18n');
 const L = I.L;
@@ -261,6 +264,7 @@ function launchClaude(t, { resume = false, say = null } = {}) {
   const old = alive(t.id);
   if (old) { old.show(); return old; }
   if (t.engine && READY[t.engine] === false) { engineGate(t.engine, `«${t.title}»`, t.worktree || ''); return null; }
+  if (t.worktree) TLH.checkpointBefore(t, resume ? 'resume' : 'start', say || (resume ? '' : t.title)); // punto di ripristino del turno
   // ogni task resta con il motore con cui è nata: una sessione di Claude non si riprende con Codex, né il contrario
   const id = t.engine || (resume ? 'claude' : currentEngine());
   if (!t.engine) A.setEngine(t.worktree || t.repo || '', t.id, id).catch(() => {});
@@ -311,9 +315,9 @@ function nativeHooks({ native = true } = {}) {
     fs.writeFileSync(ps1, [
       'param([string]$state, [string]$how)',
       '$wt = $env:MAAT_STUDIO_WT; if (-not $wt) { exit 0 }',
-      'if ($state -eq "session" -or $state -eq "activity") {',
+      'if ($state -eq "session" -or $state -eq "activity" -or $state -eq "prompt") {',
       '  $raw = [Console]::In.ReadToEnd(); $s = Join-Path (Join-Path $wt ".maat") "studio"; New-Item -ItemType Directory -Force -Path $s | Out-Null',
-      '  if ($state -eq "session") { $o = $raw; $g = Join-Path $s "session.json" }',
+      '  if ($state -eq "session" -or $state -eq "prompt") { $o = $raw; $g = Join-Path $s ($state + ".json") }',
       '  else { $tool = ""; try { $tool = [string](($raw | ConvertFrom-Json).tool_name) } catch {}; $o = \'{"at":\' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + \',"tool":"\' + ($tool -replace "[^\\w.:-]", "") + \'"}\'; $g = Join-Path $s "activity.json" }',
       '  [System.IO.File]::WriteAllText($g + ".tmp", $o, (New-Object System.Text.UTF8Encoding($false))); Move-Item -LiteralPath ($g + ".tmp") -Destination $g -Force; exit 0',
       '}',
@@ -334,9 +338,9 @@ function nativeHooks({ native = true } = {}) {
     fs.writeFileSync(sh, [
       '#!/bin/sh',
       '[ -n "$MAAT_STUDIO_WT" ] || exit 0',
-      'if [ "$1" = session ] || [ "$1" = activity ]; then',
+      'if [ "$1" = session ] || [ "$1" = activity ] || [ "$1" = prompt ]; then',
       '  s="$MAAT_STUDIO_WT/.maat/studio"; mkdir -p "$s"',
-      '  if [ "$1" = session ]; then cat > "$s/session.json.tmp" && mv -f "$s/session.json.tmp" "$s/session.json"',
+      '  if [ "$1" = session ] || [ "$1" = prompt ]; then cat > "$s/$1.json.tmp" && mv -f "$s/$1.json.tmp" "$s/$1.json"',
       '  else t=$(cat | grep -o \'"tool_name" *: *"[A-Za-z0-9_.:-]*"\' | sed -n \'1s/.*"\\([^"]*\\)"$/\\1/p\'); printf \'{"at":%s000,"tool":"%s"}\\n\' "$(date +%s)" "$t" > "$s/activity.json.tmp" && mv -f "$s/activity.json.tmp" "$s/activity.json"; fi',
       '  exit 0',
       'fi',
@@ -353,12 +357,15 @@ function nativeHooks({ native = true } = {}) {
     notify = ['sh', sh, 'waiting'];
   }
   const settings = path.join(dir, native ? 'impostazioni.json' : 'impostazioni-maat.json');
-  const hook = st => [{ hooks: [{ type: 'command', shell, command: cmd(st), timeout: 15 }] }];
+  const one = st => ({ type: 'command', shell, command: cmd(st), timeout: 15 });
+  const hook = st => [{ hooks: [one(st)] }];
   S.writeJson(settings, {
     hooks: {
       SessionStart: hook('session'),
       PostToolUse: hook('activity'),
-      ...(native ? { Stop: hook('waiting'), UserPromptSubmit: hook('running') } : {}),
+      // a ogni messaggio il testo va in .maat/studio/prompt.json: Maat Studio salva un punto di ripristino del turno
+      UserPromptSubmit: [{ hooks: [...(native ? [one('running')] : []), one('prompt')] }],
+      ...(native ? { Stop: hook('waiting') } : {}),
     },
   });
   return { settings, notify };
@@ -1094,9 +1101,11 @@ async function doRefresh({ simulate = false, select = null } = {}) {
       }
       if (!doSim && prev) p.sim = prev.sim;
       await track(p);
+      await RV.attach(p);
       // cruscotto dei token: riepilogo per task salvato, resta anche dopo l'unione
       p.usage = await require('./lib/usage').track(repo, p).catch(e => { out.appendLine(L('Token: {0}', e.message)); return null; });
       await warnOverlaps(p);
+      await TLH.promptCheckpoints(p);
       const elsewhere = await M.busyElsewhere(p.repo);
       p.running = [...new Set([...[...runningTests].filter(k => k.startsWith(p.repo + '|')).map(k => k.split('|')[1]), ...elsewhere.filter(k => k.startsWith('test-')).map(k => k.slice(5)), ...elsewhere.filter(k => k === 'insieme')])];
       p.mergingElsewhere = elsewhere.includes('merge');
@@ -1117,6 +1126,7 @@ async function doRefresh({ simulate = false, select = null } = {}) {
   maybeWelcome(setup);
   treeProvider.changed();
   updateStatusBar();
+  reviewContext();
   firstRefresh = false;
 }
 
@@ -1368,9 +1378,12 @@ function html(webview) {
 <script nonce="${nonce}" src="${u('panel/chrome.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/home.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/project.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/viz.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/flow.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/specs.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/task.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/review.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/timeline.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/render.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/studio-save.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/setup.js')}"></script>
@@ -1387,6 +1400,7 @@ function findTask(projectRepo, id) {
   return p ? { p, t: p.tasks.find(t => t.id === id) } : { p: null, t: null };
 }
 function findProject(repo) { return model.projects.find(x => x.repo === repo) || null; }
+const TLH = TH.create({ vscode, post, busy, alive, out, findTask, baseScheme: BASE_SCHEME, UserError: A.UserError });
 
 function showError(e) {
   if (e instanceof A.UserError) vscode.window.showWarningMessage(e.message);
@@ -1468,6 +1482,7 @@ async function onMessage(m) {
     case 'report': return openReport(m.project || null);
     case 'mergeAll': return mergeAll(m.project);
     case 'combineTest': return combineTest(m.project);
+    case 'fixCombined': return fixCombined(m.project);
     case 'setRules': {
       const p = findProject(m.project); if (!p) return;
       const s = await S.loadSettings(p.repo);
@@ -1555,6 +1570,7 @@ async function onMessage(m) {
     case 'answer': {
       const term = alive(t.id);
       if (!term) throw new A.UserError(L('Il terminale di Claude è chiuso: riprendi la task, poi rispondi.'));
+      await TLH.checkpointBefore(t, 'say', m.arg);
       term.show(); term.sendText(oneLine(m.arg), true);
       // La risposta è partita: la task torna al lavoro subito, senza aspettare che Claude riscriva lo stato.
       A.writeStatus(t.worktree, { ...(t.status || {}), state: 'running', note: 'Claude legge la tua risposta', questions: undefined, question: undefined, options: undefined });
@@ -1565,6 +1581,7 @@ async function onMessage(m) {
     case 'say': {
       const term = alive(t.id);
       if (!term) throw new A.UserError(L('Il terminale di Claude è chiuso: riprendi la task, poi riprova.'));
+      await TLH.checkpointBefore(t, 'say', a.text);
       term.show(); term.sendText(oneLine(a.text), true);
       if (t.mode === 'free' && t.status && t.status.native) A.writeStatus(t.worktree, { step: 'code', state: 'running', note: 'Al lavoro sul tuo messaggio', native: true });
       await S.logEvent(p.repo, { type: 'answer', task: t.id, title: t.title, text: `Messaggio a Claude: ${oneLine(a.text)}` });
@@ -1578,6 +1595,12 @@ async function onMessage(m) {
     }
     case 'diff': return pickDiff(t);
     case 'openFile': return openDiff(t, m.arg);
+    // cronologia e punti di ripristino (lib/timeline-host.js)
+    case 'timeline': return TLH.postTimeline(p, t);
+    case 'tlOpen': return TLH.openFile(t, m.arg);
+    case 'cpSave': return TLH.save(p, t);
+    case 'cpCompare': return TLH.compare(t, Number(m.arg));
+    case 'cpRestore': return TLH.restore(p, t, Number(m.arg));
     case 'openSpec': if (t.hasSpec) await vscode.window.showTextDocument(vscode.Uri.file(path.join(t.worktree, ...A.SPEC_REL.split('/'))), { preview: false }); return;
     case 'record': if (t.record) await vscode.window.showTextDocument(vscode.Uri.file(t.record), { preview: false }); return;
     case 'openFolder': return vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(t.worktree), { forceNewWindow: true });
@@ -1624,10 +1647,14 @@ async function onMessage(m) {
     case 'markDone': A.writeStatus(t.worktree, { step: 'done', state: 'done', note: 'Segnata fatta a mano' }); return refresh({ simulate: true });
     case 'runTests': return runTests(p, t);
     case 'runSuite': return runTests(p, t, typeof m.arg === 'string' ? m.arg : null);
+    case 'fixTests': return fixTests(p, t, typeof m.arg === 'string' && m.arg ? m.arg : null);
     case 'preview': if (!t.preview) return setPreview(p, t); return vscode.commands.executeCommand('simpleBrowser.show', t.preview);
     case 'previewInside': return vscode.commands.executeCommand('simpleBrowser.show', t.preview);
     case 'previewOutside': return vscode.env.openExternal(vscode.Uri.parse(t.preview));
     case 'setPreview': return setPreview(p, t);
+    case 'reviewRemove': if (await RV.removeComment(p.repo, t.id, String(m.arg || ''))) await refresh(); return;
+    case 'reviewSend': return reviewSend(p, t);
+    case 'prDescription': return prDescription(p, t);
   }
 }
 
@@ -1737,7 +1764,7 @@ async function sendAnswers(repo, a) {
   const rel = S.writeAnswers({ answersPath, statusPath, cwd, md });
   const line = `Ho risposto nel pannello di Maat Studio: leggi ${rel} e continua.`;
   const term = alive(key);
-  if (term) { term.show(); term.sendText(line, true); }
+  if (term) { if (a.target !== 'draft') await TLH.checkpointBefore(item, 'say', line); term.show(); term.sendText(line, true); }
   // Sessione chiusa (VS Code riaperto, terminale chiuso): le risposte sono già nel file; Claude riparte e le legge.
   else if (a.target === 'draft') launchDraft(p, item, { resume: true, say: line });
   else launchClaude(item, { resume: true, say: line });
@@ -1804,6 +1831,99 @@ async function issueToTask(repo) {
   if (!await maatGate(p.repo, mode)) return;
   return startTask(p.repo, { request: GI.issueRequest(i), title, mode, issue });
 }
+
+// «Correggi con una task»: dalla selezione dell'editor, dalle diagnostiche (Problemi, lampadina) o dai test rossi del
+// pannello nasce una task con il contesto già dentro (lib/fix.js). Prima una conferma breve: la prima riga della
+// richiesta, modificabile. Il progetto è quello che contiene il file (anche dentro il worktree di una task).
+const sameDir = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+function projectOfFile(file) {
+  let best = null;
+  const f = path.resolve(file);
+  for (const p of model.projects) {
+    for (const root of [p.repo, ...p.tasks.filter(t => t.worktree && !t.merged).map(t => t.worktree)]) {
+      const r = path.resolve(root), rel = path.relative(r, f);
+      const inside = sameDir(r, f) || (rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+      if (inside && (!best || r.length > best.root.length)) best = { p, root: r, rel: rel.split(path.sep).join('/') };
+    }
+  }
+  return best;
+}
+async function pickProject() {
+  if (model.projects.length < 2) return model.projects[0] || null;
+  const pick = await vscode.window.showQuickPick(model.projects.map(p => ({ label: p.name, description: p.repo, p })), { title: L('Correggi con una task'), placeHolder: L('In quale progetto?') });
+  return pick ? pick.p : null;
+}
+// Una diagnostica di VS Code → { message, source, code, line (1-based), severity }
+const diagOf = d => ({ message: d.message, source: d.source || '', code: d.code, line: d.range.start.line + 1, severity: typeof d.severity === 'number' ? d.severity : 0 });
+async function fixWithTask(uri, range, diags) {
+  if (!model.projects.length) await refresh();
+  const ed = vscode.window.activeTextEditor;
+  const file = (uri && uri.fsPath) || (ed && ed.document.uri.fsPath);
+  if (!file) { vscode.window.showInformationMessage(L('Apri un file e seleziona il codice da correggere, oppure mettiti su un problema segnalato.')); return; }
+  const doc = ed && ed.document.uri.fsPath === file ? ed.document : (vscode.workspace.textDocuments || []).find(d => d.uri && d.uri.fsPath === file) || null;
+  const found = projectOfFile(file);
+  const p = found ? found.p : await pickProject();
+  if (!p) { if (!model.projects.length) vscode.window.showInformationMessage(L('Nessun progetto in Maat Studio: aggiungine uno prima.')); return; }
+  const rel = found ? found.rel : path.basename(file);
+  const lines = () => (doc ? doc.getText().split(/\r?\n/) : []);
+  const all = (vscode.languages && vscode.languages.getDiagnostics ? vscode.languages.getDiagnostics(vscode.Uri.file(file)) || [] : []).filter(d => (d.severity || 0) <= 1);
+  const sel = ed && doc === ed.document && ed.selection && !ed.selection.isEmpty ? ed.selection : null;
+  let fix;
+  if (Array.isArray(diags) && diags.length) {
+    const l0 = diags[0].range.start.line, from = Math.max(0, l0 - 3);
+    fix = FX.fromDiagnostics({ file: rel, diagnostics: diags.map(diagOf), snippet: doc ? { start: from + 1, code: lines().slice(from, l0 + 4).join('\n') } : null, language: doc ? doc.languageId : '' });
+  } else if (sel) {
+    const s = sel.start.line, e = sel.end.character === 0 && sel.end.line > s ? sel.end.line - 1 : sel.end.line;
+    fix = FX.fromSelection({ file: rel, start: s + 1, end: e + 1, code: doc.getText(sel), language: doc.languageId, diagnostics: all.filter(d => d.range.start.line <= e && d.range.end.line >= s).map(diagOf) });
+  } else {
+    const line = ed && doc === ed.document && ed.selection ? ed.selection.active.line : -1;
+    const here = all.filter(d => d.range.start.line <= line && d.range.end.line >= line), list = here.length ? here : all;
+    if (!list.length) { vscode.window.showInformationMessage(L('Nessun problema segnalato in {0}: seleziona il codice da correggere.', rel)); return; }
+    const l0 = list[0].range.start.line, from = Math.max(0, l0 - 3);
+    fix = FX.fromDiagnostics({ file: rel, diagnostics: list.map(diagOf), snippet: doc ? { start: from + 1, code: lines().slice(from, l0 + 4).join('\n') } : null, language: doc ? doc.languageId : '' });
+  }
+  return confirmFix(p, fix);
+}
+// La conferma: la prima riga della richiesta, modificabile; Esc annulla. extra: per esempio { fromTaskId }.
+async function confirmFix(p, fix, extra = {}, note = '') {
+  const v = await vscode.window.showInputBox({ title: L('Correggi con una task · {0}', p.name), prompt: [fix.summary, note, L('Invio crea la task, Esc annulla.')].filter(Boolean).join(' '), value: fix.instruction, validateInput: x => (String(x || '').trim() ? null : L('Scrivi cosa correggere')) });
+  if (v === undefined || !String(v).trim()) return null;
+  const mode = taskMode();
+  if (!await maatGate(p.repo, mode)) return null;
+  const created = await startTask(p.repo, { request: FX.request(fix, v), mode, ...extra });
+  if (created && !panel) openPanel({ project: p.repo, task: created.id, view: 'flow' });
+  return created;
+}
+// Test rossi di una task (l'ultima corsa rossa, o quella della suite scelta): la task nuova parte dal suo ramo.
+async function fixTests(p, t, suite) {
+  const runs = (t.testRuns || []).filter(r => !r.ok && (!suite || r.suite === suite));
+  const r = t.lastTest && !t.lastTest.ok && (!suite || t.lastTest.suite === suite) ? t.lastTest : runs[runs.length - 1];
+  if (!r) { post({ type: 'toast', text: L('Nessun test rosso da correggere') }); return; }
+  const multi = (p.testSuites || []).length > 1;
+  const fix = FX.fromTests({ taskTitle: t.title, suite: multi ? r.suite : null, command: r.command, tail: r.tail, passed: r.passed, failed: r.failed });
+  const from = t.worktree && !t.merged;
+  return confirmFix(p, fix, from ? { fromTaskId: t.id } : {}, from ? L('Parte dal ramo di «{0}» (le modifiche non ancora in un commit restano fuori).', t.title) : '');
+}
+// Test rossi della prova insieme: l'esito salvato, con la coda intera.
+async function fixCombined(repo) {
+  const p = findProject(repo);
+  if (!p) return;
+  const last = S.readJson(path.join(await S.home(p.repo), 'tests', 'insieme.json'), null);
+  if (!last || last.ok || last.stoppedAt) { post({ type: 'toast', text: L('Nessun test rosso da correggere') }); return; }
+  const fix = FX.fromTests({ together: (last.tasks || []).map(x => x.title), command: last.command, tail: last.tail, passed: last.passed, failed: last.failed });
+  return confirmFix(p, fix);
+}
+// La lampadina sulle diagnostiche, solo nei file dei progetti di Maat Studio.
+const fixCodeActions = {
+  provideCodeActions(doc, range, context) {
+    const ds = (context && context.diagnostics) || [];
+    if (!ds.length || !doc || !doc.uri || !projectOfFile(doc.uri.fsPath)) return [];
+    const a = new vscode.CodeAction(L('Correggi con una task di Maat Studio'), vscode.CodeActionKind.QuickFix);
+    a.diagnostics = ds;
+    a.command = { command: 'maatStudio.fixWithTask', title: L('Correggi con una task di Maat Studio'), arguments: [doc.uri, range, ds] };
+    return [a];
+  },
+};
 
 // PR collegate all'Issue di una task o di una bozza (e al ramo pubblicato della task): solo a richiesta, con una
 // cache breve per non chiedere a GitHub a ogni clic. Il risultato resta nel modello del pannello (item.gh).
@@ -2019,6 +2139,74 @@ class BaseContent {
   }
 }
 
+// ---------- revisione: commenti per l'agente e descrizione della PR ----------
+// La task a cui appartiene un file aperto: nel suo worktree, o il lato «partenza» di un confronto. { p, t, file, side } o null.
+function taskOfUri(uri) {
+  if (!uri) return null;
+  const tasks = model.projects.flatMap(p => (p.tasks || []).filter(t => t.worktree && t.st !== 'merged').map(t => ({ p, t })));
+  if (uri.scheme === BASE_SCHEME) {
+    let q = {}; try { q = JSON.parse(uri.query); } catch { return null; }
+    const hit = tasks.find(x => path.normalize(x.t.worktree) === path.normalize(String(q.wt || '')));
+    return hit ? { ...hit, file: uri.path.replace(/^\//, ''), side: 'base' } : null;
+  }
+  if (uri.scheme !== 'file' || !uri.fsPath) return null;
+  let best = null;
+  for (const x of tasks) {
+    const rel = path.relative(x.t.worktree, uri.fsPath);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    const file = rel.split(path.sep).join('/');
+    if (file.startsWith('.maat/')) continue;
+    if (!best || x.t.worktree.length > best.t.worktree.length) best = { ...x, file, side: 'work' };
+  }
+  return best;
+}
+// «Commenta per l'agente» compare nel menu dell'editor solo sui file delle task.
+function reviewContext() {
+  const ed = vscode.window.activeTextEditor;
+  vscode.commands.executeCommand('setContext', 'maatStudio.taskFile', !!(ed && taskOfUri(ed.document.uri)));
+}
+async function reviewComment() {
+  const ed = vscode.window.activeTextEditor;
+  const hit = ed && taskOfUri(ed.document.uri);
+  if (!hit) { vscode.window.showInformationMessage(L('Apri un file di una task (o il suo confronto) e seleziona le righe da commentare.')); return; }
+  const sel = ed.selection || { start: { line: 0 }, end: { line: 0, character: 0 } };
+  const start = sel.start.line, end = Math.max(start, sel.end.line - (sel.end.line > start && sel.end.character === 0 ? 1 : 0));
+  const code = ed.document.getText().split(/\r?\n/).slice(start, end + 1).join('\n');
+  const at = `${hit.file}:${start + 1}${end > start ? `-${end + 1}` : ''}`;
+  const text = await vscode.window.showInputBox({ title: L('Commento per l\'agente di «{0}»', hit.t.title), prompt: L('{0}: cosa va cambiato e perché. Si accumula con gli altri: li invii tutti insieme dal pannello.', at), placeHolder: L('Per esempio: qui manca il controllo del valore vuoto') });
+  if (!text || !text.trim()) return;
+  await RV.addComment(hit.p.repo, hit.t.id, { file: hit.file, line: start + 1, endLine: end + 1, side: hit.side, text, code });
+  await refresh();
+  const n = (await RV.comments(hit.p.repo, hit.t.id)).filter(c => !c.sent).length;
+  const b = await vscode.window.showInformationMessage(n === 1 ? L('Commento aggiunto a «{0}». Invialo all\'agente dal pannello, scheda File.', hit.t.title) : L('Commento aggiunto a «{0}»: {1} da inviare. Inviali all\'agente dal pannello, scheda File.', hit.t.title, n), L('Apri'));
+  if (b) openPanel({ project: hit.p.repo, task: hit.t.id, view: 'flow', tab: 'files' });
+}
+// Tutti i commenti da inviare in un messaggio solo: il testo completo va in un file del worktree, nel terminale una riga
+// che lo indica (come per le risposte alle domande). Presi e segnati inviati in un colpo: un secondo clic non li rimanda.
+async function reviewSend(p, t) {
+  if (!t.worktree) throw new A.UserError(L('La task non ha più il suo worktree: non c\'è un agente a cui mandare i commenti.'));
+  const list = await RV.takePending(p.repo, t.id);
+  if (!list.length) { post({ type: 'toast', text: L('Nessun commento da inviare') }); return refresh(); }
+  try {
+    const rel = RV.writeMessage(t.worktree, RV.compose(list, { title: t.title, base: t.base }));
+    const line = RV.sendLine(list.length, rel);
+    const term = alive(t.id);
+    if (term) { term.show(); term.sendText(line, true); } else launchClaude(t, { resume: true, say: line });
+    if (t.mode === 'free' && t.status && t.status.native) A.writeStatus(t.worktree, { step: 'code', state: 'running', note: 'Al lavoro sui commenti di revisione', native: true });
+  } catch (e) { await RV.unmark(p.repo, t.id, list.map(c => c.id)); throw e; }
+  await S.logEvent(p.repo, { type: 'answer', task: t.id, title: t.title, text: `Commenti di revisione inviati: ${list.length}` });
+  post({ type: 'toast', text: list.length === 1 ? L('Commento inviato all\'agente') : L('{0} commenti inviati all\'agente', list.length) });
+  return refresh();
+}
+// La descrizione della PR in un documento markdown senza nome, con «Copia» per gli appunti. Niente invii a GitHub.
+async function prDescription(p, t) {
+  const md = RV.prDescription(t, p);
+  const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: md });
+  await vscode.window.showTextDocument(doc, { preview: false });
+  const b = await vscode.window.showInformationMessage(L('Descrizione della PR di «{0}» pronta.', t.title), L('Copia'));
+  if (b) { await vscode.env.clipboard.writeText(md); post({ type: 'toast', text: L('Descrizione copiata negli appunti') }); }
+}
+
 async function doMerge(p, t, extra = '') {
   const c = await A.mergeCheck(p.repo, t.id);
   if (c.problems.length) {
@@ -2199,6 +2387,10 @@ function activate(context) {
     { dispose: stopWatchSaid },
     vscode.commands.registerCommand('maatStudio.refresh', () => refresh({ simulate: true })),
     vscode.commands.registerCommand('maatStudio.recheck', () => recheck()),
+    vscode.commands.registerCommand('maatStudio.reviewComment', () => reviewComment().catch(showError)),
+    ...(vscode.window.onDidChangeActiveTextEditor ? [vscode.window.onDidChangeActiveTextEditor(() => reviewContext())] : []),
+    vscode.commands.registerCommand('maatStudio.fixWithTask', (uri, range, diags) => fixWithTask(uri, range, diags).catch(showError)),
+    ...(vscode.languages && vscode.languages.registerCodeActionsProvider && vscode.CodeActionKind ? [vscode.languages.registerCodeActionsProvider({ scheme: 'file' }, fixCodeActions, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] })] : []),
     vscode.window.onDidCloseTerminal(term => {
       for (const [id, t] of terminals) if (t === term) {
         terminals.delete(id);
@@ -2214,6 +2406,9 @@ function activate(context) {
   const watcher = vscode.workspace.createFileSystemWatcher('**/.maat/**/status.json');
   watcher.onDidChange(() => refresh()); watcher.onDidCreate(() => refresh());
   context.subscriptions.push(watcher);
+  const prompts = vscode.workspace.createFileSystemWatcher('**/.maat/studio/prompt.json'); // un turno scritto nel terminale
+  prompts.onDidChange(() => refresh()); prompts.onDidCreate(() => refresh());
+  context.subscriptions.push(prompts);
   refreshKey().catch(() => {});
   refresh({ simulate: true }).catch(e => out.appendLine(e.stack || e.message));
   startPolling();
