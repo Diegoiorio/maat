@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Test della parte git e del modello, su repository finti in una cartella temporanea.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -140,6 +141,42 @@ test('annullare l\'unione: commit che toglie le modifiche; rifiuti senza toccare
   const p = await M.collectProject(repo, { simulateMerges: false });
   assert.strictEqual(p.tasks[0].reverted, true);
   await assert.rejects(A.revertTask(repo, a.id), /già stata annullata/);
+});
+
+test('annullare l\'unione: ramo sbagliato, operazione a metà, commit sparito o fuori dalla storia → rifiuto senza toccare niente', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'Sconti' });
+  fs.writeFileSync(path.join(a.worktree, 'src', 'sconti.ts'), 'export const s = 1;\n');
+  await A.mergeTask(repo, a.id);
+  await A.removeTask(repo, a.id);
+  const main = sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+  const head = () => sh(repo, 'rev-parse', 'HEAD');
+  const h0 = head();
+  // ramo sbagliato
+  sh(repo, 'checkout', '-q', '-b', 'altro');
+  await assert.rejects(A.revertTask(repo, a.id), new RegExp(`sul ramo «altro».*unita in «${main}»`));
+  assert.strictEqual(head(), h0);
+  sh(repo, 'checkout', '-q', main);
+  // operazione git a metà
+  const mh = path.join(repo, '.git', 'MERGE_HEAD');
+  fs.writeFileSync(mh, h0 + '\n');
+  await assert.rejects(A.revertTask(repo, a.id), /operazione di git a metà \(MERGE_HEAD\)/);
+  fs.unlinkSync(mh);
+  assert.strictEqual(head(), h0);
+  // storia riscritta: il commit d'unione non è più nella storia del ramo
+  sh(repo, 'branch', '-q', 'salvataggio', h0);
+  sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
+  const h1 = head();
+  await assert.rejects(A.revertTask(repo, a.id), /non è nella storia/);
+  assert.strictEqual(head(), h1);
+  // commit sparito del tutto
+  const M2 = require('../lib/model');
+  const r = await M2.loadRegistry(repo);
+  r.tasks.find(x => x.id === a.id).mergeCommit = 'f'.repeat(40);
+  await M2.saveRegistry(repo, r);
+  await assert.rejects(A.revertTask(repo, a.id), /non esiste più/);
+  assert.strictEqual(head(), h1);
+  assert.strictEqual(sh(repo, 'status', '--porcelain'), '');
 });
 
 test('annullare l\'unione: solo per le task unite dal pannello', async () => {

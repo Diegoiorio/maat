@@ -1,0 +1,152 @@
+// Pannello di Maat Studio — Flusso, Prova insieme, Unioni, Anteprime.
+'use strict';
+  // ---------- Flusso ----------
+  function flowView(p) {
+    const act = active(p), merged = p.tasks.filter(t => t.st === 'merged');
+    if (!act.length) return emptyProject(p) + mergedList(merged);
+    const head = `<div class="phases-head"><div></div><div style="text-align:left;padding-left:4px">${L('Task')}</div>${PHASES.map((ph, i) => `<div${tipAttr(L(ph), L(PHASE_HELP[i]))}><span class="phl">${L(ph)}</span><span class="phs">${[L('Piano'), L('Codice'), L('Revis.'), L('Prova'), L('Fatta')][i]}</span> <span class="qi">?</span></div>`).join('')}<div></div></div>`;
+    const lanes = act.map(t => {
+      const doneN = t.phase.filter(x => x === 'done').length;
+      const col = STCOLOR[ds(t)];
+      const tests = lastTests(t);
+      const acts = {
+        you: `<button class="btn small warn" data-act="select" data-id="${t.id}" data-tab="questions"${tipAttr(L('Rispondi'), L('Apre le domande nel pannello a destra.'))}>${L('Rispondi')}</button><button class="btn small" data-act="terminal" data-id="${t.id}"${tipAttr(L('Terminale'), L('Apre il terminale di VS Code dove lavora Claude per questa task.'))}>${L('Terminale')}</button>`,
+        run: `<button class="btn small" data-act="terminal" data-id="${t.id}"${tipAttr(L('Terminale'), L('Apre il terminale di VS Code dove lavora Claude per questa task.'))}>${L('Terminale')}</button>${t.sessionId ? `<button class="btn small" data-act="openChat" data-id="${t.id}"${tipAttr(L('Chat'), L('Continua la stessa conversazione nella chat di Claude Code: lì puoi dettare con il microfono e correggere il testo prima di inviarlo.'))}>🎙 ${L('Chat')}</button>` : ''}<button class="btn small" data-act="diff" data-id="${t.id}"${tipAttr(L('Differenze'), L('Le modifiche rispetto al ramo principale, file per file, nella vista confronto di VS Code.'))}>${L('Differenze')}</button>`,
+        done: t.altState === 'choose' ? `<button class="btn small primary" data-act="keepAlt" data-id="${t.id}"${tipAttr(L('Scegli e unisci'), L('Una di {0} proposte per la stessa richiesta: la unisce dopo la conferma e poi ti chiede se scartare le altre.', t.alts.length + 1))}>${L('Scegli…')}</button>` : `<button class="btn small primary" data-act="merge" data-id="${t.id}"${tipAttr(L('Unisci'), L('Controlla e simula l\'unione; se è pulita ti chiede conferma e unisce.'))}>${L('Unisci…')}</button>${t.record ? `<button class="btn small" data-act="select" data-id="${t.id}" data-tab="summary"${tipAttr(L('Registro'), L('Il registro di una pagina scritto da Maat, nel pannello a destra.'))}>${L('Registro')}</button>` : ''}`,
+        block: `<button class="btn small" data-act="select" data-id="${t.id}"${tipAttr(L('Perché?'), L('Mostra quale task aspetta.'))}>${L('Perché?')}</button>`,
+        stop: t.alive ? `<button class="btn small" data-act="terminal" data-id="${t.id}"${tipAttr(L('Vedi'), L('Apre il terminale con il motivo.'))}>${L('Vedi')}</button>` : `<button class="btn small" data-act="resume" data-id="${t.id}"${tipAttr(L('Riprendi'), L('Riapre Claude in questo worktree e continua la conversazione di prima.'))}>${L('Riprendi')}</button>`,
+      }[t.st] || '';
+      return `<div class="lane ${t.id === selTask ? 'sel' : ''}" data-task="${t.id}">
+        <div></div>
+        <div class="card" data-task="${t.id}">
+          <div class="t"><span class="dot s-${t.st}"></span><span class="grow">${esc(t.title)}</span><span class="pct"${progTip(t)}>${pctT(t)}</span></div>
+          ${pbarT(t, 'sm card-bar')}
+          <div class="meta"><span class="mono"${tipAttr(L('Ramo e worktree'), L('La task lavora qui, separata dalle altre.'), t.worktree || L('Il worktree si crea quando la task parte'))}>${ICON.branch} ${esc(t.branch)}</span>${t.delicate ? `<span class="tag delicate"${tipAttr(L('Modifica delicata'), L('Tocca {0}: il piano si ferma sempre per la tua approvazione.', t.delicate))}>${esc(t.delicate)}</span>` : ''}${t.mode === 'free' ? `<span class="tag"${tipAttr('Claude Code', L('Claude Code nativo, senza il piano di Maat: la revisione la lanci tu quando vuoi.'))}>Claude Code</span>` : ''}${t.hasSpec ? `<span class="tag spec"${tipAttr(L('Da una specifica'), L('La task è partita da una specifica completa, in .maat/studio/spec.md.'))}>${L('specifica')}</span>` : ''}${tests}</div>
+          <div class="state" style="color:var(--${t.idleMin ? 'red' : col})">${t.idleMin ? L('⚠ Nessuna attività da {0} min', t.idleMin) : esc(t.now && t.st === 'run' ? t.now : t.state)}${t.live && t.st === 'run' && !t.idleMin ? ` <span class="faint small">· ${agoS(t.live.lastAt)}</span>` : ''}</div>
+          <div class="meta"><span${tipAttr(L('Da quanto è aperta'), new Date(t.created).toLocaleString())}>${ICON.clock} ${ago(t.created)}</span><span>${nFiles(t.files.filter(f => !f.planned).length)}${t.adds || t.dels ? ` · <span class="c-green">+${t.adds}</span> <span class="c-red">−${t.dels}</span>` : ''}</span></div>
+        </div>
+        <div class="track"><div class="fill" style="width:${Math.min(doneN, 4) * 20}%"></div>
+          ${t.phase.map((x, i) => `<div class="node ${x}"${tipAttr(`${L(PHASES[i])}${x === 'done' ? ': ' + L('fatto') : x === 'todo' ? '' : ': ' + L(SHORT[x] || '')}${t.phaseTimes && t.phaseTimes[i] ? ` · ${dur(t.phaseTimes[i])}` : ''}`, x === 'run' ? (t.now || L('Clic sulla task per vedere cosa sta facendo Claude.')) : x === 'you' ? L('C\'è una risposta da dare. È nel pannello a destra.') : x === 'stop' ? L('Il motivo e cosa fare sono nel pannello a destra.') : x === 'block' ? L('Aspetta un\'altra task. Parte da sola.') : L(PHASE_HELP[i]))}><div class="c">${STICON[x]}</div><div class="lbl">${L(PHASES[i])}${SHORT[x] ? `<br><span class="sl">${L(SHORT[x])}</span>` : ''}</div></div>`).join('')}
+        </div>
+        <div class="acts">${acts}</div>
+      </div>`;
+    }).join('');
+    const legend = `<div class="legend"><span><span class="dot s-run"></span> ${L('Claude sta lavorando')}</span><span><span class="dot s-you"></span> ${L('Aspetta te')}</span><span><span class="dot s-block"></span> ${L('In attesa di un\'altra task')}</span><span><span class="dot s-done"></span> ${L('Fatta')}</span><span><span class="dot s-stop"></span> ${L('Ferma')}</span><span><i></i> ${L('File in comune')}</span><span><i class="dep"></i> ${L('Deve aspettare')}</span></div>`;
+    return head + `<div class="lanes" id="lanes"><svg class="links" id="links"></svg>${lanes}</div>` + legend + mergedList(merged);
+  }
+  // Prova insieme: le pronte unite in una cartella temporanea e i test lì; l'esito vale per questo codice.
+  function togetherBox(p) {
+    const c = p.combined || {}, l = c.last, busyT = (p.running || []).includes('insieme');
+    if ((c.ready || 0) < 2 && !l) return '';
+    const res = !l ? `<span class="faint">${L('Non ancora provate insieme.')}</span>`
+      : c.state === 'stale' ? `<span class="c-amber">⚠ ${L('Da rifare: da allora il codice è cambiato (era {0}, {1}).', l.ok ? L('verde') : l.stoppedAt ? L('in conflitto') : L('rosso'), ago(l.at))}</span>`
+      : l.stoppedAt ? `<span class="c-red">✕ ${L('Conflitto unendo «{0}»: {1}', esc(l.stoppedAt.title), `<span class="mono">${(l.conflicts || []).map(esc).join(', ')}</span>`)}</span>`
+      : `<span class="${l.ok ? 'c-green' : 'c-red'}">${l.ok ? '✓ ' + L('Insieme i test sono verdi') : '✕ ' + L('Insieme i test sono rossi')}</span> <span class="muted small">· ${L('{0} task', l.titles.length)} · ${ago(l.at)}${l.passed != null ? ` · ${plural(l.passed, L('passato'), L('passati'))}` : ''}${l.failed ? ` · ${plural(l.failed, L('fallito'), L('falliti'))}` : ''}</span>${!l.ok && l.tail ? `<details><summary class="small">${L('Ultime righe dell\'uscita')}</summary><pre>${esc(l.tail)}</pre></details>` : ''}`;
+    const per = l && (l.suites || []).length > 1 && !l.stoppedAt ? `<div class="small" style="margin-top:4px">${l.suites.map(x => `<span class="${x.ok ? 'c-green' : 'c-red'}">${x.ok ? '✓' : '✕'} ${esc(x.name)}</span>`).join(' · ')}</div>` : '';
+    const btn = (c.ready || 0) >= 2 ? `<button class="btn small" data-act="combineTest" ${busyT ? 'disabled' : ''}${tipAttr(L('Prova insieme'), L('Unisce le {0} task pronte, nell\'ordine qui sopra, in una cartella temporanea ed esegue lì «{1}». Trova i problemi che nascono solo dall\'unione, anche senza conflitti. Non tocca il ramo principale né le task.', c.ready, p.testCommand || L('il comando dei test')))}>${busyT ? '<span class="spin"></span> ' + L('Provo insieme…') : `⚗ ${L('Prova insieme ({0})', c.ready)}`}</button>` : '';
+    return `<div class="panel" style="margin-top:14px"><h4>${L('Insieme')}</h4><div class="small">${res}${per}</div>${btn ? `<div class="btnrow" style="margin-top:8px">${btn}</div>` : ''}</div>`;
+  }
+  function lastTests(t) {
+    const r = ('lastTest' in t ? t.lastTest : (t.testRuns || []).slice(-1)[0]);
+    // più suite, non tutte eseguite su questo codice: si vede quante mancano
+    const req = (t.suites || []).filter(x => x.enabled && !x.onDemand);
+    if (r && req.length > 1 && t.testState === 'none') { const miss = req.filter(x => x.state !== 'fresh').map(x => x.name); return `<span class="tag warn"${tipAttr(L('Test incompleti'), L('Suite non ancora eseguite su questo codice: {0}.', miss.join(', ')))}>${ICON.test} ${L('{0}/{1} suite', req.length - miss.length, req.length)}</span>`; }
+    if (r && t.testState === 'stale') return `<span class="tag warn"${tipAttr(L('Test da rifare'), L('Il codice è cambiato dopo l\'ultima esecuzione ({0}, {1}): quell\'esito non vale più.', r.ok ? L('verdi') : L('rossi'), ago(r.at)))}>${ICON.test} ${L('da rifare')}</span>`;
+    if (r) return `<span class="tag ${r.ok ? 'ok' : 'ko'}"${tipAttr(r.ok ? L('Test verdi') : L('Test rossi'), `${r.command} · ${ago(r.at)} · ${Math.round(r.ms / 1000)} s${r.passed != null ? ` · ${plural(r.passed, L('passato'), L('passati'))}` : ''}${r.failed ? ` · ${plural(r.failed, L('fallito'), L('falliti'))}` : ''}`)}>${ICON.test} ${r.ok ? L('verdi') : L('rossi')}</span>`;
+    if (t.tests && (t.tests.passed != null || t.tests.failed != null)) return `<span class="tag ${t.tests.failed ? 'ko' : 'ok'}"${tipAttr(L('Test riportati da Claude'), `${L('{0} passati, {1} falliti', t.tests.passed ?? '?', t.tests.failed ?? 0)}${t.tests.note ? ` · ${t.tests.note}` : ''}`)}>${ICON.test} ${t.tests.passed ?? '?'}/${(t.tests.passed || 0) + (t.tests.failed || 0)}</span>`;
+    return '';
+  }
+  function mergedList(merged) {
+    if (!merged.length) return '';
+    return `<details class="merged"><summary>${plural(merged.length, L('task già unita'), L('task già unite'))}</summary>${merged.map(t => `<div class="row"><span class="dot s-merged"></span><span class="grow">${esc(t.title)}</span><span class="muted small">${ago(t.mergedAt)}</span><button class="btn small" data-act="remove" data-id="${t.id}"${tipAttr(L('Togli'), L('Rimuove il worktree e il ramo, già uniti.'))}>${L('Togli worktree')}</button></div>`).join('')}</details>`;
+  }
+  function drawLinks() {
+    const box = document.getElementById('lanes'), svg = document.getElementById('links'), p = proj();
+    if (!svg || !p || view !== 'flow') return;
+    const top = box.getBoundingClientRect().top;
+    const card = id => box.querySelector(`.lane[data-task="${id}"] .card`);
+    const mid = id => { const r = card(id).getBoundingClientRect(); return r.top - top + r.height / 2; };
+    box.querySelectorAll('.link-badge').forEach(b => b.remove());
+    let paths = '', k = 0;
+    const title = id => (p.tasks.find(t => t.id === id) || {}).title;
+    // la colonna dei collegamenti si stringe sugli schermi piccoli: le corsie si adattano alla sua larghezza
+    const first = box.querySelector('.lane .card');
+    const W = first ? Math.max(40, Math.round(first.getBoundingClientRect().left - box.getBoundingClientRect().left)) : 140;
+    const step = Math.max(10, Math.floor((W - 12) / 5));
+    p.links.forEach(l => {
+      if (!card(l.a) || !card(l.b)) return;
+      const y1 = mid(l.a), y2 = mid(l.b), xx = W - 18 - step * (k++ % 4);
+      const ov = l.kind === 'overlap', col = ov ? 'var(--orange)' : 'var(--violet)';
+      paths += `<path d="M${W} ${y1} H${xx} V${y2} H${W}" stroke="${col}" ${ov ? 'stroke-dasharray="5 4"' : ''}/>`;
+      if (!ov) paths += `<path d="M${W - 6} ${y2 - 4} L${W} ${y2} L${W - 6} ${y2 + 4}" stroke="${col}"/>`;
+      const b = document.createElement('div');
+      b.className = 'link-badge ' + (ov ? 'overlap' : 'dep');
+      const full = ov ? (l.planned ? (l.files.length > 1 ? L('{0} file previsti in comune', l.files.length) : L('{0} file previsto in comune', l.files.length)) : L('{0} file in comune', l.files.length)) : L('aspetta');
+      b.textContent = ov ? `${l.planned ? '○' : '⚠'} ${l.files.length}` : '❙❙';
+      b.dataset.tip = ov
+        ? `<b>${esc(full)}</b>${l.planned ? L('«{0}» e «{1}» prevedono di toccare {2}.', esc(title(l.a)), esc(title(l.b)), l.files.map(f => `<span class=mono>${esc(f)}</span>`).join(', ')) : L('«{0}» e «{1}» toccano {2}.', esc(title(l.a)), esc(title(l.b)), l.files.map(f => `<span class=mono>${esc(f)}</span>`).join(', '))}<span class=k>${l.planned ? L('Per ora è solo un avviso: almeno una delle due non ha ancora cambiato il file.') : L('Si possono unire, ma la seconda potrebbe avere conflitti. Ordine e simulazione nella vista Unioni.')}</span>`
+        : `<b>${L('Deve aspettare')}</b>${L('«{0}» parte da sola quando «{1}» è unita.', esc(title(l.b)), esc(title(l.a)))}`;
+      b.style.top = (ov ? (y1 + y2) / 2 : y2 - 22) + 'px';
+      b.style.left = xx + 'px';
+      box.appendChild(b);
+    });
+    svg.innerHTML = paths;
+  }
+
+  // ---------- Unioni ----------
+  function mergeView(p) {
+    const ordered = p.order.map(id => p.tasks.find(t => t.id === id)).filter(Boolean);
+    const toChoose = p.tasks.filter(t => t.altState === 'choose' && !t.altOf);
+    const chooseNote = toChoose.length ? `<div class="info" style="margin-bottom:12px">${L('Fuori dall\'ordine, finché non ne scegli una: {0}.', toChoose.map(t => `<a class="tlink" data-task="${t.id}">${esc(t.title)}</a> (${L('{0} proposte', t.alts.length + 1)})`).join(', '))}</div>` : '';
+    const list = ordered.length ? ordered.map((t, i) => {
+      const s = p.sim[t.id] || { kind: 'none', text: '' };
+      // Con chi si scontra: le task che vengono prima nell'ordine e toccano gli stessi file.
+      const rivals = s.kind === 'ko' && s.files ? ordered.slice(0, i).filter(o => o.files.some(f => !f.planned && s.files.includes(f.file))) : [];
+      const cls = { ok: 'ok', ko: 'ko', wait: 'wait', none: '', err: 'ko' }[s.kind];
+      const icon = { ok: '✓', ko: '⚠', wait: '❙❙', none: '●', err: '✕' }[s.kind];
+      return `<li><b>${esc(t.title)}</b> <span class="muted small">· ${esc(L(STLABEL[ds(t)]))} · ${t.percent}%</span><div class="res ${cls}">${icon} ${esc(s.text)}${s.files ? `: <span class="mono">${s.files.map(esc).join(', ')}</span>` : ''}${rivals.length ? `<div class="small" style="margin-top:3px">${L('con {0}, che va unita prima. Dopo quell\'unione, Claude può portare dentro le modifiche e risolvere.', rivals.map(o => `<a class="tlink" data-task="${o.id}">«${esc(o.title)}»</a>`).join(', '))}</div>` : ''}</div>
+        ${t.st === 'done' && s.kind === 'ok' ? `<button class="btn small primary" style="margin-top:7px" data-act="merge" data-id="${t.id}">${L('Unisci…')}</button>` : ''}
+        ${s.kind === 'ko' ? `<button class="btn small" style="margin-top:7px" data-act="askResolve" data-id="${t.id}"${tipAttr(L('Chiedi a Claude'), L('Scrive nel terminale della task di portare dentro il ramo principale, risolvere i conflitti e rifare i test.'))}>${L('Chiedi a Claude di risolvere')}</button>` : ''}</li>`;
+    }).join('') : `<li style="list-style:none;padding-left:10px;color:var(--muted)">${L('Nessuna task da unire.')}</li>`;
+    return `${chooseNote}<div class="merge-wrap"><div class="panel"><h4>${L('Rami delle task e ramo principale')}</h4><svg id="mgraph" style="width:100%;height:auto">${mergeGraph(p, ordered)}</svg></div>
+      <div><div class="panel"><h4>${L('Ordine di unione consigliato')}</h4><ol class="order">${list}</ol>
+        <div class="btnrow" style="margin-top:6px">${ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok').length > 1 ? `<button class="btn small primary" data-act="mergeAll"${tipAttr(L('Unisci tutte le pronte'), L('In ordine, una per volta, con conferma. Salta quelle con i test rossi e si ferma al primo problema.'))}>⑃ ${L('Unisci tutte le pronte ({0})', ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok').length)}</button>` : ''}<button class="btn small" data-act="simulate"${tipAttr(L('Simula di nuovo'), L('Rifà la simulazione sul ramo principale com\'è adesso. Non cambia nulla.'))}>↻ ${L('Simula di nuovo')}</button></div>${p.mergingElsewhere ? `<div class="small c-amber" style="margin-top:6px">⏳ ${L('Un\'altra finestra di VS Code sta unendo una task in questo progetto: le unioni da qui aspettano che finisca.')}</div>` : ''}</div>
+        ${togetherBox(p)}
+        <div class="info" style="margin-top:14px;color:var(--muted)">${L('La simulazione usa {0} sulle modifiche di ogni task, anche quelle non ancora in un commit: calcola il risultato senza toccare né i rami né le cartelle. L\'unione vera avviene solo quando premi {1} e confermi.', '<span class="mono">git merge-tree</span>', `<b style="color:var(--text)">${L('Unisci')}</b>`)}</div></div></div>`;
+  }
+  function mergeGraph(p, ordered) {
+    if (!ordered.length) return '';
+    const COLORS = ['#3fb950', '#4c9aff', '#f0883e', '#e3a008', '#b083f0', '#39c5cf'];
+    const n = ordered.length, Y = 60 + n * 52, W = 740;
+    let s = `<line x1="30" y1="${Y}" x2="${W}" y2="${Y}" stroke="#9aa0a6" stroke-width="3"/><text x="30" y="${Y + 26}" fill="#9aa0a6" font-size="15">${esc(p.base)}</text>`;
+    const C = (x1, y1, x2, y2, c, dash) => `<path d="M${x1} ${y1} C ${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}" stroke="${c}" stroke-width="2.5" fill="none" ${dash ? 'stroke-dasharray="6 5"' : ''}/>`;
+    ordered.forEach((t, i) => {
+      const c = COLORS[i % COLORS.length], y = 50 + i * 52, x0 = 60 + i * 30, x1 = 430 + i * 290 / Math.max(1, n);
+      const sim = p.sim[t.id] || {};
+      s += C(x0, Y, x0 + 40, y, c) + `<line x1="${x0 + 40}" y1="${y}" x2="${x1 - 40}" y2="${y}" stroke="${c}" stroke-width="2.5"/>`;
+      s += `<circle cx="${x0}" cy="${Y}" r="5" fill="#1e1f22" stroke="#9aa0a6" stroke-width="2"/><text x="${x0 + 48}" y="${y - 9}" fill="#e6e6e6" font-size="16">${esc(t.title)}</text>`;
+      if (sim.kind === 'ok' || sim.kind === 'ko') {
+        s += C(x1 - 40, y, x1, Y, c, true) + `<circle cx="${x1}" cy="${Y}" r="8" fill="${sim.kind === 'ok' ? '#3fb950' : '#f0883e'}" stroke="#1e1f22" stroke-width="2"/><text x="${x1}" y="${Y + 4}" text-anchor="middle" font-size="10" font-weight="700" fill="#0b1220">${sim.kind === 'ok' ? '✓' : '!'}</text>`;
+      }
+    });
+    s += `<text x="${W - 300}" y="${Y + 26}" fill="#9aa0a6" font-size="14">${L('unioni simulate, nell\'ordine consigliato →')}</text>`;
+    return s.replace(/^/, `<g data-vb="20 20 ${W} ${Y + 40}"></g>`);
+  }
+
+  // ---------- Anteprime ----------
+  function prevView(p) {
+    const list = p.tasks.filter(t => t.st !== 'merged' && t.worktree);
+    if (!list.length) return `<div class="empty">${L('Nessuna task attiva.')}</div>`;
+    return `<div class="prev-grid">${list.map(t => t.preview ? `
+      <div class="browser"><div class="bar"><span class="dot s-${t.st}"></span><span class="url mono">${esc(t.preview)}</span>
+        <button class="btn small" data-act="previewInside" data-id="${t.id}"${tipAttr(L('Apri qui'), L('Apre l\'anteprima in una scheda di VS Code.'))}>${L('Apri qui')}</button>
+        <button class="btn small" data-act="previewOutside" data-id="${t.id}"${tipAttr(L('Browser'), L('Apre l\'indirizzo nel browser predefinito.'))}>${L('Browser')} ↗</button>
+        <button class="btn small" data-act="setPreview" data-id="${t.id}"${tipAttr(L('Cambia indirizzo'), '')}>✎</button></div>
+        <iframe class="pv" src="${esc(t.preview)}" sandbox="allow-scripts allow-forms allow-same-origin"></iframe>
+        <div class="foot"><b style="color:var(--text)">${esc(t.title)}</b> · ${esc(t.state)}</div></div>` : `
+      <div class="browser off"><div class="bar"><span class="dot"></span><span class="url mono">${L('nessun indirizzo')}</span>
+        <button class="btn small" data-act="setPreview" data-id="${t.id}"${tipAttr(L('Imposta indirizzo'), L('L\'indirizzo dell\'app avviata nel worktree di questa task, per esempio http://localhost:5173. Lo scrive anche Maat, quando fa la prova reale.'))}>${L('Imposta indirizzo')}</button></div>
+        <div class="page"><div style="text-align:center">${L('Anteprima non impostata')}<br><small>${esc(t.title)}</small></div></div>
+        <div class="foot"><b style="color:var(--text)">${esc(t.title)}</b> · ${esc(t.state)}</div></div>`).join('')}</div>`;
+  }
+

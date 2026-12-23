@@ -1,0 +1,2 @@
+# Gli script shell devono restare con fine riga LF anche su Windows (core.autocrlf=true), altrimenti sh si ferma.
+*.sh text eol=lf

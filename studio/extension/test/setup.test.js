@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // «Prepara tutto»: Claude Code, l'accesso e Maat nell'ordine, saltando quello che c'è. Un claude finto (script sh)
 // registra i comandi e risponde come quello vero: auth status in JSON, plugin install che scrive installed_plugins.json.
 const test = require('node:test');
@@ -53,7 +54,7 @@ test('checks: accesso mancante e metodo diverso da claude.ai; Maat «per te» pr
   assert.deepStrictEqual(E.checks({ ...base, auth: { loggedIn: true, method: 'claude.ai' } }), []);
   const miss = E.checks({ ...base, maat: {} }).find(x => x.key === 'maat');
   assert.ok(miss.setup && miss.copy.every(c => /--scope user$/.test(c)) && miss.team.every(c => /--scope project$/.test(c)), JSON.stringify(miss));
-  assert.ok(miss.copy[0].includes(`maat.git#v${E.MAAT_MIN}`));
+  assert.ok(miss.copy[0].includes(`maat.git#v${E.MAAT_LATEST}`));
 });
 
 function boot(tag) {

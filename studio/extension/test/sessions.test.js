@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Lettura dei trascritti di Claude Code: su file finti in una cartella temporanea, mai su quelli veri.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -77,4 +78,37 @@ test('file troncato o riscritto: si riparte da capo', () => {
   fs.writeFileSync(f, JSON.stringify(asst(3, 'd3', [{ type: 'text', text: 'tre' }], U(1, 1, 1, 1))) + '\n');
   const L = SS.read(cwd, { sessionId: 'dddd' });
   assert.deepStrictEqual(L.feed.map(x => x.text), ['tre']);
+});
+test('trascritto indicato dall\'aggancio (anche fuori dalla cartella di Claude Code); formato che non si capisce: segnalato, senza errori', () => {
+  SS._reset();
+  const cwd2 = path.join(root, 'altro-progetto');
+  const elsewhere = path.join(root, 'altrove', 'sess.jsonl');
+  fs.mkdirSync(path.dirname(elsewhere), { recursive: true });
+  fs.writeFileSync(elsewhere, JSON.stringify(asst(1, 'x1', [{ type: 'tool_use', name: 'Grep', input: { pattern: 'coupon' } }], U(1, 2, 3, 4))) + '\n');
+  assert.strictEqual(SS.read(cwd2), null, 'nella cartella dei trascritti non c\'è');
+  let L = SS.read(cwd2, { file: elsewhere });
+  assert.ok(L, 'letto dal percorso dato dall\'aggancio');
+  assert.strictEqual(L.format, 'ok');
+  assert.ok(L.feed.some(x => x.kind === 'search' && x.text === 'coupon'));
+  assert.strictEqual(SS.read(cwd2, { file: path.join(root, 'non-esiste.jsonl') }), null, 'percorso sparito: si cerca come prima, senza errori');
+  // un formato nuovo che non si capisce: niente eccezioni, e lo dice
+  fs.appendFileSync(elsewhere, Array.from({ length: 100 }, () => JSON.stringify(asst(2, 'x2', [{ type: 'text', text: 'ok' }], U(0, 0, 0, 0)))).join('\n') + '\n');
+  assert.strictEqual(SS.read(cwd2, { file: elsewhere }).format, 'ok', 'cento righe buone');
+  // dopo tante righe buone, un formato nuovo si nota dalle ultime righe, non dopo altrettante
+  fs.appendFileSync(elsewhere, Array.from({ length: 30 }, (_, i) => (i % 2 ? '{"tipo":' : 'non json ' + i)).join('\n') + '\n');
+  L = SS.read(cwd2, { file: elsewhere });
+  assert.ok(L);
+  assert.strictEqual(L.format, 'unknown');
+});
+
+test('in inglese i verbi del diario sono verbi, non i pulsanti con lo stesso testo italiano', () => {
+  const I = require('../media/i18n');
+  SS._reset();
+  I.setLang('en');
+  try {
+    const f = path.join(root, 'altrove', 'verbi.jsonl');
+    fs.writeFileSync(f, [asst(1, 'v1', [{ type: 'tool_use', name: 'Grep', input: { pattern: 'x' } }], U(1, 1, 1, 1)), asst(2, 'v2', [{ type: 'tool_use', name: 'Edit', input: { file_path: path.join(cwd, 'a.ts') } }], U(1, 1, 1, 1))].map(x => JSON.stringify(x)).join('\n') + '\n');
+    const L = SS.read(path.join(root, 'verbi'), { file: f });
+    assert.deepStrictEqual(L.feed.filter(x => x.verb).map(x => x.verb), ['Searches', 'Edits']);
+  } finally { I.setLang('it'); }
 });

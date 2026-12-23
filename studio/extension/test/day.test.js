@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // «La giornata»: tratti di tempo per task dagli eventi di stato.
 const test = require('node:test');
 const assert = require('node:assert');

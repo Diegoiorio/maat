@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Task fatte: i test partono da soli; «Unisci tutte» unisce in ordine e salta quelle con i test rossi.
 const test = require('node:test');
 const assert = require('node:assert');

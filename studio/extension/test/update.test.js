@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Aggiornamenti senza Marketplace: le Releases di GitHub sono finte (file:// locali), il resto è il codice vero.
 const test = require('node:test');
 const assert = require('node:assert');

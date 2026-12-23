@@ -1,0 +1,129 @@
+// Pannello di Maat Studio — panoramica di un progetto, cruscotto dei token, «Prima di cominciare», cronologia, la giornata.
+'use strict';
+  // ---------- Panoramica di un progetto ----------
+  function overviewView(p) {
+    const act = active(p), by = s => act.filter(t => t.st === s);
+    const inbox = inboxItems(p.repo); // stesso conteggio della barra laterale e della home
+    const working = act.filter(t => tasksMatch(t, 'run'));
+    const recent = p.tasks.filter(t => t.st === 'merged').sort((a, b) => (b.mergedAt || 0) - (a.mergedAt || 0)).slice(0, 5);
+    const drafts = (p.drafts || []).filter(d => d.st !== 'task');
+    if (!act.length && !drafts.length && !recent.length) return envPanel(p) + emptyProject(p);
+    return `${envPanel(p)}<div class="hero">${ring(p.percent, 84, 8)}<div class="hstats">
+        <div><b>${act.length}</b><span>${L('task attive')}</span></div><div><b class="c-blue">${working.length}</b><span>${L('al lavoro')}</span></div>
+        <div><b class="c-amber">${inbox.length}</b><span>${L('da fare per te')}</span></div><div><b class="c-green">${nMatch(act, 'done')}</b><span>${L('pronte da unire')}</span></div>
+        <div><b>${p.links.filter(l => l.kind === 'overlap').length}</b><span${tipAttr(L('Sovrapposizioni'), L('Coppie di task che toccano gli stessi file.'))}>${L('sovrapposizioni')}</span></div>
+        <div><b>${p.tasks.reduce((n, t) => n + (t.adds || 0), 0)}<small class="c-green"> +</small> ${p.tasks.reduce((n, t) => n + (t.dels || 0), 0)}<small class="c-red"> −</small></b><span>${L('righe cambiate')}</span></div></div>${nextMove(inbox)}</div>
+      ${inbox.length ? `<div class="panel" style="margin-top:14px"><h4>${L('Ti aspettano')} · ${inbox.length}</h4>${inbox.map(it => inboxRow(it, false)).join('')}</div>` : ''}
+      <div class="cols2">
+        <div class="panel"><h4>${L('Al lavoro adesso')}</h4>${working.length ? working.map(workCard).join('') : `<div class="muted">${L('Nessuna task al lavoro.')}</div>`}</div>
+        <div class="panel"><h4>${L('Tutte le task')}</h4>${act.length ? act.map(t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${t.st}"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`).join('') : `<div class="muted">${L('Nessuna task attiva.')}</div>`}
+          ${recent.length ? `<h4 style="margin-top:16px">${L('Unite di recente')}</h4>${recent.map(t => `<div class="mini"><span class="dot s-merged"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${ago(t.mergedAt)}</span></div>`).join('')}` : ''}</div>
+      </div>
+      ${drafts.length ? `<div class="panel" style="margin-top:14px"><h4>${L('Specifiche in preparazione')}</h4><div class="dgrid">${drafts.map(draftCard).join('')}</div></div>` : ''}
+      ${usagePanel(p)}
+      <div class="panel" style="margin-top:14px"><h4>${L('Attività recente')}</h4>${(p.events || []).length ? timeline([...p.events].reverse().slice(0, 12).map(e => ({ ...e, p })), false) : `<div class="muted">${L('Ancora nulla.')}</div>`}</div>`;
+  }
+  // Cruscotto dei token del progetto: oggi, 7 giorni, totale, e le task che ne hanno usati di più. Niente prezzi.
+  function usagePanel(p) {
+    const U = p.usage;
+    if (!U || !U.sessions) return '';
+    const tip = tipAttr(L('Token'), L('Letti dai file locali delle sessioni di Claude Code e di Codex: ingresso, generati, letture e scritture in cache, agenti delegati compresi. Restano anche dopo l\'unione. Nessun prezzo: con un abbonamento il costo non dipende dai token. Una sessione vista per la prima volta conta tutta nel giorno della sua ultima attività.'));
+    // per modello e per motore: una riga compatta ciascuna, ultimi 7 giorni e (in grassetto) in tutto
+    const ENG = { claude: 'Claude Code', codex: 'Codex' };
+    const split = (label, list, name) => list && list.length ? `<div class="mini"><span class="muted small" style="min-width:90px">${label}</span><span class="grow small">${list.slice(0, 5).map(r => `<span${tipAttr(name(r.key), L('Oggi {0} · ultimi 7 giorni {1} · in tutto {2}', fmtTok(r.today), fmtTok(r.week), fmtTok(r.total)))}>${esc(name(r.key))} <b>${fmtTok(r.total)}</b></span>`).join(' · ')}</span></div>` : '';
+    const splits = split(L('per modello'), U.models, k => (k ? modelName(k) : L('non noto'))) + split(L('per motore'), U.engines, k => ENG[k] || k);
+    const rows = U.tasks.slice(0, 6).map(r => {
+      const id = r.key.slice(2), t = r.key.startsWith('t:') && p.tasks.find(x => x.id === id);
+      return `<div class="mini${t ? ' click' : ''}"${t ? ` data-task="${esc(id)}" data-project="${esc(p.repo)}"` : ''}><span class="grow ell">${esc(r.title || id)}</span><span class="muted small"${tipAttr(L('Token della task'), L('Oggi {0} · ultimi 7 giorni {1} · in tutto {2}', fmtTok(r.today), fmtTok(r.week), fmtTok(r.total)))}>${L('{0} in 7 gg', fmtTok(r.week))} · <b>${fmtTok(r.total)}</b></span></div>`;
+    }).join('');
+    return `<div class="panel usage" style="margin-top:14px"><h4${tip}>${L('Token')}</h4>
+      <div class="chips"><span class="chip">${L('oggi')} <b>${fmtTok(U.today)}</b></span><span class="chip">${L('ultimi 7 giorni')} <b>${fmtTok(U.week)}</b></span><span class="chip">${L('in tutto')} <b>${fmtTok(U.total)}</b></span></div>
+      ${splits ? `<div style="margin-top:8px">${splits}</div>` : ''}
+      <div style="margin-top:8px">${rows}</div>${U.tasks.length > 6 ? `<div class="faint small">${L('e altre {0}', U.tasks.length - 6)}</div>` : ''}</div>`;
+  }
+  function workCard(t) {
+    const done = t.todo.filter(x => x.done).length;
+    return `<div class="work" data-task="${t.id}" data-project="${esc(projOfTask(t.id).repo)}">
+      <div class="wh"><span class="pulse ${t.live && Date.now() - t.live.lastAt < 90000 ? 'on' : ''} ${t.idleMin ? 'red' : ''}"></span><b class="grow ell">${esc(t.title)}</b><span class="pct">${pctT(t)}</span></div>
+      ${pbarT(t)}
+      <div class="small" style="margin-top:6px"><span class="c-blue">${esc(L(PHASES[t.at]))}</span> · ${esc(t.now || t.state)}</div>
+      ${t.idleMin ? `<div class="small c-red" style="margin-top:4px">${L('⚠ Nessuna attività da {0} min: guarda il terminale', t.idleMin)}</div>` : t.live ? `<div class="small muted ell" style="margin-top:4px">${liveLine(t.live)} <span class="faint">· ${agoS(t.live.lastAt)}</span></div>` : ''}
+      ${t.todo.length ? `<div class="muted small" style="margin-top:4px">${L('{0} di {1} punti del piano fatti', done, t.todo.length)}${t.todo.find(x => !x.done) ? ` · ${L('prossimo: {0}', esc(t.todo.find(x => !x.done).text))}` : ''}</div>` : ''}</div>`;
+  }
+  // «Prima di cominciare»: cosa manca nell'ambiente, con il comando per sistemarlo.
+  function envPanel(p) {
+    const list = p.env || [];
+    if (!list.length) return '';
+    const err = list.some(x => x.level === 'error');
+    return `<div class="panel env ${err ? 'err' : ''}"><div class="envh"><h4>${err ? L('Prima di cominciare') : L('Da sistemare')}</h4>${list.some(x => x.setup) ? `<button class="btn small primary" data-act="setup"${tipAttr(L('Configura automaticamente'), L('In ordine, saltando quello che c\'è già: installa Claude Code, apre l\'accesso nel browser e aspetta che tu finisca, installa Maat per te (vale in tutti i progetti, nessun file del progetto cambia).'))}>✦ ${L('Configura automaticamente')}</button>` : ''}<button class="btn small" data-act="envRecheck"${tipAttr(L('Ricontrolla'), L('Rilegge i plugin di Claude Code e la versione di git.'))}>↻ ${L('Ricontrolla')}</button></div>
+      ${list.map(e => `<div class="envi ${e.level}"><span class="envk">${e.level === 'error' ? '✕' : '!'}</span><div class="grow"><b>${esc(e.title)}</b><div class="muted small">${esc(e.text)}</div>
+        ${e.fix ? `<div class="small" style="margin-top:4px">${esc(e.fix)}</div>` : ''}
+        ${(e.copy || []).map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">${L('Copia')}</button></div>`).join('')}
+        ${e.copy && e.copy.length > 1 ? `<button class="btn small" data-copy="${esc(e.copy.join('\n'))}" style="margin-top:4px">${L('Copia tutti')}</button>` : ''}
+        ${e.team ? `<details class="small envteam"><summary>${L('Per il team: installalo nel progetto')}</summary><div class="muted">${L('Scrive in .claude/settings.json, da committare: lo trova chiunque cloni il progetto.')}</div>${e.team.map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">${L('Copia')}</button></div>`).join('')}</details>` : ''}
+        ${e.action ? `<button class="btn small primary" data-act="${e.action}" style="margin-top:6px">${e.action === 'setTestCommand' ? L('Scegli il comando…') : L('Imposta…')}</button>` : ''}</div></div>`).join('')}</div>`;
+  }
+  function emptyProject(p) {
+    return `<div class="empty"><h2>${L('Nessuna task in {0}', esc(p.name))}</h2>${L('Comincia da una specifica: scrivi cosa vuoi, anche in una riga. Maat Studio:')}<ol>
+      <li>${L('ti guida a scriverla bene, e ti dice cosa manca;')}</li><li>${L('se vuoi, fa preparare a Claude le domande o delle idee, e scrivere la specifica completa;')}</li>
+      <li>${L('crea un ramo e un worktree solo per la task, e avvia Claude con {0};', '<span class="mono">/maat:change</span>')}</li><li>${L('ti mostra qui a che punto è, e cosa aspetta da te.')}</li></ol><br>
+      <button class="btn primary" data-act="newSpec">${L('+ Nuova specifica')}</button></div>`;
+  }
+
+  // ---------- cronologia ----------
+  const EV_ICON = { status: '●', created: '+', started: '▶', merged: '⑃', removed: '✕', answer: '↩', tests: '⚗', spec: '✎' };
+  const STEP_LABEL = { plan: 'Piano', code: 'Codice e test', review: 'Revisione', try: 'Prova reale', done: 'Fatta', read: 'Lettura', ideas: 'Idee', questions: 'Domande', write: 'Stesura' };
+  const STATE_LABEL = { running: 'in corso', waiting: 'aspetta te', stopped: 'ferma', done: 'fatto' };
+  function evText(e) {
+    if (e.type === 'status' && (e.step === 'done' || e.state === 'done')) return e.note || (e.draft ? L('Specifica pronta') : L('Fatta: pronta da unire'));
+    if (e.type === 'status') return `${L(STEP_LABEL[e.step] || e.step)} · ${L(STATE_LABEL[e.state] || e.state)}${e.note ? ` — ${e.note}` : ''}`;
+    return e.text || e.type;
+  }
+  function evClass(e) {
+    if (e.type === 'status') return { running: 'blue', waiting: 'amber', stopped: 'red', done: 'green' }[e.state] || 'faint';
+    if (e.type === 'tests') return e.ok ? 'green' : 'red';
+    return { merged: 'green', removed: 'faint', answer: 'amber', created: 'blue', started: 'blue', spec: 'violet' }[e.type] || 'faint';
+  }
+  function timeline(events, showProject) {
+    let lastDay = '';
+    return `<ul class="tl">${events.map(e => {
+      const day = new Date(e.at).toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' });
+      const head = day !== lastDay ? `<li class="day">${esc(day.charAt(0).toUpperCase() + day.slice(1))}</li>` : ''; lastDay = day;
+      const link = e.task ? `data-task="${e.task}"` : e.draft ? `data-draft="${e.draft}"` : '';
+      return `${head}<li class="ev c-${evClass(e)}" ${link} ${e.p ? `data-project="${esc(e.p.repo)}"` : ''}><span class="et">${new Date(e.at).toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit' })}</span><span class="ei">${EV_ICON[e.type] || '·'}</span><div class="grow"><b>${esc(e.title || '')}</b>${showProject && e.p ? ` <span class="faint small">· ${esc(e.p.name)}</span>` : ''}<div class="muted small">${esc(evText(e))}</div></div></li>`;
+    }).join('')}</ul>`;
+  }
+  // ---------- La giornata: dove è andato il tempo, task per task ----------
+  function dayChart(events, opts) {
+    const o = opts || {};
+    const D = DAY.lanes(events, { now: Date.now() });
+    if (!D.lanes.length) return o.quiet ? '' : `<div class="panel day"><h4>${L('La giornata')}</h4><div class="muted">${L('Oggi non è ancora successo nulla. Qui vedrai, task per task, quando Claude ha lavorato e quando ha aspettato te.')}</div></div>`;
+    const span = D.to - D.from, x = t => ((t - D.from) / span * 100).toFixed(2);
+    const hm = t => new Date(t).toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit' });
+    const KL = { work: L('Claude lavora'), you: L('Aspetta te'), stop: L('Ferma') };
+    const T = D.totals, W = D.longestWait;
+    const sum = `<div class="dsum">
+      <span${tipAttr(L('Lavoro di Claude'), L('Somma, su tutte le task di oggi, del tempo in cui Claude lavorava (piano, codice, revisione, prova).'))}><i class="sw k-work"></i><b>${DAY.dur(T.work)}</b> ${L('di lavoro')}${D.lanes.filter(l => l.totals.work).length > 1 ? ` <span class="faint">${L('su {0} task in parallelo', D.lanes.filter(l => l.totals.work).length)}</span>` : ''}</span>
+      <span${tipAttr(L('Attesa per te'), L('Tempo in cui una task era ferma su una tua risposta. È spesso il collo di bottiglia: rispondere prima accorcia la giornata più di qualunque modello.'))}><i class="sw k-you"></i><b>${DAY.dur(T.you)}</b> ${L('ad aspettare te')}</span>
+      ${T.stop ? `<span${tipAttr(L('Ferma'), L('Tempo in cui una task era ferma per un problema.'))}><i class="sw k-stop"></i><b>${DAY.dur(T.stop)}</b> ${L('ferme')}</span>` : ''}
+      ${W && W.ms >= 5 * 60000 ? `<span class="faint">${L('attesa più lunga:')} <a class="tlink" ${W.task ? `data-task="${W.task}"` : `data-draft="${W.draft}"`}>${esc(W.title)}</a>, ${DAY.dur(W.ms)}${W.open ? ` ${L('e continua')}` : ''}</span>` : ''}
+    </div>`;
+    const axis = `<div class="drow axis"><div></div><div class="dtrack">${DAY.ticks(D.from, D.to).filter(t => (D.to - t) / span > 0.07).map(t => `<span class="tick" style="left:${x(t)}%">${hm(t)}</span>`).join('')}<span class="tick now" style="left:100%">${L('adesso')}</span></div><div class="dtot faint small"${tipAttr(L('Per task'), L('Tempo di lavoro di Claude · tempo in cui ha aspettato te (in giallo).'))}>${L('lavoro')} · <span class="c-amber">${L('attesa')}</span></div></div>`;
+    const rows = D.lanes.map(LV => {
+      const segs = LV.segs.map(s => `<span class="dseg k-${s.kind} st-${esc(s.step)}" style="left:${x(s.from)}%;width:${Math.max(0.4, x(s.to) - x(s.from))}%"${tipAttr(`${KL[s.kind]} · ${L(DAY.STEP_LABEL[s.step] || s.step || '')}`, `${hm(s.from)}–${hm(s.to)} · ${DAY.dur(s.to - s.from)}${s.note ? ` · ${s.note}` : ''}`)}></span>`).join('');
+      const MK = { green: ['●', L('Test verdi')], red: ['●', L('Test rossi')], done: ['✓', L('Fatta')], merged: ['◆', L('Unita')], removed: ['×', L('Tolta')] };
+      const marks = LV.marks.map(m => `<span class="mk ${m.kind}" style="left:${x(m.at)}%"${tipAttr(MK[m.kind][1], hm(m.at))}>${MK[m.kind][0]}</span>`).join('');
+      const link = LV.task ? `data-task="${LV.task}"` : `data-draft="${LV.draft}"`;
+      const pn = LV.project && o.names ? o.names[LV.project] : '';
+      return `<div class="drow"><a class="dname" ${link}${LV.project ? ` data-project="${esc(LV.project)}"` : ''} title="${esc(LV.title)}${pn ? ` · ${esc(pn)}` : ''}">${LV.draft ? '✎ ' : ''}${esc(LV.title)}${pn ? ` <span class="faint small">· ${esc(pn)}</span>` : ''}</a><div class="dtrack">${segs}${marks}</div><div class="dtot faint small">${[LV.totals.work >= 60000 ? DAY.dur(LV.totals.work) : '', LV.totals.you >= 60000 ? `<span class="c-amber">${DAY.dur(LV.totals.you)}</span>` : ''].filter(Boolean).join(' · ')}</div></div>`;
+    }).join('');
+    const legend = `<div class="dlegend faint small"><span><i class="sw k-work st-plan"></i>${L('piano')}</span><span><i class="sw k-work st-code"></i>${L('codice')}</span><span><i class="sw k-work st-review"></i>${L('revisione e prova')}</span><span><i class="sw k-you"></i>${L('aspetta te')}</span><span><i class="sw k-stop"></i>${L('ferma')}</span><span>● test · ✓ ${L('fatta')} · ◆ ${L('unita')}</span></div>`;
+    return `<div class="panel day"><h4>${L('La giornata')} <span class="qi"${tipAttr(L('La giornata'), L('Una riga per task o specifica toccata oggi. Le barre mostrano quando Claude lavorava e quando aspettava te. Passa sopra una barra per i dettagli, clicca un nome per aprirlo.'))}>?</span></h4>${sum}<div class="dchart">${axis}${rows}</div>${legend}</div>`;
+  }
+  function activityView(p) {
+    const F = [['all', L('Tutto')], ['status', L('Fasi')], ['answer', L('Risposte')], ['tests', L('Test')], ['merged', L('Unioni')], ['spec', L('Specifiche')]];
+    const ev = [...(p.events || [])].reverse().filter(e => actFilter === 'all' || e.type === actFilter || (actFilter === 'merged' && (e.type === 'removed' || e.type === 'created' || e.type === 'started')));
+    return `${dayChart(p.events || [])}<div class="chips" style="margin-top:12px">${F.map(([k, l]) => `<button class="chip btnchip ${actFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div>
+      <div class="panel" style="margin-top:12px">${ev.length ? timeline(ev.map(e => ({ ...e })), false) : `<div class="muted">${L('Niente da mostrare con questo filtro.')}</div>`}</div>`;
+  }
+

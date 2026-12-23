@@ -13,7 +13,9 @@ function fakeVscode(repo, answers) {
     fs.writeFileSync(path.join(h, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'maat@maat': [{ scope: 'user', version: '2.1.0' }] } }));
     process.env.MAAT_STUDIO_CLAUDE_HOME = h;
   }
-  const posted = [], terminals = [], executed = [], shown = [];
+  // la finestrella del microfono non apre il Chrome vero: chi la prova imposta il suo browser finto
+  if (process.env.MAAT_STUDIO_BROWSER === undefined) process.env.MAAT_STUDIO_BROWSER = '';
+  const posted = [], terminals = [], executed = [], shown = [], buttons = [];
   let onMsg = null;
   const ev = () => { const fns = []; const f = fn => { fns.push(fn); return { dispose() {} }; }; f.fire = x => fns.forEach(g => g(x)); return f; };
   const closeEv = ev();
@@ -25,8 +27,10 @@ function fakeVscode(repo, answers) {
   };
   // Una risposta può essere { match, reply }: vale solo per la domanda che corrisponde, e le altre (per esempio una notifica
   // arrivata prima su una macchina lenta) non la consumano.
-  const ask = async (msg) => {
+  const ask = async (msg, o, ...rest) => {
     shown.push(msg);
+    buttons.push({ msg, items: [o, ...rest].filter(x => typeof x === 'string') });
+    if (o && typeof o === 'object' && o.detail) shown.push('DETTAGLIO ' + o.detail);
     const a = answers[0];
     if (a && typeof a === 'object' && a.match instanceof RegExp) { if (!a.match.test(msg)) return undefined; answers.shift(); return a.reply; }
     return answers.shift();
@@ -35,7 +39,7 @@ function fakeVscode(repo, answers) {
   const editors = [];
   const mkDoc = text => ({ text, isDirty: false, getText() { return this.text; }, get lineCount() { return this.text.split('\n').length; }, lineAt(i) { const l = this.text.split('\n')[i] || ''; return { range: { end: { line: i, character: l.length } } }; } });
   const vscode = {
-    Uri, ViewColumn: { One: 1, Beside: -2 }, ProgressLocation: { Notification: 15 }, Selection: class { constructor(a, b) { this.anchor = a; this.active = b; } }, StatusBarAlignment: { Left: 1 }, TreeItemCollapsibleState: { None: 0, Expanded: 2 },
+    Uri, ViewColumn: { One: 1, Beside: -2 }, ProgressLocation: { Notification: 15 }, QuickPickItemKind: { Separator: -1, Default: 0 }, Selection: class { constructor(a, b) { this.anchor = a; this.active = b; } }, StatusBarAlignment: { Left: 1 }, TreeItemCollapsibleState: { None: 0, Expanded: 2 },
     ThemeIcon: class { constructor(id, c) { this.id = id; this.color = c; } }, ThemeColor: class { constructor(id) { this.id = id; } },
     MarkdownString: class { constructor(s) { this.value = s; } },
     TreeItem: class { constructor(label, st) { this.label = label; this.collapsibleState = st; } },
@@ -74,9 +78,11 @@ function fakeVscode(repo, answers) {
     extensions: { getExtension: () => undefined },
     env: { openExternal: async u => executed.push(['openExternal', u.toString()]), clipboard: { writeText: async t => executed.push(['clipboard', t]) } },
     // il controllo degli aggiornamenti andrebbe su GitHub: spento, tranne nei test che lo provano
-    _cmds: {}, _config: { updates: false },
+    _cmds: {}, _config: { updates: false, language: 'it' }, // i test esistenti leggono i testi in italiano
   };
-  return { vscode, posted, terminals, executed, shown, send: m => onMsg(m) };
+  return { vscode, posted, terminals, executed, shown, buttons, send: m => onMsg(m) };
 }
 
-module.exports = { fakeVscode };
+// Gli argomenti di avvio di una task senza gli agganci (--settings <file>), che ci sono per ogni task con Claude.
+const taskArgs = a => { let x = a[0] === '--settings' ? a.slice(2) : a; if (x[0] === '--session-id') x = x.slice(2); return x; };
+module.exports = { taskArgs, fakeVscode };

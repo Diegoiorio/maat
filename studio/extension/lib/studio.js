@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const G = require('./git');
+const { L } = require('../media/i18n');
 
 async function home(repo) { const d = path.join(await G.commonDir(repo), 'maat-studio'); fs.mkdirSync(d, { recursive: true }); return d; }
 
@@ -37,9 +38,9 @@ async function saveSettings(repo, s) { writeJson(path.join(await home(repo), 'se
 
 // I comandi di test che una cartella suggerisce, ognuno con il motivo, dal più probabile. Pura e veloce: legge
 // solo i file della cartella. `rel` è la sottocartella rispetto al progetto ('' = la radice).
-function testCandidatesIn(dir, rel) {
+function testCandidatesIn(dir, rel, build = false) {
   const has = f => fs.existsSync(path.join(dir, f));
-  const where = rel ? ` in ${rel}` : '';
+  const where = rel ? L(' in {0}', rel) : '';
   const inDir = c => rel ? `cd ${rel} && ${c}` : c;
   const out = [];
   if (has('package.json')) {
@@ -48,21 +49,22 @@ function testCandidatesIn(dir, rel) {
     const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : 'npm';
     const run = k => k === 'test' ? `${pm} test` : `${pm} run ${k}`;
     const npmIn = k => rel ? (pm === 'npm' ? `npm --prefix ${rel} ${k === 'test' ? 'test' : 'run ' + k}` : inDir(run(k))) : run(k);
-    if (sc.test && !/no test specified/.test(sc.test)) out.push({ cmd: npmIn('test'), why: `package.json${where} ha lo script «test» (${sc.test.slice(0, 60)})` });
-    for (const k of Object.keys(sc)) if (k !== 'test' && /^test[:\-]/.test(k)) out.push({ cmd: npmIn(k), why: `script «${k}» di package.json${where}` });
+    if (sc.test && !/no test specified/.test(sc.test)) out.push({ cmd: npmIn('test'), why: L('package.json{0} ha lo script «test» ({1})', where, sc.test.slice(0, 60)) });
+    for (const k of Object.keys(sc)) if (k !== 'test' && /^test[:\-]/.test(k)) out.push({ cmd: npmIn(k), why: L('script «{0}» di package.json{1}', k, where) });
+    if (build && sc.build) out.push({ cmd: npmIn('build'), why: L('script «{0}» di package.json{1}', 'build', where) });
   }
-  if (has('run_tests.sh')) out.push({ cmd: inDir('bash run_tests.sh'), why: `c'è lo script run_tests.sh${where}` });
+  if (has('run_tests.sh')) out.push({ cmd: inDir('bash run_tests.sh'), why: L('c\'è lo script run_tests.sh{0}', where) });
   const py = has('pytest.ini') || has('conftest.py') || has('pyproject.toml') || has('setup.cfg') || has('tox.ini') || (has('tests') && (() => { try { return fs.readdirSync(path.join(dir, 'tests')).some(f => /^test_.*\.py$/.test(f)); } catch { return false; } })());
-  if (py) out.push({ cmd: inDir('python -m pytest -q'), why: `progetto Python${where} (pytest.ini, pyproject.toml o tests/test_*.py)` });
-  if (has('go.mod')) out.push({ cmd: inDir('go test ./...'), why: `go.mod${where}: progetto Go` });
-  if (has('Cargo.toml')) out.push({ cmd: inDir('cargo test'), why: `Cargo.toml${where}: progetto Rust` });
-  if (has('platformio.ini')) out.push({ cmd: inDir('pio test -e native'), why: `platformio.ini${where}: Arduino/PlatformIO, test sul PC (ambiente native)` });
+  if (py) out.push({ cmd: inDir('python -m pytest -q'), why: L('progetto Python{0} (pytest.ini, pyproject.toml o tests/test_*.py)', where) });
+  if (has('go.mod')) out.push({ cmd: inDir('go test ./...'), why: L('go.mod{0}: progetto Go', where) });
+  if (has('Cargo.toml')) out.push({ cmd: inDir('cargo test'), why: L('Cargo.toml{0}: progetto Rust', where) });
+  if (has('platformio.ini')) out.push({ cmd: inDir('pio test -e native'), why: L('platformio.ini{0}: Arduino/PlatformIO, test sul PC (ambiente native)', where) });
   if (has('pom.xml')) out.push({ cmd: inDir('mvn -q test'), why: `pom.xml${where}: Maven` });
   if (has('build.gradle') || has('build.gradle.kts')) out.push({ cmd: inDir(process.platform === 'win32' ? 'gradlew.bat test' : './gradlew test'), why: `build.gradle${where}: Gradle` });
-  try { if (fs.readdirSync(dir).some(f => /\.(sln|csproj)$/.test(f))) out.push({ cmd: inDir('dotnet test'), why: `progetto .NET${where}` }); } catch {}
+  try { if (fs.readdirSync(dir).some(f => /\.(sln|csproj)$/.test(f))) out.push({ cmd: inDir('dotnet test'), why: L('progetto .NET{0}', where) }); } catch {}
   if (has('composer.json')) out.push({ cmd: inDir('composer test'), why: `composer.json${where}: PHP` });
   if (has('Gemfile')) out.push({ cmd: inDir('bundle exec rake test'), why: `Gemfile${where}: Ruby` });
-  if (has('Makefile')) { try { if (/^test\s*:/m.test(fs.readFileSync(path.join(dir, 'Makefile'), 'utf8'))) out.push({ cmd: inDir('make test'), why: `il Makefile${where} ha la regola «test»` }); } catch {} }
+  if (has('Makefile')) { try { if (/^test\s*:/m.test(fs.readFileSync(path.join(dir, 'Makefile'), 'utf8'))) out.push({ cmd: inDir('make test'), why: L('il Makefile{0} ha la regola «test»', where) }); } catch {} }
   return out;
 }
 
@@ -75,11 +77,11 @@ function detectTestCommand(dir) {
 // Tutti i candidati: la radice e le sottocartelle fino a 3 livelli (monorepo), senza dipendenze e cartelle di build.
 // Si usa solo quando l'utente sceglie il comando, quindi può guardare più a fondo.
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', '.nuxt', '.output', 'coverage', '.maat']);
-function testCandidates(root, maxDepth = 3, budget = 600) {
+function testCandidates(root, maxDepth = 3, budget = 600, build = false) {
   const out = [], seen = new Set();
   const walk = (dir, rel, depth) => {
     if (budget-- <= 0) return;
-    for (const c of testCandidatesIn(dir, rel)) if (!seen.has(c.cmd)) { seen.add(c.cmd); out.push(c); }
+    for (const c of testCandidatesIn(dir, rel, build)) if (!seen.has(c.cmd)) { seen.add(c.cmd); out.push(c); }
     if (depth >= maxDepth) return;
     let ents = [];
     try { ents = fs.readdirSync(dir, { withFileTypes: true }).sort((x, y) => x.name < y.name ? -1 : x.name > y.name ? 1 : 0); } catch { return; }
@@ -106,7 +108,7 @@ function runCommand(dir, command, { timeoutMs = 20 * 60 * 1000, onData } = {}) {
     let child;
     try { child = spawn(command, { cwd: dir, shell: true, windowsHide: true, env: { ...process.env, CI: '1', FORCE_COLOR: '0' } }); }
     catch (e) { resolve({ code: -1, ok: false, ms: 0, tail: e.message, command }); return; }
-    const timer = setTimeout(() => { keep('\n[Maat Studio] tempo scaduto: test fermati\n'); stopTree(child); }, timeoutMs);
+    const timer = setTimeout(() => { keep('\n[Maat Studio] ' + L('tempo scaduto: test fermati') + '\n'); stopTree(child); }, timeoutMs);
     child.stdout.on('data', b => keep(b.toString()));
     child.stderr.on('data', b => keep(b.toString()));
     child.on('error', e => keep(`\n${e.message}\n`));
@@ -123,12 +125,85 @@ function summarizeTests(tail) {
   return { passed, failed };
 }
 
+// Vale ancora l'esito dei test? Sì solo se la cartella della task ha esattamente il contenuto che è stato provato
+// (impronta di prima, o quella di dopo se i test hanno solo aggiunto file). Le corse senza impronta non valgono più.
+function testState(run, current) {
+  if (!run) return 'none';
+  if (!run.tree || !current) return 'stale';
+  return current === run.tree || (run.treeAfter && current === run.treeAfter) ? 'fresh' : 'stale';
+}
+// L'impronta di una prova insieme: ramo principale + contenuto di ogni task, nell'ordine di unione.
+function combinedKey(baseSha, parts) { return require('crypto').createHash('sha1').update([baseSha, ...parts.map(p => `${p.id}:${p.tree}`)].join('\n')).digest('hex'); }
 async function testRuns(repo, taskId) { return readJson(path.join(await home(repo), 'tests', `${taskId}.json`), []); }
+// Tiene le ultime 8 corse di ogni suite (le corse di prima, senza suite, sono della suite «Test»).
 async function saveTestRun(repo, taskId, run) {
   const p = path.join(await home(repo), 'tests', `${taskId}.json`);
   const list = readJson(p, []);
   list.push(run);
-  writeJson(p, list.slice(-8));
+  const name = runSuite(run);
+  let extra = list.filter(r => runSuite(r) === name).length - 8;
+  writeJson(p, list.filter(r => !(runSuite(r) === name && extra-- > 0)).slice(-40));
+}
+
+// ---------- suite di verifica ----------
+// Più comandi di verifica per progetto (frontend, backend, integrazione, end-to-end, build…), in `testSuites` delle
+// impostazioni: [{ name, command, kind?, onDemand?, enabled? }]. Senza, vale il solo comando dei test (scelto o
+// riconosciuto) come suite unica «Test»: i progetti di prima non cambiano.
+const SUITE_KINDS = ['frontend', 'backend', 'integration', 'e2e', 'build', 'other'];
+const DEFAULT_SUITE = 'Test';
+const runSuite = r => (r && r.suite) || DEFAULT_SUITE;
+function testSuites(settings, detected) {
+  const s = settings || {};
+  if (Array.isArray(s.testSuites) && s.testSuites.length) {
+    const seen = new Set();
+    return s.testSuites.map((x, i) => {
+      if (!x || typeof x !== 'object' || !String(x.command || '').trim()) return null;
+      const name = String(x.name || '').trim() || `Suite ${i + 1}`;
+      return { name, command: String(x.command).trim(), kind: SUITE_KINDS.includes(x.kind) ? x.kind : null, onDemand: !!x.onDemand, enabled: x.enabled !== false };
+    }).filter(x => x && !seen.has(x.name) && seen.add(x.name));
+  }
+  const command = s.testCommand || detected;
+  return command ? [{ name: DEFAULT_SUITE, command, kind: null, onDemand: false, enabled: true }] : [];
+}
+// Le suite che decidono se una task è verde: attive e non «solo a richiesta».
+function requiredSuites(suites) { return (suites || []).filter(s => s.enabled && !s.onDemand); }
+
+// Esito per suite e complessivo. runs: le corse della task; current: l'impronta attuale della cartella (null =
+// illeggibile); frozen: task unita o senza cartella, vale l'esito salvato se aveva l'impronta.
+// Complessivo: «fresh» solo se tutte le suite richieste hanno un esito di questo codice; «stale» se almeno una ha un
+// esito scaduto; altrimenti «none». last: la corsa (una suite) o il riassunto delle suite richieste già eseguite.
+function suitesState(suites, runs, current, frozen = false) {
+  const all = suites && suites.length ? suites : [{ name: DEFAULT_SUITE, enabled: true, onDemand: false }];
+  const list = all.map(s => {
+    const last = (runs || []).filter(r => runSuite(r) === s.name).slice(-1)[0] || null;
+    const state = !last ? 'none' : frozen ? (last.tree ? 'fresh' : 'stale') : testState(last, current);
+    return { name: s.name, command: s.command || null, kind: s.kind || null, onDemand: !!s.onDemand, enabled: s.enabled !== false, state, last };
+  });
+  const req = requiredSuites(list), done = req.filter(x => x.last);
+  const state = !done.length ? 'none' : req.every(x => x.state === 'fresh') ? 'fresh' : req.some(x => x.state === 'stale') ? 'stale' : 'none';
+  let last = null;
+  if (req.length === 1 && done.length) last = done[0].last;
+  else if (done.length) {
+    const sum = k => done.every(x => x.last[k] != null) ? done.reduce((n, x) => n + x.last[k], 0) : null;
+    last = {
+      ok: done.every(x => x.last.ok), at: Math.max(...done.map(x => x.last.at || 0)), ms: done.reduce((n, x) => n + (x.last.ms || 0), 0),
+      passed: sum('passed'), failed: sum('failed'), command: done.map(x => x.name).join(' + '), suites: done.map(x => x.name),
+      tail: done.map(x => `── ${x.name}\n${String(x.last.tail || '').split('\n').slice(-15).join('\n')}`).join('\n'),
+    };
+  }
+  return { suites: suites && suites.length ? list : [], state, last };
+}
+
+// Le suite che una cartella suggerisce, dai comandi riconosciuti: nome e tipo dedotti dal comando.
+function suiteFromCandidate(c) {
+  const cmd = c.cmd;
+  const script = (cmd.match(/(?:run|test)\s+([\w:.-]+)\s*$/) || [])[1] || '';
+  const kind = /e2e|playwright|cypress/i.test(cmd) ? 'e2e' : /integra/i.test(cmd) ? 'integration' : /\bbuild\b/.test(cmd) ? 'build'
+    : /pytest|go test|cargo test|mvn|gradle|dotnet|composer|rake|run_tests/.test(cmd) ? 'backend' : null;
+  const where = (cmd.match(/^cd (\S+) &&/) || cmd.match(/--prefix (\S+)/) || [])[1];
+  const base = /:/.test(script) ? script.replace(/^test[:\-]/, '') : kind || DEFAULT_SUITE;
+  const name = `${base.charAt(0).toUpperCase()}${base.slice(1)}${where ? ` (${where})` : ''}`;
+  return { name, command: cmd, kind, onDemand: kind === 'e2e', why: c.why };
 }
 
 // ---------- bozze di specifica ----------
@@ -212,7 +287,7 @@ function writeAnswers({ answersPath, statusPath, cwd, md }) {
   const st = readJson(statusPath, null);
   if (st) {
     const { questions, question, options, ...rest } = st; void questions; void question; void options;
-    writeJson(statusPath, { ...rest, state: 'running', note: 'Claude legge le tue risposte', answered: Date.now() });
+    writeJson(statusPath, { ...rest, state: 'running', note: L('Claude legge le tue risposte'), answered: Date.now() });
   }
   return path.relative(cwd, answersPath).split(path.sep).join('/');
 }
@@ -242,6 +317,8 @@ function readCompare(mainWt, root) {
 
 module.exports = {
   compareRel, compareFile, comparePrompt, readCompare,
-  home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testRuns, saveTestRun,
+  home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testState, combinedKey, testRuns, saveTestRun,
+  SUITE_KINDS, DEFAULT_SUITE, testSuites, requiredSuites, suitesState, suiteFromCandidate,
+  suiteCandidates: root => testCandidates(root, 3, 600, true).map(suiteFromCandidate),
   listDrafts, getDraft, saveDraft, deleteDraft, draftWorkDir, draftState, questionsOf, answersMarkdown, writeAnswers, writeJson, readJson, newId,
 };

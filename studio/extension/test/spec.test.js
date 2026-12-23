@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Analisi della specifica, markdown, domande e risposte: le parti pure.
 const test = require('node:test');
 const assert = require('node:assert');

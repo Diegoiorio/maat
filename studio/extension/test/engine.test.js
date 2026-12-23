@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Le differenze fra Claude Code e Codex: argomenti, accesso, installazione e riconoscimento di Maat.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -16,7 +17,8 @@ test('comandi di Maat: in Claude Code invariati, in Codex le skill per nome', ()
 });
 
 test('avvio e ripresa: --continue / --session-id per Claude, resume --last per Codex', () => {
-  assert.deepStrictEqual(N.resumeArgs('claude', 'ciao'), ['--continue', 'ciao']);
+  assert.deepStrictEqual(N.resumeArgs('claude', 'ciao'), ['--continue', 'ciao'], 'task vecchie senza sessione nota');
+  assert.deepStrictEqual(N.resumeArgs('claude', 'ciao', 's-1'), ['--resume', 's-1', 'ciao']);
   assert.deepStrictEqual(N.resumeArgs('codex', 'ciao'), ['resume', '--last', 'ciao']);
   assert.deepStrictEqual(N.resumeArgs('codex'), ['resume', '--last']);
   const d = { rel: '.maat/studio/drafts/a/brief.md', sessionId: 'u-1' };
@@ -68,4 +70,13 @@ test('il programma dentro l\'estensione VS Code: Claude in resources/native-bina
   assert.strictEqual(N.bundledBinary('claude', dir), null);
   const c = put('anthropic.claude-code-2.1.0', 'resources', 'native-binary', exe('claude'));
   assert.strictEqual(N.bundledBinary('claude', dir), c);
+});
+
+test('accesso a Claude: JSON su più righe (2.1.353), su una riga, testo', () => {
+  const N = require('../lib/engine');
+  const multi = '{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "apiProvider": "firstParty"\n}\n';
+  assert.deepStrictEqual(N.parseAuth('claude', { code: 0, out: multi, err: '' }), { known: true, loggedIn: true, method: 'claude.ai' });
+  assert.deepStrictEqual(N.parseAuth('claude', { code: 0, out: 'avviso\n{"loggedIn":false,"authMethod":"none"}', err: '' }), { known: true, loggedIn: false, method: 'none' });
+  assert.deepStrictEqual(N.parseAuth('claude', { code: 1, out: '', err: 'Not logged in. Please run claude auth login' }), { known: true, loggedIn: false, method: '' });
+  assert.deepStrictEqual(N.parseAuth('claude', { code: 0, out: 'Benvenuto!', err: '' }), { known: false });
 });

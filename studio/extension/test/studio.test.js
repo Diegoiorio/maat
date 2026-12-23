@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Bozze, risposte, cronologia, test e dati nuovi del modello, su repository git veri in una cartella temporanea.
 const test = require('node:test');
 const assert = require('node:assert');

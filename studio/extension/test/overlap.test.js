@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Due task cominciano a toccare lo stesso file: avviso subito, una volta sola; «Metti in fila» e «Avvisa Claude».
 const test = require('node:test');
 const assert = require('node:assert');

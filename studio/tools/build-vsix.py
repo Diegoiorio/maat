@@ -9,7 +9,7 @@ from xml.sax.saxutils import escape
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EXT = ROOT / "extension"
-INCLUDE = ["package.json", "extension.js", "lib", "media", "README.md", "LICENSE"]
+INCLUDE = ["package.json", "package.nls.json", "package.nls.it.json", "extension.js", "lib", "media", "README.md", "LICENSE"]
 
 pkg = json.loads((EXT / "package.json").read_text(encoding="utf-8"))
 version = pkg["version"]

@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Carica extension.js con un VS Code finto e fa il giro completo: pannello, nuova task, terminale di Claude, fasi, unione, rimozione.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -11,7 +12,7 @@ const { execFileSync } = require('child_process');
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const { fakeVscode } = require('./helpers');
+const { fakeVscode, taskArgs } = require('./helpers');
 
 test('giro completo dell\'estensione con un VS Code finto', async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ext-')));
@@ -55,7 +56,7 @@ test('giro completo dell\'estensione con un VS Code finto', async () => {
     assert.strictEqual(f.terminals.length, 1, 'un terminale di Claude per la task');
     const term = f.terminals[0];
     assert.strictEqual(term.creationOptions.shellPath, 'claude-finto');
-    assert.deepStrictEqual(term.creationOptions.shellArgs, ['/maat:change Esporta gli ordini in CSV']);
+    assert.deepStrictEqual(taskArgs(term.creationOptions.shellArgs), ['/maat:change Esporta gli ordini in CSV']);
     const wt = term.creationOptions.cwd;
     assert.ok(fs.existsSync(wt) && wt !== repo);
 

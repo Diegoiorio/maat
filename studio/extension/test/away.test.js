@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // «Mentre eri via»: l'ultimo fatto importante per ogni task o specifica, e se è ancora attuale.
 const test = require('node:test');
 const assert = require('node:assert');

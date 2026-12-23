@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // Nessun percorso di una macchina in quello che si pubblica (cartelle utente di Windows, /mnt/c di WSL, home Linux).
 const test = require('node:test');
 const assert = require('node:assert');

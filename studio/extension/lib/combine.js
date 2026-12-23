@@ -1,0 +1,85 @@
+'use strict';
+// «Prova insieme»: le task pronte unite in sequenza su commit temporanei (come farebbe l'unione vera, nello stesso
+// ordine), il risultato in una cartella temporanea, i test lì. Il ramo principale e le cartelle delle task non si toccano.
+// Trova le regressioni che nascono solo dall'unione, anche quando git non vede conflitti.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const G = require('./git');
+const M = require('./model');
+const S = require('./studio');
+
+// Cartelle di dipendenze che i test si aspettano e che git non porta: si collegano da quella principale.
+const DEP_DIRS = ['node_modules', '.venv', 'venv', 'vendor', '.tox'];
+
+const combinedKey = S.combinedKey;
+
+async function currentKey(repo, base, tasks) {
+  const baseSha = await G.revParse(repo, base);
+  const parts = [];
+  for (const t of tasks) parts.push({ id: t.id, tree: await G.contentTree(t.worktree) });
+  return { key: combinedKey(baseSha, parts), baseSha, parts };
+}
+
+async function combineFile(repo) { return path.join(await S.home(repo), 'tests', 'insieme.json'); }
+async function lastCombined(repo) { return S.readJson(await combineFile(repo), null); }
+
+// tasks: nell'ordine di unione, con worktree. command: un comando, o le suite [{ name, command }] da eseguire tutte sul
+// codice unito. Restituisce { ok, stoppedAt?, conflicts?, suites: [{ name, ok, code, ms, passed, failed }], ...esito }.
+async function combineAndTest(repo, base, tasks, command, { onData, keep = false } = {}) {
+  const suites = Array.isArray(command) ? command : [{ name: S.DEFAULT_SUITE, command }];
+  command = suites.map(s => s.command).join(' ; ');
+  const { key, baseSha, parts } = await currentKey(repo, base, tasks);
+  let cur = baseSha;
+  for (const t of tasks) {
+    const snap = await M.snapshotCommit(t);
+    const sim = await G.simulateMerge(repo, cur, snap);
+    if (!sim.clean) {
+      const res = { ok: false, key, at: Date.now(), tasks: tasks.map(x => ({ id: x.id, title: x.title })), stoppedAt: { id: t.id, title: t.title }, conflicts: sim.conflicts, command, tail: '', ms: 0 };
+      S.writeJson(await combineFile(repo), res);
+      return res;
+    }
+    cur = await G.tempCommit(repo, sim.tree, [cur, snap]);
+  }
+  const dir = path.join(os.tmpdir(), `maat-studio-insieme-${crypto.randomBytes(5).toString('hex')}`);
+  await G.git(repo, ['worktree', 'add', '--detach', '-q', dir, cur]);
+  let r;
+  try {
+    for (const d of DEP_DIRS) {
+      const src = path.join(repo, d), dst = path.join(dir, d);
+      if (fs.existsSync(src) && !fs.existsSync(dst)) { try { fs.symlinkSync(src, dst, process.platform === 'win32' ? 'junction' : 'dir'); } catch { /* senza: i test diranno */ } }
+    }
+    const done = [];
+    for (const s of suites) {
+      if (suites.length > 1 && onData) onData(`\n── ${s.name}: ${s.command}\n`);
+      const x = await S.runCommand(dir, s.command, { onData });
+      done.push({ ...x, ...S.summarizeTests(x.tail), name: s.name });
+    }
+    if (done.length === 1) r = done[0];
+    else {
+      const sum = k => done.every(x => x[k] != null) ? done.reduce((n, x) => n + x[k], 0) : null;
+      const bad = done.find(x => !x.ok);
+      r = { ok: !bad, code: bad ? bad.code : 0, ms: done.reduce((n, x) => n + x.ms, 0), at: Date.now(), command, passed: sum('passed'), failed: sum('failed'), tail: done.map(x => `── ${x.name}\n${x.tail.slice(-3000)}`).join('\n') };
+    }
+    r.suites = done.map(x => ({ name: x.name, ok: x.ok, code: x.code, ms: x.ms, passed: x.passed, failed: x.failed }));
+  } finally {
+    // il collegamento alle dipendenze si toglie prima, così la rimozione non tocca le cartelle vere
+    for (const d of DEP_DIRS) { const dst = path.join(dir, d); try { if (fs.lstatSync(dst).isSymbolicLink()) fs.unlinkSync(dst); } catch { /* non c'era */ } }
+    if (!keep) await G.git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true });
+  }
+  const res = { ...r, ...(suites.length === 1 ? S.summarizeTests(r.tail) : {}), tail: r.tail.slice(-6000), key, merged: cur, tasks: tasks.map((x, i) => ({ id: x.id, title: x.title, tree: parts[i].tree })), dir: keep ? dir : undefined };
+  S.writeJson(await combineFile(repo), res);
+  return res;
+}
+
+// Vale ancora la prova insieme per queste task? Solo se ramo principale e contenuto di ognuna sono gli stessi.
+async function combinedState(repo, base, tasks) {
+  const last = await lastCombined(repo);
+  if (!last) return { state: 'none', last: null };
+  if (tasks.length < 2) return { state: 'none', last };
+  try { const { key } = await currentKey(repo, base, tasks); return { state: key === last.key ? 'fresh' : 'stale', last }; }
+  catch { return { state: 'stale', last }; }
+}
+
+module.exports = { combineAndTest, combinedState, lastCombined, combinedKey, DEP_DIRS };

@@ -93,6 +93,10 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .pbar.sm { height: 4px; width: 70px; }
 .pbar.thin { height: 4px; width: 100%; }
 .pbar.good i { background: var(--green); } .pbar.weak i { background: var(--amber); }
+/* avanzamento stimato (dalla fase): tratteggiato e attenuato; senza percentuale (nativa senza piano): solo il contorno */
+.pbar.est i { background: repeating-linear-gradient(135deg, var(--blue) 0 4px, transparent 4px 7px); opacity: .75; }
+.pbar.none { background: transparent; border: 1px dashed var(--line); box-sizing: border-box; }
+.pbar.none i { display: none; }
 .card-bar { width: auto !important; margin: 7px 0 2px; }
 
 .panel { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
@@ -689,3 +693,29 @@ a.tlink:hover { text-decoration: underline; }
 .sdel { display: flex; align-items: center; gap: 10px; margin: 18px 0 8px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .sync { display: inline-flex; gap: 2px; margin-right: 8px; }
 .sync .badge { margin-left: 4px; }
+.etag { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; white-space: nowrap; margin-right: 6px; }
+.etag.on { border-color: rgba(57,197,207,.55); color: var(--cyan); }
+.etag.click { cursor: pointer; }
+.nav .etag { margin: 0 6px 0 0; }
+.cdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.cdot.green { background: var(--green); } .cdot.amber { background: var(--amber); }
+.wintro { max-width: 900px; margin: 0 auto 14px; line-height: 1.5; }
+.wengs { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; max-width: 1100px; margin: 0 auto 16px; }
+.weng { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--bg2); display: flex; flex-direction: column; gap: 10px; }
+.weng.use { border-color: rgba(57,197,207,.55); box-shadow: 0 0 0 1px rgba(57,197,207,.2); }
+.wengh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wengh b { font-size: 15px; }
+.weng .wsteps { margin: 0; }
+.weng .wgo { align-self: center; }
+.weready { text-align: center; }
+.wchoose { display: flex; align-items: center; gap: 10px; max-width: 1100px; margin: 0 auto 14px; padding: 12px 14px; border: 1px solid rgba(210,153,34,.6); border-radius: 10px; background: rgba(210,153,34,.08); }
+/* microfono: il campo che ascolta pulsa in rosso, quello che trascrive in azzurro */
+textarea.mic-listen, input.mic-listen { border-color: #e5534b !important; animation: micpulse 1.2s ease-in-out infinite; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5' fill='%23e5534b'/%3E%3C/svg%3E") !important; background-repeat: no-repeat; background-position: right 10px top 7px; background-size: 14px 14px; }
+textarea.mic-work, input.mic-work { border-color: var(--cyan) !important; box-shadow: 0 0 0 3px rgba(57,197,207,.18); cursor: progress; }
+@keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 2px rgba(229,83,75,.25); } 50% { box-shadow: 0 0 0 6px rgba(229,83,75,.08); } }
+.wdict { margin-top: 12px; }
+.wdchips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+textarea.mic-interim, input.mic-interim { color: var(--muted); }
+/* test da rifare: il codice è cambiato dopo l'ultima esecuzione */
+.tag.warn { color: var(--amber); border-color: rgba(227,160,8,.45); background: rgba(227,160,8,.1); }
+.trun.stale { opacity: .7; border-style: dashed; }

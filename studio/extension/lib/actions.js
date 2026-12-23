@@ -5,6 +5,7 @@ const path = require('path');
 const G = require('./git');
 const M = require('./model');
 const S = require('./studio');
+const { L } = require('../media/i18n');
 
 class UserError extends Error {}
 
@@ -24,7 +25,7 @@ async function uniqueBranch(repo, s, taken = new Set()) {
     const r = await G.git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true });
     if (r.code !== 0) return b;
   }
-  throw new UserError('Troppi rami con lo stesso nome');
+  throw new UserError(L('Troppi rami con lo stesso nome'));
 }
 
 function uniqueDir(repo, s) {
@@ -33,15 +34,15 @@ function uniqueDir(repo, s) {
     const p = path.join(parent, i === 1 ? `${name}-${s}` : `${name}-${s}-${i}`);
     if (!fs.existsSync(p)) return p;
   }
-  throw new UserError('Troppe cartelle con lo stesso nome');
+  throw new UserError(L('Troppe cartelle con lo stesso nome'));
 }
 
 const DEPTHS = ['minimal', 'medium', 'deep'];
 
 function initialStatus(mode, depth) {
   const st = mode === 'free'
-    ? { step: 'code', state: 'running', note: 'Claude lavora senza piano Maat' }
-    : { step: 'plan', state: 'running', note: 'Claude legge il codice e prepara il piano' };
+    ? { step: 'code', state: 'running', note: L('Claude lavora senza piano Maat') }
+    : { step: 'plan', state: 'running', note: L('Claude legge il codice e prepara il piano') };
   if (mode !== 'free' && DEPTHS.includes(depth)) st.depth = depth;
   return st;
 }
@@ -76,8 +77,8 @@ function claudeArgs(t) {
 
 // Crea la task. fromTaskId: parte dal ramo di quella task. waitForId: non parte finché quella non è unita.
 // spec: true se request è una specifica in markdown (va in .maat/studio/spec.md); depth: minimal|medium|deep.
-async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null }) {
-  if (!request || !request.trim()) throw new UserError('Scrivi cosa deve cambiare');
+async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null }) {
+  if (!request || !request.trim()) throw new UserError(L('Scrivi cosa deve cambiare'));
   const repo = await mainWorktree(repoIn);
   await M.ensureExcluded(repo);
   const reg = await M.loadRegistry(repo);
@@ -89,18 +90,19 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
     hasSpec: !!spec, depth: DEPTHS.includes(depth) ? depth : null, draftId: draftId || null,
   };
   if (altOf) task.altOf = altOf;
+  if (issue && Number.isInteger(issue.number)) task.issue = { number: issue.number, url: String(issue.url || '') }; // Issue di GitHub d'origine
   if (!waitForId) {
     let start = await G.mainBranch(repo);
     if (fromTaskId) {
       const from = reg.tasks.find(t => t.id === fromTaskId);
-      if (!from) throw new UserError('La task di partenza non esiste più');
+      if (!from) throw new UserError(L('La task di partenza non esiste più'));
       start = from.branch; task.startedFrom = fromTaskId;
     }
     task.worktree = await addWorktree(repo, task, start);
   }
   reg.tasks.push(task);
   await M.saveRegistry(repo, reg);
-  await S.logEvent(repo, { type: 'created', task: task.id, title: task.title, text: task.waitingFor ? 'Creata, in attesa di un\'altra task' : 'Creata: worktree e ramo pronti' });
+  await S.logEvent(repo, { type: 'created', task: task.id, title: task.title, text: task.waitingFor ? L('Creata, in attesa di un\'altra task') : L('Creata: worktree e ramo pronti') });
   return task;
 }
 
@@ -110,8 +112,8 @@ async function createAlternative(repoIn, id) {
   const repo = await mainWorktree(repoIn);
   const reg = await M.loadRegistry(repo);
   const o = reg.tasks.find(t => t.id === id);
-  if (!o) throw new UserError('La task non esiste più');
-  if (o.merged) throw new UserError('La task è già unita: non serve un\'altra proposta');
+  if (!o) throw new UserError(L('La task non esiste più'));
+  if (o.merged) throw new UserError(L('La task è già unita: non serve un\'altra proposta'));
   const root = o.altOf || o.id;
   const n = reg.tasks.filter(t => t.id === root || t.altOf === root).length + 1;
   const base = o.title.replace(/ · proposta \d+$/, '');
@@ -140,7 +142,7 @@ async function startReady(repoIn) {
     t.created = Date.now();
     started.push(t);
     await M.saveRegistry(repo, reg); // subito: un errore dopo non lascia worktree orfani
-    await S.logEvent(repo, { type: 'started', task: t.id, title: t.title, text: 'Partita: la task che aspettava è stata unita' });
+    await S.logEvent(repo, { type: 'started', task: t.id, title: t.title, text: L('Partita: la task che aspettava è stata unita') });
   }
   if (reg.tasks.some(t => t.startError)) await M.saveRegistry(repo, reg);
   return started;
@@ -156,18 +158,18 @@ async function mergeCheck(repoIn, id) {
   const repo = await mainWorktree(repoIn);
   const reg = await M.loadRegistry(repo);
   const t = reg.tasks.find(x => x.id === id);
-  if (!t) return { problems: ['La task non esiste più'] };
+  if (!t) return { problems: [L('La task non esiste più')] };
   const base = await G.mainBranch(repo);
   const problems = [];
   const cur = await G.currentBranch(repo);
-  if (cur !== base) problems.push(`La cartella principale è sul ramo «${cur || 'nessuno'}», non su «${base}».`);
-  if (await isDirty(repo, { untracked: false })) problems.push('La cartella principale ha modifiche non salvate in un commit.');
-  if (t.waitingFor && reg.tasks.some(x => x.id === t.waitingFor && !x.merged)) problems.push('Prima va unita la task che questa aspetta.');
+  if (cur !== base) problems.push(L('La cartella principale è sul ramo «{0}», non su «{1}».', cur || L('nessuno'), base));
+  if (await isDirty(repo, { untracked: false })) problems.push(L('La cartella principale ha modifiche non salvate in un commit.'));
+  if (t.waitingFor && reg.tasks.some(x => x.id === t.waitingFor && !x.merged)) problems.push(L('Prima va unita la task che questa aspetta.'));
   let conflicts = [];
   if (!problems.length && t.worktree) {
     const snap = await M.snapshotCommit({ worktree: t.worktree });
     const sim = await G.simulateMerge(repo, base, snap);
-    if (!sim.clean) { conflicts = sim.conflicts; problems.push(`Conflitto in ${sim.conflicts.join(', ')}.`); }
+    if (!sim.clean) { conflicts = sim.conflicts; problems.push(L('Conflitto in {0}.', sim.conflicts.join(', '))); }
   }
   const dirty = t.worktree ? await isDirty(t.worktree) : false;
   return { problems, conflicts, dirty, base, task: t, repo };
@@ -175,20 +177,27 @@ async function mergeCheck(repoIn, id) {
 
 // Unisce la task nel ramo principale. Salva prima in un commit le modifiche della task, se ce ne sono.
 async function mergeTask(repoIn, id) {
+  // un'unione per volta nel progetto, anche fra finestre diverse di VS Code
+  const claim = await M.claimBusy(await mainWorktree(repoIn), 'merge', id);
+  if (!claim.ok) throw new UserError(L('Un\'altra finestra di VS Code sta unendo una task in questo progetto: riprova tra poco.'));
+  try { return await mergeTaskNow(repoIn, id); } finally { claim.release(); }
+}
+async function mergeTaskNow(repoIn, id) {
   const c = await mergeCheck(repoIn, id);
   if (c.problems.length) throw new UserError(c.problems.join(' '));
   const { task: t, repo, base } = c;
+  const refs = t.issue ? ['-m', `Refs #${t.issue.number}`] : []; // collega l'Issue di GitHub senza chiuderla
   if (c.dirty) {
     await G.git(t.worktree, ['add', '-A']);
-    await G.git(t.worktree, ['commit', '-m', t.title, '-m', `Richiesta: ${t.request}`]);
+    await G.git(t.worktree, ['commit', '-m', t.title, '-m', `Richiesta: ${t.request}`, ...refs]);
   }
-  await G.git(repo, ['merge', '--no-ff', '-m', `Maat: ${t.title}`, t.branch]);
+  await G.git(repo, ['merge', '--no-ff', '-m', `Maat: ${t.title}`, ...refs, t.branch]);
   const reg = await M.loadRegistry(repo);
   const r = reg.tasks.find(x => x.id === id);
   const commit = await G.revParse(repo, 'HEAD');
-  r.merged = true; r.mergedAt = Date.now(); r.mergeCommit = commit;
+  r.merged = true; r.mergedAt = Date.now(); r.mergeCommit = commit; r.mergedInto = base;
   await M.saveRegistry(repo, reg);
-  await S.logEvent(repo, { type: 'merged', task: id, title: t.title, text: `Unita in ${base}` });
+  await S.logEvent(repo, { type: 'merged', task: id, title: t.title, text: L('Unita in {0}', base) });
   return { base, commit };
 }
 
@@ -198,20 +207,33 @@ async function revertTask(repoIn, id) {
   const repo = await mainWorktree(repoIn);
   const reg = await M.loadRegistry(repo);
   const r = reg.tasks.find(x => x.id === id);
-  if (!r || !r.merged) throw new UserError('La task non risulta unita.');
-  if (r.reverted) throw new UserError('L\'unione è già stata annullata.');
-  if (!r.mergeCommit) throw new UserError('Questa task non è stata unita dal pannello: non so quale commit annullare.');
-  if (await isDirty(repo)) throw new UserError('La cartella principale ha modifiche non salvate in un commit: salvale o mettile da parte, poi riprova.');
-  const run = await G.git(repo, ['revert', '--no-edit', '-m', '1', r.mergeCommit], { allowFail: true });
+  if (!r || !r.merged) throw new UserError(L('La task non risulta unita.'));
+  if (r.reverted) throw new UserError(L('L\'unione è già stata annullata.'));
+  if (!r.mergeCommit) throw new UserError(L('Questa task non è stata unita dal pannello: non so quale commit annullare.'));
+  if (await isDirty(repo)) throw new UserError(L('La cartella principale ha modifiche non salvate in un commit: salvale o mettile da parte, poi riprova.'));
+  // Prima di toccare la storia: operazione git a metà, ramo giusto, commit d'unione che esiste ed è nella storia.
+  for (const f of ['MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD', 'rebase-merge', 'rebase-apply']) {
+    const gp = (await G.git(repo, ['rev-parse', '--git-path', f], { allowFail: true })).stdout.trim();
+    if (gp && fs.existsSync(path.resolve(repo, gp))) throw new UserError(L('Nella cartella principale c\'è un\'operazione di git a metà ({0}): finiscila o annullala, poi riprova.', f));
+  }
+  const target = r.mergedInto || await G.mainBranch(repo);
+  const cur = await G.currentBranch(repo);
+  if (cur !== target) throw new UserError(L('La cartella principale è sul ramo «{0}», ma «{1}» è stata unita in «{2}»: passa a «{2}» e riprova.', cur || L('nessuno'), r.title, target));
+  if ((await G.git(repo, ['cat-file', '-e', `${r.mergeCommit}^{commit}`], { allowFail: true })).code !== 0) throw new UserError(L('Il commit d\'unione di «{0}» non esiste più in questo repository: non annullo niente.', r.title));
+  if ((await G.git(repo, ['merge-base', '--is-ancestor', r.mergeCommit, 'HEAD'], { allowFail: true })).code !== 0) throw new UserError(L('Il commit d\'unione di «{0}» non è nella storia di «{1}» (storia riscritta?): non annullo niente.', r.title, target));
+  const parents = (await G.git(repo, ['rev-list', '--parents', '-n', '1', r.mergeCommit])).stdout.trim().split(/\s+/).length - 1;
+  const before = await G.revParse(repo, 'HEAD');
+  const run = await G.git(repo, ['revert', '--no-edit', ...(parents > 1 ? ['-m', '1'] : []), r.mergeCommit], { allowFail: true });
   if (run.code !== 0) {
     await G.git(repo, ['revert', '--abort'], { allowFail: true });
-    const why = /conflict/i.test(run.stdout + run.stderr) ? 'le sue modifiche si intrecciano con lavori arrivati dopo (conflitti)' : (run.stderr || run.stdout).trim().split('\n').pop();
-    throw new UserError(`Non posso annullare «${r.title}»: ${why}. Non ho cambiato niente.`);
+    const why = /conflict/i.test(run.stdout + run.stderr) ? L('le sue modifiche si intrecciano con lavori arrivati dopo (conflitti)') : (run.stderr || run.stdout).trim().split('\n').pop();
+    throw new UserError(L('Non posso annullare «{0}»: {1}. Non ho cambiato niente.', r.title, why));
   }
   const commit = await G.revParse(repo, 'HEAD');
+  if (commit === before) throw new UserError(L('git non ha creato il commit di annullamento per «{0}»: non ho cambiato niente.', r.title));
   r.reverted = true; r.revertedAt = Date.now(); r.revertCommit = commit;
   await M.saveRegistry(repo, reg);
-  await S.logEvent(repo, { type: 'reverted', task: id, title: r.title, text: 'Unione annullata (git revert)' });
+  await S.logEvent(repo, { type: 'reverted', task: id, title: r.title, text: L('Unione annullata (git revert)') });
   return { commit };
 }
 
@@ -220,22 +242,22 @@ async function removeTask(repoIn, id, { force = false } = {}) {
   const repo = await mainWorktree(repoIn);
   const reg = await M.loadRegistry(repo);
   const t = reg.tasks.find(x => x.id === id);
-  if (!t) throw new UserError('La task non esiste più');
+  if (!t) throw new UserError(L('La task non esiste più'));
   if (t.worktree && fs.existsSync(t.worktree)) {
-    if (!force && await isDirty(t.worktree)) throw new UserError('Il worktree ha modifiche non unite. Uniscile o conferma l\'eliminazione forzata.');
+    if (!force && await isDirty(t.worktree)) throw new UserError(L('Il worktree ha modifiche non unite. Uniscile o conferma l\'eliminazione forzata.'));
     try { fs.unlinkSync(path.join(t.worktree, '.maat', 'status.json')); } catch { /* assente */ }
     await G.git(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), t.worktree]);
   }
   const del = await G.git(repo, ['branch', force ? '-D' : '-d', t.branch], { allowFail: true });
   if (del.code !== 0 && !force && !/not found/.test(del.stderr)) {
-    throw new UserError(`Il ramo ${t.branch} non è unito: non lo cancello. Usa l'eliminazione forzata se sei sicuro.`);
+    throw new UserError(L('Il ramo {0} non è unito: non lo cancello. Usa l\'eliminazione forzata se sei sicuro.', t.branch));
   }
   // una task unita dal pannello resta nell'elenco (senza worktree e ramo): così l'unione si può ancora annullare
   if (t.merged && t.mergeCommit) t.worktree = null;
   else reg.tasks = reg.tasks.filter(x => x.id !== id);
   for (const x of reg.tasks) if (x.waitingFor === id) x.waitingFor = null;
   await M.saveRegistry(repo, reg);
-  await S.logEvent(repo, { type: 'removed', task: id, title: t.title, text: t.merged ? 'Worktree e ramo tolti' : 'Eliminata' });
+  await S.logEvent(repo, { type: 'removed', task: id, title: t.title, text: t.merged ? L('Worktree e ramo tolti') : L('Eliminata') });
 }
 
 // Il motore (claude/codex) con cui una task è partita: si riprende sempre con quello.
@@ -248,17 +270,27 @@ async function setEngine(repoIn, id, engine) {
   await M.saveRegistry(repo, reg);
 }
 
+// La sessione di Claude Code della task, scelta all'avvio (--session-id): la ripresa riapre sempre quella.
+async function setSession(repoIn, id, sessionId) {
+  const repo = await mainWorktree(repoIn);
+  const reg = await M.loadRegistry(repo);
+  const r = reg.tasks.find(x => x.id === id);
+  if (!r || r.sessionId === sessionId) return;
+  r.sessionId = sessionId;
+  await M.saveRegistry(repo, reg);
+}
+
 async function setWaiting(repoIn, id, waitForId) {
   const repo = await mainWorktree(repoIn);
   const reg = await M.loadRegistry(repo);
   const t = reg.tasks.find(x => x.id === id);
-  if (!t) throw new UserError('La task non esiste più');
-  if (waitForId === id) throw new UserError('Una task non può aspettare se stessa');
+  if (!t) throw new UserError(L('La task non esiste più'));
+  if (waitForId === id) throw new UserError(L('Una task non può aspettare se stessa'));
   // niente cicli
   let cur = waitForId;
-  while (cur) { if (cur === id) throw new UserError('Così le task si aspetterebbero a vicenda'); cur = (reg.tasks.find(x => x.id === cur) || {}).waitingFor; }
+  while (cur) { if (cur === id) throw new UserError(L('Così le task si aspetterebbero a vicenda')); cur = (reg.tasks.find(x => x.id === cur) || {}).waitingFor; }
   t.waitingFor = waitForId || null;
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, createTask, createAlternative, startReady, mergeCheck, mergeTask, revertTask, removeTask, setEngine, setWaiting, mainWorktree, isDirty };
+module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, createTask, createAlternative, startReady, mergeCheck, mergeTask, revertTask, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty };

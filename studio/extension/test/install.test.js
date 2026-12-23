@@ -1,4 +1,5 @@
 'use strict';
+require('./lang-it');
 // install.sh (Mac e Linux): VS Code e Git finti, Releases finte su file:// locali. Nessuna rete, nessun VS Code vero.
 const test = require('node:test');
 const assert = require('node:assert');
