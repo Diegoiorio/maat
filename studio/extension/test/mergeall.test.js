@@ -63,10 +63,10 @@ test('test automatici quando una task è fatta; Unisci tutte in ordine, saltando
     await refresh();
 
     // Unisci tutte: conferma, poi «Togli worktree e rami»
-    answers.push('Unisci tutte', 'Togli worktree e rami');
+    answers.push({ match: /^Unire 2 task/, reply: 'Unisci tutte' }, { match: /^Unite in /, reply: 'Togli worktree e rami' });
     await f.send({ type: 'action', action: 'mergeAll', project: repo });
     const log = sh(repo, 'log', '--format=%s', 'main');
-    assert.match(log, /Maat: Esporta CSV/);
+    assert.match(log, /Maat: Esporta CSV/, `messaggi mostrati:\n${f.shown.join('\n')}`);
     assert.match(log, /Maat: Coupon/);
     assert.ok(!/Rotta/.test(log), 'la task con i test rossi non si unisce');
     assert.ok(fs.existsSync(path.join(repo, 'csv.js')) && fs.existsSync(path.join(repo, 'coupon.js')));

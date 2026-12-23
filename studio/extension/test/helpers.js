@@ -23,7 +23,14 @@ function fakeVscode(repo, answers) {
     parse: s => ({ toString: () => s }),
     from: o => o,
   };
-  const ask = async (msg) => { shown.push(msg); const a = answers.shift(); return a; };
+  // Una risposta può essere { match, reply }: vale solo per la domanda che corrisponde, e le altre (per esempio una notifica
+  // arrivata prima su una macchina lenta) non la consumano.
+  const ask = async (msg) => {
+    shown.push(msg);
+    const a = answers[0];
+    if (a && typeof a === 'object' && a.match instanceof RegExp) { if (!a.match.test(msg)) return undefined; answers.shift(); return a.reply; }
+    return answers.shift();
+  };
   // Documenti ed editor di testo, quanto basta: un documento senza nome con il suo testo, gli editor visibili.
   const editors = [];
   const mkDoc = text => ({ text, isDirty: false, getText() { return this.text; }, get lineCount() { return this.text.split('\n').length; }, lineAt(i) { const l = this.text.split('\n')[i] || ''; return { range: { end: { line: i, character: l.length } } }; } });
