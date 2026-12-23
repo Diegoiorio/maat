@@ -195,7 +195,7 @@ async function events(repo, list) {
 <link rel="stylesheet" href="../extension/media/panel.css"></head><body>
 <div id="app"></div><div id="tip"></div><div id="modal"></div><div id="toast"></div>
 <script>window.__DATA = ${JSON.stringify(data).replace(/</g, '\\u003c')};</script>
-<script src="../extension/media/md.js"></script><script src="../extension/media/specq.js"></script><script src="../extension/media/day.js"></script><script src="../extension/media/panel.js"></script>
+<script src="../extension/media/md.js"></script><script src="../extension/media/specq.js"></script><script src="../extension/media/day.js"></script><script src="../extension/media/away.js"></script><script src="../extension/media/panel.js"></script>
 <script>
 const q = new URLSearchParams(location.search);
 const d = window.__DATA, p = d.projects[0];
@@ -207,6 +207,7 @@ const sel = { view: v, project: ['home', 'inbox'].includes(v) ? '*' : p.repo };
 if (q.get('task')) { sel.task = byTitle(q.get('task')); sel.dtab = q.get('dtab') || 'summary'; }
 if (q.get('draft')) sel.draft = dByTitle(q.get('draft'));
 window.__maatStudio.go(sel);
+if (q.get('away')) window.__maatStudio.away(Number(q.get('away')));
 if (v === 'studio') {
   window.__maatStudio.go({ view: 'specs', project: p.repo });
   window.__maatStudio.newSpec();

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage: m => (window.__sent = window.__sent || []).push(m), getState: () => null, setState: () => {} };
-  const Q = window.MaatSpecQ, MD = window.MaatMd, DAY = window.MaatDay;
+  const Q = window.MaatSpecQ, MD = window.MaatMd, DAY = window.MaatDay, AWAY = window.MaatAway;
   const PHASES = ['Piano', 'Codice e test', 'Revisione', 'Prova reale', 'Fatta'];
   const PHASE_HELP = [
     'Mezza pagina: cosa cambia, cosa può rompersi, come sapremo che funziona. Si ferma solo se c\'è una scelta da fare o se la modifica è delicata.',
@@ -54,7 +54,26 @@
   const draft = id => { for (const p of projects()) { const d = (p.drafts || []).find(x => x.id === id); if (d) return d; } return null; };
   const projOfTask = id => projects().find(p => p.tasks.some(t => t.id === id));
   const projOfDraft = id => projects().find(p => (p.drafts || []).some(t => t.id === id));
-  const persist = () => vscode.setState({ view, selProject, selTask, selDraft, dtab, studio, forms });
+  // «Mentre eri via»: l'ultima volta che hai usato il pannello; se è passato abbastanza, al ritorno un riassunto.
+  const AWAY_MIN = 10 * 60000;
+  let lastActive = saved.lastActive || Date.now();
+  let awayFrom = saved.awayFrom || (saved.lastActive && Date.now() - saved.lastActive > AWAY_MIN ? saved.lastActive : null);
+  let awayTo = saved.awayTo || (awayFrom ? Date.now() : null); // il riassunto si ferma al ritorno
+  let hiddenAt = null;
+  const persist = () => vscode.setState({ view, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo });
+  const touch = () => { const n = Date.now(); if (n - lastActive > 30000) { lastActive = n; persist(); } else lastActive = n; };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > AWAY_MIN && !awayFrom) { awayFrom = hiddenAt; awayTo = Date.now(); persist(); render(); }
+    hiddenAt = null;
+  });
+  function awayBanner(ps) {
+    if (!awayFrom || !AWAY) return '';
+    const D = AWAY.digest(ps, awayFrom, awayTo || Date.now());
+    if (!D.items.length) { if (data) { awayFrom = awayTo = null; } return ''; }
+    const rows = D.items.slice(0, 6).map(it => `<div class="awi ${it.open ? 'open' : ''}" ${it.task ? `data-task="${it.task}"` : `data-draft="${it.draft}"`} data-project="${esc(it.project)}"><span class="awk k-${it.kind}"></span><b class="ell">${esc(it.title)}</b><span class="muted small">${esc(it.text)}</span>${ps.length > 1 ? `<span class="faint small">· ${esc(it.projectName)}</span>` : ''}${it.open ? '' : '<span class="faint small">· già sistemata</span>'}</div>`).join('');
+    return `<div class="panel away"><div class="awh"><div><h4>Mentre eri via <span class="faint notr">· ${dur((awayTo || Date.now()) - awayFrom)}</span></h4><div class="awt">${esc(AWAY.headline(D.counts)) || 'Qualche novità'}</div></div><button class="btn small" data-away-ok>Ho visto</button></div>${rows}${D.items.length > 6 ? `<div class="faint small">e altre ${D.items.length - 6}: le trovi in Attività</div>` : ''}</div>`;
+  }
   const ago = ms => { if (!ms) return ''; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'ora' : m < 60 ? `${m} min fa` : m < 1440 ? `${Math.floor(m / 60)} h fa` : `${Math.floor(m / 1440)} g fa`; };
   const dur = ms => { const m = Math.round(ms / 60000); return m < 1 ? '<1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
   const dtitle = d => { const m = d.spec && d.spec.match(/^#\s+(.+)$/m); return (m && m[1].trim()) || Q.titleOf(d) || 'Bozza senza titolo'; };
@@ -219,7 +238,7 @@
     const mergedToday = all.filter(t => t.mergedAt && t.mergedAt >= today.getTime()).length;
     const inbox = inboxItems();
     const events = ps.flatMap(p => (p.events || []).map(e => ({ ...e, p }))).sort((a, b) => b.at - a.at).slice(0, 14);
-    return `<div class="hero">${ring(pct, 84, 8)}<div class="hstats">
+    return `${awayBanner(ps)}<div class="hero">${ring(pct, 84, 8)}<div class="hstats">
         <div><b>${act.length}</b><span>task attive</span></div><div><b class="c-blue">${by('run')}</b><span>al lavoro</span></div>
         <div class="hlink" data-nav="inbox"${tipAttr('Da fare per te', 'Domande, sessioni ferme, test rossi, unioni e specifiche pronte. Clic per la lista.')}><b class="c-amber">${inbox.length}</b><span>da fare per te</span></div><div><b class="c-green">${by('done')}</b><span>pronte da unire</span></div>
         <div><b>${mergedToday}</b><span>unite oggi</span></div></div>${nextMove(inbox)}</div>
@@ -925,6 +944,8 @@
 
   document.addEventListener('click', e => {
     const T = e.target;
+    touch();
+    if (T.closest('[data-away-ok]')) { awayFrom = awayTo = null; persist(); return render(); }
     const nav = T.closest('[data-nav]'); if (nav) { selProject = '*'; view = nav.dataset.nav; return render(); }
     const tb = T.closest('#tabs button'); if (tb) { view = tb.dataset.v; if (view !== 'studio') studio = null; return render(); }
     const dt = T.closest('[data-dtab]'); if (dt && !dt.disabled) { dtab = dt.dataset.dtab; document.getElementById('detail').__force = true; return render(); }
@@ -1134,6 +1155,7 @@
     el.onclick = e => { if (e.target.closest('[data-modal]') || e.target.classList.contains('modal-bg')) el.innerHTML = ''; };
   }
   document.addEventListener('keydown', e => {
+    touch();
     if (pal) {
       if (e.key === 'ArrowDown') { e.preventDefault(); pal.i = Math.min(pal.i + 1, pal.shown.length - 1); drawPalette(); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); pal.i = Math.max(pal.i - 1, 0); drawPalette(); }
@@ -1164,7 +1186,7 @@
   });
 
   send('ready', {});
-  window.__maatStudio = {
+  window.__maatStudio = { away: min => { awayFrom = Date.now() - min * 60000; awayTo = Date.now(); render(); },
     render: d => { data = d; render(); }, go: (o) => { if (o.view) view = o.view; if (o.project) selProject = o.project; if (o.task !== undefined) selTask = o.task; if (o.draft !== undefined) selDraft = o.draft; if (o.dtab) dtab = o.dtab; render(); },
     newSpec: how => newStudio(how), palette: q => { openPalette(); if (q) { const i = document.getElementById('palq'); i.value = q; i.dispatchEvent(new Event('input')); } }, keys: () => helpKeys(), studio: () => studio, setStudio: s => { studio = s; view = 'studio'; rerenderMain(); }, form: k => forms[k], hits: h => { hits = h; },
   };

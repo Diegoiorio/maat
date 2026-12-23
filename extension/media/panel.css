@@ -581,3 +581,15 @@ a.tlink:hover { text-decoration: underline; }
   .dtabs { flex-wrap: wrap; overflow: visible; }
 }
 .notr { text-transform: none; letter-spacing: normal; }
+
+/* Mentre eri via */
+.panel.away { margin: 0 0 14px; border-color: rgba(76,154,255,.5); background: linear-gradient(180deg, rgba(76,154,255,.08), transparent 70%); }
+.awh { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
+.awh h4 { margin: 0 0 2px; }
+.awt { font-size: 15px; font-weight: 650; }
+.awi { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; cursor: pointer; opacity: .6; }
+.awi.open { opacity: 1; }
+.awi:hover b { color: var(--blue); }
+.awi b { max-width: 340px; font-weight: 600; }
+.awk { width: 8px; height: 8px; border-radius: 50%; flex: none; align-self: center; background: var(--faint); }
+.awk.k-question { background: var(--amber); } .awk.k-stop, .awk.k-red { background: var(--red); } .awk.k-done, .awk.k-ready, .awk.k-merged, .awk.k-green { background: var(--green); }

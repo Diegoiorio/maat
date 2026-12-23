@@ -34,6 +34,8 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
   - un avviso se una sessione dice di lavorare ma da più di 6 minuti non fa niente (spesso aspetta un permesso).
 - **La giornata.** Una riga per task: quando Claude ha lavorato (piano, codice, revisione), quando ha aspettato te e
   quando era ferma. In cima, il totale del lavoro, il totale dell'attesa e l'attesa più lunga.
+- **Mentre eri via.** Se il pannello resta nascosto o fermo per più di 10 minuti, al ritorno la home riassume cosa è
+  successo nel frattempo: domande nuove, task fatte, test rossi, specifiche pronte. Quello già sistemato è in grigio.
 - **Prossima mossa.** In cima alla home, la cosa più utile da fare adesso: rispondere, unire, riprendere.
 - **Resoconto.** Un markdown della giornata, per una riunione o un passaggio di consegne: unite, da unire, al lavoro,
   domande aperte, specifiche e tempo.
