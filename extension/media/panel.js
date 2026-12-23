@@ -409,11 +409,12 @@
     const list = p.env || [];
     if (!list.length) return '';
     const err = list.some(x => x.level === 'error');
-    return `<div class="panel env ${err ? 'err' : ''}"><div class="envh"><h4>${err ? 'Prima di cominciare' : 'Da sistemare'}</h4><button class="btn small" data-act="envRecheck"${tipAttr('Ricontrolla', 'Rilegge i plugin di Claude Code e la versione di git.')}>↻ Ricontrolla</button></div>
+    return `<div class="panel env ${err ? 'err' : ''}"><div class="envh"><h4>${err ? 'Prima di cominciare' : 'Da sistemare'}</h4>${list.some(x => x.setup) ? `<button class="btn small primary" data-act="setup"${tipAttr('Prepara tutto', 'In ordine, saltando quello che c\'è già: installa Claude Code, apre l\'accesso nel browser e aspetta che tu finisca, installa Maat per te (vale in tutti i progetti, nessun file del progetto cambia).')}>✦ Prepara tutto</button>` : ''}<button class="btn small" data-act="envRecheck"${tipAttr('Ricontrolla', 'Rilegge i plugin di Claude Code e la versione di git.')}>↻ Ricontrolla</button></div>
       ${list.map(e => `<div class="envi ${e.level}"><span class="envk">${e.level === 'error' ? '✕' : '!'}</span><div class="grow"><b>${esc(e.title)}</b><div class="muted small">${esc(e.text)}</div>
         ${e.fix ? `<div class="small" style="margin-top:4px">${esc(e.fix)}</div>` : ''}
         ${(e.copy || []).map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">Copia</button></div>`).join('')}
         ${e.copy && e.copy.length > 1 ? `<button class="btn small" data-copy="${esc(e.copy.join('\n'))}" style="margin-top:4px">Copia tutti</button>` : ''}
+        ${e.team ? `<details class="small envteam"><summary>Per il team: installalo nel progetto</summary><div class="muted">Scrive in .claude/settings.json, da committare: lo trova chiunque cloni il progetto.</div>${e.team.map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">Copia</button></div>`).join('')}</details>` : ''}
         ${e.action ? `<button class="btn small primary" data-act="${e.action}" style="margin-top:6px">Imposta…</button>` : ''}</div></div>`).join('')}</div>`;
   }
   function emptyProject(p) {

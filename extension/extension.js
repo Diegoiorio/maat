@@ -100,7 +100,8 @@ async function envChecks(p) {
   const maat = E.maatFor(p.repo);
   const committed = maat.scope === 'project' ? await E.maatCommitted(p.repo, p.base, G.git) : undefined;
   const cp = claudeExecutable();
-  return E.checks({ maat, maatCommitted: committed, git: await E.gitVersion(), claude: { path: cp, found: E.claudeFound(cp) }, testCommand: p.testCommand });
+  if (!authCache && E.claudeFound(cp) !== false) refreshAuth();
+  return E.checks({ maat, maatCommitted: committed, git: await E.gitVersion(), claude: { path: cp, found: E.claudeFound(cp) }, auth: authCache, testCommand: p.testCommand });
 }
 
 // ---------------- Claude nei terminali ----------------
@@ -114,7 +115,36 @@ function claudeExecutable() {
       if (fs.existsSync(p)) return p;
     }
   }
+  // Appena installata, l'estensione Claude Code non risulta finché la finestra non si ricarica: la cerco sul disco.
+  const own = installedClaudeBinary();
+  if (own) return own;
   return process.platform === 'win32' ? 'claude.exe' : 'claude';
+}
+function installedClaudeBinary() {
+  const dir = process.env.MAAT_STUDIO_VSCODE_EXT_DIR || path.join(require('os').homedir(), '.vscode', 'extensions');
+  let names = [];
+  try { names = fs.readdirSync(dir).filter(n => n.startsWith('anthropic.claude-code-')).sort().reverse(); } catch { return null; }
+  for (const n of names) for (const b of ['claude.exe', 'claude']) { const p = path.join(dir, n, 'resources', 'native-binary', b); if (fs.existsSync(p)) return p; }
+  return null;
+}
+
+// Comandi non interattivi di claude (accesso, plugin): mai una sessione.
+function runClaude(exe, args, timeout = 180000) {
+  return new Promise(resolve => {
+    require('child_process').execFile(exe, args, { timeout, windowsHide: true, maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
+      resolve({ ok: !err, code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, out: String(stdout || ''), err: String(stderr || (err && err.message) || '') });
+    });
+  });
+}
+async function authStatus(exe) {
+  const r = await runClaude(exe, ['auth', 'status', '--json'], 30000);
+  try { const j = JSON.parse(r.out.trim().split('\n').pop()); return { known: true, loggedIn: !!j.loggedIn, method: j.authMethod || '' }; } catch { return { known: false }; }
+}
+let authCache = null, authAsking = false;
+function refreshAuth() {
+  if (authAsking) return;
+  authAsking = true;
+  authStatus(claudeExecutable()).then(a => { authAsking = false; const was = JSON.stringify(authCache); authCache = a.known ? a : null; if (JSON.stringify(authCache) !== was) refresh(); }, () => { authAsking = false; });
 }
 
 function openTerminal(key, name, cwd, args, env = {}) {
@@ -316,6 +346,73 @@ async function claudeDictate(a) {
   post({ type: 'toast', text: `${fresh ? 'Avvio il microfono di Claude… ' : ''}Nel terminale tieni premuto Spazio e parla: il testo va in «${label}».`, ms: 9000 });
 }
 function micStop() { micTarget = null; if (micItem) micItem.hide(); post({ type: 'micTarget', sel: null }); }
+
+// «Prepara tutto»: Claude Code, l'accesso e Maat, nell'ordine, saltando quello che c'è già. L'unica cosa che fa l'utente
+// è l'accesso nel browser. Maat va installato «per te» (--scope user): nessun file del progetto cambia.
+async function claudeWorks(exe) {
+  if (path.isAbsolute(exe)) return fs.existsSync(exe);
+  if (process.env.MAAT_STUDIO_NO_PATH_PROBE) return false;
+  return (await runClaude(exe, ['--version'], 20000)).ok;
+}
+function waitLogin(exe, token, ms = 10 * 60000) {
+  const every = Number(process.env.MAAT_STUDIO_POLL_MS) || 2000;
+  return new Promise(resolve => {
+    const t0 = Date.now();
+    const tick = async () => {
+      if (token && token.isCancellationRequested) return resolve(null);
+      const a = await authStatus(exe);
+      if (a.known && a.loggedIn) return resolve(a);
+      if (Date.now() - t0 > ms) return resolve(null);
+      setTimeout(tick, every);
+    };
+    tick();
+  });
+}
+async function setupAll(repo) {
+  const p = findProject(repo) || model.projects[0];
+  const done = [];
+  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Maat Studio · Prepara tutto', cancellable: true }, async (prog, token) => {
+    // 1. Claude Code
+    let exe = claudeExecutable();
+    if (!await claudeWorks(exe)) {
+      prog.report({ message: 'installo Claude Code…' });
+      try { await vscode.commands.executeCommand('workbench.extensions.installExtension', 'anthropic.claude-code'); } catch (e) { return { error: `Non sono riuscito a installare Claude Code (${e.message}). Installalo dalle estensioni di VS Code, poi premi di nuovo «Prepara tutto».` }; }
+      exe = claudeExecutable();
+      if (!await claudeWorks(exe)) return { error: 'Claude Code è installato, ma non trovo ancora claude: ricarica la finestra di VS Code e premi di nuovo «Prepara tutto».' };
+      done.push('Claude Code installato');
+    }
+    // 2. Accesso
+    let au = await authStatus(exe);
+    if (!au.known || !au.loggedIn) {
+      prog.report({ message: 'accedi a Claude nel browser che si apre, poi torna qui…' });
+      openTerminal('login', 'Maat · Accesso a Claude', p ? p.repo : require('os').homedir(), ['auth', 'login', '--claudeai']);
+      au = await waitLogin(exe, token);
+      if (!au) return { error: token.isCancellationRequested ? 'Interrotto: l\'accesso non è stato fatto.' : 'L\'accesso non è arrivato entro 10 minuti: premi di nuovo «Prepara tutto».' };
+      const t = alive('login'); if (t) t.dispose();
+      done.push('accesso fatto');
+    }
+    authCache = au;
+    // 3. Maat
+    const need = r => { const m = E.maatFor(r); return !m.version || E.cmpVer(m.version, E.MAAT_MIN) < 0; };
+    if (p && need(p.repo)) {
+      prog.report({ message: `installo Maat ${E.MAAT_MIN}…` });
+      const mk = await runClaude(exe, ['plugin', 'marketplace', 'add', E.MAAT_SOURCE, '--scope', 'user', '--json']);
+      const ins = await runClaude(exe, ['plugin', 'install', 'maat@maat', '--scope', 'user', '--json']);
+      E._reset();
+      if (need(p.repo)) {
+        const why = (ins.err || ins.out || mk.err || mk.out).trim().split('\n').slice(-2).join(' ');
+        return { error: `Maat non risulta installato (${why || 'nessun messaggio'}). Prova i comandi a mano dall'avviso «Prima di cominciare».` };
+      }
+      done.push(`Maat ${E.maatFor(p.repo).version} installato`);
+    }
+    return { ok: true };
+  });
+  E._reset();
+  await refresh();
+  if (result.error) { vscode.window.showWarningMessage(result.error); return; }
+  const mic = authCache && authCache.method && authCache.method !== 'claude.ai' ? ' Il microfono di Claude chiede l\'account claude.ai.' : '';
+  post({ type: 'toast', text: (done.length ? `Pronto: ${done.join(' · ')}.` : 'Era già tutto pronto.') + mic, ms: 7000 });
+}
 
 // «Racconta a voce»: la specifica nasce da un racconto al microfono di Claude, nella sessione della bozza.
 const VOICE_BRIEF = 'La richiesta te la racconto a voce, nel terminale. Prima di leggere il codice aspetta il mio racconto: rispondi solo «Ti ascolto: raccontami cosa vuoi.» e fermati. Quando ho parlato, procedi come sempre: domande, poi la specifica. Il racconto è dettato: ignora ripetizioni ed esitazioni e chiedimi conferma dei termini tecnici che sembrano trascritti male.';
@@ -645,7 +742,8 @@ async function onMessage(m) {
     case 'dictate': return dictate(a);
     case 'setTestCommand': return setTestCommand(m.project);
     case 'copy': await vscode.env.clipboard.writeText(String(a.text || '')); post({ type: 'toast', text: 'Copiato: incollalo in un terminale' }); return;
-    case 'envRecheck': E._reset(); return refresh();
+    case 'envRecheck': E._reset(); authCache = null; return refresh();
+    case 'setup': return setupAll(m.project);
   }
   const { p, t } = findTask(m.project, m.id);
   if (!t) throw new A.UserError('La task non esiste più');
@@ -1053,6 +1151,7 @@ function activate(context) {
     vscode.commands.registerCommand('maatStudio.removeProject', it => it && it.repo && removeProject(it.repo)),
     vscode.commands.registerCommand('maatStudio.dictationDone', () => finishDictation(true)),
     vscode.commands.registerCommand('maatStudio.micStop', () => micStop()),
+    vscode.commands.registerCommand('maatStudio.setup', () => setupAll((model.projects[0] || {}).repo).catch(showError)),
     { dispose: stopWatchSaid },
     vscode.commands.registerCommand('maatStudio.refresh', () => refresh({ simulate: true })),
     vscode.window.onDidCloseTerminal(term => { for (const [id, t] of terminals) if (t === term) { terminals.delete(id); refresh(); } }),

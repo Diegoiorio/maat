@@ -50,6 +50,9 @@ Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in par
   danno l'avviso dei file in comune fra loro.
   «✦ Fatti consigliare» apre una sessione di Claude che legge le differenze di ogni proposta, in sola lettura, e
   scrive quale consiglia e perché: il verdetto compare sopra le schede, con la proposta consigliata evidenziata.
+- **Prepara tutto.** Se manca qualcosa, l'avviso «Prima di cominciare» ha «✦ Prepara tutto» (anche dalla palette dei
+  comandi: «Maat Studio: Prepara tutto»): installa Claude Code se manca, apre l'accesso nel browser e aspetta che tu
+  finisca, installa Maat per te (`--scope user`: vale in tutti i progetti e nei worktree, nessun file del progetto cambia).
 - **Voce, con il microfono di Claude.** Clicca in un qualunque campo di testo: nell'angolo compare 🎙. Si apre (o si
   riusa) la sessione «Maat · Microfono di Claude»: tieni premuto Spazio e parla; al rilascio il testo va nel campo,
   in coda a quello che c'è, e puoi continuare con altre frasi. La sessione ha un aggancio (hook `UserPromptSubmit`)
