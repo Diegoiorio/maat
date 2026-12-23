@@ -3,8 +3,16 @@
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
   "version": "0.11.0",
-  "publisher": "local",
+  "publisher": "diegoiorio",
   "license": "MIT",
+  "preview": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Diegoiorio/maat.git",
+    "directory": "studio"
+  },
+  "homepage": "https://github.com/Diegoiorio/maat/tree/main/studio",
+  "bugs": "https://github.com/Diegoiorio/maat/issues",
   "engines": {
     "vscode": "^1.85.0"
   },

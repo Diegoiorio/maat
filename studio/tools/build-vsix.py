@@ -24,7 +24,7 @@ manifest = f"""<?xml version="1.0" encoding="utf-8"?>
     <Description xml:space="preserve">{escape(pkg['description'])}</Description>
     <Tags></Tags>
     <Categories>Other</Categories>
-    <GalleryFlags>Public</GalleryFlags>
+    <GalleryFlags>{'Public Preview' if pkg.get('preview') else 'Public'}</GalleryFlags>
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="{escape(pkg['engines']['vscode'])}" />
       <Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value="" />

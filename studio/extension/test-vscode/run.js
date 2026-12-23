@@ -9,7 +9,7 @@ exports.run = async function () {
   const log = [];
   const check = (cond, what) => { log.push(`${cond ? 'OK  ' : 'FAIL'} ${what}`); };
   try {
-    const ext = vscode.extensions.getExtension('local.maat-studio');
+    const ext = vscode.extensions.getExtension('diegoiorio.maat-studio');
     check(!!ext, 'estensione trovata');
     const api = await ext.activate();
     const T = api._test;
