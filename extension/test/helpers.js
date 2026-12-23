@@ -66,7 +66,8 @@ function fakeVscode(repo, answers) {
     } },
     extensions: { getExtension: () => undefined },
     env: { openExternal: async u => executed.push(['openExternal', u.toString()]), clipboard: { writeText: async t => executed.push(['clipboard', t]) } },
-    _cmds: {}, _config: {},
+    // il controllo degli aggiornamenti andrebbe su GitHub: spento, tranne nei test che lo provano
+    _cmds: {}, _config: { updates: false },
   };
   return { vscode, posted, terminals, executed, shown, send: m => onMsg(m) };
 }

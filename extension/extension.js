@@ -10,6 +10,7 @@ const A = require('./lib/actions');
 const S = require('./lib/studio');
 const R = require('./lib/report');
 const E = require('./lib/env');
+const U = require('./lib/update');
 const Q = require('./media/specq');
 
 const PROJECTS_KEY = 'maatStudio.projects';
@@ -367,6 +368,39 @@ function maybeWelcome(st) {
   welcomeDone = true;
   if (!missing || ctx.globalState.get('maatStudio.welcomeLater', false)) return;
   openPanel({ project: '*', view: 'welcome' });
+}
+
+// Aggiornamenti senza Marketplace: una volta al giorno guarda le Releases del repo di Maat; con «Aggiorna» scarica il
+// .vsix e lo installa. «Cerca aggiornamenti» lo fa subito e dice anche quando non c'è niente di nuovo.
+function myVersion() { try { return require('./package.json').version; } catch { return '0.0.0'; } }
+async function checkUpdate(manual = false) {
+  if (!ctx) return;
+  const cfg = vscode.workspace.getConfiguration('maatStudio');
+  const now = Date.now();
+  if (!manual) {
+    if (cfg.get('updates', true) === false) return;
+    if (now - ctx.globalState.get('maatStudio.updateChecked', 0) < 20 * 3600000) return;
+  }
+  await ctx.globalState.update('maatStudio.updateChecked', now);
+  const mine = myVersion();
+  let up;
+  try { up = await U.latest(mine); } catch (e) {
+    out.appendLine('Aggiornamenti: ' + e.message);
+    if (manual) vscode.window.showWarningMessage(`Non riesco a controllare gli aggiornamenti: ${e.message}.`);
+    return;
+  }
+  if (!up) { if (manual) vscode.window.showInformationMessage(`Maat Studio è aggiornato (${mine}).`); return; }
+  if (!manual && ctx.globalState.get('maatStudio.updateSkip', '') === up.version) return;
+  const pick = await vscode.window.showInformationMessage(`È uscita Maat Studio ${up.version} (tu hai la ${mine}).`, 'Aggiorna', 'Novità', 'Non ora');
+  if (pick === 'Novità') { if (up.page) vscode.env.openExternal(vscode.Uri.parse(up.page)); return; }
+  if (pick !== 'Aggiorna') { if (pick === 'Non ora') await ctx.globalState.update('maatStudio.updateSkip', up.version); return; }
+  try {
+    const file = path.join(require('os').tmpdir(), `maat-studio-${up.version}.vsix`);
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Scarico Maat Studio ${up.version}…` }, () => U.download(up.url, file));
+    await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(file));
+    const r = await vscode.window.showInformationMessage(`Maat Studio ${up.version} è installata: ricarica la finestra per usarla.`, 'Ricarica');
+    if (r === 'Ricarica') await vscode.commands.executeCommand('workbench.action.reloadWindow');
+  } catch (e) { vscode.window.showErrorMessage(`Aggiornamento non riuscito: ${e.message}. Puoi rilanciare il comando di installazione dal README.`); }
 }
 
 // «Prepara tutto»: Claude Code, l'accesso e Maat, nell'ordine, saltando quello che c'è già. L'unica cosa che fa l'utente
@@ -1187,6 +1221,7 @@ function activate(context) {
     vscode.commands.registerCommand('maatStudio.dictationDone', () => finishDictation(true)),
     vscode.commands.registerCommand('maatStudio.micStop', () => micStop()),
     vscode.commands.registerCommand('maatStudio.welcome', () => openPanel({ project: '*', view: 'welcome' })),
+    vscode.commands.registerCommand('maatStudio.checkUpdate', () => checkUpdate(true).catch(showError)),
     vscode.commands.registerCommand('maatStudio.setup', () => setupAll((model.projects[0] || {}).repo).catch(showError)),
     { dispose: stopWatchSaid },
     vscode.commands.registerCommand('maatStudio.refresh', () => refresh({ simulate: true })),
@@ -1199,8 +1234,11 @@ function activate(context) {
   context.subscriptions.push(watcher);
   refresh({ simulate: true }).catch(e => out.appendLine(e.stack || e.message));
   startPolling();
+  const upTimer = setTimeout(() => checkUpdate().catch(e => out.appendLine(e.message)), Number(process.env.MAAT_STUDIO_UPDATE_DELAY_MS) || 15000);
+  if (upTimer.unref) upTimer.unref();
+  context.subscriptions.push({ dispose: () => clearTimeout(upTimer) });
   // per i test d'integrazione in un VS Code vero
-  return { _test: { onMessage, refresh, model: () => model, terminals, treeProvider } };
+  return { _test: { onMessage, refresh, model: () => model, terminals, treeProvider, checkUpdate } };
 }
 
 function deactivate() {}

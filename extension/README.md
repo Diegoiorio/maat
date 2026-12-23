@@ -2,6 +2,18 @@
 
 Dall'idea alla modifica unita, con Claude Code: specifiche, domande, task in parallelo, test e unioni in un solo pannello.
 
+## Installazione
+
+Un comando nel terminale. Installa l'estensione in VS Code, propone VS Code e Git se mancano e alla fine apre VS Code:
+
+- **Windows** (PowerShell): `irm https://raw.githubusercontent.com/Diegoiorio/maat/main/studio/install.ps1 | iex`
+- **Mac e Linux**: `curl -fsSL https://raw.githubusercontent.com/Diegoiorio/maat/main/studio/install.sh | sh`
+
+In alternativa: scarica il `.vsix` dalle [Releases](https://github.com/Diegoiorio/maat/releases) e in VS Code usa
+«Installa da VSIX…» nel menu «…» del pannello delle estensioni. Gli aggiornamenti arrivano da soli: una volta al giorno
+Maat Studio guarda se c'è una versione nuova e propone «Aggiorna» (si spegne con `maatStudio.updates`; a mano:
+«Maat Studio: Cerca aggiornamenti»).
+
 **Per cominciare basta installare l'estensione.** Al primo avvio si apre la pagina **Benvenuto**: tre passi (Claude
 Code, accesso a Claude, Maat) che si controllano da soli e un solo pulsante, **✦ Prepara tutto**. L'unica cosa che fai tu
 è l'accesso nel browser con il tuo account claude.ai; il resto lo fa l'estensione, saltando quello che c'è già. Se

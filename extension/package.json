@@ -2,7 +2,7 @@
   "name": "maat-studio",
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -70,6 +70,11 @@
       }
     ],
     "commands": [
+      {
+        "command": "maatStudio.checkUpdate",
+        "title": "Cerca aggiornamenti",
+        "category": "Maat Studio"
+      },
       {
         "command": "maatStudio.welcome",
         "title": "Benvenuto (i passi per cominciare)",
@@ -177,6 +182,11 @@
           "enumDescriptions": ["Il microfono di Claude Code, in una sessione dedicata che passa il testo al campo senza farlo leggere al modello", "La dettatura di VS Code (sul PC), in un editor accanto"],
           "default": "claude",
           "description": "Con quale microfono dettare nei campi di Maat Studio (il 🎙 nell'angolo del campo)."
+        },
+        "maatStudio.updates": {
+          "type": "boolean",
+          "default": true,
+          "description": "Controlla una volta al giorno se su GitHub c'è una versione nuova di Maat Studio e propone di installarla."
         },
         "maatStudio.notifications": {
           "type": "boolean",
