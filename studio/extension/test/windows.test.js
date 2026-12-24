@@ -32,7 +32,12 @@ const regFile = repo => path.join(repo, '.git', 'maat-studio', 'tasks.json');
 function holder(repo, key) {
   const code = `const M = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'model.js'))}); M.claimBusy(${JSON.stringify(repo)}, ${JSON.stringify(key)}, 'altra').then(c => { console.log(c.ok ? 'PRESO' : 'NO'); setInterval(() => {}, 1000); });`;
   const ch = spawn(process.execPath, ['-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
-  return new Promise(res => ch.stdout.once('data', d => res({ ch, ok: String(d).includes('PRESO') })));
+  // se il processo esce senza scrivere (o non risponde) l'esito è «non preso», non un'attesa senza fine
+  return new Promise(res => {
+    const t = setTimeout(() => { ch.kill(); res({ ch, ok: false }); }, 30000);
+    ch.stdout.once('data', d => { clearTimeout(t); res({ ch, ok: String(d).includes('PRESO') }); });
+    ch.once('exit', () => { clearTimeout(t); res({ ch, ok: false }); });
+  });
 }
 
 test('fusione a tre vie: ognuna salva solo quello che ha cambiato; aggiunte altrui restano, tolte spariscono', async () => {

@@ -105,7 +105,7 @@ Please report problems in the [issues](https://github.com/Diegoiorio/maat/issues
 Plain JavaScript, no build step and no npm dependencies.
 
 ```sh
-cd studio/extension && node --test test/   # tests (Linux or macOS: they use sh scripts)
+cd studio/extension && node --test test/*.test.js   # tests (Linux or macOS: they use sh scripts)
 python studio/tools/build-vsix.py          # package -> studio/dist/maat-studio-<version>.vsix
 ```
 

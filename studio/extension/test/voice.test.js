@@ -219,7 +219,7 @@ test('Microfono di Claude nei campi: sessione nascosta in modo «tap», clic →
   const cfgOf = term => JSON.parse(fs.readFileSync(term.creationOptions.shellArgs[1], 'utf8'));
   const hook = (term, ev, input) => {
     const h = cfgOf(term).hooks[ev][0].hooks[0];
-    return execFileSync('sh', ['-c', h.command], { input: JSON.stringify(input), env: { ...process.env, ...term.creationOptions.env }, encoding: 'utf8' });
+    return execFileSync('sh', ['-c', h.command], { input: JSON.stringify(input), env: { ...process.env, ...term.creationOptions.env }, encoding: 'utf8', timeout: 30000 });
   };
   // Quello che farebbe Claude Code: all'avvio l'aggancio SessionStart, all'invio UserPromptSubmit con il testo detto.
   const start = term => hook(term, 'SessionStart', { hook_event_name: 'SessionStart' });

@@ -39,7 +39,8 @@ A reliability release from a full audit: no new features.
 - New regression tests for rollback, process timeouts, merge ordering and the scheduler (with a fake clock); the
   editor-marks test waits for the computation to finish instead of a fixed pause.
 - The macOS job now counts: a failure there fails the workflow (a runner that never starts is reported as a warning).
-  Tests also run on Node 22 and 24.
+  Tests also run on Node 22 and 24; the test command lists the files (`node --test test/*.test.js`), because from
+  Node 22 `node --test test/` no longer searches a folder given as argument.
 
 ## 0.17.1
 
