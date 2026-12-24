@@ -11,7 +11,8 @@
     if (selTask && !task(selTask)) selTask = null;
     if (view === 'draft' && !(selDraft && draft(selDraft))) view = 'specs';
     if (view === 'studio' && !studio) view = 'specs';
-    if (p && !selTask && ['flow', 'merge', 'prev', 'overview'].includes(view)) { const pick = p.tasks.find(t => t.st === 'you') || p.tasks.find(t => t.st !== 'merged'); selTask = pick ? pick.id : null; }
+    // la Panoramica è la vista del progetto: nessuna task scelta da sola (il dettaglio si apre solo se la scegli tu)
+    if (p && !selTask && ['flow', 'merge', 'prev'].includes(view)) { const pick = p.tasks.find(t => t.st === 'you') || p.tasks.find(t => t.st !== 'merged'); selTask = pick ? pick.id : null; }
     persist();
     const app = document.getElementById('app');
     if (!app.__built) { app.innerHTML = '<aside class="side" id="side"></aside><main><div id="head"></div><section class="view" id="main"></section></main><aside class="detail" id="detail"></aside>'; app.__built = true; app.className = 'app'; }

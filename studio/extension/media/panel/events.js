@@ -197,6 +197,7 @@
     const pc = T.closest('[data-nav-to]'); if (pc) { selProject = pc.dataset.project; view = pc.dataset.navTo; selTask = null; return render(); }
     const tk = T.closest('[data-task]');
     if (tk) { const pp = projOfTask(tk.dataset.task); if (pp) selProject = pp.repo; selTask = tk.dataset.task; if (!['flow', 'merge', 'prev', 'overview'].includes(view)) view = 'flow'; const t = task(selTask); if (t && t.st === 'you' && dtab === 'summary') dtab = 'summary'; document.getElementById('detail').__force = true; return render(); }
-    const pr = T.closest('[data-project]'); if (pr) { selProject = pr.dataset.project; if (['home', 'inbox'].includes(view)) view = 'overview'; return render(); }
+    // il progetto (non una sua task) porta alla vista del progetto, senza task aperta
+    const pr = T.closest('[data-project]'); if (pr) { selProject = pr.dataset.project; view = 'overview'; selTask = null; document.getElementById('main').__force = true; return render(); }
   });
 

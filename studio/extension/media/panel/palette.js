@@ -36,7 +36,7 @@
       if (t.alive) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Ferma Claude'), sub: L('interrompe la sessione nel terminale'), icon: '■', run: () => act('stop', t.id, null, tp) });
     }
     for (const p of ps) {
-      items.push({ g: 'Progetti', label: p.name, sub: `${p.percent != null ? p.percent + '% · ' : ''}${active(p).length === 1 ? L('1 task') : L('{0} task', active(p).length)}`, icon: '◫', run: () => goTo({ project: p.repo, view: 'overview' }) });
+      items.push({ g: 'Progetti', label: p.name, sub: `${p.percent != null ? p.percent + '% · ' : ''}${active(p).length === 1 ? L('1 task') : L('{0} task', active(p).length)}`, icon: '◫', run: () => goTo({ project: p.repo, task: null, view: 'overview' }) });
       for (const x of active(p)) items.push({ g: 'Task', label: x.title, sub: `${p.name} · ${x.idleMin ? L('ferma? nessuna attività da {0} min', x.idleMin) : L(STLABEL[ds(x)])} · ${L(PHASES[x.at])} · ${x.percent}%`, icon: '●', col: x.idleMin ? 'red' : STCOLOR[ds(x)], run: () => goTo({ project: p.repo, task: x.id, view: 'flow', dtab: x.st === 'you' ? 'questions' : 'summary' }) });
       for (const d of (p.drafts || []).filter(d => d.st !== 'task')) items.push({ g: 'Specifiche', label: dtitle(d), sub: `${p.name} · ${L(DSTATE[d.st][0])}`, icon: '✎', col: DSTATE[d.st][1], run: () => d.st === 'draft' && !d.session ? (goTo({ project: p.repo }), editDraft(d)) : goTo({ project: p.repo, draft: d.id, view: 'draft' }) });
     }

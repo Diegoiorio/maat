@@ -3,6 +3,13 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.15.1
+
+- **Clicking a project opens the project view.** Clicking a project (in the sidebar, on the home cards or in the
+  search) now opens its overview without opening one of its tasks on its own, also from the Specs tab; a new
+  «New spec» strip there offers the three ways to write one (guided, free, brainstorming). The Flow, Merges and
+  Previews tabs still select a task as before.
+
 ## 0.15.0
 
 - **Review a task's changes and send comments to its agent.** Select lines in a file of a task (or on the starting

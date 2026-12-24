@@ -13,6 +13,7 @@
         <div><b class="c-amber">${inbox.length}</b><span>${L('da fare per te')}</span></div><div><b class="c-green">${nMatch(act, 'done')}</b><span>${L('pronte da unire')}</span></div>
         <div><b>${p.links.filter(l => l.kind === 'overlap').length}</b><span${tipAttr(L('Sovrapposizioni'), L('Coppie di task che toccano gli stessi file.'))}>${L('sovrapposizioni')}</span></div>
         <div><b>${p.tasks.reduce((n, t) => n + (t.adds || 0), 0)}<small class="c-green"> +</small> ${p.tasks.reduce((n, t) => n + (t.dels || 0), 0)}<small class="c-red"> −</small></b><span>${L('righe cambiate')}</span></div></div>${nextMove(inbox)}</div>
+      ${newSpecStrip()}
       ${taskMap(p)}
       ${inbox.length ? `<div class="panel" style="margin-top:14px"><h4>${L('Ti aspettano')} · ${inbox.length}</h4>${inbox.map(it => inboxRow(it, false)).join('')}</div>` : ''}
       <div class="cols2">
@@ -23,6 +24,13 @@
       ${drafts.length ? `<div class="panel" style="margin-top:14px"><h4>${L('Specifiche in preparazione')}</h4><div class="dgrid">${drafts.map(draftCard).join('')}</div></div>` : ''}
       ${usagePanel(p)}
       <div class="panel" style="margin-top:14px"><h4>${L('Attività recente')}</h4>${(p.events || []).length ? timeline([...p.events].reverse().slice(0, 12).map(e => ({ ...e, p })), false) : `<div class="muted">${L('Ancora nulla.')}</div>`}</div>`;
+  }
+  // Nuova specifica dalla vista del progetto: le stesse tre strade della scheda Specifiche
+  function newSpecStrip() {
+    return `<div class="nspec"><b>+ ${L('Nuova specifica')}</b><span class="grow"></span>
+      <button class="btn small primary" data-act="newSpec" data-how="guided">${ICON.pen} ${L('Scrivi con la guida')}</button>
+      <button class="btn small" data-act="newSpec" data-how="free">${ICON.chat} ${L('Scrivi liberamente')}</button>
+      <button class="btn small" data-act="newSpec" data-how="brainstorm">${ICON.spark} ${L('Brainstorming')}</button></div>`;
   }
   // Cruscotto dei token del progetto: oggi, 7 giorni, totale, e le task che ne hanno usati di più. Niente prezzi.
   function usagePanel(p) {
