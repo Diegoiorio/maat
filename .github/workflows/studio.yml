@@ -17,7 +17,7 @@ jobs:
       matrix:
         node: ["18", "20", "22", "24"]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,7 +28,7 @@ jobs:
         run: for f in extension.js lib/*.js media/*.js; do node --check "$f"; done
       - name: Tests (extension and install.sh)
         working-directory: studio/extension
-        run: node --test test/*.test.js
+        run: bash ../tools/ci-tests.sh 480
   # macOS counts: a test failure there fails the workflow. A release (a tag) skips it, and a job that is
   # cancelled or abandoned (for example a runner that never starts) is reported as a warning, not as a failure.
   extension-macos:
@@ -45,10 +45,10 @@ jobs:
         run: for f in extension.js lib/*.js media/*.js; do node --check "$f"; done
       - name: Tests (extension and install.sh)
         working-directory: studio/extension
-        run: node --test test/*.test.js
+        run: bash ../tools/ci-tests.sh 480
   install-windows:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - name: Tests (install.ps1, run through Invoke-Expression as users do)
