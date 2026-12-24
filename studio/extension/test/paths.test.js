@@ -145,7 +145,7 @@ test('comando mirato: legge il «cd» protetto, protegge i file per la shell giu
   const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
   const out = await new Promise(res => require('child_process').exec(r.command, { cwd: dir, env }, (e, so, se) => res({ ok: !e, text: so + se })));
   assert.strictEqual(out.ok, true, `${r.command}\n${out.text}`);
-  assert.match(out.text, /# pass 2/);
+  assert.match(out.text, /^(?:#|ℹ) pass 2$/m);
 });
 
 // Una cartella che comincia con «-» (per esempio «-app»): «cd -app» e «npm --prefix -app» la prenderebbero per
@@ -177,7 +177,7 @@ test('cartelle che cominciano con «-»: riconoscimento, suite e comando mirato 
   const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
   const out = await new Promise(res => require('child_process').exec(r.command, { cwd: t, env }, (e, so, se) => res({ ok: !e, text: so + se })));
   assert.strictEqual(out.ok, true, `${r.command}\n${out.text}`);
-  assert.match(out.text, /# pass 1/);
+  assert.match(out.text, /^(?:#|ℹ) pass 1$/m);
   // in cmd.exe il comando non cambia (cd -app non è un'opzione: verificato con cmd.exe vero)
   assert.strictEqual(SQ.inDir('-app', 'npm test', 'win32'), 'cd -app && npm test');
   assert.deepStrictEqual(SQ.parseCd(SQ.inDir('-app', 'npm test', 'linux')), { rel: './-app', rest: 'npm test' });
@@ -210,5 +210,5 @@ test('lettura del «cd»: ^ è un escape solo in cmd.exe; i comandi salvati su W
   const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
   const out = await new Promise(res => require('child_process').exec(r.command, { cwd: dir, env }, (e, so, se) => res({ ok: !e, text: so + se })));
   assert.strictEqual(out.ok, true, `${r.command}\n${out.text}`);
-  assert.match(out.text, /# pass 1/);
+  assert.match(out.text, /^(?:#|ℹ) pass 1$/m);
 });
