@@ -74,7 +74,7 @@ test('pannello: intestazione del progetto, dettaglio della task (accanto ad «Ap
   assert.match(chrome, /vsContext\(\{ webviewSection: 'task', repo: p\.repo, task: t\.id \}\)/);
   // dettaglio: la riga del percorso con i pulsanti; «Apri cartella» resta e accanto c'è «Mostra in Esplora file»
   assert.match(task, /<div class="fpath">[^]*?folderBtns\(p\.repo, t\.id, t\.worktree\)/);
-  assert.match(task, /data-act="openFolder"[^]*?<\/button><button class="btn small" data-act="reveal" data-id="\$\{t\.id\}"/);
+  assert.match(task, /data-act="openFolder"[^]*?<\/button><button class="btn small" data-act="reveal" data-id="\$\{esc\(t\.id\)\}"/);
   // Ctrl+K: progetto e task
   assert.match(pal, /act\('reveal', null, null, cp\.repo\)/);
   assert.match(pal, /act\('copyPath', null, null, cp\.repo\)/);

@@ -15,16 +15,16 @@
     ];
     const ico = { ok: '✓', run: '<span class="spin"></span>', chk: '<span class="spin"></span>', todo: '', unk: '?' };
     const UNK = L('Non riesco a leggerlo da {0}: lo verifico io quando configuri.', e.label || id);
-    const cards = steps.map(([k, title, done, txt, how], i) => { const s0 = state(k, done); return `<div class="wstep w-${s0}"><div class="wico">${ico[s0] || i + 1}</div><div class="grow"><b>${esc(title)}</b><div class="small muted">${esc(s0 === 'run' && live(k).text ? live(k).text : s0 === 'unk' ? UNK : txt)}</div>${s0 === 'unk' ? `<button class="btn small" data-act="envRecheck" data-engine="${id}" style="margin-top:6px"${tipAttr(L('Ricontrolla'), L('Chiedo di nuovo lo stato dell\'accesso e ti dico cosa risulta.'))}>${L('Ricontrolla')}</button>` : ''}${s0 === 'todo' ? `<div class="small faint">${esc(how)}</div>` : ''}</div><span class="wst small">${s0 === 'ok' ? L('pronto') : s0 === 'run' ? L('in corso…') : s0 === 'todo' ? L('da fare') : s0 === 'unk' ? L('da verificare') : L('sto controllando…')}</span></div>`; }).join('');
+    const cards = steps.map(([k, title, done, txt, how], i) => { const s0 = state(k, done); return `<div class="wstep w-${s0}"><div class="wico">${ico[s0] || i + 1}</div><div class="grow"><b>${esc(title)}</b><div class="small muted">${esc(s0 === 'run' && live(k).text ? live(k).text : s0 === 'unk' ? UNK : txt)}</div>${s0 === 'unk' ? `<button class="btn small" data-act="envRecheck" data-engine="${esc(id)}" style="margin-top:6px"${tipAttr(L('Ricontrolla'), L('Chiedo di nuovo lo stato dell\'accesso e ti dico cosa risulta.'))}>${L('Ricontrolla')}</button>` : ''}${s0 === 'todo' ? `<div class="small faint">${esc(how)}</div>` : ''}</div><span class="wst small">${s0 === 'ok' ? L('pronto') : s0 === 'run' ? L('in corso…') : s0 === 'todo' ? L('da fare') : s0 === 'unk' ? L('da verificare') : L('sto controllando…')}</span></div>`; }).join('');
     const inUse = st.engine === id, running = setupRunning === id;
     const anyReady = ['claude', 'codex'].some(k => ((st.engines || {})[k] || {}).ready);
     // Si può sempre scegliere un motore: se non è pronto, l'estensione lo dice e offre di configurarlo.
-    const tag = inUse ? `<span class="etag on">✓ ${L('in uso')}</span>` : `<button class="btn small${e.ready ? ' primary' : ''}" data-act="setEngine" data-engine="${id}"${tipAttr(L('Usa questo motore'), e.ready ? L('Le specifiche e le task nuove partono con questo. Quelle già avviate restano con il loro.') : L('Non è ancora pronto: te lo dico e ti propongo di configurarlo.'))}>${L('Usa questo')}</button>`;
-    const re = `<button class="btn small ghost" data-act="envRecheck" data-engine="${id}"${tipAttr(L('Ricontrolla'), L('Rilegge programma, accesso e Maat: serve dopo un\'installazione fatta a mano dal terminale.'))}>↻ ${L('Ricontrolla')}</button>`;
+    const tag = inUse ? `<span class="etag on">✓ ${L('in uso')}</span>` : `<button class="btn small${e.ready ? ' primary' : ''}" data-act="setEngine" data-engine="${esc(id)}"${tipAttr(L('Usa questo motore'), e.ready ? L('Le specifiche e le task nuove partono con questo. Quelle già avviate restano con il loro.') : L('Non è ancora pronto: te lo dico e ti propongo di configurarlo.'))}>${L('Usa questo')}</button>`;
+    const re = `<button class="btn small ghost" data-act="envRecheck" data-engine="${esc(id)}"${tipAttr(L('Ricontrolla'), L('Rilegge programma, accesso e Maat: serve dopo un\'installazione fatta a mano dal terminale.'))}>↻ ${L('Ricontrolla')}</button>`;
     const cta = e.ready ? `<div class="small c-green weready">✓ ${L('Pronto')}${inUse ? ` · ${L('è il motore in uso')}` : ''}</div>`
-      : `<button class="btn ${!anyReady && inUse ? 'primary' : ''} wgo" data-act="setup" data-engine="${id}"${setupRunning ? ' disabled' : ''}>${running ? `<span class="spin"></span> ${L('Configuro…')}` : `✦ ${L('Configura {0} automaticamente', esc(e.label || id))}`}</button>`;
+      : `<button class="btn ${!anyReady && inUse ? 'primary' : ''} wgo" data-act="setup" data-engine="${esc(id)}"${setupRunning ? ' disabled' : ''}>${running ? `<span class="spin"></span> ${L('Configuro…')}` : `✦ ${L('Configura {0} automaticamente', esc(e.label || id))}`}</button>`;
     const manual = e.ready ? '' : `<details class="small wmanual"><summary>${L('Preferisco farlo a mano')}</summary><div class="muted">${L('In un terminale, dopo aver installato {0} e fatto l\'accesso ({1}):', esc(e.label || id), id === 'codex' ? 'codex login' : 'claude auth login')}</div>${(e.install || []).map(c => `<div class="cmdrow"><code class="mono">${esc(c)}</code><button class="btn small" data-copy="${esc(c)}">${L('Copia')}</button></div>`).join('')}<div class="cmdrow">${L('Fatto?')} ${re}</div></details>`;
-    return `<div class="weng ${inUse ? 'use' : ''}"><div class="wengh"${inUse ? '' : ` data-act="setEngine" data-engine="${id}" style="cursor:pointer"${tipAttr(L('Usa questo motore'), L('Clic per passare a {0}.', e.label || id))}`}><b>${esc(e.label || id)}</b><span class="small muted">${L(ENG_ACCOUNT[id])}</span><span class="grow"></span>${re}${tag}</div><div class="wsteps">${cards}</div>${cta}${manual}</div>`;
+    return `<div class="weng ${inUse ? 'use' : ''}"><div class="wengh"${inUse ? '' : ` data-act="setEngine" data-engine="${esc(id)}" style="cursor:pointer"${tipAttr(L('Usa questo motore'), L('Clic per passare a {0}.', e.label || id))}`}><b>${esc(e.label || id)}</b><span class="small muted">${L(ENG_ACCOUNT[id])}</span><span class="grow"></span>${re}${tag}</div><div class="wsteps">${cards}</div>${cta}${manual}</div>`;
   }
   function choiceBar(st) {
     if (!st.needChoice) return '';
@@ -33,14 +33,14 @@
   // Il microfono dei campi: quale si usa e perché, e la scelta in un clic.
   function langBlock(st) {
     const cur = st.lang === 'it' ? 'it' : 'en';
-    const chips = [['en', 'English'], ['it', 'Italiano']].map(([id, lab]) => cur === id ? `<span class="etag on">✓ ${lab}</span>` : `<button class="btn small" data-act="setLanguage" data-id="${id}">${lab}</button>`).join('');
+    const chips = [['en', 'English'], ['it', 'Italiano']].map(([id, lab]) => cur === id ? `<span class="etag on">✓ ${lab}</span>` : `<button class="btn small" data-act="setLanguage" data-id="${esc(id)}">${lab}</button>`).join('');
     return `<div class="weng wdict"><div class="wengh"><b>${ICON.globe} ${L('Lingua')}</b></div><div class="wdchips">${chips}</div></div>`;
   }
   function modeBlock(st) {
     const cur = st.taskMode === 'change' ? 'maat' : 'native';
     const opts = [['native', 'Claude Code', L('Claude Code com\'è, nella cartella e nel ramo della task; a fine turno il pannello dice che tocca a te. Non serve Maat.')],
       ['maat', 'Maat Assurance', L('Piano, codice e test, revisione indipendente, prova reale, registro. Serve il plugin Maat.')]];
-    const chips = opts.map(([id, lab, tipx]) => cur === id ? `<span class="etag on"${tipAttr(lab, tipx)}>✓ ${lab}</span>` : `<button class="btn small" data-act="setTaskMode" data-id="${id}"${tipAttr(lab, tipx)}>${lab}</button>`).join('');
+    const chips = opts.map(([id, lab, tipx]) => cur === id ? `<span class="etag on"${tipAttr(lab, tipx)}>✓ ${lab}</span>` : `<button class="btn small" data-act="setTaskMode" data-id="${esc(id)}"${tipAttr(lab, tipx)}>${lab}</button>`).join('');
     return `<div class="weng wdict"><div class="wengh"><b>${ICON.gear} ${L('Come lavorano le nuove task')}</b></div>
       <div class="small muted">${L('La predefinita; quando crei una task puoi sceglierne un\'altra.')}</div>
       <div class="wdchips">${chips}</div></div>`;
@@ -53,7 +53,7 @@
       ['openai', 'OpenAI', L('gpt-transcribe con la tua chiave API: si paga a minuto (pochi centesimi).')],
       ...(d.windows ? [['windows', 'Windows', L('La dettatura di Windows (Win+H): scrive direttamente nel campo. Gratuita.')]] : []),
       ['vscode', 'VS Code', L('La dettatura di VS Code, in un editor accanto.')]];
-    const chips = opts.map(([id, lab, tipx]) => d.setting === id ? `<span class="etag on"${tipAttr(lab, tipx)}>✓ ${lab}</span>` : `<button class="btn small" data-act="setDictation" data-id="${id}"${tipAttr(lab, tipx)}>${lab}</button>`).join('');
+    const chips = opts.map(([id, lab, tipx]) => d.setting === id ? `<span class="etag on"${tipAttr(lab, tipx)}>✓ ${lab}</span>` : `<button class="btn small" data-act="setDictation" data-id="${esc(id)}"${tipAttr(lab, tipx)}>${lab}</button>`).join('');
     const key = `<button class="btn small ghost" data-act="setOpenAIKey">${d.hasKey ? L('Cambia la chiave OpenAI') : L('Imposta la chiave OpenAI')}</button>`;
     return `<div class="weng wdict"><div class="wengh"><b>${ICON.mic} ${L('Microfono nei campi')}</b><span class="small muted">${L('in uso')}: <b>${esc(d.label)}</b> · ${esc(d.why)}</span></div>
       <div class="small muted">${L('Clic sul 🎙 di un campo, parla, clic di nuovo (o Invio): il testo arriva nel campo. Esc annulla.')}</div>

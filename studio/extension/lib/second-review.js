@@ -77,7 +77,7 @@ function brief({ id, title, request, spec, base, branch, truncated, from = '' })
   };
   return [
     `# Revisione indipendente: ${title}`, '',
-    `Ramo della task: ${branch || '?'} · ramo di partenza: ${base}. Il diff completo (anche le modifiche non ancora in un commit) è in ${diffRel(id)}${truncated ? ' (tagliato perché troppo lungo: per il resto usa git diff ${from || base} HEAD)' : ''}.`, '',
+    `Ramo della task: ${branch || '?'} · ramo di partenza: ${base}. Il diff completo (anche le modifiche non ancora in un commit) è in ${diffRel(id)}${truncated ? ` (tagliato perché troppo lungo: per il resto usa git diff ${from || base} HEAD)` : ''}.`, '',
     spec ? '## Specifica' : '## Richiesta', '', cut(spec || request, MAX_REQ) || '(nessuna)', '',
     '## Regole', '',
     '- Sola lettura: l\'unico file che scrivi è ' + outRel(id) + '.',
@@ -196,6 +196,21 @@ async function pruneRefs(repo, taskId, keep = new Set()) {
   for (const ref of r.stdout.split(/\r?\n/).filter(Boolean)) if (!used.has(ref) && !keep.has(ref)) await G.git(repo, ['update-ref', '-d', ref], { allowFail: true });
 }
 
+// Una task tolta, scartata o unita: via la copia del revisore (e la sua voce fra i worktree), i ref delle istantanee e
+// lo stato. false se la copia è ancora occupata (si riprova al prossimo giro, lo stato resta per ritrovarla).
+async function forgetReview(repo, taskId) {
+  const st = await getState(repo, taskId);
+  if (st && st.copy && !(await dropCopy(repo, st.copy))) return false;
+  await dropRefs(repo, taskId);
+  try { fs.unlinkSync(await stateFile(repo, taskId)); } catch { /* già tolto */ }
+  return true;
+}
+// Tutti i ref delle istantanee di una task (anche da lib/actions.js, quando la task esce dal registro).
+async function dropRefs(repo, taskId) {
+  const r = await G.git(repo, ['for-each-ref', '--format=%(refname)', `${REF_NS}/${safe(taskId)}/`], { allowFail: true });
+  for (const ref of r.stdout.split(/\r?\n/).filter(Boolean)) await G.git(repo, ['update-ref', '-d', ref], { allowFail: true });
+}
+
 // Il worktree della task è ancora quello rivisto? { same, head, tree, files } (files: i file cambiati, al più 5).
 async function compareOriginal(wt, st) {
   const head = await G.revParse(wt, 'HEAD').catch(() => null);
@@ -214,6 +229,10 @@ async function prepare(repo, t, { engine, maat, UserError, now = Date.now(), tmp
   if (merged(t) || !t.worktree || !fs.existsSync(t.worktree)) throw new UserError(L('La task «{0}» non ha più il suo worktree: non c\'è niente da rivedere.', t.title));
   if (await mergeBusy(repo, t.id)) throw new UserError(L('«{0}» si sta unendo in questo momento: la revisione si avvia dopo, a unione finita.', t.title));
   const prev = await getState(repo, t.id);
+  // una revisione in corso in un'altra finestra ancora aperta: il suo revisore lavora nella copia, non si toglie
+  if (prev && prev.state === 'running' && prev.pid && prev.pid !== process.pid && S.pidAlive(prev.pid) && now - (prev.at || 0) < BUSY_MAX_MS) {
+    throw new UserError(L('La revisione di «{0}» è già in corso in un\'altra finestra di VS Code.', t.title));
+  }
   if (prev && prev.copy) await dropCopy(repo, prev.copy); // una revisione abbandonata
   const id = S.newId('v');
   const shot = await snapshotOf(t.worktree);
@@ -413,7 +432,26 @@ function host(deps) {
         if (fr) fresh[t.id] = fr;
       } catch (e) { log(L('Revisione di «{0}»: {1}', t.title, e.message)); }
     }
+    await sweep(p).catch(e => log(e.message));
     return attach(p, fresh);
+  }
+
+  // Le revisioni di task tolte, scartate o unite: si puliscono. Una in corso in un'altra finestra ancora aperta la pulisce
+  // quella; un revisore aperto qui si chiude prima, e la pulizia si fa alla chiusura del suo terminale (closed).
+  const forgetting = new Map(); // termKey → repo
+  async function sweep(p) {
+    const live = new Set((p.tasks || []).filter(t => !merged(t) && t.worktree).map(t => t.id));
+    let names = [];
+    try { names = fs.readdirSync(path.dirname(await stateFile(p.repo, 'x'))); } catch { return; }
+    for (const n of names) {
+      const id = n.endsWith('.json') ? n.slice(0, -5) : null;
+      if (!id || live.has(id)) continue;
+      const st = await getState(p.repo, id);
+      if (st && st.state === 'running' && st.pid && st.pid !== process.pid && S.pidAlive(st.pid)) continue;
+      const term = deps.alive(termKey(id));
+      if (term) { forgetting.set(termKey(id), p.repo); term.dispose(); continue; }
+      await forgetReview(p.repo, id);
+    }
   }
 
   // Subito prima di inviare i commenti: i rilievi sulle righe di adesso.
@@ -427,6 +465,7 @@ function host(deps) {
   async function closed(key) {
     const m = /^r:(.+)$/.exec(String(key));
     if (!m) return false;
+    if (forgetting.has(String(key))) { const repo = forgetting.get(String(key)); forgetting.delete(String(key)); await forgetReview(repo, m[1]); return true; }
     const { p, t } = deps.findTask(null, m[1]);
     if (!p || !t) return true;
     try {
@@ -447,4 +486,4 @@ function host(deps) {
   return { start, poll, closed, pickEngine, realign };
 }
 
-module.exports = { SCHEMA, SEVERITIES, chooseEngine, prompt, brief, validate, quote, commentText, label, getState, setState, stateFile, mergeBusy, prepare, collect, tidy, attach, host, outRel, briefRel, diffRel, termKey, relocate, realignComments, freshness, snapshotOf, refOf, sandboxArgs, COPY_PREFIX };
+module.exports = { SCHEMA, SEVERITIES, chooseEngine, prompt, brief, validate, quote, commentText, label, getState, setState, stateFile, mergeBusy, prepare, collect, tidy, attach, host, outRel, briefRel, diffRel, termKey, relocate, realignComments, freshness, snapshotOf, refOf, sandboxArgs, COPY_PREFIX, forgetReview, dropRefs };

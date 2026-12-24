@@ -227,6 +227,8 @@ async function mergeCheck(repoIn, id) {
     const s = reg.tasks.find(x => x.id === a.id);
     if (!s) problems.push(L('Questa correzione contiene il codice di «{0}», che è stata eliminata senza essere unita: unendola porterei anche quel codice. Scartala, o uniscila a mano con git.', a.title || a.id));
     else if (!s.merged) problems.push(L('Prima va unita «{0}»: questa correzione parte dal suo codice.', s.title));
+    // annullata dopo l'unione: in main il codice da correggere non c'è più, la correzione entrerebbe da sola
+    else if (s.reverted) problems.push(L('«{0}» è stata unita e poi annullata: questa correzione corregge il suo codice, che in main non c\'è più. Scartala, o uniscila a mano con git.', s.title));
   }
   let conflicts = [];
   if (!problems.length && t.worktree) {
@@ -403,6 +405,9 @@ async function removeTaskNow(repoIn, id, { force = false } = {}) {
     if (!force && await isDirty(t.worktree)) throw new UserError(L('Il worktree ha modifiche non unite. Uniscile o conferma l\'eliminazione forzata.'));
     try { fs.unlinkSync(path.join(t.worktree, '.maat', 'status.json')); } catch { /* assente */ }
     await G.git(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), t.worktree]);
+  } else if (t.worktree) {
+    // cartella già sparita (tolta a mano, rimozione a metà): git la ricorda ancora e il ramo risulterebbe «in uso»
+    await G.git(repo, ['worktree', 'prune'], { allowFail: true });
   }
   const del = await G.git(repo, ['branch', force ? '-D' : '-d', t.branch], { allowFail: true });
   if (del.code !== 0 && !force && !/not found/.test(del.stderr)) {
@@ -412,7 +417,12 @@ async function removeTaskNow(repoIn, id, { force = false } = {}) {
   await require('./checkpoints').removeAll(repo, id).catch(() => {});
   // una task unita dal pannello resta nell'elenco (senza worktree e ramo): così l'unione si può ancora annullare
   if (t.merged && t.mergeCommit) t.worktree = null;
-  else reg.tasks = reg.tasks.filter(x => x.id !== id);
+  else {
+    reg.tasks = reg.tasks.filter(x => x.id !== id);
+    // le istantanee delle sue revisioni indipendenti (lib/second-review.js); copia e stato li toglie il pannello (sweep),
+    // che prima chiude un revisore ancora aperto
+    await require('./second-review').dropRefs(repo, id).catch(() => {});
+  }
   for (const x of reg.tasks) if (x.waitingFor === id) x.waitingFor = null;
   await M.saveRegistry(repo, reg);
   await S.logEvent(repo, { type: 'removed', task: id, title: t.title, ...(t.merged ? LE('Worktree e ramo tolti') : LE('Eliminata')) });

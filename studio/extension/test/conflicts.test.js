@@ -97,6 +97,27 @@ test('unione di prova: tolto da una parte, cambiato dall\'altra → conflitto su
   }
 });
 
+test('unione di prova: nomi con accenti, simboli e virgolette così come sono, con l\'anteprima delle righe', async () => {
+  const names = ['café ü.js', 'sconto €.js', ...(process.platform === 'win32' ? [] : ['a "b".js'])];
+  for (const legacy of [false, true]) {
+    const { repo, a, b } = setup();
+    for (const n of names) fs.writeFileSync(path.join(a, n), 'base\n');
+    sh(a, 'add', '-A'); sh(a, 'commit', '-qm', 'base');
+    sh(b, 'merge', '-q', '--ff-only', 'maat/a');
+    for (const n of names) fs.writeFileSync(path.join(a, n), 'A\n');
+    sh(a, 'commit', '-qam', 'A');
+    for (const n of names) fs.writeFileSync(path.join(b, n), 'B\n');
+    sh(b, 'commit', '-qam', 'B');
+    fs.unlinkSync(path.join(a, 'price.js')); sh(a, 'commit', '-qam', 'via');
+    edit(b, 'price.js', () => ['prezzo nuovo', '']); sh(b, 'commit', '-qam', 'B2');
+    const r = await CF.pairMerge(repo, 'maat/a', 'maat/b', { legacy });
+    const got = r.files.map(f => [f.file, f.kind, f.hunks.length]).sort((x, y) => x[0].localeCompare(y[0]));
+    const want = [...names.map(n => [n, 'content', 1]), ['price.js', 'modify/delete', 0]].sort((x, y) => x[0].localeCompare(y[0]));
+    assert.deepStrictEqual(got, want, `legacy ${legacy}`);
+    assert.deepStrictEqual(r.files.find(f => f.file === names[0]).hunks[0].ours, ['A'], `legacy ${legacy}`);
+  }
+});
+
 test('in sottofondo: modifiche non committate, memoria per punte, si rifà solo quando una punta cambia', async () => {
   const { repo, a, b } = setup();
   edit(a, 'cart.js', l => { l[9] = 'A'; return l; }); // non committata
@@ -131,20 +152,43 @@ test('in sottofondo: modifiche non committate, memoria per punte, si rifà solo 
   assert.deepStrictEqual(fo._pairs.size, 0);
 });
 
+// Un orologio finto: il tempo avanza solo con advance (e i giri rimandati partono lì), mai da solo.
+function fakeClock() {
+  const c = { t: 1e6, timers: [] };
+  c.now = () => c.t;
+  c.setTimeout = (fn, ms) => { const x = { at: c.t + ms, fn }; c.timers.push(x); return x; };
+  c.advance = ms => { c.t += ms; const due = c.timers.filter(x => x.at <= c.t); c.timers = c.timers.filter(x => x.at > c.t); for (const x of due) x.fn(); };
+  return c;
+}
+const running = (fo, repo) => (fo._runs.get(repo) || {}).promise || null;
+
 test('in sottofondo: un giro alla volta per progetto, intervallo minimo, coppie solo per sovrapposizioni vere', async () => {
   const { repo, a, b } = setup();
   edit(a, 'cart.js', l => { l[2] = 'A'; return l; }); edit(b, 'cart.js', l => { l[2] = 'B'; return l; });
-  const fo = CF.createForesight({ minIntervalMs: 60000 });
+  const clock = fakeClock();
+  const fo = CF.createForesight({ minIntervalMs: 60000, clock });
   const p = project(repo, [task('a', a, ['cart.js']), task('b', b, ['cart.js'])]);
   const first = fo.schedule(p);
   assert.strictEqual(fo.schedule(p), first, 'mentre gira, la stessa promessa');
   await first;
+  // la richiesta arrivata durante il giro aspetta l'intervallo minimo: nessun altro giro subito dopo
+  assert.strictEqual(running(fo, repo), null, 'nessun giro subito dopo: l\'intervallo minimo vale anche per le richieste arrivate durante un giro');
+  assert.strictEqual(clock.timers.length, 1, 'un giro rimandato');
   // troppo presto per un altro giro: anche se una punta è cambiata, non si rifà nulla
-  await new Promise(r => setTimeout(r, 20));
   edit(b, 'cart.js', l => { l[2] = 'B bis'; return l; });
   const n = fo.stats.snapshots;
   assert.strictEqual(await fo.schedule(p), false, 'troppo presto per un altro giro');
   assert.strictEqual(fo.stats.snapshots, n);
+  assert.strictEqual(clock.timers.length, 1, 'sempre un solo giro rimandato');
+  // alla fine dell'intervallo, un giro solo, con la punta cambiata
+  clock.advance(59999);
+  assert.strictEqual(running(fo, repo), null, 'non prima dell\'intervallo');
+  clock.advance(1);
+  const late = running(fo, repo);
+  assert.ok(late, 'il giro rimandato parte alla fine dell\'intervallo');
+  assert.strictEqual(await late, true, 'la punta cambiata si riprova');
+  assert.strictEqual(fo.stats.snapshots, n + 1, 'solo la punta cambiata');
+  assert.deepStrictEqual([running(fo, repo), clock.timers.length], [null, 0], 'nessun giro in più');
   // solo prevista dal piano, o una task già unita: nessuna coppia
   const planned = { ...p, links: [{ ...p.links[0], planned: true }] };
   assert.deepStrictEqual(fo.view(planned).pairs, []);
@@ -154,17 +198,55 @@ test('in sottofondo: un giro alla volta per progetto, intervallo minimo, coppie 
 
 test('in sottofondo: una richiesta arrivata troppo presto si fa da sola alla fine dell\'intervallo', async () => {
   const { repo, a, b } = setup();
-  const fo = CF.createForesight({ minIntervalMs: 300 });
+  const clock = fakeClock();
+  const fo = CF.createForesight({ minIntervalMs: 300, clock });
   const p = project(repo, [task('a', a, ['cart.js']), task('b', b, ['cart.js'])]);
   await fo.schedule(p); // nessuna modifica ancora: la coppia si unisce pulita
   assert.strictEqual(fo.view(p).pairs[0].state, 'clean');
   edit(a, 'cart.js', l => { l[7] = 'A'; return l; }); edit(b, 'cart.js', l => { l[7] = 'B'; return l; });
   let changed = 0;
   assert.strictEqual(await fo.schedule(p, () => changed++), false, 'troppo presto: rimandata');
-  const end = Date.now() + 5000;
-  while (!changed && Date.now() < end) await new Promise(r => setTimeout(r, 50));
+  assert.strictEqual(running(fo, repo), null);
+  clock.advance(300);
+  assert.ok(running(fo, repo), 'il giro rimandato è partito');
+  await running(fo, repo);
   assert.strictEqual(changed, 1, 'il giro rimandato è partito e ha avvisato');
   assert.strictEqual(fo.view(p).pairs[0].state, 'conflict');
+});
+
+test('in sottofondo: una richiesta arrivata durante un giro più lungo dell\'intervallo parte subito dopo, una volta', async () => {
+  const { repo, a, b } = setup();
+  const clock = fakeClock();
+  const fo = CF.createForesight({ minIntervalMs: 100, clock });
+  const p = project(repo, [task('a', a, ['cart.js']), task('b', b, ['cart.js'])]);
+  const first = fo.schedule(p);
+  fo.schedule(p); fo.schedule(p); // due richieste durante il giro: un solo giro dopo
+  clock.t += 200; // il giro dura più dell'intervallo
+  await first;
+  const again = running(fo, repo);
+  assert.ok(again, 'nessuna richiesta persa: il giro dopo parte subito');
+  assert.notStrictEqual(again, first);
+  const hits = fo.stats.hits;
+  await again;
+  assert.strictEqual(fo.stats.hits, hits + 1, 'un giro solo, dalla memoria (niente è cambiato)');
+  assert.deepStrictEqual([running(fo, repo), clock.timers.length], [null, 0], 'nessun altro giro');
+});
+
+test('in sottofondo: un giro partito dopo l\'intervallo usa il progetto di adesso, non una richiesta vecchia rimasta in attesa', async () => {
+  const { repo, a, b } = setup();
+  const clock = fakeClock();
+  const fo = CF.createForesight({ minIntervalMs: 1000, clock });
+  const p = project(repo, [task('a', a, ['cart.js']), task('b', b, ['cart.js'])]);
+  await fo.schedule(p);
+  assert.strictEqual(fo._pairs.size, 1);
+  assert.strictEqual(await fo.schedule(p), false, 'rimandata, con il progetto di allora');
+  clock.t += 1000; // l'intervallo è passato, ma il timer non è ancora scattato: arriva prima una richiesta nuova
+  const merged = { ...p, tasks: [p.tasks[0], { ...p.tasks[1], st: 'merged' }] };
+  assert.strictEqual(await fo.schedule(merged), true, 'B unita: la coppia sparisce');
+  if (running(fo, repo)) await running(fo, repo);
+  clock.advance(0); // il timer di prima scatta adesso
+  if (running(fo, repo)) await running(fo, repo);
+  assert.strictEqual(fo._pairs.size, 0, 'la richiesta vecchia non rimette la coppia della task unita');
 });
 
 test('in sottofondo: al massimo N unioni insieme', async () => {

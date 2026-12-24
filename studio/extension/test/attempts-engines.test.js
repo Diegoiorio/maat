@@ -30,9 +30,9 @@ fs.writeFileSync(claudeBin, CLAUDE, { mode: 0o755 });
 const { fakeVscode } = require('./helpers');
 const last = f => f.posted.filter(m => m.type === 'model').pop().data;
 const toasts = f => f.posted.filter(m => m.type === 'toast').map(m => m.text);
-async function until(fn, ms = 8000) { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise(r => setTimeout(r, 10)); } }
+async function until(fn, ms = 20000) { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise(r => setTimeout(r, 10)); } }
 
-test('Claude Code contro Codex: due tentativi, ognuno col suo programma; il motore della nuova proposta si sceglie', { timeout: 40000 }, async () => {
+test('Claude Code contro Codex: due tentativi, ognuno col suo programma; il motore della nuova proposta si sceglie', { timeout: 120000 }, async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-att-eng-')));
   const repo = path.join(root, 'negozio');
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);

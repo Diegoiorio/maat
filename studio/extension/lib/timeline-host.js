@@ -14,21 +14,37 @@ const { L, LE } = require('../media/i18n');
 const AFTER_SAY_MS = () => Number(process.env.MAAT_STUDIO_CP_QUIET_MS || 30000); // un messaggio dal pannello ha già il suo punto: l'aggancio del prompt subito dopo non ne fa un altro
 const PROMPT_FRESH_MS = 60000; // un prompt.json più vecchio di così, visto per la prima volta, è di prima: nessun punto
 
-function create({ vscode, post, busy, alive, out, findTask, baseScheme, UserError }) {
+function create({ vscode, post, busy, alive, starting = () => false, out, findTask, baseScheme, UserError }) {
   const lastCp = new Map();     // task → ora dell'ultimo punto salvato da questa finestra
   const promptSeen = new Map(); // task → mtime del prompt.json già considerato
   const oneLine = s => String(s || '').replace(/\s+/g, ' ').trim();
   const when = at => new Date(at).toLocaleString();
   const live = t => t && t.worktree && t.st !== 'merged' && fs.existsSync(t.worktree);
 
-  // Un punto prima di un turno dell'agente. Non ferma mai l'azione che lo chiede: se non riesce lo annota nel registro.
-  async function checkpointBefore(t, reason, label = '') {
+  // Un punto prima di un turno dell'agente. Esiti: { outcome: 'created' } punto nuovo, 'same' i file sono come
+  // nell'ultimo punto (nessun doppione), 'skipped' non riuscito e l'utente ha scelto di procedere senza; null se la task
+  // non ha una cartella viva (niente da salvare). Se non riesce lo chiede: «Riprova», «Procedi senza punto» o «Annulla»
+  // (anche chiudendo la finestra): allora false, e chi chiama non avvia il turno. ask: false (il turno è già partito,
+  // per esempio dall'aggancio del prompt): niente domanda, solo il registro.
+  async function checkpointBefore(t, reason, label = '', { ask = true } = {}) {
     if (!live(t)) return null;
-    try {
-      const r = await CP.create(t.worktree, t.id, { reason, label: oneLine(label) });
-      lastCp.set(t.id, Date.now());
-      return r;
-    } catch (e) { out.appendLine(L('Punto di ripristino non salvato per «{0}»: {1}', t.title, e.message)); return null; }
+    for (;;) {
+      try {
+        const r = await CP.create(t.worktree, t.id, { reason, label: oneLine(label) });
+        lastCp.set(t.id, Date.now());
+        return { ...r, outcome: r.created ? 'created' : 'same' };
+      } catch (e) {
+        out.appendLine(L('Punto di ripristino non salvato per «{0}»: {1}', t.title, e.message));
+        if (!ask) return { outcome: 'failed', error: e };
+        const B_RETRY = L('Riprova'), B_SKIP = L('Procedi senza punto'), B_CANCEL = { title: L('Annulla'), isCloseAffordance: true };
+        const pick = await vscode.window.showWarningMessage(L('Non riesco a salvare il punto di ripristino di «{0}» prima del turno dell\'agente: {1}', t.title, e.message),
+          { modal: true, detail: L('Senza il punto, quello che l\'agente cambia in questo turno non si potrà annullare con «Torna a questo punto». «Annulla»: il messaggio non parte.') }, B_RETRY, B_SKIP, B_CANCEL);
+        const b = pick && typeof pick === 'object' ? pick.title : pick;
+        if (b === B_RETRY) continue;
+        if (b === B_SKIP) return { outcome: 'skipped', error: e };
+        return false;
+      }
+    }
   }
 
   // I turni scritti direttamente nel terminale: l'aggancio UserPromptSubmit di Claude Code scrive .maat/studio/prompt.json.
@@ -41,8 +57,12 @@ function create({ vscode, post, busy, alive, out, findTask, baseScheme, UserErro
       promptSeen.set(t.id, st.mtimeMs);
       if (was === st.mtimeMs || (was === undefined && Date.now() - st.mtimeMs > PROMPT_FRESH_MS)) continue;
       if (Date.now() - (lastCp.get(t.id) || 0) < AFTER_SAY_MS()) continue;
+      // salvato già dall'aggancio stesso, prima che Claude leggesse il messaggio (lib/cp-hook.js): un punto preso ora
+      // avrebbe i file già cambiati dall'agente
+      const cp0 = (await CP.list(t.worktree, t.id).catch(() => []))[0];
+      if (cp0 && cp0.at >= st.mtimeMs - 2000) continue;
       let label = ''; try { label = String(JSON.parse(fs.readFileSync(f, 'utf8')).prompt || ''); } catch { /* formato diverso: senza etichetta */ }
-      await checkpointBefore(t, 'prompt', label);
+      await checkpointBefore(t, 'prompt', label, { ask: false });
     }
   }
 
@@ -102,7 +122,8 @@ function create({ vscode, post, busy, alive, out, findTask, baseScheme, UserErro
   // «Torna a questo punto»: conferma, punto dello stato attuale, poi i file del punto.
   async function restore(p, t, n) {
     if (!t.worktree || t.st === 'merged') throw new UserError(L('«{0}» è già unita: i punti di ripristino valgono solo per le task in corso.', t.title));
-    const working = () => { const cur = findTask(p.repo, t.id).t || t; return CP.agentWorking(cur, !!alive(t.id)); };
+    // anche mentre si avvia o si riprende in questa finestra (il terminale non c'è ancora)
+    const working = () => { const cur = findTask(p.repo, t.id).t || t; return starting(t.id) ? L('«{0}» sta lavorando adesso: aspetta che finisca il turno (o fermalo), poi riprova.', t.title) : CP.agentWorking(cur, !!alive(t.id)); };
     let why = working(); if (why) throw new UserError(why);
     const cp = (await CP.listWithChanges(t.worktree, t.id)).find(c => c.n === n);
     if (!cp) throw new UserError(L('Il punto di ripristino non esiste più.'));

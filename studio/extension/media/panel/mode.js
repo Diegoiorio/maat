@@ -77,8 +77,16 @@
   }
   // Esc chiude il menu «Altro» (da palette.js, prima dei tasti rapidi).
   function modeKey(e) {
-    if (e.key !== 'Escape' || !moreOpen) return false;
-    moreOpen = null; rerenderAll(); return true;
+    if (!moreOpen) return false;
+    // Esc: chiude e rimette il fuoco al pulsante «Altro»
+    if (e.key === 'Escape') { const kind = moreOpen; moreOpen = null; rerenderAll(); const b = document.querySelector(`[data-more="${kind}"]`); if (b) b.focus(); return true; }
+    // frecce su e giù, Home e Fine: da una voce all'altra (in giro)
+    const items = [...document.querySelectorAll('.tmore.open [role="menuitem"]')], last = items.length - 1;
+    if (!items.length) return false;
+    const i = items.indexOf(document.activeElement);
+    const n = { ArrowDown: i < 0 || i === last ? 0 : i + 1, ArrowUp: i <= 0 ? last : i - 1, Home: 0, End: last }[e.key];
+    if (n === undefined) return false;
+    e.preventDefault(); items[n].focus(); return true;
   }
 
   // Ctrl+K: le schede che l'essenziale tiene in «Altro», e l'interruttore.

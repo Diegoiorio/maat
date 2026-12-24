@@ -106,8 +106,8 @@ async function updateFromBase(repoIn, id, { working = null, commitDirty = false 
     }
     const run = await G.git(wt, ['merge', '--no-edit', '-m', L('Maat: aggiorna «{0}» da {1}', r.title, base), `refs/heads/${base}`], { allowFail: true, env: { GIT_MERGE_AUTOEDIT: 'no' } });
     if (run.code !== 0) {
-      const u = await G.git(wt, ['diff', '--name-only', '--diff-filter=U'], { allowFail: true });
-      const files = uniq(u.stdout.split(/\r?\n/));
+      const u = await G.git(wt, ['diff', '--name-only', '--diff-filter=U', '-z'], { allowFail: true }); // -z: nomi così come sono
+      const files = uniq(u.stdout.split('\0'));
       const same = await undo();
       if (files.length && same) return { conflicts: files, behind, base };
       throw userError(L('git non è riuscito ad aggiornare «{0}»: {1}. {2}', r.title, (run.stderr || run.stdout).trim().split('\n').pop(), same ? L('Ho rimesso tutto com\'era.') : L('Il punto di ripristino {0} ha i file di prima.', cp.n)));
@@ -149,10 +149,17 @@ async function undoUpdate(repoIn, id, { working = null } = {}) {
     if (await A().isDirty(wt)) throw userError(L('Dopo l\'aggiornamento ci sono modifiche nuove in «{0}»: non lo annullo. I file di prima sono nel punto di ripristino {1} (scheda Cronologia).', r.title, u.checkpoint));
     const mid = await CP.midway(wt);
     if (mid) throw userError(L('Nel worktree c\'è un\'operazione di git a metà ({0}): finiscila o annullala, poi riprova.', mid));
+    if (!(await CP.list(wt, id)).some(c => c.n === Number(u.checkpoint))) throw userError(L('Il punto di ripristino di prima dell\'aggiornamento di «{0}» non c\'è più: non lo annullo.', r.title));
     await G.git(wt, ['reset', '-q', '--mixed', u.before]);
   });
-  // i file di prima: il ritorno al punto (prende da sé il lucchetto della task e salva un punto dello stato attuale)
-  const res = await CP.restore(repo, id, u.checkpoint);
+  // i file di prima: il ritorno al punto (prende da sé il lucchetto della task e salva un punto dello stato attuale).
+  // Se non riesce (tutto o niente: i file restano quelli dell'aggiornamento), il ramo torna all'aggiornamento: mai la
+  // cima di prima con i file dell'unione, che sembrerebbero modifiche nuove e non si potrebbe più annullare.
+  let res;
+  try { res = await CP.restore(repo, id, u.checkpoint); } catch (e) {
+    if ((await G.revParse(r.worktree, 'HEAD').catch(() => null)) === u.before) await G.git(r.worktree, ['reset', '-q', '--mixed', u.commit], { allowFail: true });
+    throw e;
+  }
   const reg = await M.loadRegistry(repo);
   const x = reg.tasks.find(y => y.id === id);
   if (x) { delete x.lastUpdate; await M.saveRegistry(repo, reg); }

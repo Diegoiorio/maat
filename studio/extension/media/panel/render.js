@@ -91,6 +91,18 @@
     if (!navigated || k.zone === 'side' || k.zone === 'head') { const el = findByKey(k); if (el) { el.focus({ preventScroll: true }); return; } }
     focusZone(toDetail ? 'detail' : navigated || !k.zone ? 'main' : k.zone);
   }
+  // Una finestra aperta (Guida, Ctrl+K, una conferma) trattiene il Tab: dall'ultimo elemento si torna al primo e viceversa.
+  const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  document.addEventListener('keydown', e => {
+    const m = e.key === 'Tab' && document.getElementById('modal');
+    if (!m || !m.innerHTML) return;
+    const els = [...m.querySelectorAll(FOCUSABLE)].filter(x => x.offsetParent !== null);
+    if (!els.length) return;
+    const i = els.indexOf(document.activeElement);
+    const n = e.shiftKey ? (i <= 0 ? els.length - 1 : -1) : (i < 0 || i === els.length - 1 ? 0 : -1);
+    if (n < 0) return; // in mezzo: il Tab normale
+    e.preventDefault(); els[n].focus();
+  }, true);
   // Una finestra (Ctrl+K, una conferma, i tasti rapidi) chiusa con il fuoco dentro: il fuoco torna dov'era prima.
   document.addEventListener('focusin', e => { const k = focusKey(e.target); if (k) focusOutside = k; });
   try {

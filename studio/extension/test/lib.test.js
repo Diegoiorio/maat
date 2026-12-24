@@ -216,6 +216,25 @@ test('unione rifiutata: main sporco, conflitto', async () => {
   assert.strictEqual(sh(repo, 'log', '-1', '--format=%s'), 'cambio su main');
 });
 
+// I nomi in conflitto così come sono: senza -z git li cita («"caf\303\251.js"»), e il messaggio (anche per l'agente)
+// nominerebbe file che non esistono.
+const HARD = ['prezzi/café ü.js', 'sconto €.js', ...(process.platform === 'win32' ? [] : ['a "b".js'])];
+test('conflitti con accenti, simboli e virgolette nei nomi: mergeCheck e prova insieme li nominano come sono', async () => {
+  const { repo } = fixture();
+  fs.mkdirSync(path.join(repo, 'prezzi'));
+  for (const f of HARD) fs.writeFileSync(path.join(repo, f), 'base\n');
+  sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'nomi');
+  const a = await A.createTask(repo, { request: 'A' });
+  for (const f of HARD) fs.writeFileSync(path.join(a.worktree, f), 'task\n');
+  for (const f of HARD) fs.writeFileSync(path.join(repo, f), 'main\n');
+  sh(repo, 'commit', '-q', '-am', 'main');
+  const c = await A.mergeCheck(repo, a.id);
+  assert.deepStrictEqual(c.conflicts.slice().sort(), HARD.slice().sort());
+  assert.ok(c.problems.some(p => p.includes('prezzi/café ü.js')), c.problems.join(' '));
+  const m = await require('../lib/combine').mergeSnapshots(repo, sh(repo, 'rev-parse', 'main'), [a]);
+  assert.deepStrictEqual(m.conflicts.slice().sort(), HARD.slice().sort());
+});
+
 test('rimozione rifiutata con modifiche non unite, salvo forzatura', async () => {
   const { repo } = fixture();
   const a = await A.createTask(repo, { request: 'Prova' });
@@ -224,6 +243,54 @@ test('rimozione rifiutata con modifiche non unite, salvo forzatura', async () =>
   assert.ok(fs.existsSync(a.worktree));
   await A.removeTask(repo, a.id, { force: true });
   assert.ok(!fs.existsSync(a.worktree));
+});
+
+// La cartella della task tolta a mano (o una rimozione andata a metà): git la ricorda ancora, e il ramo risulta «in uso».
+test('file tracciati con accenti e simboli nel nome: così come sono, e il rischio trova il loro test', async () => {
+  const { repo } = fixture();
+  fs.mkdirSync(path.join(repo, 'tests'));
+  fs.writeFileSync(path.join(repo, 'src', 'café ü.js'), 'x\n');
+  fs.writeFileSync(path.join(repo, 'tests', 'café ü.test.js'), 'x\n');
+  sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'nomi');
+  const all = await G.trackedFiles(repo);
+  assert.ok(all.includes('src/café ü.js') && all.includes('tests/café ü.test.js'), all.join(' | '));
+  const r = require('../lib/risk').assess([{ file: 'src/café ü.js', status: 'M', add: 1, del: 1 }], { allFiles: all });
+  assert.ok(!r.files[0].reasons.some(x => /nessun test corrispondente/i.test(x.why)), JSON.stringify(r.files[0].reasons));
+});
+
+test('file cambiati in un commit con accenti nel nome e una rinomina: elenco e righe con i nomi così come sono', async () => {
+  const { repo } = fixture();
+  fs.mkdirSync(path.join(repo, 'prezzi'));
+  fs.writeFileSync(path.join(repo, 'prezzi', 'città.js'), 'a\n');
+  fs.writeFileSync(path.join(repo, 'vecchio.js'), 'uno\ndue\ntre\n');
+  sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'nomi');
+  const t = await A.createTask(repo, { request: 'Nomi' });
+  fs.writeFileSync(path.join(t.worktree, 'prezzi', 'città.js'), 'b\nc\n');
+  sh(t.worktree, 'mv', 'vecchio.js', 'nuovo café.js');
+  sh(t.worktree, 'commit', '-q', '-am', 'rinomina e modifica');
+  sh(t.worktree, '-c', 'diff.renames=true', 'diff', '--name-status', '-M', 'main', 'HEAD'); // git vede davvero una rinomina
+  const files = await G.changedFiles(t.worktree, 'main');
+  assert.deepStrictEqual(files.map(f => [f.status, f.file, f.uncommitted]), [['A', 'nuovo café.js', false], ['M', 'prezzi/città.js', false], ['D', 'vecchio.js', false]]);
+  const st = await G.lineStats(t.worktree, 'main');
+  assert.deepStrictEqual(st.get('prezzi/città.js'), { add: 2, del: 1 });
+  assert.deepStrictEqual(st.get('nuovo café.js'), { add: 3, del: 0 });
+});
+
+test('rimozione con la cartella della task già sparita: via ramo e registrazione del worktree, anche dopo l\'unione', async () => {
+  const { repo } = fixture();
+  const a = await A.createTask(repo, { request: 'Unita poi sparita' });
+  fs.writeFileSync(path.join(a.worktree, 'nuovo.txt'), 'x\n');
+  await A.mergeTask(repo, a.id);
+  fs.rmSync(a.worktree, { recursive: true, force: true });
+  await A.removeTask(repo, a.id); // unita: niente forzatura, e niente «il ramo non è unito»
+  assert.strictEqual(sh(repo, 'branch', '--list', a.branch), '', 'ramo tolto');
+  assert.ok(!sh(repo, 'worktree', 'list').includes(a.worktree), 'git non ricorda più la cartella');
+  const b = await A.createTask(repo, { request: 'Scartata e sparita' });
+  fs.writeFileSync(path.join(b.worktree, 'x.txt'), 'x\n');
+  fs.rmSync(b.worktree, { recursive: true, force: true });
+  await A.removeTask(repo, b.id, { force: true });
+  assert.strictEqual(sh(repo, 'branch', '--list', b.branch), '', 'eliminata con forzatura: nessun ramo orfano');
+  assert.ok(!(await M.loadRegistry(repo)).tasks.some(x => x.id === b.id));
 });
 
 test('attesa: la task parte da sola quando l\'altra è unita; niente cicli', async () => {
@@ -249,6 +316,42 @@ test('parti dal ramo di un\'altra task', async () => {
   fs.writeFileSync(path.join(a.worktree, 'base.txt'), 'x'); sh(a.worktree, 'add', '-A'); sh(a.worktree, 'commit', '-q', '-m', 'base');
   const b = await A.createTask(repo, { request: 'Sopra', fromTaskId: a.id });
   assert.ok(fs.existsSync(path.join(b.worktree, 'base.txt')));
+});
+
+// Correttive (mergeAfter): una correzione del codice di una task si unisce dopo di lei. Se quell'unione è stata annullata,
+// il codice da correggere in main non c'è più: la correzione non deve entrare da sola (anche senza conflitti).
+test('correttiva: catena di correttive in ordine; dopo l\'annullamento dell\'unione della task d\'origine non si unisce', async () => {
+  const { repo } = fixture();
+  const ref = t => [{ id: t.id, title: t.title }];
+  const a = await A.createTask(repo, { request: 'Sconti' });
+  fs.writeFileSync(path.join(a.worktree, 'src', 'sconti.ts'), 'export const sconto = 0.1;\n');
+  sh(a.worktree, 'add', '-A'); sh(a.worktree, 'commit', '-q', '-m', 'sconti');
+  const f1 = await A.createTask(repo, { request: 'Correggi sconti', fromTaskId: a.id, mergeAfter: ref(a) });
+  fs.writeFileSync(path.join(f1.worktree, 'src', 'sconti.ts'), 'export const sconto = 0.2;\n');
+  sh(f1.worktree, 'add', '-A'); sh(f1.worktree, 'commit', '-q', '-m', 'f1');
+  // una correttiva della correttiva: parte dal ramo di f1 (che contiene anche «Sconti»)
+  const f2 = await A.createTask(repo, { request: 'Correggi ancora', fromTaskId: f1.id, mergeAfter: ref(f1) });
+  fs.writeFileSync(path.join(f2.worktree, 'src', 'sconti.test.ts'), 'test\n');
+  assert.match((await A.mergeCheck(repo, f2.id)).problems.join(' '), /Prima va unita «Correggi sconti»/);
+  assert.match((await A.mergeCheck(repo, f1.id)).problems.join(' '), /Prima va unita «Sconti»/);
+  await A.mergeTask(repo, a.id);
+  await A.mergeTask(repo, f1.id);
+  assert.deepStrictEqual(sh(repo, 'diff', '--name-only', 'HEAD^1', 'HEAD').split('\n'), ['src/sconti.ts'], 'f1 porta solo la sua correzione');
+  await A.mergeTask(repo, f2.id);
+  assert.deepStrictEqual(sh(repo, 'diff', '--name-only', 'HEAD^1', 'HEAD').split('\n'), ['src/sconti.test.ts'], 'f2 porta solo la sua');
+  // la task d'origine unita e poi annullata: la sua correttiva (anche senza conflitti) non entra da sola in main
+  const b = await A.createTask(repo, { request: 'Spedizioni' });
+  fs.writeFileSync(path.join(b.worktree, 'src', 'spedizioni.ts'), 'export const costo = 5;\n');
+  sh(b.worktree, 'add', '-A'); sh(b.worktree, 'commit', '-q', '-m', 'spedizioni');
+  const fb = await A.createTask(repo, { request: 'Test spedizioni', fromTaskId: b.id, mergeAfter: ref(b) });
+  fs.writeFileSync(path.join(fb.worktree, 'src', 'spedizioni.test.ts'), 'test\n');
+  await A.mergeTask(repo, b.id);
+  await A.revertTask(repo, b.id);
+  const head = sh(repo, 'rev-parse', 'HEAD');
+  const c = await A.mergeCheck(repo, fb.id);
+  assert.ok(c.problems.some(p => /«Spedizioni» è stata unita e poi annullata/.test(p)), c.problems.join(' ') || 'nessun problema');
+  await assert.rejects(A.mergeTask(repo, fb.id), /annullata/);
+  assert.strictEqual(sh(repo, 'rev-parse', 'HEAD'), head, 'main non si tocca');
 });
 
 test('previsione dei file in comune dalle parole della richiesta', () => {

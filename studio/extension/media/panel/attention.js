@@ -28,7 +28,7 @@
     if (!groups.length) return '';
     const scope = only || '*';
     const open = attnOpen && attnOpen.startsWith(scope + '|') ? attnOpen.slice(scope.length + 1) : null;
-    const seg = g => `<button class="attn-seg k-${ATTN_COLOR[g.b]} ${open === g.b ? 'on' : ''}" data-attn="${scope}|${g.b}" aria-expanded="${open === g.b}"${tipAttr(attnLabel(g.b, g.n), L('Clic per vederle qui sotto, ognuna con la sua azione.'))}><b>${g.n}</b> ${esc(attnLabel(g.b, g.n).replace(/^\d+ /, ''))}</button>`;
+    const seg = g => `<button class="attn-seg k-${ATTN_COLOR[g.b]} ${open === g.b ? 'on' : ''}" data-attn="${esc(scope)}|${g.b}" aria-expanded="${open === g.b}"${tipAttr(attnLabel(g.b, g.n), L('Clic per vederle qui sotto, ognuna con la sua azione.'))}><b>${g.n}</b> ${esc(attnLabel(g.b, g.n).replace(/^\d+ /, ''))}</button>`;
     const sel = groups.find(g => g.b === open);
     const list = sel ? `<div class="attn-list">${sel.list.map(it => inboxRow(it, !only)).join('')}</div>` : '';
     return `<div class="attn-wrap"><div class="attn" role="group" aria-label="${L('Cosa aspetta te')}"><span class="attn-ic" aria-hidden="true">!</span>${groups.map(seg).join('<span class="attn-sep">·</span>')}<span class="grow"></span><button class="btn ghost small" data-focus${tipAttr(L('Una alla volta'), L('Le cose che aspettano te, in fila, da sbrigare senza cambiare schermata.'), L('Spazio'))}>▶ ${L('Una alla volta')}</button></div>${list}</div>`;

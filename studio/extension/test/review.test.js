@@ -395,6 +395,104 @@ test('invio dei commenti a una task di Codex: scelta annullata o «Nuova session
   } finally { close(); }
 });
 
+test('invio a Codex con la sessione annotata sparita: avviso e scelta, i commenti restano da inviare; senza la cartella delle sessioni non si giudica', { timeout: 60000 }, async () => {
+  const { repo, root } = repoWith({ 'a.js': 'uno\n' });
+  const { f, refresh, close } = boot(repo);
+  const codex = path.join(root, 'codex');
+  fs.writeFileSync(codex, '#!/bin/sh\necho "Logged in using ChatGPT"\n', { mode: 0o755 });
+  f.vscode._config.codexPath = codex;
+  const sessions0 = process.env.MAAT_STUDIO_CODEX_SESSIONS;
+  try {
+    await f.vscode._cmds['maatStudio.open']();
+    await f.send({ type: 'ready' });
+    await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Gone', mode: 'change', start: 'go' } });
+    const t0 = last(f).projects[0].tasks.find(x => x.title === 'Gone');
+    const M = require('../lib/model');
+    const reg = await M.loadRegistry(repo);
+    reg.tasks.find(x => x.id === t0.id).engine = 'codex';
+    await M.saveRegistry(repo, reg);
+    f.terminals.find(x => x.creationOptions.cwd === t0.worktree).dispose();
+    await refresh();
+    const task = () => last(f).projects[0].tasks.find(x => x.id === t0.id);
+    const pending = () => task().review.filter(c => !c.sent);
+    const send = () => f.send({ type: 'action', action: 'reviewSend', project: repo, id: t0.id });
+    await RV.addComment(repo, t0.id, { file: 'a.js', line: 1, text: 'Rinomina' });
+    // annotata una sessione il cui file non c'è più (cancellata, archiviata)
+    const sid = '0199bbbb-1111-7222-8333-444455556666';
+    const gone = path.join(process.env.MAAT_STUDIO_CODEX_SESSIONS, '2026', '12', '01', `rollout-2026-12-01T09-00-00-${sid}.jsonl`);
+    fs.writeFileSync(path.join(t0.worktree, '.maat', 'studio', 'codex-session.json'), JSON.stringify({ id: sid, file: gone }) + '\n');
+    let n = f.terminals.length;
+    let warned = null;
+    const warn0 = f.vscode.window.showWarningMessage;
+    f.vscode.window.showWarningMessage = async (msg, ...items) => { warned = { msg, items }; return undefined; };
+    await send();
+    f.vscode.window.showWarningMessage = warn0;
+    assert.ok(warned && /La sessione di Codex di «Gone» non si trova più/.test(warned.msg), JSON.stringify(warned));
+    assert.deepStrictEqual(warned.items, ['Nuova sessione', 'Scegli la sessione'], 'avviso con la scelta');
+    assert.strictEqual(f.terminals.length, n, 'nessun terminale su una sessione che non c\'è');
+    assert.deepStrictEqual(pending().map(c => c.text), ['Rinomina'], 'non consegnato');
+    assert.ok(!pending()[0].sending, 'e non resta «in consegna»');
+    assert.ok(f.posted.some(x => x.type === 'toast' && x.text === 'Commenti non inviati: restano da inviare.'));
+    // senza la cartella delle sessioni di Codex non si giudica: si riprende la sessione annotata
+    process.env.MAAT_STUDIO_CODEX_SESSIONS = path.join(root, 'nessuna-cartella');
+    n = f.terminals.length;
+    await send();
+    assert.strictEqual(f.terminals.length, n + 1);
+    const args = f.terminals[n].creationOptions.shellArgs;
+    assert.deepStrictEqual(args.slice(args.indexOf('resume'), args.indexOf('resume') + 2), ['resume', sid]);
+    assert.deepStrictEqual(pending(), []);
+  } finally { process.env.MAAT_STUDIO_CODEX_SESSIONS = sessions0; close(); }
+});
+
+test('invio con la scelta della sessione aperta a lungo: il segno «in consegna» si rinnova; se un altro invio li ha presi, il toast non dice «consegnati»', { timeout: 60000 }, async () => {
+  const { repo, root } = repoWith({ 'a.js': 'uno\n' });
+  const { f, refresh, close } = boot(repo);
+  const codex = path.join(root, 'codex');
+  fs.writeFileSync(codex, '#!/bin/sh\necho "Logged in using ChatGPT"\n', { mode: 0o755 });
+  f.vscode._config.codexPath = codex;
+  const renew0 = process.env.MAAT_STUDIO_LEASE_RENEW_MS;
+  process.env.MAAT_STUDIO_LEASE_RENEW_MS = '30';
+  try {
+    await f.vscode._cmds['maatStudio.open']();
+    await f.send({ type: 'ready' });
+    await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Lungo', mode: 'change', start: 'go' } });
+    const t0 = last(f).projects[0].tasks.find(x => x.title === 'Lungo');
+    const M = require('../lib/model');
+    const reg = await M.loadRegistry(repo);
+    reg.tasks.find(x => x.id === t0.id).engine = 'codex';
+    await M.saveRegistry(repo, reg);
+    f.terminals.find(x => x.creationOptions.cwd === t0.worktree).dispose();
+    await refresh();
+    // due sessioni di Codex nella sua cartella: non si sa quale sia, si chiede
+    const sdir = path.join(process.env.MAAT_STUDIO_CODEX_SESSIONS, '2026', '12', '23');
+    fs.mkdirSync(sdir, { recursive: true });
+    for (const [i, sid] of ['0199cccc-1111-7222-8333-444455556661', '0199cccc-1111-7222-8333-444455556662'].entries()) {
+      fs.writeFileSync(path.join(sdir, `rollout-2026-12-23T0${i}-00-00-${sid}.jsonl`), JSON.stringify({ timestamp: new Date(Date.now() - (2 - i) * 3600000).toISOString(), type: 'session_meta', payload: { id: sid, cwd: t0.worktree } }) + '\n');
+    }
+    require('../lib/codex')._reset(); // l'elenco delle sessioni si tiene qualche secondo: queste sono appena nate
+    await RV.addComment(repo, t0.id, { file: 'a.js', line: 1, text: 'Rinomina' });
+    let pick; const asked = new Promise(r => { f.vscode.window.showQuickPick = items => new Promise(res => { pick = res; r(items); }); });
+    const file = await RV.reviewFile(repo, t0.id);
+    const age = () => { const d = JSON.parse(fs.readFileSync(file, 'utf8')); d.comments[0].sendingAt = Date.now() - RV.LEASE_MS - 1000; fs.writeFileSync(file, JSON.stringify(d)); };
+    const sending = f.send({ type: 'action', action: 'reviewSend', project: repo, id: t0.id });
+    const items = await asked;
+    assert.strictEqual(items.filter(i => i.c).length, 2, 'le due sessioni fra cui scegliere');
+    age(); // la scelta resta aperta più dei 10 minuti
+    await new Promise(r => setTimeout(r, 200));
+    assert.deepStrictEqual((await RV.claim(repo, t0.id)).list, [], 'ancora «in consegna» finché la scelta è aperta: un altro invio non li prende');
+    // un'altra finestra li ha presi lo stesso (per esempio dopo un blocco della finestra)
+    const d = JSON.parse(fs.readFileSync(file, 'utf8')); d.comments[0].sending = 'altro-invio'; d.comments[0].sendingAt = Date.now(); fs.writeFileSync(file, JSON.stringify(d));
+    f.posted.length = 0;
+    pick(items.find(i => i.c));
+    await sending;
+    await new Promise(r => setTimeout(r, 50));
+    const toasts = f.posted.filter(x => x.type === 'toast').map(x => x.text);
+    assert.ok(!toasts.some(x => /consegnat/.test(x) && !/altro invio/.test(x)), toasts.join(' | '));
+    assert.ok(toasts.some(x => /altro invio/.test(x)), 'dice che li aveva presi un altro invio: ' + toasts.join(' | ') + ' // ' + f.shown.join(' | '));
+    assert.ok(!(await RV.comments(repo, t0.id))[0].sent, 'non segnati consegnati da questo invio');
+  } finally { if (renew0 === undefined) delete process.env.MAAT_STUDIO_LEASE_RENEW_MS; else process.env.MAAT_STUDIO_LEASE_RENEW_MS = renew0; close(); }
+});
+
 test('pannello: la sezione Revisione mostra i commenti da inviare (con «Togli» e «Invia»), il promemoria e «Descrizione PR»', () => {
   const vm = require('vm');
   const I = require('../media/i18n');

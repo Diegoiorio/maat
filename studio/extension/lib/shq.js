@@ -23,12 +23,18 @@ function quote(s, platform = process.platform) {
   return `'${s.replace(/'/g, "'\\''")}'`;
 }
 
-// «cd <cartella> && <comando>», con la cartella protetta.
-const inDir = (rel, command, platform = process.platform) => (command && rel ? `cd ${quote(rel, platform)} && ${command}` : command);
+// Una cartella relativa che comincia con «-» sembrerebbe un'opzione a cd di sh e a npm («cd -app»): «./-app».
+// In cmd.exe «cd -app» va già bene: lì resta com'era (stessi comandi salvati di prima).
+const dirArg = (rel, platform = process.platform) => (platform !== 'win32' && /^-/.test(String(rel)) ? `./${rel}` : String(rel));
 
-// Una parola della shell a partire da i: pezzi senza virgolette, '…', "…" (con \" \\ \$ \` di sh) e ^x di cmd.
-// Restituisce { value, end } oppure null se la parola è vuota o ha virgolette non chiuse.
-function readWord(s, i) {
+// «cd <cartella> && <comando>», con la cartella protetta.
+const inDir = (rel, command, platform = process.platform) => (command && rel ? `cd ${quote(dirArg(rel, platform), platform)} && ${command}` : command);
+
+// Una parola della shell a partire da i: pezzi senza virgolette, '…', "…" (con \" \\ \$ \` di sh) e, solo per cmd.exe
+// (platform 'win32'), ^x. In sh ^ è una lettera. Restituisce { value, end } oppure null se la parola è vuota o ha
+// virgolette non chiuse.
+function readWord(s, i, platform = process.platform) {
+  const caret = platform === 'win32';
   let v = '', any = false;
   while (i < s.length && !/[\s&|;<>]/.test(s[i])) {
     const ch = s[i];
@@ -39,22 +45,22 @@ function readWord(s, i) {
       if (j >= s.length) return null;
       i = j + 1; any = true; continue;
     }
-    if ((ch === '\\' || ch === '^') && i + 1 < s.length && !/\s/.test(s[i + 1]) && (ch === '^' || /['"\\$`&|;<>()# ]/.test(s[i + 1]))) { v += s[i + 1]; i += 2; any = true; continue; }
+    if ((ch === '\\' || (caret && ch === '^')) && i + 1 < s.length && !/\s/.test(s[i + 1]) && (ch === '^' || /['"\\$`&|;<>()# ]/.test(s[i + 1]))) { v += s[i + 1]; i += 2; any = true; continue; }
     v += ch; i++; any = true;
   }
   return any ? { value: v, end: i } : null;
 }
 
 // «cd <cartella> && <resto>» → { rel, rest }, null se il comando non comincia così.
-function parseCd(command) {
+function parseCd(command, platform = process.platform) {
   const c = String(command || '').trim();
   const m = /^cd(?:\s+\/d)?\s+/i.exec(c);
   if (!m) return null;
-  const w = readWord(c, m[0].length);
+  const w = readWord(c, m[0].length, platform);
   if (!w) return null;
   const after = /^\s*&&\s*/.exec(c.slice(w.end));
   if (!after) return null;
   return { rel: w.value, rest: c.slice(w.end + after[0].length) };
 }
 
-module.exports = { quote, inDir, parseCd, readWord };
+module.exports = { quote, inDir, dirArg, parseCd, readWord };

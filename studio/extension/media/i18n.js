@@ -48,10 +48,13 @@
       if (typeof v !== 'string' || v === it || v.trim().length < 4) continue;
       if (!/\{\d+\}/.test(v)) { if (!exact.has(v.trim())) exact.set(v.trim(), it); continue; }
       if (v.replace(/\{\d+\}/g, '').replace(/[^A-Za-z]/g, '').length < 8) continue; // troppo generica: prenderebbe tutto
-      const order = [];
-      const src = v.trim().split(/(\{\d+\})/).map(x => { const m = /^\{(\d+)\}$/.exec(x); if (m) { order.push(+m[1]); return '(.+?)'; } return esc(x); }).join('');
-      pats.push({ re: new RegExp(`^${src}$`), order, it });
+      // una parte fra virgolette è un titolo o un nome scritto da qualcuno: resta com'è, non si traduce
+      const order = [], quoted = [], parts = v.trim().split(/(\{\d+\})/);
+      const src = parts.map((x, i) => { const m = /^\{(\d+)\}$/.exec(x); if (m) { order.push(+m[1]); quoted.push(/[«“"‘']$/.test(parts[i - 1] || '')); return '(.+?)'; } return esc(x); }).join('');
+      pats.push({ re: new RegExp(`^${src}$`), order, quoted, it, lit: v.replace(/\{\d+\}/g, '').length });
     }
+    // la più precisa per prima: «waiting for “{0}”» prima di «waiting for {0}» (aspetta da 5 min)
+    pats.sort((a, b) => b.lit - a.lit);
     rev = { exact, pats, memo: new Map() };
     return rev;
   }
@@ -61,7 +64,7 @@
     if (r.memo.has(t)) return r.memo.get(t);
     let out = s;
     if (r.exact.has(t)) out = r.exact.get(t);
-    else for (const p of r.pats) { const m = p.re.exec(t); if (m) { const a = []; p.order.forEach((n, i) => { a[n] = toIt(m[i + 1], depth + 1); }); out = fill(p.it, a); break; } }
+    else for (const p of r.pats) { const m = p.re.exec(t); if (m) { const a = []; p.order.forEach((n, i) => { a[n] = p.quoted[i] ? m[i + 1] : toIt(m[i + 1], depth + 1); }); out = fill(p.it, a); break; } }
     if (r.memo.size > 500) r.memo.clear();
     r.memo.set(t, out);
     return out;

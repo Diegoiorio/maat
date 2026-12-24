@@ -99,8 +99,9 @@ function relatedTests(changed, tests, read, limits = LIMITS) {
 
 // I file di test della cartella: tracciati e nuovi non ignorati (git ls-files), senza .maat/.
 async function listTests(worktree, max = 20000) {
-  const r = await G.git(worktree, ['ls-files', '-co', '--exclude-standard'], { allowFail: true });
-  return r.stdout.split(/\r?\n/).filter(f => f && !f.startsWith('.maat/') && isTestFile(f)).slice(0, max);
+  // -z: i nomi come sono (senza, git mette fra virgolette quelli con lettere accentate o simboli)
+  const r = await G.git(worktree, ['ls-files', '-z', '-co', '--exclude-standard'], { allowFail: true });
+  return r.stdout.split('\0').filter(f => f && !f.startsWith('.maat/') && isTestFile(f)).slice(0, max);
 }
 function reader(worktree) {
   return (file, maxBytes) => {
@@ -177,10 +178,10 @@ function targetedIn(command, tests, root, platform) {
   const c = String(command || '').trim();
   const q = f => SQ.quote(f, platform);
   let rel = '', core = c, prefix = '';
-  const cd = SQ.parseCd(c);
+  const cd = SQ.parseCd(c, platform);
   const npre = cd ? null : /^npm\s+--prefix\s+("[^"]+"|'[^']+'|\S+)\s+(.+)$/.exec(c);
-  if (cd) { rel = cd.rel.trim().replace(/\\/g, '/').replace(/^\.\/|\/$/g, ''); core = cd.rest; prefix = `cd ${SQ.quote(rel, platform)} && `; }
-  else if (npre) { rel = (SQ.readWord(npre[1], 0) || { value: npre[1] }).value.replace(/\\/g, '/').replace(/^\.\/|\/$/g, ''); core = `npm ${npre[2]}`; prefix = `cd ${SQ.quote(rel, platform)} && `; }
+  if (cd) { rel = cd.rel.trim().replace(/\\/g, '/').replace(/^\.\/|\/$/g, ''); core = cd.rest; prefix = `cd ${SQ.quote(SQ.dirArg(rel, platform), platform)} && `; }
+  else if (npre) { rel = (SQ.readWord(npre[1], 0, platform) || { value: npre[1] }).value.replace(/\\/g, '/').replace(/^\.\/|\/$/g, ''); core = `npm ${npre[2]}`; prefix = `cd ${SQ.quote(SQ.dirArg(rel, platform), platform)} && `; }
   if (/&&|\|\||;|\|/.test(core)) return { fallback: L('il comando «{0}» esegue più comandi', c.slice(0, 80)) };
   const inDir = rel ? tests.filter(f => f.startsWith(rel + '/')).map(f => f.slice(rel.length + 1)) : tests.slice();
   let scripts = null;

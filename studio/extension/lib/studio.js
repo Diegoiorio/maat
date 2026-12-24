@@ -103,7 +103,7 @@ function testCandidatesIn(dir, rel, build = false, platform = process.platform) 
     const sc = pkg.scripts || {};
     const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : 'npm';
     const run = k => k === 'test' ? `${pm} test` : `${pm} run ${k}`;
-    const npmIn = k => rel ? (pm === 'npm' ? `npm --prefix ${SQ.quote(rel, platform)} ${k === 'test' ? 'test' : 'run ' + k}` : inDir(run(k))) : run(k);
+    const npmIn = k => rel ? (pm === 'npm' ? `npm --prefix ${SQ.quote(SQ.dirArg(rel, platform), platform)} ${k === 'test' ? 'test' : 'run ' + k}` : inDir(run(k))) : run(k);
     if (sc.test && !/no test specified/.test(sc.test)) out.push({ cmd: npmIn('test'), why: L('package.json{0} ha lo script «test» ({1})', where, sc.test.slice(0, 60)) });
     for (const k of Object.keys(sc)) if (k !== 'test' && /^test[:\-]/.test(k)) out.push({ cmd: npmIn(k), why: L('script «{0}» di package.json{1}', k, where) });
     if (build && sc.build) out.push({ cmd: npmIn('build'), why: L('script «{0}» di package.json{1}', 'build', where) });
@@ -146,11 +146,18 @@ function testCandidates(root, maxDepth = 3, budget = 600, build = false) {
   return out;
 }
 
-// Con shell: true, kill() ferma solo la shell: su Windows i test continuerebbero. Si ferma tutto l'albero.
+// Con shell: true, kill() ferma solo la shell: i test continuerebbero (e, tenendo aperta l'uscita, la corsa non
+// finirebbe). Si ferma tutto l'albero: su Windows con taskkill /T, altrove il gruppo di processi della shell (che parte
+// staccata, detached, proprio per averne uno suo), prima con SIGTERM e dopo 2 s con SIGKILL.
 function stopTree(child) {
   try {
     if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-    else child.kill();
+    else if (child.pid) {
+      const group = sig => { try { process.kill(-child.pid, sig); } catch { try { child.kill(sig); } catch { /* già finito */ } } };
+      group('SIGTERM');
+      const t = setTimeout(() => group('SIGKILL'), 2000); if (t.unref) t.unref();
+      child.once('close', () => clearTimeout(t)); // finito prima: nessun segnale a un gruppo che non c'è più
+    } else child.kill();
   } catch { /* già finito */ }
 }
 
@@ -161,7 +168,7 @@ function runCommand(dir, command, { timeoutMs = 20 * 60 * 1000, onData } = {}) {
     let tail = '';
     const keep = s => { tail = (tail + s).slice(-12000); if (onData) { try { onData(s); } catch { /* chi ascolta non ferma i test */ } } };
     let child;
-    try { child = spawn(command, { cwd: dir, shell: true, windowsHide: true, env: { ...process.env, CI: '1', FORCE_COLOR: '0' } }); }
+    try { child = spawn(command, { cwd: dir, shell: true, windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, CI: '1', FORCE_COLOR: '0' } }); }
     catch (e) { resolve({ code: -1, ok: false, ms: 0, tail: e.message, command }); return; }
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; keep('\n[Maat Studio] ' + L('tempo scaduto: test fermati') + '\n'); stopTree(child); }, timeoutMs);
@@ -176,8 +183,9 @@ function runCommand(dir, command, { timeoutMs = 20 * 60 * 1000, onData } = {}) {
 function summarizeTests(tail) {
   const t = String(tail || '');
   const pick = re => { const m = [...t.matchAll(re)].pop(); return m ? Number(m[1]) : null; };
-  const passed = pick(/(\d+)\s+(?:passed|passing|pass(?:ati)?|ok)\b/gi) ?? pick(/\bpass\s+(\d+)/gi) ?? pick(/Tests:\s+(?:\d+\s+failed,\s+)?(\d+)\s+passed/gi);
-  const failed = pick(/(\d+)\s+(?:failed|failing|fail(?:iti)?)\b/gi) ?? pick(/\bfail\s+(\d+)/gi);
+  // numero e parola sulla stessa riga ([ \t]): nel TAP di node «1..2» e «ok 5» della riga dopo non sono «2 passati»
+  const passed = pick(/(\d+)[ \t]+(?:passed|passing|pass(?:ati)?|ok)\b/gi) ?? pick(/\bpass\s+(\d+)/gi) ?? pick(/Tests:\s+(?:\d+\s+failed,\s+)?(\d+)\s+passed/gi);
+  const failed = pick(/(\d+)[ \t]+(?:failed|failing|fail(?:iti)?)\b/gi) ?? pick(/\bfail\s+(\d+)/gi);
   return { passed, failed };
 }
 

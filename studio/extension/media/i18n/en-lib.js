@@ -510,6 +510,7 @@
     'Chi rivede «{0}»?': 'Who reviews “{0}”?',
     'Una sessione nuova, in sola lettura, che non ha scritto queste modifiche': 'A fresh, read-only session that did not write these changes',
     'La revisione di «{0}» è già in corso': 'The review of “{0}” is already running',
+    'La revisione di «{0}» è già in corso in un\'altra finestra di VS Code.': 'The review of “{0}” is already running in another VS Code window.',
     'Maat · revisione · {0}': 'Maat · review · {0}',
     '{0} rivede «{1}» in sola lettura: i rilievi arrivano qui come commenti': '{0} is reviewing “{1}” read-only: findings will arrive here as comments',
     'Revisione di «{0}»: {1}': 'Review of “{0}”: {1}',
@@ -602,6 +603,10 @@
     'Aggiornata da {0}: {1} commit portati dentro': 'Updated from {0}: {1} commits brought in',
     'Aggiornamento di «{0}»': 'Update of “{0}”',
     '«{0}» non ha un aggiornamento da annullare.': '“{0}” has no update to undo.',
+    'Procedi senza punto': 'Continue without a point',
+    'Non riesco a salvare il punto di ripristino di «{0}» prima del turno dell\'agente: {1}': 'Cannot save the restore point of “{0}” before the agent\'s turn: {1}',
+    'Senza il punto, quello che l\'agente cambia in questo turno non si potrà annullare con «Torna a questo punto». «Annulla»: il messaggio non parte.': 'Without the point, what the agent changes in this turn cannot be undone with “Go back to this point”. “Cancel”: the message is not sent.',
+    'Il punto di ripristino di prima dell\'aggiornamento di «{0}» non c\'è più: non lo annullo.': 'The restore point from before the update of “{0}” is gone: not undoing it.',
     'Dopo l\'aggiornamento il ramo di «{0}» è andato avanti: non lo annullo. I file di prima sono nel punto di ripristino {1} (scheda Cronologia).': 'The branch of “{0}” moved on after the update: not undoing it. The files as they were are in restore point {1} (Timeline tab).',
     'Dopo l\'aggiornamento ci sono modifiche nuove in «{0}»: non lo annullo. I file di prima sono nel punto di ripristino {1} (scheda Cronologia).': 'There are new changes in “{0}” after the update: not undoing it. The files as they were are in restore point {1} (Timeline tab).',
     'Aggiornamento da {0} annullato': 'Update from {0} undone',
@@ -766,6 +771,7 @@
     'Il commit di partenza {0} non c\'è più.': 'The starting commit {0} no longer exists.',
     'Questa correzione contiene il codice di «{0}», che è stata eliminata senza essere unita: unendola porterei anche quel codice. Scartala, o uniscila a mano con git.': 'This fix contains the code of «{0}», which was deleted without being merged: merging it would bring that code in too. Discard it, or merge it by hand with git.',
     'Prima va unita «{0}»: questa correzione parte dal suo codice.': '«{0}» must be merged first: this fix starts from its code.',
+    '«{0}» è stata unita e poi annullata: questa correzione corregge il suo codice, che in main non c\'è più. Scartala, o uniscila a mano con git.': '«{0}» was merged and then reverted: this fix corrects its code, which is no longer in main. Discard it, or merge it by hand with git.',
   };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

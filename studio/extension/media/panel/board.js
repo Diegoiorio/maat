@@ -71,11 +71,11 @@
   function boardCard(p, t) {
     const c = boardCol(t), st = ds(t), merged = c === 'merged';
     const sub = merged ? L('unita {0}', ago(t.mergedAt)) : t.idleMin && t.st === 'run' ? L('nessuna attività da {0} min', t.idleMin) : `${L(PHASES[t.at])} · ${pctT(t)}`;
-    const btn = c === 'done' && !t.altState ? `<button class="btn small primary" data-act="merge" data-id="${t.id}">${L('Unisci…')}</button>`
-      : c === 'you' ? `<button class="btn small warn" data-act="select" data-id="${t.id}" data-tab="questions" data-view="board">${L('Rispondi')}</button>`
-      : t.altState === 'choose' ? `<button class="btn small" data-act="select" data-id="${t.id}" data-view="board">${L('Confronta')}</button>` : '';
+    const btn = c === 'done' && !t.altState ? `<button class="btn small primary" data-act="merge" data-id="${esc(t.id)}">${L('Unisci…')}</button>`
+      : c === 'you' ? `<button class="btn small warn" data-act="select" data-id="${esc(t.id)}" data-tab="questions" data-view="board">${L('Rispondi')}</button>`
+      : t.altState === 'choose' ? `<button class="btn small" data-act="select" data-id="${esc(t.id)}" data-view="board">${L('Confronta')}</button>` : '';
     const sel = t.id === selTask ? ' sel' : '';
-    return `<div class="bcard${sel}${merged ? ' bmerged' : ''}" data-act="select" data-id="${t.id}" data-view="board" data-bcard="${t.id}" data-project="${esc(p.repo)}" draggable="${merged ? 'false' : 'true'}" tabindex="0" role="button" aria-label="${esc(`${t.title} · ${L(STLABEL[st] || st)} · ${sub}`)}" style="--tc:${boardTint(t)}">
+    return `<div class="bcard${sel}${merged ? ' bmerged' : ''}" data-act="select" data-id="${esc(t.id)}" data-view="board" data-bcard="${esc(t.id)}" data-project="${esc(p.repo)}" draggable="${merged ? 'false' : 'true'}" tabindex="0" role="button" aria-label="${esc(`${t.title} · ${L(STLABEL[st] || st)} · ${sub}`)}" style="--tc:${boardTint(t)}">
       <div class="bch"><span class="dot s-${st}"></span>${typeof TCOL !== 'undefined' ? tchip(t) : ''}<b class="grow ell" title="${esc(t.title)}">${esc(t.title)}</b></div>
       <div class="small muted ell">${esc(sub)}</div>
       ${merged ? '' : pbarT(t, 'thin')}

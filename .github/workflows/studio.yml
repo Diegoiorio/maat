@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ["18", "20"]
+        node: ["18", "20", "22", "24"]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -29,13 +29,12 @@ jobs:
       - name: Tests (extension and install.sh)
         working-directory: studio/extension
         run: node --test test/
-  # macOS runners are sometimes not assigned for a long time: this job reports but does not gate the
-  # result, and a release (a tag) skips it.
+  # macOS counts: a test failure there fails the workflow. A release (a tag) skips it, and a job that is
+  # cancelled (for example a runner that never starts) is reported as a warning, not as a failure.
   extension-macos:
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    continue-on-error: true
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -66,8 +65,16 @@ jobs:
           name: maat-studio-vsix
           path: studio/dist/*.vsix
   studio:
-    needs: [extension, install-windows, package]
+    needs: [extension, extension-macos, install-windows, package]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ needs.extension.result }}${{ needs.install-windows.result }}${{ needs.package.result }}" = successsuccesssuccess
+      - run: |
+          r="${{ needs.extension-macos.result }}"
+          echo "macOS: $r"
+          case "$r" in
+            success|skipped) ;;
+            cancelled) echo "::warning::macOS job cancelled: not counted" ;;
+            *) echo "::error::macOS tests failed"; exit 1 ;;
+          esac

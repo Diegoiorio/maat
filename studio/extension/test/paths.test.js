@@ -51,7 +51,7 @@ test('protezione dei percorsi: sh con gli apostrofi, cmd.exe con le virgolette e
   // ogni forma si rilegge uguale (anche le vecchie: «cd "a b"», con \" e \$)
   for (const p of [...HARD, 'modules/app']) for (const pl of ['linux', 'darwin', 'win32']) {
     if (pl === 'win32' && p.includes('"')) continue;
-    assert.deepStrictEqual(SQ.parseCd(SQ.inDir(p, 'npm test', pl)), { rel: p, rest: 'npm test' }, `${pl}: ${p}`);
+    assert.deepStrictEqual(SQ.parseCd(SQ.inDir(p, 'npm test', pl), pl), { rel: p, rest: 'npm test' }, `${pl}: ${p}`);
   }
   assert.deepStrictEqual(SQ.parseCd('cd "a b" && npm test'), { rel: 'a b', rest: 'npm test' });
   assert.deepStrictEqual(SQ.parseCd('cd "x\\$y" && go test ./...'), { rel: 'x$y', rest: 'go test ./...' });
@@ -146,4 +146,69 @@ test('comando mirato: legge il «cd» protetto, protegge i file per la shell giu
   const out = await new Promise(res => require('child_process').exec(r.command, { cwd: dir, env }, (e, so, se) => res({ ok: !e, text: so + se })));
   assert.strictEqual(out.ok, true, `${r.command}\n${out.text}`);
   assert.match(out.text, /# pass 2/);
+});
+
+// Una cartella che comincia con «-» (per esempio «-app»): «cd -app» e «npm --prefix -app» la prenderebbero per
+// un'opzione. Si scrive «./-app» (in cmd.exe «cd -app» va già bene e il comando resta com'era).
+test('cartelle che cominciano con «-»: riconoscimento, suite e comando mirato girano davvero lì', { skip: !POSIX }, async () => {
+  const MARKJS = "node -e \"require('fs').writeFileSync('ran.txt', process.cwd())\"";
+  const dir = tree({ '-app/run_tests.sh': MARK, '-web/package.json': { scripts: { test: MARKJS } }, 'pkg/-sub/run_tests.sh': MARK, "-l'x & $y/run_tests.sh": MARK });
+  const cands = DT.scan(dir, { platform: 'linux' });
+  for (const d of ['-app', 'pkg/-sub', "-l'x & $y"]) {
+    const c = cands.find(x => x.dir === d && x.eco === 'script');
+    assert.ok(c, d);
+    const r = await S.runCommand(dir, c.command, { timeoutMs: 20000 });
+    assert.strictEqual(r.ok, true, `${c.command}\n${r.tail}`);
+    assert.strictEqual(fs.readFileSync(path.join(dir, ...d.split('/'), 'ran.txt'), 'utf8').trim(), path.join(dir, ...d.split('/')), `${c.command}: ha girato lì`);
+  }
+  // la gestione delle suite: «cd» e «npm --prefix»
+  const sc = S.testCandidates(dir).map(x => x.cmd);
+  for (const cmd of sc.filter(x => /-app|-web/.test(x))) {
+    fs.rmSync(path.join(dir, cmd.includes('-web') ? '-web' : '-app', 'ran.txt'), { force: true });
+    const r = await S.runCommand(dir, cmd, { timeoutMs: 60000 });
+    assert.strictEqual(r.ok, true, `${cmd}\n${r.tail}`);
+    assert.ok(fs.existsSync(path.join(dir, cmd.includes('-web') ? '-web' : '-app', 'ran.txt')), `${cmd}: ha girato lì`);
+  }
+  assert.ok(sc.some(x => x.includes('-web')) && sc.some(x => x.includes('-app')), sc.join('\n'));
+  // comando mirato: dal «cd ./-app» riletto, il «cd» riscritto resta valido
+  const t = tree({ '-app/a.test.js': "require('node:test')('ok', () => {});\n" });
+  const r = TG.targetedCommand(SQ.inDir('-app', 'node --test', 'linux'), ['-app/a.test.js'], t, 'linux');
+  assert.deepStrictEqual(r.files, ['-app/a.test.js']);
+  const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+  const out = await new Promise(res => require('child_process').exec(r.command, { cwd: t, env }, (e, so, se) => res({ ok: !e, text: so + se })));
+  assert.strictEqual(out.ok, true, `${r.command}\n${out.text}`);
+  assert.match(out.text, /# pass 1/);
+  // in cmd.exe il comando non cambia (cd -app non è un'opzione: verificato con cmd.exe vero)
+  assert.strictEqual(SQ.inDir('-app', 'npm test', 'win32'), 'cd -app && npm test');
+  assert.deepStrictEqual(SQ.parseCd(SQ.inDir('-app', 'npm test', 'linux')), { rel: './-app', rest: 'npm test' });
+});
+
+// git ls-files senza -z scrive i nomi non ASCII fra virgolette, con gli ottali («"caff\303\250.test.js"»): il comando
+// mirato non trovava i test con lettere accentate.
+test('test mirati: i file di test con lettere accentate, spazi e simboli si trovano col loro nome vero', async () => {
+  const dir = tree({ 'test/caffè.test.js': '', 'test/a b.test.js': '', 'test/测试.test.js': '', "test/l'x & $y.test.js": '', 'test/semplice.test.js': '' });
+  const sh = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+  sh('init', '-q'); sh('add', 'test/caffè.test.js', 'test/a b.test.js'); // tracciati e nuovi
+  const got = (await TG.listTests(dir)).sort();
+  assert.deepStrictEqual(got, ['test/a b.test.js', 'test/caffè.test.js', "test/l'x & $y.test.js", 'test/semplice.test.js', 'test/测试.test.js'].sort());
+});
+
+// ^ è un carattere di escape solo per cmd.exe: in sh è una lettera («cd a^b» è la cartella a^b, non ab).
+test('lettura del «cd»: ^ è un escape solo in cmd.exe; i comandi salvati su Windows si rileggono come prima', async () => {
+  assert.deepStrictEqual(SQ.parseCd('cd a^b && npm test', 'linux'), { rel: 'a^b', rest: 'npm test' });
+  assert.deepStrictEqual(SQ.parseCd("cd 'x^y' && npm test", 'darwin'), { rel: 'x^y', rest: 'npm test' });
+  assert.strictEqual(SQ.readWord('a^b', 0, 'linux').value, 'a^b');
+  // Windows: com'era
+  assert.deepStrictEqual(SQ.parseCd('cd "100"^%"PATH"^%"" && go test ./...', 'win32'), { rel: '100%PATH%', rest: 'go test ./...' });
+  assert.deepStrictEqual(SQ.parseCd('cd a^&b && npm test', 'win32'), { rel: 'a&b', rest: 'npm test' });
+  assert.strictEqual(SQ.readWord('a^b', 0, 'win32').value, 'ab');
+  // il comando mirato in sh resta nella cartella a^b, e ci gira davvero
+  const r = TG.targetedCommand('cd a^b && node --test', ['a^b/x.test.js'], null, 'linux');
+  assert.deepStrictEqual(r, { runner: 'node', command: "cd 'a^b' && node --test x.test.js", files: ['a^b/x.test.js'] });
+  if (!POSIX) return;
+  const dir = tree({ 'a^b/x.test.js': "require('node:test')('ok', () => {});\n" });
+  const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+  const out = await new Promise(res => require('child_process').exec(r.command, { cwd: dir, env }, (e, so, se) => res({ ok: !e, text: so + se })));
+  assert.strictEqual(out.ok, true, `${r.command}\n${out.text}`);
+  assert.match(out.text, /# pass 1/);
 });

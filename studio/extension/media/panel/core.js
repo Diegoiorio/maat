@@ -30,6 +30,7 @@
   };
   const DSTEPS = { questions: [['read', 'Lettura'], ['questions', 'Domande'], ['write', 'Stesura'], ['done', 'Pronta']], brainstorm: [['read', 'Lettura'], ['ideas', 'Idee e domande'], ['questions', 'Altre domande'], ['write', 'Stesura'], ['done', 'Pronta']] };
   const ICON = {
+    merge: '<svg class="i" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="10" r="1.6"/><path d="M4 5.1v5.8M5.1 4.7c1.4 2.6 3.6 4.4 5.3 5"/></svg>',
     branch: '<svg class="i" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="5" r="1.6"/><path d="M4 5v6M12 6.6c0 3-5 2.5-7.5 4.6"/></svg>',
     clock: '<svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>',
     home: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 7.5 8 3l5.5 4.5M4 6.5V13h8V6.5"/></svg>',
@@ -83,7 +84,7 @@
   }
   const send = (type, payload) => vscode.postMessage({ type, ...payload });
   // Parla invece di scrivere: porta nel terminale della sessione, dove funziona il microfono di Claude Code (/voice).
-  const micBtn = (kind, id, label) => `<button class="btn small mic" data-voice="${kind}:${id}"${tipAttr(L('Parla con Claude'), L('Apre la sessione di Claude con il cursore pronto: tieni premuto Spazio e parla, rilascia e premi Invio. È il microfono di Claude Code (/voice); se è spento, Maat Studio offre di accenderlo.'))}>${ICON.mic}${label ? ' ' + label : ''}</button>`;
+  const micBtn = (kind, id, label) => `<button class="btn small mic" data-voice="${kind}:${esc(id)}"${tipAttr(L('Parla con Claude'), L('Apre la sessione di Claude con il cursore pronto: tieni premuto Spazio e parla, rilascia e premi Invio. È il microfono di Claude Code (/voice); se è spento, Maat Studio offre di accenderlo.'))}>${ICON.mic}${label ? ' ' + label : ''}</button>`;
   const act = (action, id, arg, project) => send('action', { action, project: project || (proj() && proj().repo), id, arg });
   const projects = () => (data ? data.projects : []);
   const proj = () => (selProject && selProject !== '*' ? projects().find(p => p.repo === selProject) : null) || null;
@@ -108,7 +109,7 @@
     if (!awayFrom || !AWAY) return '';
     const D = AWAY.digest(ps, awayFrom, awayTo || Date.now());
     if (!D.items.length) { if (data) { awayFrom = awayTo = null; } return ''; }
-    const rows = D.items.slice(0, 6).map(it => `<div class="awi ${it.open ? 'open' : ''}" ${it.task ? `data-task="${it.task}"` : `data-draft="${it.draft}"`} data-project="${esc(it.project)}"><span class="awk k-${it.kind}"></span><b class="ell">${esc(it.title)}</b><span class="muted small">${esc(it.text)}</span>${ps.length > 1 ? `<span class="faint small">· ${esc(it.projectName)}</span>` : ''}${it.open ? '' : `<span class="faint small">· ${L('già sistemata')}</span>`}</div>`).join('');
+    const rows = D.items.slice(0, 6).map(it => `<div class="awi ${it.open ? 'open' : ''}" ${it.task ? `data-task="${esc(it.task)}"` : `data-draft="${esc(it.draft)}"`} data-project="${esc(it.project)}"><span class="awk k-${it.kind}"></span><b class="ell">${esc(it.title)}</b><span class="muted small">${esc(it.text)}</span>${ps.length > 1 ? `<span class="faint small">· ${esc(it.projectName)}</span>` : ''}${it.open ? '' : `<span class="faint small">· ${L('già sistemata')}</span>`}</div>`).join('');
     return `<div class="panel away"><div class="awh"><div><h2 class="hx">${L('Mentre eri via')} <span class="faint notr">· ${dur((awayTo || Date.now()) - awayFrom)}</span></h2><div class="awt">${esc(AWAY.headline(D.counts)) || L('Qualche novità')}</div></div><button class="btn small" data-away-ok>${L('Ho visto')}</button></div>${rows}${D.items.length > 6 ? `<div class="faint small">${L('e altre {0}: le trovi in Attività', D.items.length - 6)}</div>` : ''}</div>`;
   }
   const ago = ms => { if (!ms) return ''; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? L('ora') : m < 60 ? L('{0} min fa', m) : m < 1440 ? L('{0} h fa', Math.floor(m / 60)) : L('{0} g fa', Math.floor(m / 1440)); };

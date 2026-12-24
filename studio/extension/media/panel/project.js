@@ -10,7 +10,7 @@
     const working = act.filter(t => tasksMatch(t, 'run'));
     // ferme, o senza attività da molti minuti: senza lavoro in corso le mostra qui, con l'azione per sbloccarle
     const stuck = act.filter(t => ds(t) === 'stop');
-    const stuckRow = t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-stop"></span>${tchip(t)}<span class="grow ell">${esc(t.title)}</span><span class="small c-red">${t.idleMin ? L('Nessuna attività da {0} min', t.idleMin) : L('Ferma')}</span>${t.alive ? `<button class="btn small" data-act="terminal" data-id="${t.id}">${L('Terminale')}</button>` : `<button class="btn small" data-act="resume" data-id="${t.id}">${L('Riprendi')}</button>`}</div>`;
+    const stuckRow = t => `<div class="mini click" data-task="${esc(t.id)}" data-project="${esc(p.repo)}"><span class="dot s-stop"></span>${tchip(t)}<span class="grow ell">${esc(t.title)}</span><span class="small c-red">${t.idleMin ? L('Nessuna attività da {0} min', t.idleMin) : L('Ferma')}</span>${t.alive ? `<button class="btn small" data-act="terminal" data-id="${esc(t.id)}">${L('Terminale')}</button>` : `<button class="btn small" data-act="resume" data-id="${esc(t.id)}">${L('Riprendi')}</button>`}</div>`;
     const ready = act.filter(t => tasksMatch(t, 'done'));
     const recent = p.tasks.filter(t => t.st === 'merged').sort((a, b) => (b.mergedAt || 0) - (a.mergedAt || 0)).slice(0, 5);
     const drafts = (p.drafts || []).filter(d => d.st !== 'task');
@@ -22,12 +22,12 @@
         <div><b>${act.length}</b><span>${L('task attive')}</span></div><div><b class="c-blue">${working.length}</b><span>${L('al lavoro')}</span></div>
         ${ess ? '' : `<div><b>${p.links.filter(l => l.kind === 'overlap').length}</b><span${tipAttr(L('Sovrapposizioni'), L('Coppie di task che toccano gli stessi file.'))}>${L('sovrapposizioni')}</span></div>
         <div><b>${p.tasks.reduce((n, t) => n + (t.adds || 0), 0)}<small class="c-green"> +</small> ${p.tasks.reduce((n, t) => n + (t.dels || 0), 0)}<small class="c-red"> −</small></b><span>${L('righe cambiate')}</span></div>`}</div>${nextMove(inbox, act.length + (p.drafts || []).filter(d => d.st !== 'task').length)}</div>`;
-    const readyRow = t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-done"></span>${tchip(t)}<span class="grow ell">${esc(t.title)}</span>${t.lastTest ? `<span class="small ${t.lastTest.ok && t.testState === 'fresh' ? 'c-green' : t.lastTest.ok ? 'c-amber' : 'c-red'}">⚗ ${t.lastTest.ok ? (t.testState === 'fresh' ? L('verdi') : L('da rifare')) : L('rossi')}</span>` : ''}<button class="btn small primary" data-act="merge" data-id="${t.id}">${L('Unisci…')}</button></div>`;
+    const readyRow = t => `<div class="mini click" data-task="${esc(t.id)}" data-project="${esc(p.repo)}"><span class="dot s-done"></span>${tchip(t)}<span class="grow ell">${esc(t.title)}</span>${t.lastTest ? `<span class="small ${t.lastTest.ok && t.testState === 'fresh' ? 'c-green' : t.lastTest.ok ? 'c-amber' : 'c-red'}">⚗ ${t.lastTest.ok ? (t.testState === 'fresh' ? L('verdi') : L('da rifare')) : L('rossi')}</span>` : ''}<button class="btn small primary" data-act="merge" data-id="${esc(t.id)}">${L('Unisci…')}</button></div>`;
     const now = `<div class="cols2">
         <div class="panel"><h2 class="hx">${L('Al lavoro adesso')}${working.length ? ` · ${working.length}` : ''}</h2>${working.length ? working.map(workCard).join('') : stuck.length ? `<div class="muted">${L('Nessuna task al lavoro: queste sono ferme.')}</div>${stuck.map(stuckRow).join('')}` : `<div class="muted">${L('Nessuna task al lavoro.')}</div>`}</div>
         <div class="panel"><h2 class="hx">${L('Pronte da unire')}${ready.length ? ` · ${ready.length}` : ''}</h2>${ready.length ? ready.map(readyRow).join('') : `<div class="muted">${L('Nessuna task pronta da unire.')}</div>`}</div>
       </div>`;
-    const all = `<div class="panel" style="margin-top:14px"><h2 class="hx">${L('Tutte le task')} · ${act.length}</h2>${act.length ? act.map(t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${t.st}"></span>${tchip(t)}<span class="grow ell">${esc(t.title)}</span><span class="muted small tph">${esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`).join('') : `<div class="muted">${L('Nessuna task attiva.')}</div>`}
+    const all = `<div class="panel" style="margin-top:14px"><h2 class="hx">${L('Tutte le task')} · ${act.length}</h2>${act.length ? act.map(t => `<div class="mini click" data-task="${esc(t.id)}" data-project="${esc(p.repo)}"><span class="dot s-${t.st}"></span>${tchip(t)}<span class="grow ell">${esc(t.title)}</span><span class="muted small tph">${esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`).join('') : `<div class="muted">${L('Nessuna task attiva.')}</div>`}
           ${recent.length ? `<h2 class="hx" style="margin-top:16px">${L('Unite di recente')}</h2>${recent.map(t => `<div class="mini"><span class="dot s-merged"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${ago(t.mergedAt)}</span></div>`).join('')}` : ''}</div>`;
     const rest = `${taskMap(p)}${ess && clash ? '' : `${conflictsPanel(p, false)}`}${all}
       ${drafts.length ? `<div class="panel" style="margin-top:14px"><h2 class="hx">${L('Specifiche in preparazione')}</h2><div class="dgrid">${drafts.map(draftCard).join('')}</div></div>` : ''}
@@ -73,7 +73,7 @@
   }
   function workCard(t) {
     const done = t.todo.filter(x => x.done).length;
-    return `<div class="work" data-task="${t.id}" data-project="${esc(projOfTask(t.id).repo)}">
+    return `<div class="work" data-task="${esc(t.id)}" data-project="${esc(projOfTask(t.id).repo)}">
       <div class="wh"><span class="pulse ${t.live && Date.now() - t.live.lastAt < 90000 ? 'on' : ''} ${t.idleMin ? 'red' : ''}"></span><b class="grow ell">${esc(t.title)}</b><span class="pct">${pctT(t)}</span></div>
       ${pbarT(t)}
       <div class="small" style="margin-top:6px"><span class="c-blue">${esc(L(PHASES[t.at]))}</span> · ${esc(t.now || t.state)}</div>
@@ -103,13 +103,15 @@
   }
 
   // ---------- cronologia ----------
-  const EV_ICON = { status: '●', created: '+', started: '▶', merged: '⑃', removed: '✕', answer: '↩', tests: '⚗', spec: '✎' };
+  const EV_ICON = { status: '●', created: '+', started: '▶', merged: ICON.merge, removed: '✕', answer: '↩', tests: '⚗', spec: '✎' };
   const STEP_LABEL = { plan: 'Piano', code: 'Codice e test', review: 'Revisione', try: 'Prova reale', done: 'Fatta', read: 'Lettura', ideas: 'Idee', questions: 'Domande', write: 'Stesura' };
   const STATE_LABEL = { running: 'in corso', waiting: 'aspetta te', stopped: 'ferma', done: 'fatto' };
+  // la voce nella lingua di adesso (msg, lib/studio.js logEvent); le voci vecchie hanno solo il testo di allora
+  const evMsgText = e => (e.msg && I18N.renderMsg ? I18N.renderMsg(e.msg) : '') || e.text || e.type;
   function evText(e) {
     if (e.type === 'status' && (e.step === 'done' || e.state === 'done')) return e.note || (e.draft ? L('Specifica pronta') : L('Fatta: pronta da unire'));
     if (e.type === 'status') return `${L(STEP_LABEL[e.step] || e.step)} · ${L(STATE_LABEL[e.state] || e.state)}${e.note ? ` — ${e.note}` : ''}`;
-    return e.text || e.type;
+    return evMsgText(e);
   }
   function evClass(e) {
     if (e.type === 'status') return { running: 'blue', waiting: 'amber', stopped: 'red', done: 'green' }[e.state] || 'faint';
@@ -121,7 +123,7 @@
     return `<ul class="tl">${events.map(e => {
       const day = new Date(e.at).toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' });
       const head = day !== lastDay ? `<li class="day">${esc(day.charAt(0).toUpperCase() + day.slice(1))}</li>` : ''; lastDay = day;
-      const link = e.task ? `data-task="${e.task}"` : e.draft ? `data-draft="${e.draft}"` : '';
+      const link = e.task ? `data-task="${esc(e.task)}"` : e.draft ? `data-draft="${esc(e.draft)}"` : '';
       return `${head}<li class="ev c-${evClass(e)}" ${link} ${e.p ? `data-project="${esc(e.p.repo)}"` : ''}><span class="et">${new Date(e.at).toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit' })}</span><span class="ei">${EV_ICON[e.type] || '·'}</span><div class="grow"><b>${esc(e.title || '')}</b>${showProject && e.p ? ` <span class="faint small">· ${esc(e.p.name)}</span>` : ''}<div class="muted small">${esc(evText(e))}</div></div></li>`;
     }).join('')}</ul>`;
   }
@@ -138,14 +140,14 @@
       <span${tipAttr(L('Lavoro di Claude'), L('Somma, su tutte le task di oggi, del tempo in cui Claude lavorava (piano, codice, revisione, prova).'))}><i class="sw k-work"></i><b>${DAY.dur(T.work)}</b> ${L('di lavoro')}${D.lanes.filter(l => l.totals.work).length > 1 ? ` <span class="faint">${L('su {0} task in parallelo', D.lanes.filter(l => l.totals.work).length)}</span>` : ''}</span>
       <span${tipAttr(L('Attesa per te'), L('Tempo in cui una task era ferma su una tua risposta. È spesso il collo di bottiglia: rispondere prima accorcia la giornata più di qualunque modello.'))}><i class="sw k-you"></i><b>${DAY.dur(T.you)}</b> ${L('ad aspettare te')}</span>
       ${T.stop ? `<span${tipAttr(L('Ferma'), L('Tempo in cui una task era ferma per un problema.'))}><i class="sw k-stop"></i><b>${DAY.dur(T.stop)}</b> ${L('ferme')}</span>` : ''}
-      ${W && W.ms >= 5 * 60000 ? `<span class="faint">${L('attesa più lunga:')} <a class="tlink" ${W.task ? `data-task="${W.task}"` : `data-draft="${W.draft}"`}>${esc(W.title)}</a>, ${DAY.dur(W.ms)}${W.open ? ` ${L('e continua')}` : ''}</span>` : ''}
+      ${W && W.ms >= 5 * 60000 ? `<span class="faint">${L('attesa più lunga:')} <a class="tlink" ${W.task ? `data-task="${esc(W.task)}"` : `data-draft="${esc(W.draft)}"`}>${esc(W.title)}</a>, ${DAY.dur(W.ms)}${W.open ? ` ${L('e continua')}` : ''}</span>` : ''}
     </div>`;
     const axis = `<div class="drow axis"><div></div><div class="dtrack">${DAY.ticks(D.from, D.to).filter(t => (D.to - t) / span > 0.07).map(t => `<span class="tick" style="left:${x(t)}%">${hm(t)}</span>`).join('')}<span class="tick now" style="left:100%">${L('adesso')}</span></div><div class="dtot faint small"${tipAttr(L('Per task'), L('Tempo di lavoro di Claude · tempo in cui ha aspettato te (in giallo).'))}>${L('lavoro')} · <span class="c-amber">${L('attesa')}</span></div></div>`;
     const rows = D.lanes.map(LV => {
       const segs = LV.segs.map(s => `<span class="dseg k-${s.kind} st-${esc(s.step)}" style="left:${x(s.from)}%;width:${Math.max(0.4, x(s.to) - x(s.from))}%"${tipAttr(`${KL[s.kind]} · ${L(DAY.STEP_LABEL[s.step] || s.step || '')}`, `${hm(s.from)}–${hm(s.to)} · ${DAY.dur(s.to - s.from)}${s.note ? ` · ${s.note}` : ''}`)}></span>`).join('');
       const MK = { green: ['●', L('Test verdi')], red: ['●', L('Test rossi')], done: ['✓', L('Fatta')], merged: ['◆', L('Unita')], removed: ['×', L('Tolta')] };
       const marks = LV.marks.map(m => `<span class="mk ${m.kind}" style="left:${x(m.at)}%"${tipAttr(MK[m.kind][1], hm(m.at))}>${MK[m.kind][0]}</span>`).join('');
-      const link = LV.task ? `data-task="${LV.task}"` : `data-draft="${LV.draft}"`;
+      const link = LV.task ? `data-task="${esc(LV.task)}"` : `data-draft="${esc(LV.draft)}"`;
       const pn = LV.project && o.names ? o.names[LV.project] : '';
       return `<div class="drow"><a class="dname" ${link}${LV.project ? ` data-project="${esc(LV.project)}"` : ''} title="${esc(LV.title)}${pn ? ` · ${esc(pn)}` : ''}">${LV.draft ? '✎ ' : ''}${esc(LV.title)}${pn ? ` <span class="faint small">· ${esc(pn)}</span>` : ''}</a><div class="dtrack">${segs}${marks}</div><div class="dtot faint small">${[LV.totals.work >= 60000 ? DAY.dur(LV.totals.work) : '', LV.totals.you >= 60000 ? `<span class="c-amber">${DAY.dur(LV.totals.you)}</span>` : ''].filter(Boolean).join(' · ')}</div></div>`;
     }).join('');

@@ -7,7 +7,7 @@
   let tlFilter = 'all';
   const TL_FILTERS = [['all', 'Tutto'], ['files', 'File'], ['cmds', 'Comandi'], ['tests', 'Test'], ['points', 'Punti di ripristino']];
   const TL_REASON = { start: 'all\'avvio', resume: 'alla ripresa', say: 'prima di un tuo messaggio', prompt: 'prima di un tuo messaggio', 'before-restore': 'prima di un ritorno a un punto', manual: 'salvato a mano' };
-  const TL_EVENT = { tests: '⚗', merged: '⑃', reverted: '↶', created: '+', started: '▶', restored: '⟲' };
+  const TL_EVENT = { tests: '⚗', merged: ICON.merge, reverted: '↶', created: '+', started: '▶', restored: '⟲' };
 
   (function tlStyle() {
     // gli stili della scheda stanno qui, accanto al suo codice
@@ -51,7 +51,7 @@
     const files = only === 'cmds' ? [] : x.files || [];
     const cmds = only === 'files' ? [] : x.cmds || [];
     const meta = [x.dur != null ? tlDur(x.dur) : '', x.tokens ? L('{0} token', fmtTok(x.tokens)) : ''].filter(Boolean).join(' · ');
-    const chip = f => `<button class="chip btnchip mono" data-act="tlOpen" data-id="${t.id}" data-arg="${esc(f.file)}"${tipAttr(f.kind === 'edit' ? L('Modificato') : L('Letto'), L('Apre il file nella cartella della task.'), f.file)}><span class="${f.kind === 'edit' ? 'c-blue' : 'c-faint'}">${f.kind === 'edit' ? '✎' : '◔'}</span>${esc(f.file)}</button>`;
+    const chip = f => `<button class="chip btnchip mono" data-act="tlOpen" data-id="${esc(t.id)}" data-arg="${esc(f.file)}"${tipAttr(f.kind === 'edit' ? L('Modificato') : L('Letto'), L('Apre il file nella cartella della task.'), f.file)}><span class="${f.kind === 'edit' ? 'c-blue' : 'c-faint'}">${f.kind === 'edit' ? '✎' : '◔'}</span>${esc(f.file)}</button>`;
     const edited = files.filter(f => f.kind === 'edit'), read = files.filter(f => f.kind !== 'edit');
     return `<li class="tlx-turn${x.at && typeof rpCurAt === 'function' && rpCurAt(t.id) === x.at ? ' rp-cur' : ''}"${x.at ? ` data-rpat="${x.at}"` : ''}><span class="et">${tlTime(x.at)}</span><span class="fi c-amber">↪</span><div class="grow" style="min-width:0">
       <b>${x.prompt ? esc(x.prompt) : `<span class="faint">${L('Inizio della sessione non letto')}</span>`}</b>
@@ -69,11 +69,11 @@
       <b>${L('Punto di ripristino')}</b> <span class="faint small">· ${esc(L(TL_REASON[c.reason] || 'salvato'))}</span>
       ${c.label ? `<div class="muted small ell">${esc(c.label)}</div>` : ''}
       <div class="small"${list ? tipAttr(L('File diversi da adesso'), list) : ''}>${esc(diff)}</div>
-    </div>${open ? `<span class="tlx-acts"><button class="btn small" data-act="cpCompare" data-id="${t.id}" data-arg="${c.n}" ${c.current ? 'disabled' : ''}${tipAttr(L('Confronta'), L('I file diversi fra questo punto e adesso, nella vista confronto di VS Code.'))}>${L('Confronta')}</button><button class="btn small" data-act="cpRestore" data-id="${t.id}" data-arg="${c.n}" ${c.current ? 'disabled' : ''}${tipAttr(L('Torna a questo punto'), L('Riporta i file della task come erano qui, dopo una conferma. Prima salva un punto dello stato attuale, così puoi tornare indietro. Ramo e commit non cambiano.'))}>${L('Torna a questo punto')}</button></span>` : ''}</li>`;
+    </div>${open ? `<span class="tlx-acts"><button class="btn small" data-act="cpCompare" data-id="${esc(t.id)}" data-arg="${c.n}" ${c.current ? 'disabled' : ''}${tipAttr(L('Confronta'), L('I file diversi fra questo punto e adesso, nella vista confronto di VS Code.'))}>${L('Confronta')}</button><button class="btn small" data-act="cpRestore" data-id="${esc(t.id)}" data-arg="${c.n}" ${c.current ? 'disabled' : ''}${tipAttr(L('Torna a questo punto'), L('Riporta i file della task come erano qui, dopo una conferma. Prima salva un punto dello stato attuale, così puoi tornare indietro. Ramo e commit non cambiano.'))}>${L('Torna a questo punto')}</button></span>` : ''}</li>`;
   }
   function tlEvent(e) {
     const col = e.type === 'tests' ? (e.ok ? 'green' : 'red') : e.type === 'reverted' ? 'amber' : e.type === 'merged' ? 'green' : 'blue';
-    return `<li><span class="et">${tlTime(e.at)}</span><span class="fi c-${col}">${TL_EVENT[e.type] || '·'}</span><div class="grow"><span class="c-${col}">${esc(e.text || e.type)}</span></div></li>`;
+    return `<li><span class="et">${tlTime(e.at)}</span><span class="fi c-${col}">${TL_EVENT[e.type] || '·'}</span><div class="grow"><span class="c-${col}">${esc(evMsgText(e))}</span></div></li>`;
   }
 
   function timelineTab(p, t) {
@@ -96,7 +96,7 @@
       if (day) lastDay = day;
       return head + it.html();
     }).join('');
-    const bar = `<div class="sdh"><div class="chips grow">${TL_FILTERS.map(([k, l]) => `<button class="chip btnchip ${f === k ? 'on' : ''}" data-tlf="${k}">${L(l)}</button>`).join('')}</div>${t.st !== 'merged' && t.worktree ? `<button class="btn small" data-act="cpSave" data-id="${t.id}"${tipAttr(L('Salva un punto adesso'), L('Un punto di ripristino con i file come sono ora. Maat Studio ne salva uno da solo prima di ogni turno dell\'agente; ne tiene al massimo {0}.', D.max || 30))}>⟲ ${L('Salva un punto')}</button>` : ''}</div>`;
+    const bar = `<div class="sdh"><div class="chips grow">${TL_FILTERS.map(([k, l]) => `<button class="chip btnchip ${f === k ? 'on' : ''}" data-tlf="${k}">${L(l)}</button>`).join('')}</div>${t.st !== 'merged' && t.worktree ? `<button class="btn small" data-act="cpSave" data-id="${esc(t.id)}"${tipAttr(L('Salva un punto adesso'), L('Un punto di ripristino con i file come sono ora. Maat Studio ne salva uno da solo prima di ogni turno dell\'agente (con Codex solo per i messaggi mandati da Maat Studio, non per quelli scritti nel suo terminale); ne tiene al massimo {0}.', D.max || 30))}>⟲ ${L('Salva un punto')}</button>` : ''}</div>`;
     const eng = tl && tl.engine === 'codex' ? 'Codex' : 'Claude Code';
     const note = !tl ? L('Nessun trascritto della sessione trovato: qui ci sono solo test, unioni e punti di ripristino.')
       : tl.format === 'unknown' ? L('Il formato del trascritto di {0} non si riconosce: mostro solo test, unioni e punti di ripristino.', eng)

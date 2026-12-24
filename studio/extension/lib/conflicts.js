@@ -63,15 +63,26 @@ async function pairMerge(repo, a, b, { legacy = null } = {}) {
 }
 
 async function writeTreeMerge(repo, a, b) {
-  const r = await G.git(repo, ['merge-tree', '--write-tree', a, b], { allowFail: true });
+  // -z: i nomi dei file così come sono (senza, git cita fra virgolette e con sequenze ottali quelli con accenti o virgolette)
+  const r = await G.git(repo, ['merge-tree', '--write-tree', '-z', a, b], { allowFail: true });
   if (r.code !== 0 && r.code !== 1) throw new Error(`git merge-tree: ${(r.stderr || '').trim()}`);
   if (r.code === 0) return { clean: true, files: [], lines: 0, legacy: false };
-  const [head, ...rest] = r.stdout.split(/\n\n/);
-  const hl = head.split(/\r?\n/).filter(Boolean);
-  const tree = hl[0];
-  const paths = [...new Set(hl.slice(1).map(l => l.split('\t').slice(1).join('\t')).filter(Boolean))];
-  const msgs = rest.join('\n\n').split(/\r?\n/).filter(l => /^CONFLICT \(/.test(l));
-  const kindOf = f => { const m = msgs.find(x => x.includes(f)); const k = m && /^CONFLICT \(([^)]+)\)/.exec(m); return k ? k[1] : 'content'; };
+  // <albero> NUL, poi «modo oid stadio TAB nome» NUL per ogni file in conflitto, un NUL vuoto, poi i messaggi:
+  // <quanti nomi> NUL <nomi> NUL… <tipo> NUL <testo> NUL
+  const parts = r.stdout.split('\0');
+  const end = parts.indexOf('', 1);
+  const tree = parts[0];
+  const paths = [...new Set(parts.slice(1, end < 0 ? parts.length : end).map(l => l.split('\t').slice(1).join('\t')).filter(Boolean))];
+  const info = [];
+  for (let i = end < 0 ? parts.length : end + 1; i < parts.length;) {
+    const n = Number(parts[i]);
+    if (!Number.isInteger(n) || n < 0) break;
+    info.push({ paths: parts.slice(i + 1, i + 1 + n), text: String(parts[i + 2 + n] || '').trim() });
+    i += 3 + n;
+  }
+  const conflictInfo = info.filter(x => /^CONFLICT \(/.test(x.text));
+  const msgs = conflictInfo.map(x => x.text);
+  const kindOf = f => { const m = conflictInfo.find(x => x.paths.includes(f)); const k = m && /^CONFLICT \(([^)]+)\)/.exec(m.text); return k ? k[1] : 'content'; };
   // conflitti senza file in conflitto (rari: per esempio nomi): resta il messaggio
   if (!paths.length) return { clean: false, files: msgs.slice(0, MAX_FILES).map(m => ({ file: m.replace(/^CONFLICT \([^)]+\):\s*/, ''), kind: (/^CONFLICT \(([^)]+)\)/.exec(m) || [])[1] || 'other', hunks: [], more: 0, lines: 1 })), lines: Math.max(1, msgs.length), legacy: false };
   const files = [];
@@ -180,7 +191,8 @@ function suggestOrder(order, tasks, pairs) {
 // ---------- il motore in sottofondo ----------
 // schedule(p, onChange): avvia (se non c'è già) un giro per il progetto e ritorna subito una promessa che non serve
 // aspettare; onChange() quando un risultato è cambiato. view(p): quello che si sa adesso, da mettere in p.conflicts.
-function createForesight({ concurrency = CONCURRENCY, minIntervalMs = MIN_INTERVAL_MS, legacy = null, log = () => {} } = {}) {
+// clock: { now, setTimeout } (per i test: un orologio finto al posto del tempo vero).
+function createForesight({ concurrency = CONCURRENCY, minIntervalMs = MIN_INTERVAL_MS, legacy = null, log = () => {}, clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms) } } = {}) {
   const tips = new Map();   // worktree → { cheap, commit, head, tree }
   const pairs = new Map();  // repo|a|b → { key, result }
   const runs = new Map();   // repo → { promise, again, last }
@@ -251,17 +263,20 @@ function createForesight({ concurrency = CONCURRENCY, minIntervalMs = MIN_INTERV
     if (!r) { r = { promise: null, again: null, last: 0 }; runs.set(p.repo, r); }
     if (r.promise) { r.again = { p, onChange }; return r.promise; }
     // troppo presto: un solo giro rimandato alla fine dell'intervallo, con il progetto più recente
-    const wait = minIntervalMs - (Date.now() - r.last);
+    const wait = minIntervalMs - (clock.now() - r.last);
     if (wait > 0) {
       r.again = { p, onChange };
-      if (!r.timer) { r.timer = setTimeout(() => { r.timer = null; const n = r.again; r.again = null; if (n) schedule(n.p, n.onChange); }, wait); if (r.timer.unref) r.timer.unref(); }
+      if (!r.timer) { r.timer = clock.setTimeout(() => { r.timer = null; const n = r.again; r.again = null; if (n) schedule(n.p, n.onChange); }, wait); if (r.timer.unref) r.timer.unref(); }
       return Promise.resolve(false);
     }
-    r.last = Date.now();
+    // il giro usa il progetto di adesso: una richiesta rimandata prima è superata (il suo timer, se scatta, non fa nulla)
+    r.again = null;
+    r.last = clock.now();
     r.promise = round(p, onChange).catch(e => { log(String(e.message || e)); return false; }).finally(() => {
       r.promise = null;
+      // una richiesta arrivata durante il giro: subito se l'intervallo dall'inizio di questo è passato, se no rimandata
       const next = r.again; r.again = null;
-      if (next) { r.last = 0; schedule(next.p, next.onChange); }
+      if (next) schedule(next.p, next.onChange);
     });
     return r.promise;
   }
@@ -277,7 +292,7 @@ function createForesight({ concurrency = CONCURRENCY, minIntervalMs = MIN_INTERV
     return { pairs: list, order: sug.order, changed: sug.changed, reason: sug.reason, resolvers: sug.resolvers, conflicts: list.filter(x => x.state === 'conflict').length };
   }
 
-  return { schedule, view, stats, _pairs: pairs, _tips: tips };
+  return { schedule, view, stats, _pairs: pairs, _tips: tips, _runs: runs };
 }
 
 module.exports = { createForesight, pairMerge, parseHunks, parseVersion, hasWriteTree, suggestOrder, CONCURRENCY, MIN_INTERVAL_MS, MAX_PAIRS, PREVIEW_LINES, _resetVersion: () => { versionCache = null; } };

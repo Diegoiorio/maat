@@ -144,7 +144,10 @@ async function applyTree(wt, from, to) {
   const write = [];
   for (const c of changes.filter(x => x.status !== 'D')) {
     // un file nuovo per il punto ma già sul disco, fuori dall'impronta: oggi è ignorato. Non si tocca.
-    if (c.status === 'A') { try { if (fs.lstatSync(path.join(wt, c.file)).isFile()) { skipped.push(c.file); continue; } } catch { /* assente: si scrive */ } }
+    // al suo posto una cartella rimasta piena (file ignorati, un repository annidato): checkout-index -f la
+    // cancellerebbe tutta, ignorati compresi. Non si tocca.
+    let st = null; try { st = fs.lstatSync(path.join(wt, c.file)); } catch { /* assente: si scrive */ }
+    if (st && (st.isDirectory() || (c.status === 'A' && st.isFile()))) { skipped.push(c.file); continue; }
     write.push(c.file);
   }
   if (write.length) {
@@ -163,31 +166,39 @@ async function applyTree(wt, from, to) {
 // messaggio o stato negli ultimi minuti, come nel pannello). Chiuso il terminale, o ferma da tanto: non lavora.
 const IDLE_MS = 6 * 60 * 1000;
 async function agentDir(wt) { return path.join(await G.commonDir(wt), 'maat-studio', 'agents'); }
-async function agentOpen(wt, taskId) {
+// I segni dei terminali aperti in finestre vive.
+async function agentMarks(wt, taskId) {
   let names = []; const dir = await agentDir(wt).catch(() => null);
-  try { names = fs.readdirSync(dir); } catch { return false; }
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const out = [];
   for (const n of names) {
     if (!n.startsWith(taskId + '.') || !n.endsWith('.json')) continue;
     let j = null; try { j = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); } catch { continue; }
-    if (j && j.pid && S.pidAlive(j.pid)) return true;
+    if (j && j.pid && S.pidAlive(j.pid)) out.push(j);
   }
-  return false;
+  return out;
 }
 async function sessionWorking(wt, taskId) {
   const st = M.readStatus(wt);
+  const marks = await agentMarks(wt, taskId);
+  if (!marks.length) return false;
+  // un turno appena avviato da Maat Studio (avvio, o ripresa con un messaggio: segno con turn): finché lo stato non
+  // viene riscritto dopo, è ancora quello di prima («tocca a te»), ma l'agente sta per lavorare
+  const statusAt = st ? Date.parse(st.updated) || 0 : 0;
+  if (marks.some(j => j.turn && j.at > statusAt && Date.now() - j.at <= IDLE_MS)) return true;
   if (!st || st.state !== 'running') return false;
-  const times = [Date.parse(st.updated) || 0];
+  const times = [statusAt];
   try { times.push(Number(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', 'activity.json'), 'utf8')).at) || 0); } catch { /* nessuna attività */ }
   try { times.push(fs.statSync(path.join(wt, '.maat', 'studio', 'prompt.json')).mtimeMs); } catch { /* nessun messaggio */ }
-  if (Date.now() - Math.max(...times) > IDLE_MS) return false;
-  return agentOpen(wt, taskId);
+  return Date.now() - Math.max(...times) <= IDLE_MS;
 }
 // Il segno «terminale dell'agente aperto in questa finestra» (uno per processo, così due finestre non se lo tolgono).
-async function markAgent(wt, taskId, open) {
+// turn: Maat Studio sta avviando un turno (avvio, o ripresa con un messaggio), scritto prima del punto del turno.
+async function markAgent(wt, taskId, open, { turn = false } = {}) {
   if (!validId(taskId) || !wt) return;
   try {
     const dir = await agentDir(wt), f = path.join(dir, `${taskId}.${process.pid}.json`);
-    if (open) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, JSON.stringify({ pid: process.pid, at: Date.now() })); }
+    if (open) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, JSON.stringify({ pid: process.pid, at: Date.now(), ...(turn ? { turn: true } : {}) })); }
     else { try { fs.unlinkSync(f); } catch { /* già tolto */ } }
   } catch { /* senza segno: il ritorno a un punto si basa sul resto */ }
 }

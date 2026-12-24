@@ -66,3 +66,13 @@ test('dettaglio: la riga di stato non ripete le parti uguali («Fatta · Fatta �
   const run = P.run("stateLine({ ...task('a'), st: 'run', at: 1, progress: { pct: 30, label: '1 di 2 passi del piano' } })");
   assert.strictEqual(run.replace(/<[^>]+>/g, '').split('·').length, 3, run);
 });
+
+test('cronologia: una voce salvata in un\'altra lingua si legge nella lingua di adesso (msg), non nel testo di allora', () => {
+  const P = panel();
+  P.model(DATA);
+  const ev = JSON.stringify({ at: Date.now(), type: 'created', task: 'a', title: 'Task a', text: 'Created: worktree and branch ready', msg: { k: 'Creata: worktree e ramo pronti', a: [] } });
+  assert.strictEqual(P.run(`evText(${ev})`), 'Creata: worktree e ramo pronti');
+  assert.match(P.run(`tlEvent(${ev})`), /Creata: worktree e ramo pronti/);
+  // senza msg (voci vecchie): il testo salvato, come prima
+  assert.strictEqual(P.run("evText({ type: 'created', text: 'Creata a mano' })"), 'Creata a mano');
+});

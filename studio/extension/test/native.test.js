@@ -149,3 +149,41 @@ test('predefinita nativa: parte senza Maat, con gli agganci; fine turno → tocc
     delete process.env.MAAT_STUDIO_NATIVE_DIR;
   }
 });
+
+// Gli agganci di Windows (PowerShell 5.1): Claude Code passa l'evento in UTF-8 su stdin. Letto con la codifica della
+// console (850, 1252…) un «perché» o un percorso con «é» si guasta. Si provano davvero solo dove powershell.exe gira
+// (Windows, o WSL con l'interoperabilità); altrove il test si salta.
+test('agganci PowerShell: testi e percorsi Unicode arrivano intatti in prompt.json e session.json; la nota all\'avvio; senza nota nessun errore', t => {
+  const realWin = process.platform === 'win32';
+  const winPath = p => (realWin ? p : execFileSync('wslpath', ['-w', p], { encoding: 'utf8' }).trim());
+  try { execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { stdio: 'ignore', timeout: 30000 }); winPath(os.tmpdir()); }
+  catch { t.skip('powershell.exe non disponibile'); return; }
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ps-')));
+  const dir = path.join(root, 'agganci òè 東京'), wt = path.join(root, 'task con spazi è ü');
+  fs.mkdirSync(path.join(wt, '.maat', 'studio'), { recursive: true });
+  const desc = Object.getOwnPropertyDescriptor(process, 'platform');
+  process.env.MAAT_STUDIO_NATIVE_DIR = dir;
+  let nat;
+  const f = fakeVscode(root, []);
+  const orig = Module._load;
+  try {
+    Module._load = function (req, ...rest) { return req === 'vscode' ? f.vscode : orig.call(this, req, ...rest); };
+    delete require.cache[require.resolve('../extension.js')];
+    const ext = require('../extension.js');
+    Object.defineProperty(process, 'platform', { ...desc, value: 'win32' });
+    nat = ext._hooks.nativeHooks({ native: true });
+  } finally { Object.defineProperty(process, 'platform', desc); Module._load = orig; delete process.env.MAAT_STUDIO_NATIVE_DIR; }
+  const ps1 = nat.notify[nat.notify.indexOf('-File') + 1];
+  assert.ok(fs.existsSync(ps1));
+  const run = (state, input) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', winPath(ps1), state, 'hook'],
+    { input: Buffer.from(input, 'utf8'), env: { ...process.env, MAAT_STUDIO_WT: winPath(wt), WSLENV: [process.env.WSLENV, 'MAAT_STUDIO_WT'].filter(Boolean).join(':') }, timeout: 60000 });
+  const prompt = { hook_event_name: 'UserPromptSubmit', prompt: 'perché il caffè costa 3 € — 東京' };
+  run('prompt', JSON.stringify(prompt));
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', 'prompt.json'), 'utf8')), prompt, 'il testo del turno intatto (etichetta del punto di ripristino)');
+  const start = { hook_event_name: 'SessionStart', session_id: 's1', source: 'startup', transcript_path: path.join(root, 'José Ñ', 'trascritti', 's1.jsonl') };
+  assert.strictEqual(String(run('session', JSON.stringify(start))), '', 'senza la nota: niente in uscita, nessun errore');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', 'session.json'), 'utf8')), start, 'il percorso del trascritto intatto');
+  fs.writeFileSync(path.join(wt, '.maat', 'studio', 'questions-note.md'), 'Nota: le domande così ✓\n');
+  assert.strictEqual(run('session', JSON.stringify(start)).toString('utf8'), 'Nota: le domande così ✓\n', 'all\'avvio la nota, byte per byte');
+  assert.strictEqual(String(run('session', JSON.stringify({ ...start, source: 'resume' }))), '', 'alla ripresa no');
+});

@@ -68,7 +68,7 @@
     if (group.length < 2) return `<div class="muted">${L('Una sola proposta: niente da confrontare. Crea una seconda proposta per vederle fianco a fianco.')}</div>`;
     const rows = cmpRows(p, group);
     const n = group.length;
-    const head = group.map((x, i) => `<div class="ch ${x.id === t.id ? 'me' : ''}"${x.id === t.id && !wide ? tipAttr(L('questa'), L('La task aperta adesso.')) : ''}><span class="cnum">P${i + 1}</span><span class="grow ell"><b ${x.id === t.id ? '' : `class="tlink" data-task="${x.id}" data-project="${esc(p.repo)}"`}${tipAttr(x.title, x.branch)}>${L('Proposta {0}', i + 1)}</b></span></div>`).join('');
+    const head = group.map((x, i) => `<div class="ch ${x.id === t.id ? 'me' : ''}"${x.id === t.id && !wide ? tipAttr(L('questa'), L('La task aperta adesso.')) : ''}><span class="cnum">P${i + 1}</span><span class="grow ell"><b ${x.id === t.id ? '' : `class="tlink" data-task="${esc(x.id)}" data-project="${esc(p.repo)}"`}${tipAttr(x.title, x.branch)}>${L('Proposta {0}', i + 1)}</b></span></div>`).join('');
     const body = rows.map(r => {
       const max = Math.max(0, ...r.vals.filter(v => typeof v === 'number'));
       const bars = ['lines', 'tokens', 'time'].includes(r.key);
@@ -79,13 +79,13 @@
     const acts = `<div class="cl"></div>${group.map((x, i) => {
       const can = x.st === 'done' && x.altState === 'choose';
       const keep = x.st === 'merged' ? `<span class="c-green small">${L('✓ tenuta')}</span>`
-        : `<button class="btn small ${can ? 'primary' : ''}" data-act="keepAlt" data-id="${x.id}" ${can ? '' : 'disabled'}${tipAttr(L('Scegli questa'), can ? L('Unisce questa proposta in {0} dopo la solita conferma, poi ti chiede se scartare le altre: worktree e ramo eliminati.', esc(x.base || 'main')) : L('Si sceglie quando ha finito.'))}>✓ ${L('Scegli questa')}</button>`;
-      const diff = x.worktree && x.st !== 'merged' ? `<button class="btn small" data-act="diff" data-id="${x.id}"${tipAttr(L('Differenze'), L('I file cambiati da questa proposta rispetto a {0}.', esc(x.base || 'main')))}>${L('Differenze')}</button>` : '';
-      const others = n > 2 ? group.filter((o, j) => j > i && o.worktree && o.st !== 'merged' && x.worktree && x.st !== 'merged').map(o => `<button class="btn small ghost" data-act="cmpBoth" data-id="${x.id}" data-arg="${o.id}">⇄ P${group.indexOf(o) + 1}</button>`).join('') : '';
+        : `<button class="btn small ${can ? 'primary' : ''}" data-act="keepAlt" data-id="${esc(x.id)}" ${can ? '' : 'disabled'}${tipAttr(L('Scegli questa'), can ? L('Unisce questa proposta in {0} dopo la solita conferma, poi ti chiede se scartare le altre: worktree e ramo eliminati.', esc(x.base || 'main')) : L('Si sceglie quando ha finito.'))}>✓ ${L('Scegli questa')}</button>`;
+      const diff = x.worktree && x.st !== 'merged' ? `<button class="btn small" data-act="diff" data-id="${esc(x.id)}"${tipAttr(L('Differenze'), L('I file cambiati da questa proposta rispetto a {0}.', esc(x.base || 'main')))}>${L('Differenze')}</button>` : '';
+      const others = n > 2 ? group.filter((o, j) => j > i && o.worktree && o.st !== 'merged' && x.worktree && x.st !== 'merged').map(o => `<button class="btn small ghost" data-act="cmpBoth" data-id="${esc(x.id)}" data-arg="${esc(o.id)}">⇄ P${group.indexOf(o) + 1}</button>`).join('') : '';
       return `<div class="cc cacts">${keep}${diff}${others}</div>`;
     }).join('')}`;
     const open = group.filter(x => x.worktree && x.st !== 'merged');
-    const both = n === 2 && open.length === 2 ? `<button class="btn small cboth" data-act="cmpBoth" data-id="${group[0].id}" data-arg="${group[1].id}"${tipAttr(L('Confronta le due'), L('I file in cui le due proposte differiscono fra loro, nella vista confronto di VS Code: proposta 1 a sinistra, proposta 2 a destra.'))}>⇄ ${L('Confronta le due')}</button>` : '';
+    const both = n === 2 && open.length === 2 ? `<button class="btn small cboth" data-act="cmpBoth" data-id="${esc(group[0].id)}" data-arg="${esc(group[1].id)}"${tipAttr(L('Confronta le due'), L('I file in cui le due proposte differiscono fra loro, nella vista confronto di VS Code: proposta 1 a sinistra, proposta 2 a destra.'))}>⇄ ${L('Confronta le due')}</button>` : '';
     const engs = [...new Set(group.map(x => x.engine).filter(Boolean))];
     const vs = engs.length > 1 ? `<span class="cvs">${group.map(x => esc(ENGINE_LABEL[x.engine] || '?')).join(' <i>vs</i> ')}</span>` : '';
     return `<div class="sec cmpv${wide ? ' wide' : ''}"><div class="chead"><h2 class="hx grow">${L('Tentativi a confronto · {0}', n)}</h2>${vs}${both}</div>

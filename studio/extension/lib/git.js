@@ -81,11 +81,16 @@ async function changedFiles(worktree, base) {
   const map = new Map();
   const mb = await git(worktree, ['merge-base', 'HEAD', base], { allowFail: true });
   if (mb.code === 0) {
-    const d = await out(worktree, ['diff', '--name-status', '--no-renames', mb.stdout.trim(), 'HEAD']);
-    for (const line of d.split(/\r?\n/)) {
-      if (!line) continue;
-      const [st, file] = line.split('\t');
-      map.set(file, { status: st[0] === 'D' ? 'D' : st[0] === 'A' ? 'A' : 'M', file, uncommitted: false });
+    // -z: i nomi così come sono (senza, git cita quelli con accenti). Campi: <stato> NUL <nome> NUL; le rinomine e le
+    // copie (R/C, qui escluse da --no-renames) hanno due nomi: vale il nuovo.
+    const d = (await git(worktree, ['diff', '--name-status', '--no-renames', '-z', mb.stdout.trim(), 'HEAD'])).stdout.split('\0');
+    for (let i = 0; i + 1 < d.length;) {
+      const st = d[i];
+      if (!st) { i++; continue; }
+      const two = st[0] === 'R' || st[0] === 'C';
+      const file = d[i + (two ? 2 : 1)];
+      i += two ? 3 : 2;
+      if (file) map.set(file, { status: st[0] === 'D' ? 'D' : st[0] === 'A' || two ? 'A' : 'M', file, uncommitted: false });
     }
   }
   const s = await git(worktree, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
@@ -98,10 +103,13 @@ async function changedFiles(worktree, base) {
 }
 
 // Simula l'unione di `branch` su `onto` senza toccare rami né cartelle (git >= 2.38).
-// Restituisce { clean, tree, conflicts }.
+// Restituisce { clean, tree, conflicts }. -z: i nomi dei file così come sono (senza, git cita fra virgolette e con
+// sequenze ottali quelli con accenti, virgolette o tab).
 async function simulateMerge(repo, onto, branch) {
-  const r = await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', onto, branch], { allowFail: true });
-  const lines = r.stdout.split(/\r?\n/).filter(Boolean);
+  const r = await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', onto, branch], { allowFail: true });
+  const parts = r.stdout.split('\0');
+  const end = parts.indexOf('', 1);
+  const lines = (end < 0 ? parts : parts.slice(0, end)).filter(Boolean);
   if (r.code === 0) return { clean: true, tree: lines[0], conflicts: [] };
   if (r.code === 1) return { clean: false, tree: lines[0], conflicts: lines.slice(1) };
   throw new Error(`git merge-tree: ${r.stderr.trim()}`);
@@ -155,9 +163,10 @@ async function lineStats(worktree, base, untracked = []) {
   const stats = new Map();
   const mb = await git(worktree, ['merge-base', 'HEAD', base], { allowFail: true });
   if (mb.code === 0) {
-    const r = await git(worktree, ['diff', '--numstat', '--no-renames', mb.stdout.trim()], { allowFail: true });
-    for (const line of r.stdout.split(/\r?\n/)) {
-      const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
+    // -z: i nomi così come sono, come in changedFiles (con --no-renames un nome per riga)
+    const r = await git(worktree, ['diff', '--numstat', '--no-renames', '-z', mb.stdout.trim()], { allowFail: true });
+    for (const line of r.stdout.split('\0')) {
+      const m = line.match(/^(\d+|-)\t(\d+|-)\t([\s\S]+)$/);
       if (m) stats.set(m[3], { add: m[1] === '-' ? null : Number(m[1]), del: m[2] === '-' ? null : Number(m[2]) });
     }
   }
@@ -183,8 +192,8 @@ async function commits(worktree, base, max = 30) {
 
 // File tracciati del repository, per i suggerimenti nel campo «Dove».
 async function trackedFiles(repo, max = 4000) {
-  const r = await git(repo, ['ls-files'], { allowFail: true });
-  return r.stdout.split(/\r?\n/).filter(Boolean).slice(0, max);
+  const r = await git(repo, ['ls-files', '-z'], { allowFail: true }); // -z: i nomi così come sono (senza, accenti citati)
+  return r.stdout.split('\0').filter(Boolean).slice(0, max);
 }
 
 // Il ramo corrente rispetto al suo remoto, senza rete (i conteggi valgono all'ultimo fetch).

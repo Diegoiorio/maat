@@ -116,6 +116,25 @@ test('conflitto scoperto solo dall\'unione vera (la prova diceva pulito): annull
   assert.strictEqual(midway(wt), false);
 });
 
+test('conflitto su file con accenti e simboli nel nome: elencati come sono, sia dalla prova sia dall\'unione vera', async () => {
+  const names = ['prezzi/café ü.js', 'sconto €.js'];
+  const { repo, wt, t } = await setup({ ahead: 1 });
+  commit(repo, Object.fromEntries(names.map(n => [n, 'base\n'])), 'nomi');
+  sh(wt, 'merge', '-q', 'main');
+  commit(wt, Object.fromEntries(names.map(n => [n, 'task\n'])), 'task');
+  commit(repo, Object.fromEntries(names.map(n => [n, 'main\n'])), 'main');
+  const r = await UB.updateFromBase(repo, t.id);
+  assert.deepStrictEqual(r.conflicts.slice().sort(), names.slice().sort());
+  assert.ok(UB.handoffMessage(r).includes('prezzi/café ü.js'), 'il messaggio per l\'agente nomina il file vero');
+  const before = await state(wt);
+  const orig = G.simulateMerge;
+  G.simulateMerge = async () => ({ clean: true, tree: null, conflicts: [] });
+  let r2;
+  try { r2 = await UB.updateFromBase(repo, t.id); } finally { G.simulateMerge = orig; }
+  assert.deepStrictEqual(r2.conflicts.slice().sort(), names.slice().sort());
+  assert.deepStrictEqual(await state(wt), before);
+});
+
 test('rifiuti: agente al lavoro, test in corso, unione nel ramo principale, task occupata; niente cambia', async () => {
   const { repo, wt, t } = await setup({ ahead: 1 });
   const before = await state(wt);

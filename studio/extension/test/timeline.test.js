@@ -160,10 +160,16 @@ test('pannello: punti all\'avvio, prima di un messaggio e dall\'aggancio; Cronol
     const promptHook = hooks.UserPromptSubmit[0].hooks.find(h => / prompt hook$/.test(h.command));
     fs.writeFileSync(path.join(wt, 'nuovo.js'), 'n\n');
     execFileSync('sh', ['-c', promptHook.command], { cwd: wt, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'Aggiungi i test' }), env: { ...process.env, ...f.terminals[0].creationOptions.env } });
-    await refresh();
+    // il punto c'è già quando l'aggancio esce, cioè prima che Claude legga il messaggio: non al giro dopo del pannello
     const typed = (await CP.list(wt, t0.id))[0];
-    assert.strictEqual(typed.reason, 'prompt');
+    assert.strictEqual(typed.reason, 'prompt', 'punto salvato dall\'aggancio stesso');
     assert.strictEqual(typed.label, 'Aggiungi i test');
+    assert.strictEqual(sh(wt, 'show', `${typed.commit}:nuovo.js`), 'n');
+    // l'agente comincia a cambiare i file: il giro del pannello non ne fa un altro con i file già cambiati
+    fs.writeFileSync(path.join(wt, 'nuovo.js'), 'cambiato dall\'agente\n');
+    await refresh();
+    assert.strictEqual((await CP.list(wt, t0.id))[0].n, typed.n, 'nessun punto in più dal pannello');
+    fs.writeFileSync(path.join(wt, 'nuovo.js'), 'n\n');
     await refresh();
     assert.strictEqual((await CP.list(wt, t0.id)).length, 3, 'lo stesso prompt non dà altri punti');
     assert.strictEqual(sh(wt, 'status', '--porcelain', '--', '.maat'), '', 'prompt.json resta fuori da git');

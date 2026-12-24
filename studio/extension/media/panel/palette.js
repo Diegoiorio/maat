@@ -16,7 +16,7 @@
     items.push({ g: 'Azioni', label: L('Tutti i progetti'), hint: 'h', icon: '⌂', run: () => goTo({ project: '*', view: 'home' }) });
     { const cp = curProject(); if (cp) items.push({ g: 'Azioni', label: L('Lavagna delle task'), sub: L('{0}: in corso, aspettano te, ferme, pronte, unite', cp.name), hint: 'b', icon: '▦', run: () => goTo({ project: cp.repo, view: 'board' }) }); }
     // dove sta la cartella del progetto: nel gestore di file del sistema, o il percorso negli appunti
-    { const cp = curProject(); if (cp) { items.push({ g: 'Azioni', label: L('{0}: cartella del progetto', revealLabel()), sub: cp.repo, icon: '▤', run: () => act('reveal', null, null, cp.repo) }); items.push({ g: 'Azioni', label: L('Copia il percorso del progetto'), sub: cp.repo, icon: '⧉', run: () => act('copyPath', null, null, cp.repo) }); } }
+    { const cp = curProject(); if (cp) { items.push({ g: 'Azioni', label: L('{0}: cartella del progetto', revealLabel()), sub: cp.repo, icon: '▤', run: () => act('reveal', null, null, cp.repo) }); items.push({ g: 'Azioni', label: L('Copia il percorso del progetto'), sub: cp.repo, icon: '', svg: ICON.copy, run: () => act('copyPath', null, null, cp.repo) }); } }
     items.push({ g: 'Azioni', label: L('Giro guidato'), sub: L('tre passi sulle parti principali del pannello'), icon: '?', run: startTour });
     items.push(...modePaletteItems());
     items.push({ g: 'Azioni', label: L('Guida'), sub: L('concetti, viste, legenda, problemi frequenti'), hint: 'F1', icon: '?', run: () => openHelp(VIEW_HELP[view] || 'start') }); // le schede in «Altro» del pannello essenziale e l'interruttore (mode.js)
@@ -36,9 +36,9 @@
       if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Terminale di Claude'), hint: 't', icon: '›', run: () => act('terminal', t.id, null, tp) });
       if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Differenze'), hint: 'd', icon: '±', run: () => act('diff', t.id, null, tp) });
       if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: revealLabel(), sub: t.worktree, icon: '▤', run: () => act('reveal', t.id, null, tp) });
-      if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Copia il percorso'), sub: t.worktree, icon: '⧉', run: () => act('copyPath', t.id, null, tp) });
+      if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Copia il percorso'), sub: t.worktree, icon: '', svg: ICON.copy, run: () => act('copyPath', t.id, null, tp) });
       if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Esegui i test'), icon: '⚗', run: () => act('runTests', t.id, null, tp) });
-      if (t.st === 'done' && !t.altState) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Unisci…'), icon: '⑃', run: () => act('merge', t.id, null, tp) });
+      if (t.st === 'done' && !t.altState) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Unisci…'), icon: '', svg: ICON.merge, run: () => act('merge', t.id, null, tp) });
       if (t.worktree && t.st !== 'merged') items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Aggiorna da {0}', t.base), sub: t.behind ? behindText(t.base, t.behind) : L('già aggiornata'), hint: 'u', icon: '↓', run: () => act('updateBase', t.id, null, tp) });
       if (t.live) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Diario dal vivo'), icon: '●', run: () => goTo({ dtab: 'live' }) });
       if (t.st === 'you') items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Rispondi alle domande'), icon: '?', run: () => goTo({ dtab: 'questions' }) });
@@ -125,6 +125,11 @@
     if (e.key === '/') return go(openPalette);
     if (view === 'focus' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) return go(() => { focusI += e.key === 'ArrowRight' ? 1 : -1; rerenderDetailOrMain(); });
     if (view === 'focus' && e.key === 'Escape') return go(() => goTo({ project: '*', view: 'home' }));
+    // Spazio su un pulsante (o una riga con ruolo di pulsante) lo preme, come in ogni pagina: la scorciatoia vale altrove
+    if (e.key === ' ' && e.target && (/^(BUTTON|A|SUMMARY)$/.test(e.target.tagName) || ['button', 'menuitem'].includes(e.target.getAttribute && e.target.getAttribute('role')))) {
+      if (!/^(BUTTON|A|SUMMARY)$/.test(e.target.tagName)) { e.preventDefault(); e.target.click(); }
+      return;
+    }
     if (e.key === ' ' && view !== 'focus') return go(openFocus);
     if (e.key === '?') return go(helpKeys);
     if (e.key === 'n') return go(() => { if (!p && projects().length) selProject = projects()[0].repo; newStudio(); });

@@ -242,7 +242,8 @@ function toSuites(picks) {
 // ---------- verifica ----------
 // Segni che il comando non esiste o non trova il programma: allora è sbagliato, non «test rossi».
 const MISSING = /command not found|is not recognized as an internal or external command|non è riconosciuto come comando|No module named pytest|No module named ['"]?\w+|Missing script|missing script|could not determine executable to run|npm ERR! code E404|ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL|ERR_PNPM_NO_SCRIPT|Command ".*" not found|No such file or directory|cannot find the path|Impossibile trovare il percorso|ENOENT|No rule to make target|Could not find a version|Unknown command|is not a valid command|not installed|not found in PATH|can't open file|Cannot find module/i;
-const NO_TESTS = /no tests ran|collected 0 items|No test files found|No tests found|0 tests? collected/i;
+// node --test senza file di test: la riga del riepilogo «# tests 0» (TAP) o «ℹ tests 0» (spec)
+const NO_TESTS = /no tests ran|collected 0 items|No test files found|No tests found|0 tests? collected|^[ \t]*(?:#|ℹ)[ \t]*tests[ \t]+0[ \t\r]*$/im;
 
 // Prova il comando nella cartella principale, senza cambiare il progetto: prima il comando che elenca i test (se il
 // programma ne ha uno), altrimenti una corsa vera breve. run(dir, command, { timeoutMs }) → { code, ok, tail, ms, timedOut? }
@@ -326,4 +327,4 @@ function scanCached(root, { ttlMs = 120000, force = false } = {}) {
   return cands;
 }
 
-module.exports = { mergeSuggestions, scan, scanCached, candidatesIn, decide, toSuites, suiteName, verify, autoConfigure, workspaceGlobs, monorepoKind, packageManager, runnerOf, describe, HIGH, MISSING, _reset() { cache.clear(); } };
+module.exports = { mergeSuggestions, scan, scanCached, candidatesIn, decide, toSuites, suiteName, verify, autoConfigure, workspaceGlobs, monorepoKind, packageManager, runnerOf, describe, HIGH, MISSING, NO_TESTS, _reset() { cache.clear(); } };

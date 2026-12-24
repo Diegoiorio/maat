@@ -25,8 +25,8 @@
   function nowPanel(ps) {
     const rows = [];
     for (const p of ps) {
-      for (const t of p.tasks) if ((t.st === 'run' || t.idleMin) && t.alive) rows.push({ p, t, L: t.live, title: t.title, sub: L(PHASES[t.at]), go: `data-go-task="${t.id}"` });
-      for (const d of p.drafts || []) if (d.st === 'run') rows.push({ p, L: d.live, title: dtitle(d), sub: L('Specifica'), go: `data-go-draft="${d.id}"` });
+      for (const t of p.tasks) if ((t.st === 'run' || t.idleMin) && t.alive) rows.push({ p, t, L: t.live, title: t.title, sub: L(PHASES[t.at]), go: `data-go-task="${esc(t.id)}"` });
+      for (const d of p.drafts || []) if (d.st === 'run') rows.push({ p, L: d.live, title: dtitle(d), sub: L('Specifica'), go: `data-go-draft="${esc(d.id)}"` });
     }
     const totTok = ps.reduce((n, p) => n + p.tasks.reduce((m, t) => m + (t.live ? t.live.tokens.total : 0), 0) + (p.drafts || []).reduce((m, d) => m + (d.live ? d.live.tokens.total : 0), 0), 0);
     if (!rows.length) return `<div class="panel now"><h2 class="hx">${L('Adesso')}</h2><div class="calm">${L('Nessuna sessione di Claude al lavoro.')}</div></div>`;
@@ -34,7 +34,7 @@
       ${rows.map(r => `<div class="nrow ${r.t && r.t.idleMin ? 'idle' : ''}" ${r.go} data-project="${esc(r.p.repo)}">
         <span class="pulse ${r.L && Date.now() - r.L.lastAt < 90000 ? 'on' : ''} ${r.t && r.t.idleMin ? 'red' : ''}"></span>
         <div class="grow"><div class="nh"><b class="ell">${esc(r.title)}</b><span class="faint small">· ${esc(r.p.name)} · ${esc(r.sub)}</span>${r.t ? `<span class="grow"></span>${pbarT(r.t, 'sm')}<span class="pct">${pctT(r.t)}</span>` : ''}</div>
-          <div class="nl small ell">${r.t && r.t.idleMin ? `<button class="btn small" data-act="terminal" data-id="${r.t.id}"${tipAttr(L('Terminale'), L('Apre il terminale di VS Code dove lavora Claude per questa task.'))}>${L('Terminale')}</button> <span class="c-red">${L('⚠ Nessuna attività da {0} min: guarda il terminale', r.t.idleMin)}</span>` : r.L ? `${liveLine(r.L)} <span class="faint">· ${agoS(r.L.lastAt)}</span>${r.L.contextPct >= 85 ? ` <span class="c-amber"${tipAttr(L('Contesto quasi pieno'), L('{0}% della finestra. Claude Code sta per compattare la conversazione e può perdere dettagli del piano.', r.L.contextPct))}>${L('· contesto {0}%', r.L.contextPct)}</span>` : ''}` : `<span class="muted">${esc(r.t ? (r.t.now || r.t.state) : L('Claude legge e prepara'))}</span>`}</div></div></div>`).join('')}</div>`;
+          <div class="nl small ell">${r.t && r.t.idleMin ? `<button class="btn small" data-act="terminal" data-id="${esc(r.t.id)}"${tipAttr(L('Terminale'), L('Apre il terminale di VS Code dove lavora Claude per questa task.'))}>${L('Terminale')}</button> <span class="c-red">${L('⚠ Nessuna attività da {0} min: guarda il terminale', r.t.idleMin)}</span>` : r.L ? `${liveLine(r.L)} <span class="faint">· ${agoS(r.L.lastAt)}</span>${r.L.contextPct >= 85 ? ` <span class="c-amber"${tipAttr(L('Contesto quasi pieno'), L('{0}% della finestra. Claude Code sta per compattare la conversazione e può perdere dettagli del piano.', r.L.contextPct))}>${L('· contesto {0}%', r.L.contextPct)}</span>` : ''}` : `<span class="muted">${esc(r.t ? (r.t.now || r.t.state) : L('Claude legge e prepara'))}</span>`}</div></div></div>`).join('')}</div>`;
   }
   function projectCard(p) {
     const act = active(p), by = s => act.filter(t => t.st === s).length;
@@ -58,7 +58,7 @@
     const t = it.task ? task(it.task) : null, d = it.draft ? draft(it.draft) : null;
     if (it.kind === 'question' && t) body = answerForm('task', t);
     else if (it.kind === 'dquestion' && d) body = answerForm('draft', d);
-    else if (it.kind === 'dready' && d) body = `<div class="md small-md fspec">${MD.render(d.spec || '')}</div><div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="draftToTask" data-id="${d.id}">${L('Crea worktree e avvia /maat:change →')}</button><button class="btn" data-act="draftMore" data-id="${d.id}">${L('Chiedi una modifica…')}</button></div>`;
+    else if (it.kind === 'dready' && d) body = `<div class="md small-md fspec">${MD.render(d.spec || '')}</div><div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="draftToTask" data-id="${esc(d.id)}">${L('Crea worktree e avvia /maat:change →')}</button><button class="btn" data-act="draftMore" data-id="${esc(d.id)}">${L('Chiedi una modifica…')}</button></div>`;
     else if (it.kind === 'choose' && t) body = compareView(it.p, t, true);
     else if (it.kind === 'merge' && t) {
       const sim = (it.p.sim || {})[t.id] || {}, last = ('lastTest' in t ? t.lastTest : (t.testRuns || []).slice(-1)[0]);
@@ -66,8 +66,8 @@
         <li class="${last && t.testState === 'fresh' ? (last.ok ? 'ok' : 'ko') : ''}">${last && t.testState === 'stale' ? `<span class="c-amber">${L('Test da rifare: il codice è cambiato dopo l\'ultima esecuzione ({0}, {1})', last.ok ? L('verdi') : L('rossi'), ago(last.at))}</span>` : last ? `${last.ok ? L('Test verdi su questo codice') : L('Test rossi su questo codice')}${last.passed != null ? ` · ${plural(last.passed, L('passato'), L('passati'))}` : ''} · ${ago(last.at)}` : L('Test non ancora eseguiti dal pannello')}</li>
         <li>${nFiles(t.files.filter(f => !f.planned).length)} · <span class="c-green">+${t.adds || 0}</span> <span class="c-red">−${t.dels || 0}</span>${(t.outOfPlan || []).length ? ` · <span class="c-amber">${L('{0} fuori dal piano: {1}', t.outOfPlan.length, t.outOfPlan.map(esc).join(', '))}</span>` : ''}</li></ul>
         ${t.summary ? `<div class="md small-md">${MD.render(t.summary)}</div>` : ''}
-        <div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="merge" data-id="${t.id}">${L('Unisci…')}</button><button class="btn" data-act="diff" data-id="${t.id}">${L('Differenze')}</button></div>`;
-    } else body = `<div class="muted" style="margin-bottom:12px">${esc(it.text)}</div><div class="btnrow"><button class="btn primary" ${it.act ? `data-act="${it.act}" data-id="${it.task}"` : `data-focus-open`}>${esc(it.btn)}</button></div>`;
+        <div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="merge" data-id="${esc(t.id)}">${L('Unisci…')}</button><button class="btn" data-act="diff" data-id="${esc(t.id)}">${L('Differenze')}</button></div>`;
+    } else body = `<div class="muted" style="margin-bottom:12px">${esc(it.text)}</div><div class="btnrow"><button class="btn primary" ${it.act ? `data-act="${it.act}" data-id="${esc(it.task)}"` : `data-focus-open`}>${esc(it.btn)}</button></div>`;
     return `<div class="focus">${dots}
       <div class="fhead"><span class="ikind k-${it.color}">${L(KIND_LABEL[it.kind])}</span><div class="grow"><h2>${esc(it.title)}</h2><div class="faint small">${esc(it.p.name)}${it.since ? ` · ${L('aspetta da {0}', dur(Date.now() - it.since))}` : ''}</div></div><span class="faint">${L('{0} di {1}', focusI + 1, items.length)}</span></div>
       <div class="fbody">${body}</div>
@@ -103,7 +103,7 @@
       const st = ds(t);
       const w = t.st === 'block' && t.waitingFor && task(t.waitingFor);
       const what = t.st === 'merged' ? L('unita {0}', ago(t.mergedAt)) : t.idleMin && t.st === 'run' ? L('ferma da {0} min', t.idleMin) : w ? L('aspetta «{0}»', w.title) : L(STLABEL[ds(t)]);
-      return `<div class="trow click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${st}"></span>${tchip(t)}<span class="grow ell"><b>${esc((t.alts || []).length ? t.title.replace(/ · proposta \d+$/, '') : t.title)}</b>${altNum(p, t)}${many ? ` <span class="faint small">· ${esc(p.name)}</span>` : ''}</span><span class="muted small tst ell" title="${esc(what)}">${esc(what)}</span><span class="muted small tph">${t.st === 'merged' ? '' : esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`;
+      return `<div class="trow click" data-task="${esc(t.id)}" data-project="${esc(p.repo)}"><span class="dot s-${st}"></span>${tchip(t)}<span class="grow ell"><b>${esc((t.alts || []).length ? t.title.replace(/ · proposta \d+$/, '') : t.title)}</b>${altNum(p, t)}${many ? ` <span class="faint small">· ${esc(p.name)}</span>` : ''}</span><span class="muted small tst ell" title="${esc(what)}">${esc(what)}</span><span class="muted small tph">${t.st === 'merged' ? '' : esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`;
     };
     return `${chips}<div class="panel" style="margin-top:12px">${list.length ? list.map(row).join('') : `<div class="muted">${L('Nessuna task {0}.', esc(L((TFILTERS.find(x => x[0] === tasksFilter) || [, ''])[1]).toLowerCase()))}${tasksFilter === 'active' && ps.length ? ` ${L('Scrivi cosa vuoi in una specifica: diventa una task.')} <button class="btn small primary" data-act="newSpec">${L('+ Nuova specifica')}</button>` : ''}</div>`}</div>`;
   }

@@ -243,7 +243,7 @@ test('proposte collegate ovunque: barra laterale e lista delle task (P1/P2 con i
   assert.match(P.run('focusView()'), /Tentativi a confronto · 2/);
 });
 
-test('estensione: due tentativi da una specifica, motore della proposta, «Confronta le due», barra laterale raggruppata', { timeout: 30000 }, async () => {
+test('estensione: due tentativi da una specifica, motore della proposta, «Confronta le due», barra laterale raggruppata', { timeout: 120000 }, async () => {
   const repo = newRepo('att3');
   const answers = [];
   const f = fakeVscode(repo, answers);

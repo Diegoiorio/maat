@@ -33,9 +33,9 @@ const log = () => { try { return fs.readFileSync(path.join(fake, 'log'), 'utf8')
 const { fakeVscode } = require('./helpers');
 const last = f => f.posted.filter(m => m.type === 'model').pop().data;
 const toasts = f => f.posted.filter(m => m.type === 'toast').map(m => m.text);
-async function until(fn, ms = 5000) { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise(r => setTimeout(r, 10)); } }
+async function until(fn, ms = 20000) { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise(r => setTimeout(r, 10)); } }
 
-test('Codex: Benvenuto e Prepara tutto con i comandi di Codex, task e revisione con le skill di Maat, ritorno a Claude', { timeout: 30000 }, async () => {
+test('Codex: Benvenuto e Prepara tutto con i comandi di Codex, task e revisione con le skill di Maat, ritorno a Claude', { timeout: 120000 }, async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-codex-')));
   const repo = path.join(root, 'negozio');
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);

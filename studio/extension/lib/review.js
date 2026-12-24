@@ -89,6 +89,24 @@ async function confirm(repo, taskId, token, { how = 'terminal', now = Date.now()
   });
   return n;
 }
+// Finché l'invio è aperto (per esempio la scelta della sessione di Codex), il segno «in consegna» si rinnova: non scade
+// dopo LEASE_MS sotto un invio ancora vivo. Si scade solo se la finestra si chiude a metà. Restituisce lo stop.
+function hold(repo, taskId, token, { every = Number(process.env.MAAT_STUDIO_LEASE_RENEW_MS) || LEASE_MS / 4 } = {}) {
+  let busy = false;
+  const timer = setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      S.updateJson(await reviewFile(repo, taskId), { comments: [] }, d => {
+        let n = 0; const now = Date.now();
+        for (const c of listOf(d)) if (c.sending === token && !c.sent) { c.sendingAt = now; n++; }
+        return n > 0;
+      });
+    } catch { /* al prossimo giro */ } finally { busy = false; }
+  }, every);
+  if (timer.unref) timer.unref();
+  return () => clearInterval(timer);
+}
 async function release(repo, taskId, token) {
   S.updateJson(await reviewFile(repo, taskId), { comments: [] }, d => {
     let n = 0;
@@ -183,4 +201,4 @@ function prDescription(t, p = {}) {
   return out.join('\n');
 }
 
-module.exports = { reviewFile, comments, addComment, removeComment, claim, confirm, release, leased, LEASE_MS, attach, compose, writeMessage, sendLine, prDescription, clipCode, where };
+module.exports = { reviewFile, comments, addComment, removeComment, claim, confirm, release, hold, leased, LEASE_MS, attach, compose, writeMessage, sendLine, prDescription, clipCode, where };

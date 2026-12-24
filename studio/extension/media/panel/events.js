@@ -47,7 +47,7 @@
     if (e.key === 'Enter' && e.target.dataset && e.target.dataset.say) { e.preventDefault(); saySend(e.target.dataset.say); }
   });
   function saySend(id) {
-    const el = document.querySelector(`[data-say="${id}"]`); if (!el || !el.value.trim()) return;
+    const el = document.querySelector(`[data-say="${(typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(id)) : String(id).replace(/["\\]/g, '\\$&')}"]`); if (!el || !el.value.trim()) return;
     act('say', id, { text: el.value }, projOfTask(id).repo); el.value = '';
   }
   function sendForm(key) {

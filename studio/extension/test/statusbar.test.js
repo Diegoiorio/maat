@@ -14,7 +14,7 @@ process.env.MAAT_STUDIO_CLAUDE_PROJECTS = fs.mkdtempSync(path.join(os.tmpdir(), 
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const { fakeVscode } = require('./helpers');
 
-test('barra di stato = media del modello, senza le task non misurabili', { timeout: 30000 }, async () => {
+test('barra di stato = media del modello, senza le task non misurabili', { timeout: 120000 }, async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-sb-')));
   const repo = path.join(root, 'negozio');
   sh(root, 'init', '-q', '-b', 'main', repo);

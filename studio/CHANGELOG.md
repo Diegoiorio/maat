@@ -3,6 +3,44 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.17.2
+
+A reliability release from a full audit: no new features.
+
+### Fixed
+- **Restore points.** If the point before a turn cannot be saved, Maat Studio asks «Retry», «Continue without a point»
+  or «Cancel»; Cancel starts no turn (no terminal, no message, no resume). This applies to starting and resuming an
+  agent, messages, review comments, tests to fix, conflicts, «Tell Claude» and `/maat:review`. Messages typed directly
+  in a Claude Code terminal get their point from a synchronous `UserPromptSubmit` hook before Claude reads them (run by
+  VS Code's own runtime, no extra install); with Codex, which has no such hook, the limit is stated in the Guide.
+  Going back to a point is refused while the task is starting or resuming, also from another window.
+- **Going back safely.** A folder that still holds ignored files or a nested repository is no longer deleted when a
+  point restores a file in its place. «Undo the update» is all-or-nothing: if the files cannot go back, the branch
+  returns to the update instead of mixing the two. Removing a task also removes its review snapshots.
+- **Second opinion.** Windows hooks read their input as UTF-8, so prompts and paths with accents are no longer
+  garbled. A new review no longer removes the copy of one still running in another window. When the noted Codex
+  session no longer exists you can start a new one or pick one, and the comments stay pending. The «delivering» mark is
+  renewed while sending is still open. Reviewer copies, snapshots and state are cleaned up with the task.
+- **Merges and conflicts.** File names with accents, symbols or quotes are read as they are (`-z`) in simulated merges,
+  conflict foresight, update from main, the task's file list, targeted tests and line counts. «Merge all» skips, with
+  the reason, fix tasks still waiting for their origin task and merges the ready ones after them; a fix task whose
+  origin was merged and then reverted is not merged on its own. Removing a task whose folder is already gone works.
+- **Tests and commands.** On Linux and macOS a test run that times out stops its whole process group, so «Fix
+  everything» no longer hangs. TAP summaries are counted correctly, and `node --test` with no test files is no longer
+  «tests pass». A relative folder starting with `-` becomes `./-app` in sh; `^` is an escape only in cmd.exe.
+- **Conflict scheduler.** A request arriving during a run now respects the minimum interval instead of restarting at
+  once (the cause of the intermittent macOS CI failure «too early for another run»).
+- **Panel.** Space presses the focused button; Tab stays inside dialogs; the «Other» menu works with the arrow keys,
+  Home, End and Esc. History entries are shown in the current language. Quoted titles are never translated. Task ids
+  are always escaped in HTML attributes and in CSS selectors. The merge and copy icons are drawn in SVG (some fonts
+  showed empty squares).
+
+### Tests and CI
+- New regression tests for rollback, process timeouts, merge ordering and the scheduler (with a fake clock); the
+  editor-marks test waits for the computation to finish instead of a fixed pause.
+- The macOS job now counts: a failure there fails the workflow (a runner that never starts is reported as a warning).
+  Tests also run on Node 22 and 24.
+
 ## 0.17.1
 
 A reliability release: no new features.

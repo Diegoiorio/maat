@@ -32,8 +32,8 @@ function panel(opts = {}) {
   const doc = new Proxy({}, { get: (t, k) => {
     if (k === 'addEventListener') return (type, fn) => { (on[type] = on[type] || []).push(fn); };
     if (k === 'getElementById') return id => (ids[id] = ids[id] || el({}, { id }));
-    if (k === 'querySelector') return () => null;
-    if (k === 'querySelectorAll') return () => [];
+    if (k === 'querySelector') return sel => (opts.qs ? opts.qs(sel) : null);
+    if (k === 'querySelectorAll') return sel => (opts.qsa ? opts.qsa(sel) : []);
     if (k === 'createElement') return () => el();
     if (k === 'body') return body;
     if (k === 'activeElement') return state.active;
@@ -110,6 +110,132 @@ test('striscia dell\'attenzione: conti per gruppo uguali a «Da fare per te» e 
   // niente che aspetti te: nessuna striscia
   P.model({ ...D, projects: [{ ...D.projects[0], drafts: [], tasks: [T('a', 'run')] }] });
   assert.strictEqual(P.run("attnStrip('/r/negozio')"), '');
+});
+
+test('striscia dell\'attenzione: una cartella con le virgolette nel nome non rompe l\'attributo del gruppo', () => {
+  const P = panel();
+  const D = fixture();
+  const repo = '/r/il "negozio" & co';
+  D.projects[0].repo = repo;
+  for (const t of D.projects[0].tasks) t.worktree = `${repo}/.wt/${t.id}`;
+  P.model(D);
+  const html = P.run(`attnStrip(${JSON.stringify(repo)})`);
+  // il valore dell'attributo, letto come lo legge il browser, è di nuovo «<cartella>|<gruppo>»
+  const vals = [...html.matchAll(/data-attn="([^"]*)"/g)].map(m => m[1].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
+  assert.ok(vals.length >= 4, html);
+  for (const v of vals) assert.match(v, /^\/r\/il "negozio" & co\|(answer|tests|merge|stop)$/, v);
+});
+
+test('tasti rapidi: Spazio su un pulsante lo preme, non apre «Una alla volta»; altrove sì', () => {
+  const P = panel();
+  const D = fixture();
+  // le domande come arrivano dall'estensione (lib/questions.js): sempre con l'elenco delle scelte
+  for (const x of [...D.projects[0].tasks, ...D.projects[0].drafts]) for (const q of x.questions || []) q.options = q.options || [];
+  P.model(D);
+  P.run("selProject = '/r/negozio'; selTask = null; view = 'overview'; render()");
+  // un <button> col fuoco: il tasto resta al browser (che preme il pulsante)
+  const b = P.key(' ', { tagName: 'BUTTON', getAttribute: () => null });
+  assert.strictEqual(P.run('view'), 'overview');
+  assert.ok(!b.prevented, 'il browser deve poter premere il pulsante');
+  // una riga con ruolo di pulsante (barra laterale, schede): Spazio la preme, come Invio
+  let clicked = 0;
+  const r = P.key(' ', { tagName: 'DIV', getAttribute: k => (k === 'role' ? 'button' : null), click: () => { clicked++; } });
+  assert.strictEqual(clicked, 1);
+  assert.ok(r.prevented);
+  assert.strictEqual(P.run('view'), 'overview');
+  // senza niente col fuoco: la scorciatoia di sempre
+  P.key(' ');
+  assert.strictEqual(P.run('view'), 'focus');
+});
+
+test('Guida chiusa con Esc e riaperta da un altro pulsante: alla chiusura il fuoco torna al nuovo pulsante', () => {
+  const P = panel();
+  P.model(fixture());
+  P.body.contains = () => true;
+  let focused = '';
+  const btn = name => el({ help: 'start' }, { focus: () => { focused = name; } });
+  P.state.active = btn('primo');
+  P.run("openHelp('start')");
+  P.key('Escape'); // events.js: chiude la finestra
+  assert.strictEqual(P.ids.modal.innerHTML, '');
+  P.state.active = btn('secondo');
+  P.run("openHelp('legend')");
+  P.run('closeHelp()');
+  assert.strictEqual(focused, 'secondo');
+});
+
+test('finestre: Tab e Maiusc+Tab girano dentro la finestra aperta (Guida, Ctrl+K, conferme)', () => {
+  const P = panel();
+  P.model(fixture());
+  let focused = '';
+  const f = name => el({}, { focus: () => { focused = name; P.state.active = items[name]; }, offsetParent: {} });
+  const items = { a: f('a'), b: f('b'), c: f('c') };
+  P.run("openHelp('start')");
+  P.ids.modal.querySelectorAll = () => [items.a, items.b, items.c];
+  const tab = (shift, at) => { P.state.active = at; const ev = { key: 'Tab', shiftKey: shift, target: at || { tagName: 'BODY' } }; P.fire('keydown', ev); return ev; };
+  let ev = tab(false, items.c);
+  assert.strictEqual(focused, 'a', 'dall\'ultimo, Tab torna al primo');
+  assert.ok(ev.prevented);
+  focused = ''; ev = tab(true, items.a);
+  assert.strictEqual(focused, 'c', 'dal primo, Maiusc+Tab va all\'ultimo');
+  focused = ''; ev = tab(false, items.a);
+  assert.strictEqual(focused, '', 'in mezzo il Tab resta al browser');
+  assert.ok(!ev.prevented);
+  focused = ''; tab(false, el({}));
+  assert.strictEqual(focused, 'a', 'fuoco fuori dalla finestra: rientra');
+  // finestra chiusa: il Tab è libero
+  P.ids.modal.innerHTML = '';
+  focused = ''; ev = tab(false, items.c);
+  assert.strictEqual(focused, '');
+  assert.ok(!ev.prevented);
+});
+
+test('menu «Altro»: frecce su e giù, Home e Fine scorrono le voci; Esc lo chiude e rimette il fuoco al pulsante', () => {
+  let focused = '';
+  const mk = name => el({}, { focus: () => { focused = name; P.state.active = M[name]; } });
+  const M = { x: mk('x'), y: mk('y'), z: mk('z'), btn: mk('btn') };
+  const P = panel({ qsa: sel => (/menuitem/.test(sel) ? [M.x, M.y, M.z] : []), qs: sel => (sel === '[data-more="tabs"]' ? M.btn : null) });
+  P.model({ ...fixture(), panelMode: 'essential' });
+  P.run("selProject = '/r/negozio'; view = 'overview'; render()");
+  P.click({ more: 'tabs' });
+  assert.strictEqual(P.run('moreOpen'), 'tabs');
+  P.state.active = M.btn;
+  let ev = P.key('ArrowDown', M.btn);
+  assert.strictEqual(focused, 'x'); assert.ok(ev.prevented);
+  P.key('ArrowDown', M.x); assert.strictEqual(focused, 'y');
+  P.key('ArrowUp', M.y); assert.strictEqual(focused, 'x');
+  P.key('ArrowUp', M.x); assert.strictEqual(focused, 'z', 'dal primo, su va all\'ultimo');
+  P.key('Home', M.z); assert.strictEqual(focused, 'x');
+  P.key('End', M.x); assert.strictEqual(focused, 'z');
+  P.key('Escape', M.z);
+  assert.strictEqual(P.run('moreOpen'), null);
+  assert.strictEqual(focused, 'btn', 'il fuoco torna al pulsante «Altro»');
+});
+
+test('id con le virgolette: negli attributi HTML sempre con l\'escape', () => {
+  const P = panel();
+  const D = fixture();
+  const bad = 'q"z\'w<v>';
+  const t = D.projects[0].tasks.find(x => x.id === 'c'); t.id = bad;
+  D.projects[0].tasks.find(x => x.id === 'b').id = bad + 'b';
+  D.projects[0].drafts[0].id = bad + 'd';
+  for (const x of [...D.projects[0].tasks, ...D.projects[0].drafts]) for (const q of x.questions || []) q.options = q.options || [];
+  for (const x of D.projects[0].tasks) { x.phaseTimes = x.phaseTimes || []; x.events = x.events || []; x.commits = x.commits || []; }
+  D.projects[0].events = [{ at: Date.now(), type: 'created', task: bad, title: 'x', text: 'y' }, { at: Date.now(), type: 'spec', draft: bad + 'd', title: 'x', text: 'y' }];
+  P.model(D);
+  const html = [];
+  const views = [['*', 'home'], ['*', 'inbox'], ['*', 'tasks'], ['/r/negozio', 'overview'], ['/r/negozio', 'specs'], ['/r/negozio', 'flow'], ['/r/negozio', 'merge'], ['/r/negozio', 'board'], ['/r/negozio', 'activity']];
+  for (const [p, v] of views) for (const st of [null, bad, bad + 'b']) {
+    P.run(`selProject = ${JSON.stringify(p)}; view = ${JSON.stringify(v)}; selTask = ${JSON.stringify(st)}; render()`);
+    html.push(P.ids.main.innerHTML, P.ids.detail.innerHTML, P.ids.side.innerHTML);
+    for (const tab of ['summary', 'questions', 'timeline', 'history', 'compare']) { P.run(`dtab = '${tab}'; document.getElementById('detail').__force = true; render()`); html.push(P.ids.detail.innerHTML); }
+  }
+  P.run("awayFrom = Date.now() - 3600000; awayTo = Date.now(); selProject = '*'; view = 'home'; render()");
+  html.push(P.ids.main.innerHTML);
+  const all = html.join('\n');
+  assert.ok(all.includes('q&quot;z&#39;w&lt;v&gt;'), 'l\'id compare (con l\'escape)');
+  const raw = all.split('\n').filter(l => l.includes('q"z')).map(l => l.slice(Math.max(0, l.indexOf('q"z') - 80), l.indexOf('q"z') + 20));
+  assert.deepStrictEqual(raw.slice(0, 5), []);
 });
 
 test('lavagna: le task nelle colonne giuste, unite solo le recenti, schede con colore, fase, test e token', () => {

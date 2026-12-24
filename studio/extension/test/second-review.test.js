@@ -594,6 +594,86 @@ test('due finestre: la revisione avviata in un\'altra finestra ancora aperta non
   } finally { try { other.kill(); } catch { /* già finito */ } }
 });
 
+test('due finestre: una revisione nuova non toglie la copia di quella in corso in un\'altra finestra ancora aperta', async () => {
+  const { repo } = repoWith({ 'a.js': 'uno\n' });
+  fs.writeFileSync(path.join(repo, 'a.js'), 'UNO\n');
+  const t = { id: 'tx', title: 'X', worktree: repo, base: 'main', st: 'run' };
+  class UE extends Error {}
+  const r = await SR.prepare(repo, t, { engine: 'claude', UserError: UE });
+  const other = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+  try {
+    await SR.setState(repo, 'tx', { ...(await SR.getState(repo, 'tx')), pid: other.pid, at: Date.now() - 60000 }); // avviata altrove
+    await assert.rejects(SR.prepare(repo, t, { engine: 'claude', UserError: UE }), e => e instanceof UE && /già in corso in un'altra finestra/.test(e.message));
+    assert.ok(fs.existsSync(r.cwd), 'la copia su cui lavora il revisore dell\'altra finestra resta');
+    const st = await SR.getState(repo, 'tx');
+    assert.strictEqual(st.id, r.id, 'e la sua revisione resta quella in corso');
+    assert.strictEqual(st.state, 'running');
+    // il suo risultato si importa ancora
+    fs.writeFileSync(path.join(r.cwd, ...SR.outRel(r.id).split('/')), good([]));
+    const h = SR.host({ vscode: {}, post: () => {}, refresh: async () => {}, alive: () => null, log: () => {} });
+    await h.poll({ repo, tasks: [t] });
+    assert.strictEqual((await SR.getState(repo, 'tx')).state, 'done');
+  } finally { try { other.kill(); } catch { /* già finito */ } }
+});
+
+test('task tolta, scartata o unita: copia del revisore, voce del worktree, ref e stato si puliscono; revisore aperto qui: prima si chiude il terminale', async () => {
+  const { repo } = repoWith({ 'a.js': 'uno\n' });
+  fs.writeFileSync(path.join(repo, 'a.js'), 'UNO\n');
+  class UE extends Error {}
+  const wts = () => sh(repo, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).length;
+  const toasts = [];
+  let open = null;
+  const h = SR.host({ vscode: {}, post: m => toasts.push(m.text), refresh: async () => {}, alive: k => (open && open.key === k ? open : null), findTask: () => ({}), log: () => {} });
+  // 1. tolta (non c'è più fra le task), nessun revisore aperto
+  const t = { id: 'tg', title: 'X', worktree: repo, base: 'main', st: 'run' };
+  const r = await SR.prepare(repo, t, { engine: 'claude', UserError: UE });
+  assert.strictEqual(wts(), 2);
+  await h.poll({ repo, tasks: [] });
+  assert.ok(!fs.existsSync(r.cwd), 'la copia tolta');
+  assert.strictEqual(wts(), 1, 'e la sua voce fra i worktree');
+  assert.strictEqual(sh(repo, 'for-each-ref', 'refs/maat-studio/reviews/'), '', 'i ref tolti');
+  assert.strictEqual(await SR.getState(repo, 'tg'), null, 'lo stato tolto');
+  // 2. tolta con il revisore ancora aperto in questa finestra: si chiude il terminale, la pulizia alla chiusura
+  const r2 = await SR.prepare(repo, t, { engine: 'claude', UserError: UE });
+  let disposed = 0;
+  open = { key: SR.termKey('tg'), dispose: () => { disposed++; } };
+  await h.poll({ repo, tasks: [] });
+  assert.strictEqual(disposed, 1, 'il terminale del revisore si chiude');
+  assert.ok(fs.existsSync(r2.cwd), 'la copia resta finché il terminale non è chiuso');
+  open = null;
+  await h.closed(SR.termKey('tg'));
+  assert.ok(!fs.existsSync(r2.cwd));
+  assert.strictEqual(wts(), 1);
+  assert.strictEqual(sh(repo, 'for-each-ref', 'refs/maat-studio/reviews/'), '');
+  assert.strictEqual(await SR.getState(repo, 'tg'), null);
+  // 3. in corso in un'altra finestra ancora aperta: la pulisce quella
+  const r3 = await SR.prepare(repo, t, { engine: 'claude', UserError: UE });
+  const other = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+  try {
+    await SR.setState(repo, 'tg', { ...(await SR.getState(repo, 'tg')), pid: other.pid });
+    await h.poll({ repo, tasks: [] });
+    assert.ok(fs.existsSync(r3.cwd), 'non si toglie la copia di un revisore che lavora altrove');
+  } finally { other.kill(); await new Promise(res => other.once('exit', res)); }
+  await h.poll({ repo, tasks: [] });
+  assert.ok(!fs.existsSync(r3.cwd), 'finestra chiusa: si pulisce');
+  assert.strictEqual(await SR.getState(repo, 'tg'), null);
+  // 4. unita durante la revisione: lo si dice, poi si pulisce
+  const r4 = await SR.prepare(repo, t, { engine: 'claude', UserError: UE });
+  await h.poll({ repo, tasks: [{ ...t, merged: true, st: 'merged' }] });
+  assert.ok(toasts.some(x => /unita o tolta durante la revisione/.test(x)), toasts.join(' | '));
+  assert.ok(!fs.existsSync(r4.cwd));
+  assert.strictEqual(wts(), 1);
+  assert.strictEqual(sh(repo, 'for-each-ref', 'refs/maat-studio/reviews/'), '');
+  assert.strictEqual(await SR.getState(repo, 'tg'), null);
+});
+
+test('brief di un diff tagliato: il comando per il resto del diff ha il commit vero, non il segnaposto', () => {
+  const b = SR.brief({ id: 'v1', title: 'C', request: 'r', spec: '', base: 'main', branch: 'b', truncated: true, from: 'abc1234' });
+  assert.match(b, /per il resto usa git diff abc1234 HEAD\)/);
+  assert.ok(!b.includes('${'), 'nessun segnaposto non sostituito');
+  assert.match(SR.brief({ id: 'v1', title: 'C', request: 'r', spec: '', base: 'main', branch: 'b', truncated: true }), /git diff main HEAD\)/, 'senza punto di partenza: il ramo base');
+});
+
 test('dati di prima: revisione senza stato rivisto e rilievi senza origine restano come sono, senza errori', async () => {
   const { repo } = repoWith({ 'a.js': 'uno\ndue\n' });
   const t = { id: 'to', title: 'X', worktree: repo, base: 'main', st: 'run' };

@@ -25,6 +25,18 @@ test('toIt: frasi note (anche con le parti variabili) in italiano; sconosciute u
   } finally { I.setLang('en'); }
 });
 
+test('toIt: una parte fra virgolette (il titolo di una task, un nome) resta com\'è, anche se è una frase nota', () => {
+  I._reset();
+  I.setLang('it');
+  try {
+    // «Settings» e «Done» sono titoli scritti dall'utente: non diventano «Impostazioni» e «Fatta»
+    assert.strictEqual(I.toIt('Waiting for «Settings» to be merged'), 'Aspetta che sia unita «Settings»');
+    assert.strictEqual(I.toIt('waiting for “Done”'), I.L('aspetta «{0}»', 'Done'));
+    // senza virgolette la parte variabile si traduce ancora (il nome della fase)
+    assert.strictEqual(I.toIt('Estimated from the phase Plan'), 'Stima dalla fase Piano');
+  } finally { I.setLang('en'); }
+});
+
 const ROOT = path.join(__dirname, '..');
 const any = () => new Proxy(function () {}, {
   get: (t, k) => (k === Symbol.toPrimitive ? () => '' : k === 'then' ? undefined : any()),

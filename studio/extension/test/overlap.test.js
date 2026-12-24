@@ -66,6 +66,10 @@ test('file in comune: avviso al primo cambio vero, non per quelli solo previsti,
     await until(() => sent().some(x => /^Nota da Maat Studio/.test(x)));
     const term = f.terminals.find(t => t.creationOptions.name === 'Maat · Spedizione');
     assert.ok(term.sent.some(x => /^Nota da Maat Studio: anche la task «(Coupon|IVA)»/.test(x)), `avviso nel terminale: ${JSON.stringify(term.sent)}`);
+    // l'avviso apre un turno dell'agente: prima, come per ogni messaggio dal pannello, il punto di ripristino del turno
+    const cp = (await require('../lib/checkpoints').list(sped.worktree, sped.id))[0];
+    assert.ok(cp && cp.reason === 'say' && /^Nota da Maat Studio/.test(cp.label), `punto del turno prima dell'avviso: ${JSON.stringify(cp)}`);
+    assert.strictEqual(sh(sped.worktree, 'show', `${cp.commit}:cart.js`), 'spedizione', 'con i file di quel momento');
   } finally {
     for (const x of subs) { try { x.dispose(); } catch { /* finto */ } }
     Module._load = orig;

@@ -35,7 +35,7 @@
     });
     if (!items.length) return `<div class="muted small">${L('Ancora niente.')}</div>`;
     return `<ul class="feed">${items.map(x => {
-      const open = x.file && x.kind === 'edit' && taskId ? ` data-act="openFile" data-id="${taskId}" data-arg="${esc(x.file)}"` : '';
+      const open = x.file && x.kind === 'edit' && taskId ? ` data-act="openFile" data-id="${esc(taskId)}" data-arg="${esc(x.file)}"` : '';
       const tip = x.cmd ? tipAttr(L('Comando'), '', x.cmd) : x.kind === 'edit' && taskId ? tipAttr(L('Confronto'), L('Apre {0} accanto alla versione del ramo principale.', x.file)) : '';
       return `<li class="k-${x.kind} ${open ? 'click' : ''}"${open}${tip}><span class="ft"${x.at ? ` title="${new Date(x.at).toLocaleTimeString('it-IT')}"` : ''}>${x.at ? new Date(x.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : ''}</span><span class="fi c-${FEED_COL[x.kind] || 'faint'}">${FEED_ICON[x.kind] || '·'}</span><div class="grow">${x.kind === 'say' || x.kind === 'you' ? `<span class="${x.kind === 'you' ? 'c-amber' : ''}">${esc(x.text)}</span>` : `<span class="muted">${esc(x.verb)}</span> <span class="${x.file ? 'mono' : ''}">${esc(x.text)}</span>`}</div></li>`;
     }).join('')}</ul>`;
@@ -44,7 +44,7 @@
     const LV = t.live;
     if (!LV) return `<div class="muted">${L('Nessuna sessione di Claude trovata per questa task. Compare quando Claude parte nel suo worktree.')}</div>`;
     const todos = LV.todos && LV.todos.length ? `<div class="sec"><h2 class="hx">${L('Il piano di Claude · {0} di {1}', LV.todos.filter(x => x.done).length, LV.todos.length)}</h2><ul class="todo">${LV.todos.map(x => `<li class="${x.done ? 'on' : ''} ${x.now ? 'now' : ''}"><span class="cbx">${x.done ? '✓' : x.now ? '▸' : ''}</span>${esc(x.text)}</li>`).join('')}</ul></div>` : '';
-    const edited = LV.edited.length ? `<div class="sec"><h2 class="hx">${L('File toccati in questa sessione · {0}', LV.edited.length)}</h2><div class="chips">${LV.edited.map(f => `<button class="chip btnchip mono" data-act="openFile" data-id="${t.id}" data-arg="${esc(f)}">${esc(f)}</button>`).join('')}</div></div>` : '';
+    const edited = LV.edited.length ? `<div class="sec"><h2 class="hx">${L('File toccati in questa sessione · {0}', LV.edited.length)}</h2><div class="chips">${LV.edited.map(f => `<button class="chip btnchip mono" data-act="openFile" data-id="${esc(t.id)}" data-arg="${esc(f)}">${esc(f)}</button>`).join('')}</div></div>` : '';
     return `${liveChips(LV, t.idleMin)}${LV.lastSay ? `<div class="lastsay"><span class="faint small">${L('Claude ha scritto')}</span><div class="md small-md">${MD.render(LV.lastSay)}</div></div>` : ''}${todos}
       <div class="sec"><h2 class="hx">${L('Diario dal vivo')}${LV.partial ? ` <span class="faint small">· ${L('sessione lunga: solo la parte recente')}</span>` : ''}</h2>${feedList(LV, t.id, 40, LV.lastSay)}</div>${edited}
       <div class="faint small" style="margin-top:10px">${L('Letto dal trascritto locale di Claude Code, sessione {0}. Niente esce dal computer.', `<span class="mono">${esc(LV.id.slice(0, 8))}</span>`)}</div>`;

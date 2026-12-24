@@ -42,6 +42,7 @@ const AFH = require('./lib/autofix-host'); // «Sistema tutto automaticamente» 
 const PV = require('./lib/preview-detect'); // indirizzo dell'anteprima riconosciuto dal progetto
 const Q = require('./media/specq');
 const QN = require('./lib/questions');
+const SHQ = require('./lib/shq'); // percorsi fra apostrofi negli script degli agganci
 const I = require('./media/i18n');
 const L = I.L, LE = I.LE, LK = I.LK;
 // Lingua dell'interfaccia: inglese (predefinita) o italiano, dall'impostazione maatStudio.language.
@@ -143,7 +144,9 @@ async function warnOverlaps(p) {
         } else if (b2 === B_TELL) {
           const term = alive(newer.id);
           if (!term) { vscode.window.showInformationMessage(L('La sessione di «{0}» è chiusa: riprendila per avvisare Claude.', newer.title)); return; }
-          term.sendText(`Nota da Maat Studio: anche la task «${older.title}» (ramo ${older.branch}) sta modificando ${files}. Tieni le modifiche a questi file piccole e mirate, così l'unione resta semplice.`, true);
+          const note = `Nota da Maat Studio: anche la task «${older.title}» (ramo ${older.branch}) sta modificando ${files}. Tieni le modifiche a questi file piccole e mirate, così l'unione resta semplice.`;
+          if ((await TLH.checkpointBefore(newer, 'say', note)) === false) return; // il punto del turno, prima dell'invio
+          term.sendText(note, true);
           await S.logEvent(p.repo, { type: 'answer', task: newer.id, title: newer.title, ...LE('Avvisato: file in comune con «{0}»', older.title) });
         } else if (b2 === B_MERGES) await refresh({ select: { project: p.repo, view: 'merge' } });
       } catch (e) { vscode.window.showErrorMessage(e.message); }
@@ -337,9 +340,15 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null } 
       return null;
     }
   }
-  if (t.worktree) await TLH.checkpointBefore(t, resume ? 'resume' : 'start', say || (resume ? '' : t.title)); // punto di ripristino del turno
+  // un turno che parte (avvio, o ripresa con un messaggio): il segno prima del punto, così un ritorno a un punto (anche
+  // da un'altra finestra) non riscrive i file finché lo stato non dice che il turno è finito (lib/checkpoints.js)
+  const turn = !!t.worktree && (!resume || !!say);
+  if (turn) await CP.markAgent(t.worktree, t.id, true, { turn });
+  const unmark = () => { if (turn && !alive(t.id)) CP.markAgent(t.worktree, t.id, false); };
+  // punto di ripristino del turno; non riuscito e «Annulla»: nessun turno (né terminale né ripresa)
+  if (t.worktree && (await TLH.checkpointBefore(t, resume ? 'resume' : 'start', say || (resume ? '' : t.title))) === false) { unmark(); if (settle) settle(null); return null; }
   const again = alive(t.id); // aperto nel frattempo (per esempio dall'elenco dei terminali)
-  if (again) { again.show(); if (settle) settle(null); return again; }
+  if (again) { if (turn) CP.markAgent(t.worktree, t.id, true); again.show(); if (settle) settle(null); return again; }
   if (id === 'codex' && !resume && t.worktree) CX.markStart(CX.taskStore(t.worktree));
   const args = resume ? N.resumeArgs(id, say, id === 'codex' ? cxId : sid) : [...(sid ? ['--session-id', sid] : []), ...N.taskArgs(id, A.claudeArgs(t))];
   // Agganci (interfaccia pubblica di Claude Code, invece dei dettagli interni): per ogni task con Claude, all'avvio
@@ -351,7 +360,7 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null } 
   const pre = !nat ? [] : id === 'codex' ? ['-c', `notify=${JSON.stringify(nat.notify)}`] : ['--settings', nat.settings];
   const term = openTerminal(t.id, `${t.mode === 'free' ? N.engine(id).short : 'Maat'} · ${t.title}${id !== currentEngine() ? ` (${N.engine(id).label})` : ''}`, t.worktree, [...pre, ...args], nat ? { MAAT_STUDIO_WT: t.worktree } : {}, agentExe(id), { color: TC.taskColor(t.id).ansi });
   // il segno «agente aperto» per le altre finestre: un ritorno a un punto non parte mentre lavora (lib/checkpoints.js)
-  if (t.worktree) { agentMarks.set(t.id, t.worktree); CP.markAgent(t.worktree, t.id, true); }
+  if (t.worktree) { agentMarks.set(t.id, t.worktree); CP.markAgent(t.worktree, t.id, true, { turn }); }
   if (settle) settle(say && resume ? term : null);
   return term;
 }
@@ -365,6 +374,8 @@ function taskMode() { return vscode.workspace.getConfiguration('maatStudio').get
 // Claude Code passa l'evento su stdin (secondo argomento «hook»: si legge); Codex aggiunge un argomento JSON e stdin
 // non va letto, altrimenti lo script resterebbe ad aspettare.
 const NATIVE_WAIT = 'Ha finito il turno: rivedi, chiedi altro o segna la task come fatta';
+const CP_HOOK = path.join(__dirname, 'lib', 'cp-hook.js');
+const psq = s => `'${String(s).replace(/'/g, "''")}'`; // fra apostrofi di PowerShell: niente si espande
 function nativeHooks({ native = true } = {}) {
   const dir = process.env.MAAT_STUDIO_NATIVE_DIR || path.join(require('os').tmpdir(), 'maat-studio-nativo');
   fs.mkdirSync(dir, { recursive: true });
@@ -375,10 +386,14 @@ function nativeHooks({ native = true } = {}) {
       'param([string]$state, [string]$how)',
       '$wt = $env:MAAT_STUDIO_WT; if (-not $wt) { exit 0 }',
       'if ($state -eq "session" -or $state -eq "activity" -or $state -eq "prompt") {',
-      '  $raw = [Console]::In.ReadToEnd(); $s = Join-Path (Join-Path $wt ".maat") "studio"; New-Item -ItemType Directory -Force -Path $s | Out-Null',
+      // l'evento arriva in UTF-8: si leggono i byte (Console.In userebbe la codifica della console, 850 o 1252)
+      '  $ms = New-Object System.IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($ms); $raw = (New-Object System.Text.UTF8Encoding($false)).GetString($ms.ToArray()); $s = Join-Path (Join-Path $wt ".maat") "studio"; New-Item -ItemType Directory -Force -Path $s | Out-Null',
       '  if ($state -eq "session" -or $state -eq "prompt") { $o = $raw; $g = Join-Path $s ($state + ".json") }',
       '  else { $tool = ""; try { $tool = [string](($raw | ConvertFrom-Json).tool_name) } catch {}; $o = \'{"at":\' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + \',"tool":"\' + ($tool -replace "[^\\w.:-]", "") + \'"}\'; $g = Join-Path $s "activity.json" }',
       '  [System.IO.File]::WriteAllText($g + ".tmp", $o, (New-Object System.Text.UTF8Encoding($false))); Move-Item -LiteralPath ($g + ".tmp") -Destination $g -Force',
+      // il punto di ripristino del messaggio, prima che Claude lo legga (lib/cp-hook.js, con il programma di VS Code come node).
+      // Sempre come file di script: con ELECTRON_RUN_AS_NODE=1 Code.exe esegue un file, ma «-e codice» esce con 1.
+      `  if ($state -eq "prompt") { $env:ELECTRON_RUN_AS_NODE = "1"; try { & ${psq(process.execPath)} ${psq(CP_HOOK)} *> $null } catch {} }`,
       // all'avvio (non alla ripresa) la nota sulle domande, se la task la ha: Claude Code aggiunge l'uscita al contesto
       '  $q = Join-Path $s "questions-note.md"; if ($state -eq "session" -and $raw -notmatch \'"source"\\s*:\\s*"resume"\' -and (Test-Path -LiteralPath $q)) { $b = [System.IO.File]::ReadAllBytes($q); $w = [Console]::OpenStandardOutput(); $w.Write($b, 0, $b.Length); $w.Flush() }',
       '  exit 0',
@@ -404,6 +419,9 @@ function nativeHooks({ native = true } = {}) {
       '  s="$MAAT_STUDIO_WT/.maat/studio"; mkdir -p "$s"',
       '  if [ "$1" = session ] || [ "$1" = prompt ]; then cat > "$s/$1.json.tmp" && mv -f "$s/$1.json.tmp" "$s/$1.json"',
       '    if [ "$1" = session ] && [ -f "$s/questions-note.md" ] && ! grep -q \'"source" *: *"resume"\' "$s/session.json"; then cat "$s/questions-note.md"; fi',
+      // il punto di ripristino del messaggio, prima che Claude lo legga (lib/cp-hook.js, con il programma di VS Code come node).
+      // Sempre come file di script, mai con -e: con ELECTRON_RUN_AS_NODE=1 l'eseguibile di VS Code esegue un file, «-e» no.
+      `    if [ "$1" = prompt ]; then ELECTRON_RUN_AS_NODE=1 ${SHQ.quote(process.execPath, 'linux')} ${SHQ.quote(CP_HOOK, 'linux')} </dev/null >/dev/null 2>&1; fi`,
       '  else t=$(cat | grep -o \'"tool_name" *: *"[A-Za-z0-9_.:-]*"\' | sed -n \'1s/.*"\\([^"]*\\)"$/\\1/p\'); printf \'{"at":%s000,"tool":"%s"}\\n\' "$(date +%s)" "$t" > "$s/activity.json.tmp" && mv -f "$s/activity.json.tmp" "$s/activity.json"; fi',
       '  exit 0',
       'fi',
@@ -1316,9 +1334,11 @@ async function mergeAll(repo, { tested = false, together = false } = {}) {
   const fresh = t => t.testState === 'fresh';
   // rosse solo se l'esito è di questo codice; quelle con test scaduti o mai eseguiti si possono verificare adesso
   const red = ready.filter(t => { const r = lastOf(t); return r && !r.ok && fresh(t); });
-  const go = ready.filter(t => !red.includes(t));
+  // correttive che aspettano una task d'origine non ancora unita (e non unita prima in questa sequenza): si saltano
+  const { go, waits } = M.skipWaiting(ready.filter(t => !red.includes(t)));
   const unver = hasTests(p) ? go.filter(t => !fresh(t) && t.worktree) : [];
-  if (!go.length) { vscode.window.showInformationMessage(red.length ? L('Le task pronte hanno i test rossi: nessuna da unire.') : L('Nessuna task pronta da unire.')); return; }
+  const waitLine = waits.length ? '\n\n' + L('Saltate perché aspettano un\'altra task: {0}.', waits.map(w => L('{0} (aspetta {1})', w.t.title, w.on.map(x => `«${x}»`).join(', '))).join(', ')) : '';
+  if (!go.length) { vscode.window.showInformationMessage((red.length ? L('Le task pronte hanno i test rossi: nessuna da unire.') : L('Nessuna task pronta da unire.')) + waitLine.replace(/^\n\n/, ' ')); return; }
   const lines = go.map((t, i) => { const r = lastOf(t); return `${i + 1}. ${t.title} · +${t.adds || 0} −${t.dels || 0}${r && fresh(t) ? L(' · test verdi') : r ? L(' · test da rifare (il codice è cambiato)') : L(' · test non eseguiti')}`; });
   // insieme: con più task da unire (e dei test), la prova insieme verde su questo codice (task, contenuto, ordine, ramo e
   // suite) è la condizione predefinita. Senza, i pulsanti sono solo «Prova insieme, poi unisci» e la deroga esplicita
@@ -1335,7 +1355,7 @@ async function mergeAll(repo, { tested = false, together = false } = {}) {
   const needLine = !needTogether ? '' : waived ? '\n\n' + L('DEROGA: unisci senza una prova insieme verde. Le regressioni che nascono solo dall\'unione non sono state cercate; la scelta resta nella cronologia.') : '\n\n' + L('Prima di unire più task serve la prova insieme verde: «{0}» la esegue (prima i test di ognuna da verificare). «{1}» unisce lo stesso, come deroga.', B_TOGETHER, B_WAIVE);
   const redLine = red.length ? '\n\n' + L('Saltate perché con i test rossi: {0}.', red.map(t => t.title).join(', ')) : '';
   const runLine = btns.includes(B_RUN) ? '\n\n' + L('«{0}»: prima i test di {1}; le rosse si saltano.', B_RUN, unver.length === 1 ? L('quella da verificare') : L('quelle {0} da verificare', unver.length)) : '';
-  const pick = await vscode.window.showWarningMessage(L('Unire {0} task in {1}, in quest\'ordine?', go.length, p.base), { modal: true, detail: `${lines.join('\n')}${togetherLine}${needLine}${redLine}${runLine}\n\n${L('Ogni unione è controllata e simulata subito prima; al primo problema mi fermo.')}` }, ...btns);
+  const pick = await vscode.window.showWarningMessage(L('Unire {0} task in {1}, in quest\'ordine?', go.length, p.base), { modal: true, detail: `${lines.join('\n')}${togetherLine}${needLine}${redLine}${waitLine}${runLine}\n\n${L('Ogni unione è controllata e simulata subito prima; al primo problema mi fermo.')}` }, ...btns);
   if (!pick) return;
   if (pick === B_WAIVE) return mergeAll(repo, { tested, together: 'waived' });
   if (pick === B_RUN) {
@@ -1516,7 +1536,7 @@ function findTask(projectRepo, id) {
   return p ? { p, t: p.tasks.find(t => t.id === id) } : { p: null, t: null };
 }
 function findProject(repo) { return model.projects.find(x => x.repo === repo) || null; }
-const TLH = TH.create({ vscode, post, busy, alive, out, findTask, baseScheme: BASE_SCHEME, UserError: A.UserError });
+const TLH = TH.create({ vscode, post, busy, alive, starting: id => launching.has(id), out, findTask, baseScheme: BASE_SCHEME, UserError: A.UserError });
 const RPH = RP.host({ vscode, post, baseScheme: BASE_SCHEME, UserError: A.UserError });
 const SRH = SRV.host({ vscode, post, refresh: o => refresh(o), openTerminal, alive, agentExe, ready: () => READY, maatFor, currentEngine, engLabel, findTask, CX, log: s => out.appendLine(s), UserError: A.UserError });
 const PRH = PRL.host({ vscode, post, busy, refresh: () => refresh(), out, UserError: A.UserError, isDirty: wt => A.isDirty(wt), description: (p, t) => RV.prDescription(t, p), setLinks: (repo, id, prs) => ghLinks.set(`${repo}|${id}`, { at: Date.now(), prs, published: true }) });
@@ -1829,7 +1849,7 @@ async function onMessage(m) {
     case 'answer': {
       const term = alive(t.id);
       if (!term) throw new A.UserError(L('Il terminale di Claude è chiuso: riprendi la task, poi rispondi.'));
-      await TLH.checkpointBefore(t, 'say', m.arg);
+      if ((await TLH.checkpointBefore(t, 'say', m.arg)) === false) return;
       term.show(); term.sendText(oneLine(m.arg), true);
       // La risposta è partita: la task torna al lavoro subito, senza aspettare che Claude riscriva lo stato.
       A.writeStatus(t.worktree, { ...(t.status || {}), state: 'running', note: 'Claude legge la tua risposta', questions: undefined, question: undefined, options: undefined });
@@ -1840,7 +1860,7 @@ async function onMessage(m) {
     case 'say': {
       const term = alive(t.id);
       if (!term) throw new A.UserError(L('Il terminale di Claude è chiuso: riprendi la task, poi riprova.'));
-      await TLH.checkpointBefore(t, 'say', a.text);
+      if ((await TLH.checkpointBefore(t, 'say', a.text)) === false) return;
       term.show(); term.sendText(oneLine(a.text), true);
       if (t.mode === 'free' && t.status && t.status.native) A.writeStatus(t.worktree, { step: 'code', state: 'running', note: 'Al lavoro sul tuo messaggio', native: true });
       await S.logEvent(p.repo, { type: 'answer', task: t.id, title: t.title, ...LE('Messaggio a Claude: {0}', oneLine(a.text)) });
@@ -1891,7 +1911,7 @@ async function onMessage(m) {
       const term = alive(t.id);
       const text = `Porta dentro questo ramo le modifiche di ${t.base} (git merge ${t.base}), risolvi i conflitti tenendo il comportamento di entrambe le parti, poi rifai i test.`;
       if (!term) throw new A.UserError(L('Il terminale di Claude è chiuso: riprendi la task, poi riprova.'));
-      await TLH.checkpointBefore(t, 'say', text);
+      if ((await TLH.checkpointBefore(t, 'say', text)) === false) return;
       term.show(); term.sendText(text, true);
       return;
     }
@@ -1908,7 +1928,7 @@ async function onMessage(m) {
       A.writeStatus(t.worktree, { ...(t.status || {}), step: 'review', state: 'running', note: 'Revisione indipendente in corso' });
       const term = await launchClaude(t, { resume: !terminals.get(t.id) });
       if (!term) return refresh();
-      await TLH.checkpointBefore(t, 'say', '/maat:review'); // terminale già aperto: il punto del turno (se appena aperto, è lo stesso)
+      if ((await TLH.checkpointBefore(t, 'say', '/maat:review')) === false) return refresh(); // terminale già aperto: il punto del turno (se appena aperto, è lo stesso)
       term.sendText(N.prompt(t.engine || currentEngine(), '/maat:review'), true);
       return refresh();
     }
@@ -2037,7 +2057,7 @@ async function sendAnswers(repo, a) {
   const rel = S.writeAnswers({ answersPath, statusPath, cwd, md });
   const line = `Ho risposto nel pannello di Maat Studio: leggi ${rel} e continua.`;
   const term = alive(key);
-  if (term) { if (a.target !== 'draft') await TLH.checkpointBefore(item, 'say', line); term.show(); term.sendText(line, true); }
+  if (term) { if (a.target !== 'draft' && (await TLH.checkpointBefore(item, 'say', line)) === false) return refresh(); term.show(); term.sendText(line, true); }
   // Sessione chiusa (VS Code riaperto, terminale chiuso): le risposte sono già nel file; Claude riparte e le legge.
   else if (a.target === 'draft') launchDraft(p, item, { resume: true, say: line });
   else await launchClaude(item, { resume: true, say: line });
@@ -2448,7 +2468,7 @@ async function runTests(p, t, only = null, { auto = false, force = false } = {})
     const onPick = async b => {
       if (b === B_ALL) return runTests(p, t, only, { auto, force: true }).catch(showError);
       if (b === B_OUT) out.show(true);
-      if (b === B_FIX) { const term = alive(t.id); if (term) { const text = `I test mirati (${targetedRed.targeted.command}) sono rossi: trova la causa, correggila e rifai i test.`; await TLH.checkpointBefore(t, 'say', text); term.show(); term.sendText(text, true); } }
+      if (b === B_FIX) { const term = alive(t.id); if (term) { const text = `I test mirati (${targetedRed.targeted.command}) sono rossi: trova la causa, correggila e rifai i test.`; if ((await TLH.checkpointBefore(t, 'say', text)) !== false) { term.show(); term.sendText(text, true); } } }
     };
     if (auto) notify('testsRed', `tests|${t.id}|${targetedRed.r.tree || ''}|mirati`, 'warn', msg, [B_ALL, B_OUT, B_FIX], onPick);
     else vscode.window.showWarningMessage(msg, B_ALL, B_OUT, B_FIX).then(onPick);
@@ -2503,7 +2523,7 @@ async function finishTests(p, t, results, { auto = false, multi = false, quiet =
   const B_OUT = L('Mostra l\'uscita'), B_FIX = L('Chiedi a Claude di correggere');
   const onRed = async b => {
     if (b === B_OUT) out.show(true);
-    if (b === B_FIX) { const term = alive(t.id); if (term) { const text = `I test (${bad.map(x => x.s.command).join(', ')}) sono rossi: trova la causa, correggila e rifai i test.`; await TLH.checkpointBefore(t, 'say', text); term.show(); term.sendText(text, true); } }
+    if (b === B_FIX) { const term = alive(t.id); if (term) { const text = `I test (${bad.map(x => x.s.command).join(', ')}) sono rossi: trova la causa, correggila e rifai i test.`; if ((await TLH.checkpointBefore(t, 'say', text)) !== false) { term.show(); term.sendText(text, true); } } }
   };
   const redMsg = multi ? L('Test rossi per «{0}»: {1}.', t.title, bad.map(x => x.s.name).join(', ')) : L('Test rossi per «{0}».', t.title);
   // i test partiti da soli avvisano come notifica (tipo «test rossi», una volta per codice provato); quelli chiesti da te
@@ -2619,7 +2639,7 @@ function deliverToAgent(t, line) {
     const end = (v, e) => { if (over) return; over = true; if (e) reject(e); else resolve(v); };
     (async () => {
       if (alive(t.id)) {
-        await TLH.checkpointBefore(t, 'say', line); // il punto di ripristino del turno, prima dell'invio
+        if ((await TLH.checkpointBefore(t, 'say', line)) === false) { end(null); return; } // il punto del turno, prima dell'invio; «Annulla»: non parte
         const term = alive(t.id);
         if (!term) { end(null); return; } // chiuso nel frattempo
         term.show(); term.sendText(line, true); end('terminal');
@@ -2629,6 +2649,14 @@ function deliverToAgent(t, line) {
         const B_NEW = L('Nuova sessione');
         Promise.resolve(vscode.window.showWarningMessage(L('La sessione di Claude Code di «{0}» non si trova più: i commenti restano da inviare. Avvia una nuova sessione, poi inviali di nuovo.', t.title), B_NEW))
           .then(b => (b === B_NEW ? launchClaude(t) : null)).catch(e => out.appendLine(e.message));
+        end(null);
+        return;
+      }
+      if (t.engine === 'codex' && t.worktree && CX.sessionGone(CX.taskStore(t.worktree))) {
+        const B_NEW = L('Nuova sessione'), B_PICK = L('Scegli la sessione');
+        Promise.resolve(vscode.window.showWarningMessage(L('La sessione di Codex di «{0}» non si trova più: i commenti restano da inviare. Avvia una nuova sessione o scegline una, poi inviali di nuovo.', t.title), B_NEW, B_PICK))
+          .then(b => (b === B_NEW ? launchClaude(t) : b === B_PICK ? chooseCodexSession(`«${t.title}»`, t.worktree, { store: CX.taskStore(t.worktree) }, { resume: () => launchClaude(t, { resume: true }), fresh: () => launchClaude(t) }) : null))
+          .catch(e => out.appendLine(e.message));
         end(null);
         return;
       }
@@ -2645,17 +2673,22 @@ async function reviewSend(p, t) {
   const { token, list } = await RV.claim(p.repo, t.id);
   if (!list.length) { post({ type: 'toast', text: L('Nessun commento da inviare') }); return refresh(); }
   let rel = null, how = null;
+  const stop = RV.hold(p.repo, t.id, token); // «in consegna» finché l'invio è aperto (anche una scelta lunga)
   try {
     rel = RV.writeMessage(t.worktree, RV.compose(list, { title: t.title, base: t.base }));
     how = await deliverToAgent(t, RV.sendLine(list.length, rel));
-  } catch (e) { how = null; await RV.release(p.repo, t.id, token); dropMessage(t, rel); throw e; }
+  } catch (e) { how = null; await RV.release(p.repo, t.id, token); dropMessage(t, rel); throw e; } finally { stop(); }
   if (!how) {
     await RV.release(p.repo, t.id, token);
     dropMessage(t, rel);
     post({ type: 'toast', text: L('Commenti non inviati: restano da inviare.') });
     return refresh();
   }
-  await RV.confirm(p.repo, t.id, token, { how });
+  if (!(await RV.confirm(p.repo, t.id, token, { how }))) {
+    // la riga è arrivata, ma i commenti li aveva già presi un altro invio: non si dice «consegnati» da qui
+    post({ type: 'toast', text: L('La riga è arrivata all\'agente, ma i commenti li aveva già presi un altro invio: controlla che non li riceva due volte.'), ms: 9000 });
+    return refresh();
+  }
   if (t.mode === 'free' && t.status && t.status.native) A.writeStatus(t.worktree, { step: 'code', state: 'running', note: 'Al lavoro sui commenti di revisione', native: true });
   await S.logEvent(p.repo, { type: 'answer', task: t.id, title: t.title, ...LE('Commenti di revisione consegnati al terminale dell\'agente: {0}', list.length) });
   post({ type: 'toast', text: list.length === 1 ? L('Commento consegnato al terminale dell\'agente') : L('{0} commenti consegnati al terminale dell\'agente', list.length) });
@@ -2967,4 +3000,4 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate, _voice: { writeVoiceFiles, micArgs, hookOutput } };
+module.exports = { activate, deactivate, _voice: { writeVoiceFiles, micArgs, hookOutput }, _hooks: { nativeHooks } };

@@ -262,6 +262,19 @@ function mergeOrder(tasks) {
   return out;
 }
 
+// «Unisci tutte»: fra le task da unire (in ordine), le correttive che non si possono ancora unire perché una task
+// d'origine non è unita e non viene unita prima nella stessa sequenza (o è eliminata, o annullata). Restituisce
+// { go, waits: [{ t, on: [titoli] }] }. Stessa regola nel pannello (media/panel/flow.js, readyN).
+function skipWaiting(list) {
+  const ahead = new Set(), go = [], waits = [];
+  for (const t of list) {
+    const on = (t.mergeAfterPending || []).filter(s => !(s.state === 'open' && ahead.has(s.id)));
+    if (on.length) { waits.push({ t, on: on.map(s => s.title) }); continue; }
+    go.push(t); ahead.add(t.id);
+  }
+  return { go, waits };
+}
+
 // Snapshot del worktree (commit + modifiche non committate) in un commit temporaneo, senza toccare l'indice vero.
 async function snapshotCommit(t) {
   const os = require('os');
@@ -449,6 +462,8 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     t.recordText = null;
     if (record) { try { t.recordText = fs.readFileSync(record, 'utf8').slice(0, 30000); } catch { /* sparito */ } }
     t.waitingForTitle = waitingFor ? (reg.tasks.find(x => x.id === waitingFor) || {}).title : null;
+    // correttive (actions.mergeCheck): le task d'origine non ancora unite. state: open (da unire), gone (eliminata), reverted
+    t.mergeAfterPending = (Array.isArray(r.mergeAfter) ? r.mergeAfter : []).map(a => { const s = reg.tasks.find(x => x.id === a.id); return !s ? { id: a.id, title: a.title || a.id, state: 'gone' } : !s.merged ? { id: s.id, title: s.title, state: 'open' } : s.reverted ? { id: s.id, title: s.title, state: 'reverted' } : null; }).filter(Boolean);
     t.startError = r.startError || null;
     t.state = stateText(t);
     t.percent = percent(t);
@@ -587,6 +602,6 @@ function predictOverlap(request, tasks) {
 }
 
 module.exports = {
-  STEPS, loadRegistry, saveRegistry, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder,
+  STEPS, loadRegistry, saveRegistry, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder, skipWaiting,
   simulate, snapshotCommit, collectProject, taskTestState, suitesNow, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, doneAt, outOfPlan,
 };

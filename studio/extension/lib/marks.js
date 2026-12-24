@@ -359,6 +359,8 @@ function createMarks(vscode, opts) {
   return {
     update: () => schedule(),
     now: () => recompute(), // per i test: subito, senza attesa
+    // Per i test: si risolve quando non resta né un calcolo in attesa né uno in corso (niente pause a tempo fisso).
+    async idle() { while (timer || running) { if (running) await running.catch(() => {}); else await new Promise(r => setTimeout(r, 20)); } },
     dispose() { if (timer) clearTimeout(timer); for (const s of subs) try { s.dispose(); } catch { /* già chiuso */ } for (const t of types.values()) try { t.dispose(); } catch { /* già chiuso */ } },
     engine, hover, lenses, _state: state, _painted: painted,
   };

@@ -11,8 +11,9 @@ const ROOT = path.join(__dirname, '..');
 const FILES = ['extension.js', 'media/specq.js', 'media/attn.js', 'media/away.js', 'media/day.js',
   ...fs.readdirSync(path.join(ROOT, 'media', 'panel')).filter(f => f.endsWith('.js')).map(f => `media/panel/${f}`)];
 // emoji fuori dal piano di base (U+1F000…), selettore di variante emoji, e quelli del piano di base che i font
-// mostrano solo come emoji a colori
-const RISKY = /[\u{1F000}-\u{1FFFF}\uFE0F\u23E9-\u23FA\u2705\u274C\u274E\u26A1\u2B50\u2B55]/u;
+// mostrano solo come emoji a colori; e i simboli rari che molti font non hanno (⑃ U+2443, ⧉ U+29C9: quadratini in
+// Chrome su Linux con i font di VS Code)
+const RISKY = /[\u{1F000}-\u{1FFFF}\uFE0F\u23E9-\u23FA\u2705\u274C\u274E\u26A1\u2B50\u2B55\u2443\u29C9]/u;
 // i testi dentro L('…') e i commenti non sono icone
 const strip = src => src
   .replace(/\b(?:L|LE|LK)\(\s*(['"`])(?:\\.|(?!\1)[\s\S])*?\1/g, 'L(\'\'')

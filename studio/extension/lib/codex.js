@@ -153,6 +153,17 @@ function findSession(cwd, { contains = null, store = null } = {}) {
   } catch { return null; }
 }
 
+// La sessione annotata per una task non c'è più (file annotato sparito, e non si ritrova per id): riprenderla
+// fallirebbe nel terminale, dopo. Solo quando lo si può dire: senza la cartella delle sessioni non si giudica.
+function sessionGone(store) {
+  try {
+    const kept = store && readStore(store);
+    if (!kept || !kept.id || !kept.file || fs.existsSync(kept.file)) return false;
+    fs.readdirSync(sessionsRoot());
+    return !recentFiles(true).some(({ f }) => meta(f).id === kept.id);
+  } catch { return false; }
+}
+
 // Il primo messaggio dell'utente in una sessione (per riconoscerla in un elenco), dall'inizio del file.
 function firstAsk(f) {
   for (const l of head(f).split('\n').slice(0, 400)) {
@@ -311,4 +322,4 @@ function read(cwd, opts = {}) {
 
 function _reset() { cache.clear(); metas.clear(); listing = { at: 0, root: null, files: [] }; }
 
-module.exports = { read, findSession, candidates, firstAsk, markStart, annotate, readStore, taskStore, sessionsRoot, samePath, _reset };
+module.exports = { read, findSession, sessionGone, candidates, firstAsk, markStart, annotate, readStore, taskStore, sessionsRoot, samePath, _reset };
