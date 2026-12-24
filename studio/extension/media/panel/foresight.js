@@ -42,7 +42,7 @@
     };
     const head = bad.length ? `<span class="c-red">${esc(bad.length === 1 ? L('1 coppia litigherà') : L('{0} coppie litigheranno', bad.length))}</span>` : wait.length && !good.length ? `<span class="faint">${esc(L('Provo le coppie in sottofondo…'))}</span>` : `<span class="c-green">${esc(L('Nessun conflitto previsto'))}</span>`;
     const rows = [...bad, ...err, ...wait, ...good];
-    return `<div class="panel cpanel${bad.length ? ' has-bad' : ''}" style="margin-top:14px"><h4>${L('Conflitti visti in anticipo')} <span class="qi"${help}>?</span> <span class="small" style="font-weight:400">· ${head}</span></h4>${rows.map(row).join('')}${conflictOrder(p)}${full ? '' : bad.length ? `<div class="btnrow" style="margin-top:6px"><button class="link small" data-goview="merge">${L('Vedi nella scheda Unioni')} →</button></div>` : ''}</div>`;
+    return `<div class="panel cpanel${bad.length ? ' has-bad' : ''}" style="margin-top:14px"><h2 class="hx">${L('Conflitti visti in anticipo')} <span class="qi"${help}>?</span> <span class="small" style="font-weight:400">· ${head}</span></h2>${rows.map(row).join('')}${conflictOrder(p)}${full ? '' : bad.length ? `<div class="btnrow" style="margin-top:6px"><button class="link small" data-goview="merge">${L('Vedi nella scheda Unioni')} →</button></div>` : ''}</div>`;
   }
   // Una riga breve per il riquadro dei file in comune della task: con «o» si litiga o no.
   function pairShort(p, a, b) {

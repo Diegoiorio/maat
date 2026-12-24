@@ -83,7 +83,7 @@
 .btn { transition: border-color .15s, background .15s, filter .15s; }
 .irow, .mini.click, .trow.click, .nav, .row { transition: background .12s, border-color .12s; }
 .empty { animation: ux-in .25s ease-out; }
-.empty h2 { letter-spacing: -.01em; }
+.empty h2:not(.hx) { letter-spacing: -.01em; }
 #toast { box-shadow: 0 6px 20px rgba(0,0,0,.3); }
 
 @media (max-width: 1250px) { .board { grid-template-columns: repeat(5, minmax(150px, 1fr)); } }

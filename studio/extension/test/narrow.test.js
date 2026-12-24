@@ -1,0 +1,145 @@
+'use strict';
+require('./lang-it');
+// Pannello stretto (accanto all'editor): la barra laterale diventa un selettore in alto che apre l'elenco, il dettaglio
+// della task copre la vista con «← Indietro»; il CSS ha le stesse soglie del codice e bersagli da almeno 28 px.
+// Più il riquadro dell'errore nel pannello, con i pulsanti di correzione.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..');
+const any = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : k === 'then' ? undefined : any()), apply: () => any(), construct: () => any(), set: () => true });
+function el(attrs = {}) {
+  const cls = new Set();
+  const o = {
+    dataset: attrs, tagName: 'DIV', innerHTML: '', textContent: '', style: {},
+    classList: { add: (...c) => c.forEach(x => cls.add(x)), remove: (...c) => c.forEach(x => cls.delete(x)), toggle: (c, on) => { if (on === undefined ? !cls.has(c) : on) cls.add(c); else cls.delete(c); }, contains: c => cls.has(c) },
+    querySelector: () => null, querySelectorAll: () => [], appendChild(c) { return c; }, setAttribute() {}, getAttribute: () => null, hasAttribute: () => false, contains: () => false, focus() {}, remove() {}, click() {},
+  };
+  const px = new Proxy(o, { get: (t, k) => (k in t ? t[k] : typeof k === 'symbol' ? undefined : any()) });
+  o.closest = sel => { const m = /^\[data-([a-z-]+)\]$/.exec(sel); if (!m) return null; const k = m[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase()); return k in attrs ? px : null; };
+  return px;
+}
+function panel(width) {
+  const on = {}, ids = {}, win = {};
+  const doc = new Proxy({}, { get: (t, k) => {
+    if (k === 'addEventListener') return (type, fn) => { (on[type] = on[type] || []).push(fn); };
+    if (k === 'getElementById') return id => (ids[id] = ids[id] || el({}));
+    if (k === 'querySelector') return () => null;
+    if (k === 'querySelectorAll') return () => [];
+    if (k === 'createElement') return () => el();
+    if (k === 'activeElement') return null;
+    if (k === 'hidden') return false;
+    return any();
+  } });
+  const ctx = vm.createContext({ document: doc, addEventListener: (type, fn) => { (win[type] = win[type] || []).push(fn); }, requestAnimationFrame: () => 0, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, console, innerWidth: width, innerHeight: 800 });
+  ctx.window = vm.runInContext('globalThis', ctx);
+  const src = fs.readFileSync(path.join(ROOT, 'extension.js'), 'utf8');
+  for (const m of src.matchAll(/<script [^>]*src="\$\{u\('([^']+)'\)\}"><\/script>/g)) vm.runInContext(fs.readFileSync(path.join(ROOT, 'media', m[1]), 'utf8'), ctx, { filename: m[1] });
+  vm.runInContext("window.MaatI18n.setLang('it')", ctx);
+  const run = expr => { const v = vm.runInContext(expr, ctx); return v && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v; };
+  const fire = (type, ev) => (on[type] || []).forEach(fn => fn({ preventDefault() {}, stopPropagation() {}, ...ev }));
+  return {
+    run, ids, ctx,
+    sent: () => run('window.__sent || []'),
+    click: attrs => fire('click', { target: el(attrs) }),
+    key: key => fire('keydown', { key, target: { tagName: 'BODY' } }),
+    msg: m => win.message.forEach(fn => fn({ data: m })),
+    model: d => win.message.forEach(fn => fn({ data: { type: 'model', data: d } })),
+  };
+}
+const T = (id, st, x = {}) => ({ id, title: `Task ${id}`, st, at: 1, percent: 40, files: [], testRuns: [], todo: [], state: '', phase: [], questions: [], worktree: `/r/negozio/.wt/${id}`, branch: `maat/${id}`, ...x });
+const fixture = () => ({ setup: { lang: 'it', ready: true }, tourDone: true, projects: [{ repo: '/r/negozio', name: 'negozio', base: 'main', percent: 40, links: [], events: [], env: [], order: [], drafts: [], sim: {}, tasks: [T('a', 'run'), T('b', 'you', { questions: [{ id: 'q', text: 'Quale?', options: [] }] })] }] });
+const app = P => P.ids.app;
+
+test('pannello stretto: «← Indietro» chiude il dettaglio a tutto schermo; sceglierla di nuovo lo riapre; Esc lo chiude', () => {
+  const P = panel(360);
+  P.model(fixture());
+  P.run("selProject = '/r/negozio'; view = 'flow'; selTask = 'a'; render()");
+  assert.match(P.ids.detail.innerHTML, /data-detail-back/, 'il dettaglio ha «← Indietro» in cima');
+  assert.ok(app(P).classList.contains('detail-on'));
+  P.click({ detailBack: '' });
+  assert.strictEqual(P.ids.detail.innerHTML, '', 'dettaglio chiuso');
+  assert.ok(!app(P).classList.contains('detail-on'));
+  assert.ok(app(P).classList.contains('nodetail'));
+  assert.strictEqual(P.run('selTask'), 'a', 'la task resta scelta (tasti m, r)');
+  P.run('render()');
+  assert.strictEqual(P.ids.detail.innerHTML, '', 'il Flusso non la riapre da solo');
+  P.click({ task: 'a', project: '/r/negozio' });
+  assert.match(P.ids.detail.innerHTML, /data-detail-back/, 'scegliere la stessa task la riapre');
+  P.key('Escape');
+  assert.strictEqual(P.ids.detail.innerHTML, '', 'Esc la chiude');
+  P.click({ act: 'select', id: 'b' });
+  assert.match(P.ids.detail.innerHTML, /Task b/);
+});
+
+test('pannello largo: nessun selettore attivo né chiusura del dettaglio; il dettaglio resta accanto', () => {
+  const P = panel(1280);
+  P.model(fixture());
+  P.run("selProject = '/r/negozio'; view = 'flow'; selTask = 'a'; render()");
+  P.click({ detailBack: '' }); // il pulsante esiste solo nel CSS stretto: anche se arrivasse un clic, niente cambia
+  assert.match(P.ids.detail.innerHTML, /Task a/);
+  P.click({ sidetoggle: '' });
+  assert.ok(!app(P).classList.contains('side-open'), 'oltre i 760 px non c\'è un elenco da aprire');
+});
+
+test('pannello stretto: il selettore in alto dice dove sei e apre l\'elenco; una voce lo chiude e porta lì', () => {
+  const P = panel(480);
+  P.model(fixture());
+  P.run("selProject = '/r/negozio'; view = 'overview'; selTask = null; render()");
+  const head = P.ids.head.innerHTML;
+  assert.match(head, /class="nsel" data-sidetoggle aria-expanded="false"[^]*<b class="ell">negozio<\/b> <span class="badge amber">1<\/span>/, 'nome del progetto e cose da fare');
+  P.click({ sidetoggle: '' });
+  assert.ok(app(P).classList.contains('side-open'));
+  assert.match(P.ids.head.innerHTML, /aria-expanded="true"/);
+  P.click({ nav: 'inbox' });
+  assert.ok(!app(P).classList.contains('side-open'), 'la voce chiude l\'elenco');
+  assert.strictEqual(P.run('view'), 'inbox');
+  P.click({ sidetoggle: '' });
+  P.click({ sideScrim: '' });
+  assert.ok(!app(P).classList.contains('side-open'), 'un clic fuori lo chiude');
+  P.click({ sidetoggle: '' });
+  P.key('Escape');
+  assert.ok(!app(P).classList.contains('side-open'), 'Esc lo chiude');
+});
+
+test('CSS del pannello stretto: soglie uguali al codice, nessuno scorrimento orizzontale della pagina, bersagli da 28 px', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'media', 'panel-narrow.css'), 'utf8');
+  const js = fs.readFileSync(path.join(ROOT, 'media', 'panel', 'narrow.js'), 'utf8');
+  const side = /NARROW_SIDE = (\d+)/.exec(js)[1], det = /NARROW_DETAIL = (\d+)/.exec(js)[1];
+  assert.match(css, new RegExp(`@media \\(max-width: ${side}px\\) \\{[^]*?\\.app, \\.app\\.nodetail \\{ grid-template-columns: minmax\\(0, 1fr\\); \\}`), 'una colonna sola');
+  assert.match(css, new RegExp(`@media \\(max-width: ${det}px\\) \\{[^]*?\\.detail \\{ position: fixed;`), 'il dettaglio copre la vista');
+  assert.match(css, /\.app\.side-open \.side \{ display: block;/);
+  assert.match(css, /container-type: inline-size/, 'i blocchi seguono la larghezza della vista');
+  assert.match(css, /\.btn, \.btn\.small, \.nav, \.row, \.tabs button, \.dtabs button[^{]*\{ min-height: 28px; \}/);
+  assert.match(css, /\.cmpv \{ overflow-x: auto; \}/, 'il confronto scorre dentro il suo riquadro');
+  // e la webview lo carica, dopo gli altri fogli di stile
+  const ext = fs.readFileSync(path.join(ROOT, 'extension.js'), 'utf8');
+  assert.match(ext, /panel-ux\.css'\)\}"><link rel="stylesheet" href="\$\{u\('panel-narrow\.css'\)\}">/);
+});
+
+test('errore nel pannello: il riquadro con i pulsanti; un clic chiede la correzione all\'estensione; Chiudi lo toglie', () => {
+  const P = panel(1280);
+  P.model(fixture());
+  P.run("selProject = '/r/negozio'; view = 'overview'; selTask = null; render()");
+  P.msg({ type: 'fixable', text: 'La task non esiste più', cause: 'Il pannello mostrava uno stato vecchio: aggiornalo.', actions: [{ id: 'refresh', label: 'Aggiorna il pannello' }], project: '/r/negozio', id: 'x' });
+  const html = P.ids.main.innerHTML;
+  assert.match(html, /class="fixbox" role="alert"/);
+  assert.match(html, /<b>La task non esiste più<\/b><div class="muted small">Il pannello mostrava uno stato vecchio/);
+  assert.match(html, /data-fix="refresh" data-project="\/r\/negozio" data-task-id="x">Aggiorna il pannello/);
+  P.click({ fix: 'refresh', project: '/r/negozio', taskId: 'x' });
+  assert.deepStrictEqual(P.sent().filter(m => m.action === 'fix').map(m => [m.project, m.arg]), [['/r/negozio', { id: 'refresh', task: 'x' }]]);
+  assert.doesNotMatch(P.ids.main.innerHTML, /fixbox/, 'scelta la correzione, il riquadro va via');
+  P.msg({ type: 'fixable', text: 'Altro errore', actions: [] });
+  assert.match(P.ids.main.innerHTML, /Altro errore/);
+  P.click({ fixClose: '' });
+  assert.doesNotMatch(P.ids.main.innerHTML, /fixbox/);
+  // un progetto che non si legge: la causa e le azioni al posto della vista vuota
+  const D = fixture();
+  D.projects[0] = { ...D.projects[0], tasks: [], error: 'fatal: boom', errorFix: { code: 'branch-gone', cause: 'Il ramo non c\'è più', actions: [{ id: 'retry', label: 'Riprova' }] } };
+  P.model(D);
+  const ov = P.run('overviewView(projects()[0])');
+  assert.match(ov, /Non riesco a leggere il progetto[^]*fatal: boom[^]*data-fix="retry"/);
+});

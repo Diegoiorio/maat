@@ -88,7 +88,7 @@
     const both = n === 2 && open.length === 2 ? `<button class="btn small cboth" data-act="cmpBoth" data-id="${group[0].id}" data-arg="${group[1].id}"${tipAttr(L('Confronta le due'), L('I file in cui le due proposte differiscono fra loro, nella vista confronto di VS Code: proposta 1 a sinistra, proposta 2 a destra.'))}>⇄ ${L('Confronta le due')}</button>` : '';
     const engs = [...new Set(group.map(x => x.engine).filter(Boolean))];
     const vs = engs.length > 1 ? `<span class="cvs">${group.map(x => esc(ENGINE_LABEL[x.engine] || '?')).join(' <i>vs</i> ')}</span>` : '';
-    return `<div class="sec cmpv${wide ? ' wide' : ''}"><div class="chead"><h4 class="grow">${L('Tentativi a confronto · {0}', n)}</h4>${vs}${both}</div>
+    return `<div class="sec cmpv${wide ? ' wide' : ''}"><div class="chead"><h2 class="hx grow">${L('Tentativi a confronto · {0}', n)}</h2>${vs}${both}</div>
       <div class="cgrid" style="grid-template-columns:minmax(84px,auto) repeat(${n}, minmax(0,1fr))"><div class="cl h0"></div>${head}${body}${sums}${acts}</div>
       <div class="faint small cnote">${L('▲ in verde il valore migliore di ogni riga: meno test rossi, meno righe e file a parità di test, meno token, meno tempo. Non è un vincitore: decidi tu.')}</div></div>`;
   }

@@ -50,6 +50,9 @@ ver_ge() { # "a b c" "x.y.z"
 echo
 echo '  Maat Studio (beta) - installation'
 echo
+say 'This checks VS Code and Git (and offers to install them with Homebrew or apt-get if they are missing),'
+say 'downloads the latest Maat Studio release and installs it into VS Code. Nothing else changes.'
+echo
 OS=$(uname -s)
 
 # 1. VS Code
@@ -98,7 +101,10 @@ if [ "$(head -c 2 "$FILE")" != PK ]; then say 'The downloaded file is not a .vsi
 if ! "$CODE" --install-extension "$FILE" --force; then say 'VS Code could not install the extension.'; exit 1; fi
 say "Maat Studio$VER: installed"
 echo
-say 'Next: VS Code opens the Maat Studio welcome page ("Benvenuto"). Press "Configura automaticamente":'
-say 'it installs Claude Code and Maat and only asks you to sign in to Claude in the browser.'
+say 'Next, in VS Code (it opens now):'
+say '  1. The Maat Studio Setup page opens by itself (if not: Ctrl+Shift+P > "Maat Studio: Open").'
+say '  2. Press "Set up Claude Code automatically" ("Configura automaticamente" in Italian): it installs'
+say '     Claude Code and Maat and only asks you to sign in to Claude in the browser.'
+say '  3. Press "New spec" and write what you want. Stuck? Press F1 in the panel for the Help.'
 echo
 if [ -z "${MAAT_STUDIO_NO_OPEN:-}" ]; then "$CODE" >/dev/null 2>&1 || true; fi

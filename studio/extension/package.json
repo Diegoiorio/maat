@@ -2,7 +2,7 @@
   "name": "maat-studio",
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "publisher": "diegoiorio",
   "license": "MIT",
   "preview": true,
@@ -67,6 +67,20 @@
             "description": "%walkthrough.spec.description%",
             "media": { "markdown": "media/walkthrough/specifica.md" },
             "completionEvents": ["onCommand:maatStudio.newTask"]
+          },
+          {
+            "id": "merge",
+            "title": "%walkthrough.merge.title%",
+            "description": "%walkthrough.merge.description%",
+            "media": { "markdown": "media/walkthrough/unisci.md" },
+            "completionEvents": ["onCommand:maatStudio.inbox"]
+          },
+          {
+            "id": "help",
+            "title": "%walkthrough.help.title%",
+            "description": "%walkthrough.help.description%",
+            "media": { "markdown": "media/walkthrough/guida.md" },
+            "completionEvents": ["onCommand:maatStudio.help"]
           }
         ]
       }
@@ -91,6 +105,11 @@
       {
         "command": "maatStudio.setup",
         "title": "%command.setup%",
+        "category": "Maat Studio"
+      },
+      {
+        "command": "maatStudio.fixAll",
+        "title": "%command.fixAll%",
         "category": "Maat Studio"
       },
       {
@@ -160,6 +179,41 @@
         "title": "%command.fixWithTask%",
         "category": "Maat Studio",
         "icon": "$(wrench)"
+      },
+      {
+        "command": "maatStudio.secondReview",
+        "title": "%command.secondReview%",
+        "category": "Maat Studio",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "maatStudio.openPullRequest",
+        "title": "%command.openPullRequest%",
+        "category": "Maat Studio",
+        "icon": "$(git-pull-request)"
+      },
+      {
+        "command": "maatStudio.updateFromBase",
+        "title": "%command.updateFromBase%",
+        "category": "Maat Studio"
+      },
+      {
+        "command": "maatStudio.revealFolder",
+        "title": "%command.revealFolder%",
+        "category": "Maat Studio",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "maatStudio.copyFolderPath",
+        "title": "%command.copyFolderPath%",
+        "category": "Maat Studio",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "maatStudio.help",
+        "title": "%command.help%",
+        "category": "Maat Studio",
+        "icon": "$(question)"
       }
     ],
     "menus": {
@@ -206,6 +260,28 @@
         {
           "command": "maatStudio.removeProject",
           "when": "view == maatStudio.tasks && viewItem == project"
+        },
+        {
+          "command": "maatStudio.revealFolder",
+          "when": "view == maatStudio.tasks && viewItem =~ /^(project|task)$/",
+          "group": "1_folder@1"
+        },
+        {
+          "command": "maatStudio.copyFolderPath",
+          "when": "view == maatStudio.tasks && viewItem =~ /^(project|task)$/",
+          "group": "1_folder@2"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "maatStudio.revealFolder",
+          "when": "webviewId == 'maatStudio' && webviewSection =~ /^(project|task)$/",
+          "group": "1_folder@1"
+        },
+        {
+          "command": "maatStudio.copyFolderPath",
+          "when": "webviewId == 'maatStudio' && webviewSection =~ /^(project|task)$/",
+          "group": "1_folder@2"
         }
       ],
       "commandPalette": [
@@ -239,7 +315,7 @@
           "enum": ["en", "it"],
           "enumDescriptions": ["English", "Italiano"],
           "default": "en",
-          "markdownDescription": "Language of the Maat Studio panel and messages. / Lingua del pannello e dei messaggi di Maat Studio."
+          "markdownDescription": "%config.language.description%"
         },
         "maatStudio.taskMode": {
           "type": "string",
@@ -275,6 +351,11 @@
           "default": true,
           "description": "%config.autoTests.description%"
         },
+        "maatStudio.targetedTests": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.targetedTests.description%"
+        },
         "maatStudio.editorMarks": {
           "type": "boolean",
           "default": true,
@@ -309,6 +390,13 @@
           "type": "boolean",
           "default": true,
           "description": "%config.celebrate.description%"
+        },
+        "maatStudio.panelMode": {
+          "type": "string",
+          "enum": ["auto", "essential", "full"],
+          "enumDescriptions": ["%config.panelMode.enum.auto%", "%config.panelMode.enum.essential%", "%config.panelMode.enum.full%"],
+          "default": "auto",
+          "description": "%config.panelMode.description%"
         }
       }
     },

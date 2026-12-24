@@ -42,6 +42,9 @@
   Write-Host ''
   Write-Host '  Maat Studio (beta) - installation'
   Write-Host ''
+  Say 'This checks VS Code and Git (and offers to install them with winget if they are missing),'
+  Say 'downloads the latest Maat Studio release and installs it into VS Code. Nothing else changes.'
+  Write-Host ''
 
   # 1. VS Code
   $code = Find-Code
@@ -95,8 +98,11 @@
   if ($LASTEXITCODE -ne 0) { Say "VS Code could not install the extension (exit code $LASTEXITCODE)."; return }
   Say "Maat Studio${ver}: installed"
   Write-Host ''
-  Say 'Next: VS Code opens the Maat Studio welcome page ("Benvenuto"). Press "Configura automaticamente":'
-  Say 'it installs Claude Code and Maat and only asks you to sign in to Claude in the browser.'
+  Say 'Next, in VS Code (it opens now):'
+  Say '  1. The Maat Studio Setup page opens by itself (if not: Ctrl+Shift+P > "Maat Studio: Open").'
+  Say '  2. Press "Set up Claude Code automatically" ("Configura automaticamente" in Italian): it installs'
+  Say '     Claude Code and Maat and only asks you to sign in to Claude in the browser.'
+  Say '  3. Press "New spec" and write what you want. Stuck? Press F1 in the panel for the Help.'
   Write-Host ''
   if (-not $env:MAAT_STUDIO_NO_OPEN) { & $code | Out-Null }
 }

@@ -12,7 +12,7 @@
 
   (function cvStyle() {
     const st = document.createElement('style');
-    st.textContent = `.cvs{margin-top:12px}.cvs h4{display:flex;align-items:center;gap:6px}.cvs-in{position:relative}.cvs-in input{width:100%;padding:8px 10px 8px 30px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit}
+    st.textContent = `.cvs{margin-top:12px}.cvs .hx{display:flex;align-items:center;gap:6px}.cvs-in{position:relative}.cvs-in input{width:100%;padding:8px 10px 8px 30px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit}
 .cvs-in input:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 25%,transparent)}.cvs-in .ic{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--faint)}
 .cvr{list-style:none;margin:8px 0 0;padding:0}.cvr>li{padding:8px 6px;border-top:1px solid var(--line);cursor:pointer;border-radius:6px}.cvr>li:hover{background:var(--bg3)}
 .cvr .cvh{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}.cvr .cvx{margin-top:3px;font-size:12px;line-height:1.45;color:var(--muted)}
@@ -56,7 +56,7 @@ mark.cvm{background:color-mix(in srgb,var(--amber) 32%,transparent);color:var(--
   function convoSearchBox(p) {
     const S = cvState.box;
     if (S.project && S.project !== p.repo) { S.q = ''; S.hits = null; S.project = p.repo; }
-    return `<div class="panel cvs"><h4>${L('Cerca nelle conversazioni')} <span class="qi"${tipAttr(L('Cerca nelle conversazioni'), L('Le parole dette da te e dall\'agente nelle sessioni di tutte le task di questo progetto, anche quelle già unite (finché i trascritti ci sono), e nelle specifiche. Senza maiuscole né accenti. Un clic apre la task su quel turno. Anche da Ctrl+K.'))}>?</span></h4>
+    return `<div class="panel cvs"><h2 class="hx">${L('Cerca nelle conversazioni')} <span class="qi"${tipAttr(L('Cerca nelle conversazioni'), L('Le parole dette da te e dall\'agente nelle sessioni di tutte le task di questo progetto, anche quelle già unite (finché i trascritti ci sono), e nelle specifiche. Senza maiuscole né accenti. Un clic apre la task su quel turno. Anche da Ctrl+K.'))}>?</span></h2>
       <div class="cvs-in"><span class="ic">⌕</span><input id="cvq" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(L('Per esempio: dove abbiamo deciso il formato delle date?'))}" value="${esc(S.q)}" data-project="${esc(p.repo)}"></div>
       <div id="cvr">${cvResults('box')}</div></div>`;
   }

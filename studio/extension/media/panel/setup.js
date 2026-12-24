@@ -63,8 +63,9 @@
     const st = data.setup || {};
     const ready = st.ready;
     const proj = st.project ? '' : `<div class="wstep w-todo"><div class="wico">+</div><div class="grow"><b>${L('Un progetto')}</b><div class="small muted">${L('Apri in VS Code la cartella di un repository git, o sceglila qui.')}</div></div><button class="btn small" data-act="addProject">${L('Scegli la cartella…')}</button></div>`;
-    const main = ready ? `<div class="wcta"><button class="btn primary big-cta" data-act="newSpec">${L('Scrivi una specifica')} →</button><div class="small muted wnote">${L('Motore in uso: {0}. Puoi anche dettarla: clic in un campo, poi 🎙.', `<b>${esc(st.engineLabel || '')}</b>`)}</div></div>` : '';
+    const main = ready ? `<div class="wcta"><div class="wnext">${L('Primo passo')}</div><button class="btn primary big-cta" data-act="newSpec">${L('Scrivi una specifica')} →</button><div class="small muted wnote">${L('Motore in uso: {0}. Puoi anche dettarla: clic in un campo, poi 🎙.', `<b>${esc(st.engineLabel || '')}</b>`)}</div></div>` : '';
     return `<div class="welcome">
+      ${firstRunIntro(st)}
       <div class="wintro muted">${L('Basta {0} dei due per cominciare: {1} (account claude.ai) oppure {2} (account ChatGPT). Se li configuri entrambi, scegli quale usare di default; quelle già avviate restano con il loro.', `<b>${L('uno')}</b>`, '<b>Claude Code</b>', '<b>Codex</b>')}</div>
       ${choiceBar(st)}
       <div class="wengs">${engBlock('claude', st)}${engBlock('codex', st)}</div>

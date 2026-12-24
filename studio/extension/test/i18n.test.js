@@ -10,16 +10,16 @@ const I = require('../media/i18n');
 const ROOT = path.join(__dirname, '..');
 const SOURCES = ['extension.js', ...fs.readdirSync(path.join(ROOT, 'media', 'panel')).filter(f => f.endsWith('.js')).map(f => `media/panel/${f}`), 'media/day.js', 'media/away.js', 'media/specq.js', ...fs.readdirSync(path.join(ROOT, 'lib')).filter(f => f.endsWith('.js')).map(f => `lib/${f}`)];
 
-// i primi argomenti letterali di L( … ): '…', "…" o `…` senza ${}
+// i primi argomenti letterali di L( … ), LE( … ) e LK( … ) (i testi della cronologia): '…', "…" o `…` senza ${}
 function keysIn(src) {
   const out = [], bad = [];
-  const re = /\bL\(\s*(['"`])((?:\\.|(?!\1)[\s\S])*?)\1\s*[,)]/g;
+  const re = /\b(?:L|LE|LK)\(\s*(['"`])((?:\\.|(?!\1)[\s\S])*?)\1\s*[,)]/g;
   let m;
   while ((m = re.exec(src))) {
     if (m[1] === '`' && m[2].includes('${')) { bad.push(m[2].slice(0, 60)); continue; }
     out.push(new Function(`return ${m[1]}${m[2]}${m[1]};`)());
   }
-  for (const m2 of src.matchAll(/\bL\(\s*`[^`]*\$\{/g)) bad.push(m2[0].slice(0, 60));
+  for (const m2 of src.matchAll(/\b(?:L|LE|LK)\(\s*`[^`]*\$\{/g)) bad.push(m2[0].slice(0, 60));
   return { out, bad: [...new Set(bad)] };
 }
 const holes = s => [...String(s).matchAll(/\{(\d+)\}/g)].map(x => x[1]).sort().join(',');

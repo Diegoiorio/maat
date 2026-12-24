@@ -9,7 +9,7 @@ const S = require('./studio');
 const CP = require('./checkpoints');
 const TL = require('./timeline');
 const RP = require('./replay');
-const { L } = require('../media/i18n');
+const { L, LE } = require('../media/i18n');
 
 const AFTER_SAY_MS = () => Number(process.env.MAAT_STUDIO_CP_QUIET_MS || 30000); // un messaggio dal pannello ha già il suo punto: l'aggancio del prompt subito dopo non ne fa un altro
 const PROMPT_FRESH_MS = 60000; // un prompt.json più vecchio di così, visto per la prima volta, è di prima: nessun punto
@@ -113,7 +113,7 @@ function create({ vscode, post, busy, alive, out, findTask, baseScheme, UserErro
     // l'evento dentro busy: il pannello lo vede con il ridisegno che segue
     const r = await busy(L('Torno al punto…'), async () => {
       const x = await CP.restore(p.repo, t.id, n);
-      await S.logEvent(p.repo, { type: 'restored', task: t.id, title: t.title, text: L('Tornata al punto delle {0} ({1} file)', when(cp.at), x.changes.length) });
+      await S.logEvent(p.repo, { type: 'restored', task: t.id, title: t.title, ...LE('Tornata al punto delle {0} ({1} file)', when(cp.at), x.changes.length) });
       return x;
     });
     lastCp.set(t.id, Date.now());

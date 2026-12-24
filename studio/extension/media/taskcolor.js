@@ -34,6 +34,28 @@
     const pick = (big.length ? big : words).slice(0, 2);
     return pick.map(w => [...w][0]).join('').toUpperCase();
   }
-  const api = { PALETTE, hash, taskColor, taskInitials };
+  // Le sigle di tutte le task di un progetto, senza doppioni: due task diverse con la stessa sigla («RL» e «RL») la
+  // prima resta «RL», le altre prendono un numero («RL2», «RL3»), nell'ordine di creazione (poi di id): sempre lo stesso
+  // risultato per le stesse task, in qualunque ordine arrivino. Le proposte della stessa richiesta (altOf) restano uguali.
+  // tasks: [{ id, title, created?, altOf? }] → Map id → sigla.
+  function uniqueInitials(tasks) {
+    const groups = new Map();
+    for (const t of tasks || []) {
+      if (!t || !t.id) continue;
+      const base = taskInitials(t.title), req = t.altOf || t.id;
+      if (!groups.has(base)) groups.set(base, new Map());
+      const g = groups.get(base);
+      if (!g.has(req)) g.set(req, []);
+      g.get(req).push(t);
+    }
+    const out = new Map();
+    for (const [base, g] of groups) {
+      const reqs = [...g.entries()].map(([req, list]) => ({ req, list, created: Math.min(...list.map(t => Number(t.created) || Infinity)) }));
+      reqs.sort((a, b) => (a.created - b.created) || (a.req < b.req ? -1 : a.req > b.req ? 1 : 0));
+      reqs.forEach((r, k) => { for (const t of r.list) out.set(t.id, k ? `${base}${k + 1}` : base); });
+    }
+    return out;
+  }
+  const api = { PALETTE, hash, taskColor, taskInitials, uniqueInitials };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.MaatTaskColor = api;
 })(typeof window !== 'undefined' ? window : globalThis);

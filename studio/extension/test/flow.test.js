@@ -120,7 +120,9 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     const tt = f.terminals[2];
     assert.deepStrictEqual(taskArgs(tt.creationOptions.shellArgs), ['/maat:change .maat/studio/spec.md']);
     const wt = tt.creationOptions.cwd;
-    assert.strictEqual(fs.readFileSync(path.join(wt, '.maat', 'studio', 'spec.md'), 'utf8'), fs.readFileSync(path.join(dir, 'spec.md'), 'utf8'));
+    { const wspec = fs.readFileSync(path.join(wt, '.maat', 'studio', 'spec.md'), 'utf8'), QN = require('../lib/questions');
+      assert.ok(wspec.includes(QN.NOTE), 'la task riceve la nota su come fare le domande');
+      assert.strictEqual(QN.stripNote(wspec), fs.readFileSync(path.join(dir, 'spec.md'), 'utf8'), 'per il resto è la specifica'); }
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'status.json'), 'utf8')).depth, 'minimal');
     assert.strictEqual(sh(wt, 'status', '--porcelain'), '');
     assert.strictEqual(dt2.exitStatus && dt2.exitStatus.code, 0, 'la sessione della specifica si chiude');

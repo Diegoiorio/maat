@@ -5,7 +5,8 @@ const path = require('path');
 const G = require('./git');
 const M = require('./model');
 const S = require('./studio');
-const { L } = require('../media/i18n');
+const QN = require('./questions');
+const { L, LE } = require('../media/i18n');
 
 class UserError extends Error {}
 
@@ -61,7 +62,11 @@ async function addWorktree(repo, task, startPoint) {
   // I registri già presenti al checkout sono di altre task (entrati in git con le loro unioni).
   task.preRecords = M.recordNames(wt);
   writeStatus(wt, initialStatus(task.mode, task.depth));
-  if (task.hasSpec) writeSpec(wt, task.altOf || task.pair ? `${task.request.trimEnd()}\n\n## Nota di Maat Studio\n\n${ALT_NOTE}\n` : task.request);
+  if (task.hasSpec) {
+    const spec = task.altOf || task.pair ? `${task.request.trimEnd()}\n\n## Nota di Maat Studio\n\n${ALT_NOTE}\n` : task.request;
+    // con Maat le domande del piano compaiono nel pannello: l'istruzione su come scriverle spiegate (lib/questions.js)
+    writeSpec(wt, task.mode === 'free' ? spec : QN.withNote(spec));
+  }
   return wt;
 }
 
@@ -107,7 +112,7 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
   }
   reg.tasks.push(task);
   await M.saveRegistry(repo, reg);
-  await S.logEvent(repo, { type: 'created', task: task.id, title: task.title, text: task.waitingFor ? L('Creata, in attesa di un\'altra task') : L('Creata: worktree e ramo pronti') });
+  await S.logEvent(repo, { type: 'created', task: task.id, title: task.title, ...(task.waitingFor ? LE('Creata, in attesa di un\'altra task') : LE('Creata: worktree e ramo pronti')) });
   return task;
 }
 
@@ -158,7 +163,7 @@ async function startReady(repoIn) {
     t.created = Date.now();
     started.push(t);
     await M.saveRegistry(repo, reg); // subito: un errore dopo non lascia worktree orfani
-    await S.logEvent(repo, { type: 'started', task: t.id, title: t.title, text: L('Partita: la task che aspettava è stata unita') });
+    await S.logEvent(repo, { type: 'started', task: t.id, title: t.title, ...LE('Partita: la task che aspettava è stata unita') });
   }
   if (reg.tasks.some(t => t.startError)) await M.saveRegistry(repo, reg);
   return started;
@@ -270,7 +275,7 @@ async function mergeTaskNow(repoIn, id) {
   r.merged = true; r.mergedAt = Date.now(); r.mergeCommit = mc; r.mergedInto = base;
   r.mergeBase = mb; r.mergedTip = tip; r.emptyMerge = !own;
   await saveAfterGit(repo, reg, L('Unione di «{0}»', t.title), commit);
-  await S.logEvent(repo, { type: 'merged', task: id, title: t.title, text: L('Unita in {0}', base) });
+  await S.logEvent(repo, { type: 'merged', task: id, title: t.title, ...LE('Unita in {0}', base) });
   return { base, commit };
 }
 
@@ -333,7 +338,7 @@ async function revertTask(repoIn, id) {
   if (commit === before) throw new UserError(L('git non ha creato il commit di annullamento per «{0}»: non ho cambiato niente.', r.title));
   r.reverted = true; r.revertedAt = Date.now(); r.revertCommit = commit;
   await saveAfterGit(repo, reg, L('Annullamento di «{0}»', r.title), commit);
-  await S.logEvent(repo, { type: 'reverted', task: id, title: r.title, text: L('Unione annullata (git revert)') });
+  await S.logEvent(repo, { type: 'reverted', task: id, title: r.title, ...LE('Unione annullata (git revert)') });
   return { commit };
 }
 // L'annullamento tiene il ramo principale come l'unione: mai insieme a un'unione o a un altro annullamento.
@@ -368,7 +373,7 @@ async function removeTaskNow(repoIn, id, { force = false } = {}) {
   else reg.tasks = reg.tasks.filter(x => x.id !== id);
   for (const x of reg.tasks) if (x.waitingFor === id) x.waitingFor = null;
   await M.saveRegistry(repo, reg);
-  await S.logEvent(repo, { type: 'removed', task: id, title: t.title, text: t.merged ? L('Worktree e ramo tolti') : L('Eliminata') });
+  await S.logEvent(repo, { type: 'removed', task: id, title: t.title, ...(t.merged ? LE('Worktree e ramo tolti') : LE('Eliminata')) });
 }
 
 // Il motore (claude/codex) con cui una task è partita: si riprende sempre con quello.

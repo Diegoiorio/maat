@@ -41,6 +41,10 @@ async function mainBranch(repo) {
     const r = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true });
     if (r.code === 0) return b;
   }
+  // senza main né master: il ramo predefinito del remoto (origin/HEAD, per esempio develop o trunk), se c'è anche in locale
+  const o = await git(repo, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true });
+  const def = o.code === 0 ? o.stdout.trim().replace(/^origin\//, '') : '';
+  if (def && def !== 'HEAD' && (await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${def}`], { allowFail: true })).code === 0) return def;
   return (await currentBranch(repo)) || 'HEAD';
 }
 
@@ -195,4 +199,12 @@ async function syncState(repo) {
   return { branch, upstream, remote: upstream ? upstream.split('/')[0] : remotes[0] || null, ahead, behind, remotes };
 }
 
-module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, treeChanges, revParse, lineStats, commits, trackedFiles, syncState };
+// Di quanti commit il ramo principale è avanti rispetto alla cartella (commit di base che il suo HEAD non contiene).
+// 0 se non si capisce (ramo assente, base «HEAD»).
+async function behindCount(worktree, base) {
+  if (!base || base === 'HEAD') return 0;
+  const r = await git(worktree, ['rev-list', '--count', `HEAD..refs/heads/${base}`], { allowFail: true });
+  return r.code === 0 ? Number(r.stdout.trim()) || 0 : 0;
+}
+
+module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, treeChanges, revParse, lineStats, commits, trackedFiles, syncState, behindCount };

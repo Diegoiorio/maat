@@ -21,6 +21,7 @@
         else if (t.idleMin) out.push({ kind: 'idle', task: t.id, repo: p.repo });
         else if (t.st === 'stop') out.push({ kind: 'stop', task: t.id, repo: p.repo });
         else if (t.st === 'done') out.push({ kind: 'merge', task: t.id, repo: p.repo });
+        if (t.st === 'done' && t.behind > 0 && t.worktree) out.push({ kind: 'behind', task: t.id, repo: p.repo });
         if (last && t.st !== 'merged' && t.testState === 'stale' && t.st === 'done') out.push({ kind: 'tests', stale: true, task: t.id, repo: p.repo });
         else if (last && !last.ok && t.st !== 'merged' && t.testState !== 'stale') out.push({ kind: 'tests', task: t.id, repo: p.repo });
       }
@@ -36,7 +37,7 @@
 
   // I gruppi della striscia, in quest'ordine: risposte, test rossi, pronte da unire, ferme, ambiente.
   const BUCKETS = ['answer', 'tests', 'merge', 'stop', 'env'];
-  const BY_KIND = { question: 'answer', dquestion: 'answer', choose: 'answer', dready: 'answer', tests: 'tests', merge: 'merge', stop: 'stop', idle: 'stop', dstop: 'stop', superseded: 'stop', env: 'env' };
+  const BY_KIND = { behind: 'merge', question: 'answer', dquestion: 'answer', choose: 'answer', dready: 'answer', tests: 'tests', merge: 'merge', stop: 'stop', idle: 'stop', dstop: 'stop', superseded: 'stop', env: 'env' };
   // i test «da rifare» sono di una task fatta: stanno con le pronte da unire, non con i test rossi
   function bucketOf(it) { return it.kind === 'tests' && it.stale ? 'merge' : BY_KIND[it.kind] || 'stop'; }
   const keyOf = it => it.task ? 't:' + it.task : it.draft ? 'd:' + it.draft : 'e:' + (it.repo || '') + ':' + (it.env || it.title || '');

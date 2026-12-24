@@ -1,0 +1,63 @@
+/* Guida, «?» di viste e sezioni, scheda delle domande spiegate, consiglio del momento, primo avvio (media/panel/help.js,
+   questions.js, advice.js). Bersagli di almeno 24 px, contrasto AA con le variabili del tema. */
+.hq { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0; margin-left: 6px; border-radius: 999px; border: 1px solid var(--line-hi); background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; vertical-align: middle; text-transform: none; letter-spacing: 0; }
+.hq:hover, .hq:focus-visible { color: var(--text); border-color: var(--blue); }
+.hx .hq, h2 .hq { margin-left: 8px; }
+.dtabs .hq-tabs { margin-left: auto; align-self: center; }
+.hbtn { white-space: nowrap; }
+
+/* domande */
+.qx { display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; line-height: 1.45; margin: 2px 0 6px; color: var(--text); }
+.qx.why, .qx.plain { color: var(--muted); }
+.qxk { flex: 0 0 auto; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.qol { font-weight: 600; }
+.qck { color: var(--muted); font-weight: 600; }
+.pru { font-size: 10px; font-weight: 700; color: var(--cyan); border: 1px solid color-mix(in srgb, var(--cyan) 60%, transparent); border-radius: 999px; padding: 0 6px; margin-left: 4px; }
+.qadv { display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; margin: 8px 0 4px; padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--amber) 10%, transparent); border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent); }
+.qquick { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.qquick .decide { min-height: 24px; }
+.qdef { margin-top: 4px; }
+.aintro { margin-top: 4px; max-width: 60ch; }
+
+/* consiglio del momento */
+.advice { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line)); background: color-mix(in srgb, var(--blue) 8%, var(--bg2)); }
+.advice .grow { min-width: 200px; }
+.advk { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--blue); }
+.sside .advice { margin: 0 0 12px; }
+
+/* la Guida */
+.help-bg { align-items: flex-start; }
+.helpc { background: var(--bg); border: 1px solid var(--line-hi); border-radius: 12px; width: min(980px, calc(100vw - 32px)); height: min(680px, calc(100vh - 48px)); margin-top: 24px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+.helph { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.helph h3 { margin: 0; font-size: 15px; }
+.helph input { width: min(340px, 45%); min-height: 28px; }
+.helpb { display: flex; flex: 1; min-height: 0; }
+.helpl { width: 240px; flex: 0 0 auto; overflow: auto; padding: 8px; border-right: 1px solid var(--line); }
+.helpg { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 10px 6px 4px; }
+.helpi { display: block; width: 100%; text-align: left; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; font-size: 12.5px; }
+.helpi:hover { background: var(--bg3); }
+.helpi.on { background: var(--sel); font-weight: 600; }
+.helpt { flex: 1; overflow: auto; padding: 14px 20px 20px; line-height: 1.55; outline: none; }
+.helpt h2 { margin: 2px 0 10px; font-size: 18px; }
+.helpt h3 { font-size: 13px; margin: 16px 0 6px; }
+.helpt .md li { margin: 3px 0; }
+.helpsee { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.legend { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.legend td, .legend th { padding: 4px 8px 4px 0; text-align: left; white-space: nowrap; font-weight: 700; vertical-align: top; border-bottom: 1px solid var(--line); }
+.legend td:last-child { white-space: normal; font-weight: 400; }
+.legend tr > :first-child { width: 44px; white-space: nowrap; }
+.legend .lsym { font-size: 15px; text-align: center; }
+.lchips { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 640px) { .helpb { flex-direction: column; } .helpl { width: auto; max-height: 34%; border-right: 0; border-bottom: 1px solid var(--line); } .qxk { min-width: 0; } .qx { flex-direction: column; gap: 0; } }
+
+/* primo avvio */
+.wfirst { margin-bottom: 14px; }
+.wfirst h2.hx { text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); line-height: 1.4; }
+.wpath { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; padding: 0; margin: 10px 0; }
+.wpath li { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.wpath li .c { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line-hi); font-size: 11px; font-weight: 700; }
+.wpath li small { display: block; color: var(--muted); font-size: 11.5px; }
+.wpath li.now { border-color: var(--blue); }
+.wpath li.now .c { background: var(--blue); border-color: var(--blue); color: var(--vscode-button-foreground, #fff); }
+.wpath li.done .c { color: var(--green); border-color: var(--green); }
+.wnext { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 6px; }

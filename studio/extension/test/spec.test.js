@@ -78,7 +78,7 @@ test('markdown: tutto il testo è escapato; caselle, titoli, codice', () => {
 
 test('domande: forma unica da formati diversi', () => {
   assert.deepStrictEqual(S.questionsOf({ question: 'CSV con ; o ,?', options: ['Punto e virgola', { label: 'Virgola', recommended: true }] }), [
-    { id: 'q1', text: 'CSV con ; o ,?', why: '', multi: false, options: [{ label: 'Punto e virgola', detail: '', recommended: false }, { label: 'Virgola', detail: '', recommended: true }] },
+    { id: 'q1', text: 'CSV con ; o ,?', doubt: '', why: '', multi: false, recommendWhy: '', structured: true, options: [{ label: 'Punto e virgola', detail: '', recommended: false, prudent: false }, { label: 'Virgola', detail: '', recommended: true, prudent: false }] },
   ]);
   const qs = S.questionsOf({ questions: ['Libera?', { id: 'tipo', text: 'Quali formati?', why: 'cambia il parser', multi: true, options: [{ label: 'CSV' }, { label: '' }] }] });
   assert.strictEqual(qs.length, 2);

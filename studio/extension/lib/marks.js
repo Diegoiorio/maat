@@ -182,10 +182,11 @@ function createEngine({ ttl = 60000, git = G.git } = {}) {
     const ts = touching(loc.p, loc.file, loc.viewer);
     if (!ts.length) return null;
     const marks = [];
+    const ini = TC.uniqueInitials(loc.p.tasks || ts); // sigle senza doppioni nel progetto, come nel pannello
     for (const t of ts) {
       let v; try { v = await forTask(loc, t); } catch { continue; }
       if (!v.ranges.length && !v.renamedTo) continue;
-      marks.push({ t, color: TC.taskColor(t.id), initials: TC.taskInitials(t.title), ...v });
+      marks.push({ t, color: TC.taskColor(t.id), initials: ini.get(t.id) || TC.taskInitials(t.title), ...v });
     }
     return marks.length ? { ...loc, marks } : null;
   }
@@ -268,6 +269,7 @@ function createMarks(vscode, opts) {
     return new vscode.Range(Math.max(0, a), 0, Math.max(0, b), 0);
   };
 
+  const painted = new Map(); // fsPath → righe segnate all'ultimo disegno (per i test end-to-end)
   function paint(ed, info) {
     const by = new Map();
     for (const m of (info && info.marks) || []) {
@@ -279,6 +281,7 @@ function createMarks(vscode, opts) {
       if (!by.has(i) && !types.has(i)) continue;
       ed.setDecorations(typeOf(i), by.get(i) || []);
     }
+    painted.set(ed.document.uri.fsPath, [...by.values()].reduce((n, l) => n + l.length, 0));
   }
 
   async function recompute() {
@@ -357,7 +360,7 @@ function createMarks(vscode, opts) {
     update: () => schedule(),
     now: () => recompute(), // per i test: subito, senza attesa
     dispose() { if (timer) clearTimeout(timer); for (const s of subs) try { s.dispose(); } catch { /* già chiuso */ } for (const t of types.values()) try { t.dispose(); } catch { /* già chiuso */ } },
-    engine, hover, lenses, _state: state,
+    engine, hover, lenses, _state: state, _painted: painted,
   };
 }
 

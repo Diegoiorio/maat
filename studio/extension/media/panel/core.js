@@ -41,6 +41,8 @@
     bolt: '<svg class="i" viewBox="0 0 16 16"><path d="M9 2 4 9h4l-1 5 5-7H8z"/></svg>',
     gear: '<svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/></svg>',
     trash: '<svg class="i" viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4"/></svg>',
+    folder: '<svg class="i" viewBox="0 0 16 16"><path d="M2 4.5V12.5h12V6H8L6.5 4.5z"/></svg>',
+    copy: '<svg class="i" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-1H2.5v8h1"/></svg>',
     mic: '<svg class="i" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2M5.8 14h4.4"/></svg>',
     chat: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>',
   };
@@ -61,8 +63,23 @@
   // Colore e sigla di ogni task (media/taskcolor.js): gli stessi della barretta nell'editor e del terminale della task.
   const TCOL = window.MaatTaskColor || { taskColor: () => ({ css: 'var(--muted)' }), taskInitials: () => '' };
   const tcolor = t => TCOL.taskColor(t.id).css;
-  const tchip = (t, cls = '') => `<span class="tchip${cls ? ' ' + cls : ''}" style="--tc:${tcolor(t)}" aria-hidden="true">${esc(TCOL.taskInitials(t.title))}</span>`;
+  // la sigla senza doppioni nel progetto (taskcolor.js uniqueInitials), ricalcolata a ogni modello nuovo
+  let initialsFor = null, initialsMap = new Map();
+  function taskInitialsOf(t) {
+    if (!TCOL.uniqueInitials) return TCOL.taskInitials(t.title);
+    if (initialsFor !== data) { initialsFor = data; initialsMap = new Map(); for (const p of (data && data.projects) || []) for (const [k, v] of TCOL.uniqueInitials(p.tasks || [])) initialsMap.set(k, v); }
+    return initialsMap.get(t.id) || TCOL.taskInitials(t.title);
+  }
+  const tchip = (t, cls = '') => `<span class="tchip${cls ? ' ' + cls : ''}" style="--tc:${tcolor(t)}" aria-hidden="true">${esc(taskInitialsOf(t))}</span>`;
   const tipAttr = (title, body, extra) => ` data-tip="${esc(`<b>${esc(title)}</b>${body ? esc(body) : ''}${extra ? `<span class=k>${esc(extra)}</span>` : ''}`)}"`;
+  // Dove sta la cartella (progetto o worktree della task): mostrarla nel gestore di file del sistema o copiarne il percorso.
+  // L'etichetta segue il sistema (lib/reveal.js: Esplora file, Finder, la cartella) e arriva col modello.
+  const revealLabel = () => (data && data.revealLabel) || L('Mostra nella cartella');
+  const vsContext = o => ` data-vscode-context="${esc(JSON.stringify({ preventDefaultContextMenuItems: true, ...o }))}"`;
+  function folderBtns(repo, taskId, dir) {
+    const at = `${taskId ? ` data-id="${esc(taskId)}"` : ''} data-project="${esc(repo)}"`;
+    return `<span class="fbtns"><button class="btn ghost small ibtn" data-act="reveal"${at} aria-label="${esc(revealLabel())}"${tipAttr(revealLabel(), taskId ? L('La cartella di lavoro della task, nel gestore di file del sistema.') : L('La cartella del progetto, nel gestore di file del sistema.'), dir)}>${ICON.folder}</button><button class="btn ghost small ibtn" data-act="copyPath"${at} aria-label="${esc(L('Copia il percorso'))}"${tipAttr(L('Copia il percorso'), '', dir)}>${ICON.copy}</button></span>`;
+  }
   const send = (type, payload) => vscode.postMessage({ type, ...payload });
   // Parla invece di scrivere: porta nel terminale della sessione, dove funziona il microfono di Claude Code (/voice).
   const micBtn = (kind, id, label) => `<button class="btn small mic" data-voice="${kind}:${id}"${tipAttr(L('Parla con Claude'), L('Apre la sessione di Claude con il cursore pronto: tieni premuto Spazio e parla, rilascia e premi Invio. È il microfono di Claude Code (/voice); se è spento, Maat Studio offre di accenderlo.'))}>${ICON.mic}${label ? ' ' + label : ''}</button>`;
@@ -79,7 +96,7 @@
   let awayFrom = saved.awayFrom || (saved.lastActive && Date.now() - saved.lastActive > AWAY_MIN ? saved.lastActive : null);
   let awayTo = saved.awayTo || (awayFrom ? Date.now() : null); // il riassunto si ferma al ritorno
   let hiddenAt = null;
-  const persist = () => vscode.setState({ view, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo, tasksFilter, prefKind });
+  const persist = () => vscode.setState({ view, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo, tasksFilter, prefKind, advHidden: saved.advHidden || [] }); // advHidden: i consigli nascosti (advice.js)
   const touch = () => { const n = Date.now(); if (n - lastActive > 30000) { lastActive = n; persist(); } else lastActive = n; };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
@@ -91,7 +108,7 @@
     const D = AWAY.digest(ps, awayFrom, awayTo || Date.now());
     if (!D.items.length) { if (data) { awayFrom = awayTo = null; } return ''; }
     const rows = D.items.slice(0, 6).map(it => `<div class="awi ${it.open ? 'open' : ''}" ${it.task ? `data-task="${it.task}"` : `data-draft="${it.draft}"`} data-project="${esc(it.project)}"><span class="awk k-${it.kind}"></span><b class="ell">${esc(it.title)}</b><span class="muted small">${esc(it.text)}</span>${ps.length > 1 ? `<span class="faint small">· ${esc(it.projectName)}</span>` : ''}${it.open ? '' : `<span class="faint small">· ${L('già sistemata')}</span>`}</div>`).join('');
-    return `<div class="panel away"><div class="awh"><div><h4>${L('Mentre eri via')} <span class="faint notr">· ${dur((awayTo || Date.now()) - awayFrom)}</span></h4><div class="awt">${esc(AWAY.headline(D.counts)) || L('Qualche novità')}</div></div><button class="btn small" data-away-ok>${L('Ho visto')}</button></div>${rows}${D.items.length > 6 ? `<div class="faint small">${L('e altre {0}: le trovi in Attività', D.items.length - 6)}</div>` : ''}</div>`;
+    return `<div class="panel away"><div class="awh"><div><h2 class="hx">${L('Mentre eri via')} <span class="faint notr">· ${dur((awayTo || Date.now()) - awayFrom)}</span></h2><div class="awt">${esc(AWAY.headline(D.counts)) || L('Qualche novità')}</div></div><button class="btn small" data-away-ok>${L('Ho visto')}</button></div>${rows}${D.items.length > 6 ? `<div class="faint small">${L('e altre {0}: le trovi in Attività', D.items.length - 6)}</div>` : ''}</div>`;
   }
   const ago = ms => { if (!ms) return ''; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? L('ora') : m < 60 ? L('{0} min fa', m) : m < 1440 ? L('{0} h fa', Math.floor(m / 60)) : L('{0} g fa', Math.floor(m / 1440)); };
   const dur = ms => { const m = Math.round(ms / 60000); return m < 1 ? '<1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };

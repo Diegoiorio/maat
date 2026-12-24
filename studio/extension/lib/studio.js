@@ -5,7 +5,9 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const G = require('./git');
-const { L } = require('../media/i18n');
+const QN = require('./questions');
+const I = require('../media/i18n');
+const { L } = I;
 
 async function home(repo) { const d = path.join(await G.commonDir(repo), 'maat-studio'); fs.mkdirSync(d, { recursive: true }); return d; }
 
@@ -78,7 +80,8 @@ async function readEvents(repo, limit = 400) {
   try { t = fs.readFileSync(path.join(await home(repo), 'activity.jsonl'), 'utf8'); } catch { return []; }
   const lines = t.split('\n').filter(Boolean);
   const out = [];
-  for (const l of lines.slice(-limit)) { try { out.push(JSON.parse(l)); } catch { /* riga rotta: ignorata */ } }
+  // una voce con msg (chiave + argomenti) si legge nella lingua di adesso; le voci vecchie hanno solo text e restano com'erano
+  for (const l of lines.slice(-limit)) { try { const e = JSON.parse(l); if (e && I.isMsg(e.msg)) { const t = I.renderMsg(e.msg); if (t) e.text = t; } out.push(e); } catch { /* riga rotta: ignorata */ } }
   return out;
 }
 
@@ -158,11 +161,12 @@ function runCommand(dir, command, { timeoutMs = 20 * 60 * 1000, onData } = {}) {
     let child;
     try { child = spawn(command, { cwd: dir, shell: true, windowsHide: true, env: { ...process.env, CI: '1', FORCE_COLOR: '0' } }); }
     catch (e) { resolve({ code: -1, ok: false, ms: 0, tail: e.message, command }); return; }
-    const timer = setTimeout(() => { keep('\n[Maat Studio] ' + L('tempo scaduto: test fermati') + '\n'); stopTree(child); }, timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; keep('\n[Maat Studio] ' + L('tempo scaduto: test fermati') + '\n'); stopTree(child); }, timeoutMs);
     child.stdout.on('data', b => keep(b.toString()));
     child.stderr.on('data', b => keep(b.toString()));
     child.on('error', e => keep(`\n${e.message}\n`));
-    child.on('close', code => { clearTimeout(timer); resolve({ code, ok: code === 0, ms: Date.now() - started, tail: tail.replace(/\x1b\[[0-9;]*m/g, ''), command, at: Date.now() }); });
+    child.on('close', code => { clearTimeout(timer); resolve({ code, ok: code === 0 && !timedOut, ms: Date.now() - started, tail: tail.replace(/\x1b\[[0-9;]*m/g, ''), command, at: Date.now(), ...(timedOut ? { timedOut: true } : {}) }); });
   });
 }
 
@@ -242,7 +246,8 @@ function requiredSuites(suites) { return (suites || []).filter(s => s.enabled &&
 function suitesState(suites, runs, current, frozen = false, equiv = null) {
   const all = suites && suites.length ? suites : [{ name: DEFAULT_SUITE, enabled: true, onDemand: false }];
   const list = all.map(s => {
-    const last = (runs || []).filter(r => runSuite(r) === s.name).slice(-1)[0] || null;
+    // una corsa mirata verde (lib/targeted.js) non vale mai come esito della suite: vale solo quella di tutti i test
+    const last = (runs || []).filter(r => runSuite(r) === s.name && !(r.targeted && r.ok)).slice(-1)[0] || null;
     const cfg = !last || frozen || configOk(last, s);
     const state = !last ? 'none' : frozen ? (last.tree ? 'fresh' : 'stale') : !cfg ? 'stale' : testState(last, current, equiv);
     const why = state !== 'stale' ? null : !cfg ? 'config' : !frozen && ((last.sourceChanged || []).length || wrongArtifacts(last)) ? 'source' : 'code';
@@ -316,18 +321,9 @@ function draftState(mainWt, d, alive) {
 }
 
 // ---------- domande e risposte ----------
-// Domande dallo stato di Claude, in una forma sola: elenco di { id, text, why, options[], multi }.
-function questionsOf(status) {
-  if (!status) return [];
-  const norm = (o) => typeof o === 'string' ? { label: o, detail: '', recommended: false } : { label: String(o.label || ''), detail: String(o.detail || ''), recommended: !!o.recommended };
-  if (Array.isArray(status.questions) && status.questions.length) {
-    return status.questions.map((q, i) => typeof q === 'string'
-      ? { id: `q${i + 1}`, text: q, why: '', options: [], multi: false }
-      : { id: String(q.id || `q${i + 1}`), text: String(q.text || q.question || ''), why: String(q.why || ''), options: (Array.isArray(q.options) ? q.options : []).map(norm).filter(o => o.label), multi: !!q.multi });
-  }
-  if (status.question) return [{ id: 'q1', text: String(status.question), why: '', options: (Array.isArray(status.options) ? status.options : []).map(norm).filter(o => o.label), multi: false }];
-  return [];
-}
+// Domande dallo stato di Claude, in una forma sola: elenco di { id, text, doubt, why, options[], multi, recommendWhy,
+// structured } (lib/questions.js; le domande di prima, solo testo o senza spiegazioni, restano valide).
+function questionsOf(status) { return QN.parse(status); }
 
 // answers: { [id]: { choice: [label…], text, decide } }; extra: { ideas: [titoli], suggestions: [testi], note }
 function answersMarkdown(questions, answers, extra = {}) {
@@ -336,6 +332,7 @@ function answersMarkdown(questions, answers, extra = {}) {
     const a = answers[q.id] || {};
     out.push(`## ${i + 1}. ${q.text}`, '');
     if (a.decide) out.push('Decidi tu, con la scelta che consigli.');
+    else if (a.prudent) out.push('Non so: scegli l\'opzione più prudente (reversibile, che cambia meno) e scrivi quale hai scelto.' + (a.text && a.text.trim() ? `\nNote: ${a.text.trim()}` : ''));
     else {
       if (a.choice && a.choice.length) out.push(`Scelta: ${a.choice.join('; ')}`);
       if (a.text && a.text.trim()) out.push(`${a.choice && a.choice.length ? 'Note' : 'Risposta'}: ${a.text.trim()}`);

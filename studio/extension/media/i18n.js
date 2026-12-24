@@ -28,6 +28,13 @@
     const it = String(s).includes(CTX) ? String(s).slice(String(s).indexOf(CTX) + 1) : s;
     return fill(d && Object.prototype.hasOwnProperty.call(d, s) ? d[s] : it, a);
   }
-  const api = { L, setLang, getLang, fill, dict: () => load(), _reset: () => { dict = null; } };
+  // Testi della cronologia (lib/studio.js logEvent): si salvano la chiave italiana e gli argomenti, non solo il testo
+  // tradotto, così una voce si legge nella lingua di adesso. LK = un testo da tradurre più tardi (anche come argomento
+  // di un altro); LE = { text, msg } per un evento: text nella lingua di adesso (per chi legge solo text), msg per dopo.
+  const isMsg = x => !!x && typeof x === 'object' && typeof x.k === 'string' && Array.isArray(x.a);
+  function renderMsg(m) { return isMsg(m) ? L(m.k, ...m.a.map(x => (isMsg(x) ? renderMsg(x) : x))) : ''; }
+  function LK(s, ...a) { return { k: s, a }; }
+  function LE(s, ...a) { const msg = { k: s, a }; return { text: renderMsg(msg), msg }; }
+  const api = { L, LK, LE, renderMsg, isMsg, setLang, getLang, fill, dict: () => load(), _reset: () => { dict = null; } };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.MaatI18n = api;
 })(typeof window !== 'undefined' ? window : globalThis);

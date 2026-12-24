@@ -5,7 +5,7 @@
 // dall'helper di credenziali di git, solo per api.github.com, e non si scrive mai da nessuna parte.
 // Per i test: MAAT_STUDIO_GH = un gh finto (o 'off' per saltarlo), MAAT_STUDIO_GH_API = un'URL base al posto
 // di https://api.github.com (con un'URL sostituita il token non si chiede mai).
-const { execFile } = require('child_process');
+const { execFile } = require('./proc'); // anche un gh .cmd/.bat su Windows
 const G = require('./git');
 const { L } = require('../media/i18n');
 

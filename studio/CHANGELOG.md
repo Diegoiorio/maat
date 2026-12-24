@@ -3,6 +3,48 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.17.0
+
+- **Fix everything automatically.** One button («✦ Fix everything automatically», command `Maat Studio: Fix everything
+  automatically`) goes through every item to fix, in the right order: finds Claude Code and Codex, installs or updates
+  Maat, opens the sign-in in the browser, detects and verifies the test command. It asks first only before a commit or
+  before installing a program from the web, and never pushes. At the end it says what is fixed, what is left to you and
+  what failed. Every item also has its own «Fix» button.
+- **Test command detected and verified.** Maat Studio looks for the test command across ecosystems (npm, pnpm, yarn,
+  workspaces, turbo, nx, pytest, Django, Maven, Gradle, Go, Rust, RSpec, PHPUnit, Elixir, Deno…), also in subfolders,
+  with a confidence; it checks the best candidate by listing the tests or with a short run and saves it only if it
+  responds. A project with several parts gets one suite per part. The preview address, the base branch (from
+  `origin/HEAD`), the language (from VS Code) and suggested project rules (formatter, linter, package manager, commit
+  style) are detected from the project too.
+- **Help everywhere.** A Help center («Help», F1, Ctrl+K, `Maat Studio: Help`) with 44 short topics: concepts, every
+  view, a legend of colours, states and symbols, glossary, shortcuts, common problems and what can be undone, with
+  search. A «?» next to every view, section and task tab opens the right topic.
+- **Agent questions explained.** Each question shows why the agent asks, what changes, every choice with what it
+  implies, the recommended one and why, and the safest one; «You decide» and «Not sure: pick the safest» are always
+  there. Sessions get a short note asking agents for this structure; older and plain-text questions still work.
+- **Tips of the moment**, from simple rules (no AI): rerun out-of-date tests, fix red tests, update a task that is
+  behind, merge order with fewer conflicts, two tasks on the same file, a spec without acceptance criteria. One click to
+  act, «Not now» to hide.
+- **Update from main.** «Update from main» (key `u`, command `Maat Studio: Update from main`) merges the base branch into
+  a task that is behind, in its worktree; conflicts are shown with the usual tools.
+- **Targeted tests.** After a change Maat Studio can first run only the tests related to the files touched
+  (`maatStudio.targetedTests`); a targeted-only green never counts for merging.
+- **Second opinion and pull requests in one click.** «Second opinion» has the task reviewed by another agent that did not
+  write it; «Open pull request» pushes the task branch and opens or updates its pull request on GitHub (token from
+  `GH_TOKEN`/`GITHUB_TOKEN`, git's credential helper or `gh`, never shown).
+- **Essential mode and narrow panel.** `maatStudio.panelMode` (auto, essential, full): the essential mode shows only
+  what needs you; a narrow panel (side bar, split editor) gets a compact layout.
+- **Errors that say what to do.** Error messages explain what happened and offer the next step (retry, open the
+  settings, open the terminal…).
+- **Folders in the file manager.** «Show in File Explorer» (Finder on macOS) and «Copy path» for the project and for
+  every task's worktree, in the panel and in the side bar's context menu.
+- **First run and installation.** One line on what Maat Studio is, a 4-step path with the current step highlighted,
+  the right first step, and a tour that ends on the Help. Every setting says what it does, its default and when to
+  change it. README rewritten: one install command per OS, your first merged task in 5 minutes, troubleshooting.
+- **Fixes.** `.cmd` launchers on Windows; the merge view shows the test state; colour contrast; unique task initials;
+  a stuck task says why and offers the way out (terminal permission, session closed → Resume); clicking a spec quality
+  check no longer opens «One at a time»; heading order in the task detail.
+
 ## 0.16.0
 
 - **Two attempts, side by side.** When a spec becomes a task, choose «⇄ Two compared»: the same request runs in two

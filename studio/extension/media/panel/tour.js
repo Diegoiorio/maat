@@ -7,6 +7,7 @@
     { sel: ['[data-act="newSpec"]'], title: 'Scrivi cosa vuoi', text: 'Da «Nuova specifica» descrivi la modifica, anche in una riga. Maat Studio ti aiuta a scriverla bene e la fa diventare una task, con un ramo e un worktree solo per lei.' },
     { sel: ['#side .proj', '#side'], title: 'Le tue task', text: 'Qui ci sono i progetti e le task al lavoro, con lo stato e la percentuale. Clic su una task per aprirla, sul nome del progetto per la sua vista. Il numero giallo: le cose che aspettano te.' },
     { sel: ['[data-act="merge"]', '#tabs [data-v="board"]', '#tabs [data-v="merge"]', '[data-nav="inbox"]'], title: 'Unisci quando è pronta', text: 'Quando una task è fatta e i test sono verdi, «Unisci…» la porta nel ramo principale, dopo una conferma. Sulla Lavagna la trascini su «Unite». Premi ? per tutti i tasti rapidi.' },
+    { sel: ['.hbtn', '.hq-view'], title: 'Un dubbio? La Guida', text: 'Ogni vista e ogni sezione ha un «?»: spiega cos\'è, come si legge e cosa fare. La Guida (F1) ha anche la legenda dei colori e i problemi frequenti, con la ricerca.' },
   ];
   let tour = null, tourAsked = false, tourSaved = false; // il giro in corso ({ i }); già proposto, già ricordato dall'estensione
   // Da render(): parte da solo la prima volta, se ha senso farlo adesso.

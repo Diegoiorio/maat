@@ -168,4 +168,4 @@ function agentWorking(t, termAlive) {
   return termAlive && t.st === 'run' && !t.idleMin ? L('«{0}» sta lavorando adesso: aspetta che finisca il turno (o fermalo), poi riprova.', t.title) : null;
 }
 
-module.exports = { MAX, NS, list, create, listWithChanges, restore, removeAll, agentWorking, parseBody };
+module.exports = { MAX, NS, list, create, listWithChanges, restore, removeAll, agentWorking, parseBody, midway };

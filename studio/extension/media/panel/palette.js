@@ -15,7 +15,11 @@
     items.push({ g: 'Azioni', label: L('Una alla volta'), sub: L('le cose che aspettano te, in fila, da sbrigare lì'), hint: L('Spazio'), icon: '▶', run: openFocus });
     items.push({ g: 'Azioni', label: L('Tutti i progetti'), hint: 'h', icon: '⌂', run: () => goTo({ project: '*', view: 'home' }) });
     { const cp = curProject(); if (cp) items.push({ g: 'Azioni', label: L('Lavagna delle task'), sub: L('{0}: in corso, aspettano te, ferme, pronte, unite', cp.name), hint: 'b', icon: '▦', run: () => goTo({ project: cp.repo, view: 'board' }) }); }
+    // dove sta la cartella del progetto: nel gestore di file del sistema, o il percorso negli appunti
+    { const cp = curProject(); if (cp) { items.push({ g: 'Azioni', label: L('{0}: cartella del progetto', revealLabel()), sub: cp.repo, icon: '▤', run: () => act('reveal', null, null, cp.repo) }); items.push({ g: 'Azioni', label: L('Copia il percorso del progetto'), sub: cp.repo, icon: '⧉', run: () => act('copyPath', null, null, cp.repo) }); } }
     items.push({ g: 'Azioni', label: L('Giro guidato'), sub: L('tre passi sulle parti principali del pannello'), icon: '?', run: startTour });
+    items.push(...modePaletteItems());
+    items.push({ g: 'Azioni', label: L('Guida'), sub: L('concetti, viste, legenda, problemi frequenti'), hint: 'F1', icon: '?', run: () => openHelp(VIEW_HELP[view] || 'start') }); // le schede in «Altro» del pannello essenziale e l'interruttore (mode.js)
     if (stopped) items.push({ g: 'Azioni', label: L('Riprendi tutte le sessioni chiuse ({0})', stopped), icon: '▶', run: () => send('action', { action: 'resumeAll', project: '' }) });
     items.push({ g: 'Azioni', label: L('Resoconto della giornata'), sub: L('unite, fatte, al lavoro, in attesa: in markdown'), icon: '≡', run: () => send('action', { action: 'report', project: proj() ? proj().repo : '' }) });
     items.push({ g: 'Azioni', label: L('Aggiungi un progetto'), icon: '+', run: () => act('addProject') });
@@ -31,8 +35,11 @@
       const tp = projOfTask(t.id).repo;
       if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Terminale di Claude'), hint: 't', icon: '›', run: () => act('terminal', t.id, null, tp) });
       if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Differenze'), hint: 'd', icon: '±', run: () => act('diff', t.id, null, tp) });
+      if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: revealLabel(), sub: t.worktree, icon: '▤', run: () => act('reveal', t.id, null, tp) });
+      if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Copia il percorso'), sub: t.worktree, icon: '⧉', run: () => act('copyPath', t.id, null, tp) });
       if (t.worktree) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Esegui i test'), icon: '⚗', run: () => act('runTests', t.id, null, tp) });
       if (t.st === 'done' && !t.altState) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Unisci…'), icon: '⑃', run: () => act('merge', t.id, null, tp) });
+      if (t.worktree && t.st !== 'merged') items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Aggiorna da {0}', t.base), sub: t.behind ? behindText(t.base, t.behind) : L('già aggiornata'), hint: 'u', icon: '↓', run: () => act('updateBase', t.id, null, tp) });
       if (t.live) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Diario dal vivo'), icon: '●', run: () => goTo({ dtab: 'live' }) });
       if (t.st === 'you') items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Rispondi alle domande'), icon: '?', run: () => goTo({ dtab: 'questions' }) });
       if (t.alive) items.push({ g: `Task «${t.title}»`, gl: L('Task «{0}»', t.title), label: L('Ferma Claude'), sub: L('interrompe la sessione nel terminale'), icon: '■', run: () => act('stop', t.id, null, tp) });
@@ -43,7 +50,8 @@
       for (const d of (p.drafts || []).filter(d => d.st !== 'task')) items.push({ g: 'Specifiche', label: dtitle(d), sub: `${p.name} · ${L(DSTATE[d.st][0])}`, icon: '✎', col: DSTATE[d.st][1], run: () => d.st === 'draft' && !d.session ? (goTo({ project: p.repo }), editDraft(d)) : goTo({ project: p.repo, draft: d.id, view: 'draft' }) });
     }
     // Un gruppo per volta, nell'ordine in cui compaiono la prima volta (le task prima dei progetti).
-    const order = ['Azioni', ...new Set(items.map(x => x.g).filter(g => g.startsWith('Task «'))), 'Task', 'Specifiche', 'Progetti'];
+    items.push(...helpPaletteItems()); // «Guida: …» per ogni argomento (help.js)
+    const order = ['Azioni', ...new Set(items.map(x => x.g).filter(g => g.startsWith('Task «'))), 'Task', 'Specifiche', 'Progetti', 'Guida'];
     return items.map((x, k) => ({ x, k })).sort((a, b) => (order.indexOf(a.x.g) - order.indexOf(b.x.g)) || a.k - b.k).map(o => o.x);
   }
   // Corrispondenza «a salti»: le lettere della ricerca in ordine; meglio se all'inizio di parola o di seguito.
@@ -84,13 +92,14 @@
     document.getElementById('pall').innerHTML = list.length ? list.map((x, n) => { const g = (!pal.q || x.it.conv) && x.it.g !== lastG ? `<div class="palg">${esc(x.it.gl || L(x.it.g))}</div>` : ''; lastG = x.it.g; return `${g}<div class="pali ${n === pal.i ? 'on' : ''}" data-pi="${n}"><span class="palic"${x.it.col ? ` style="color:var(--${x.it.col})"` : ''}>${esc(x.it.icon || '·')}</span><span class="grow ell">${x.it.html ? x.it.html : `<b>${esc(x.it.label)}</b>${x.it.sub ? ` <span class="faint small">${esc(x.it.sub)}</span>` : ''}`}</span>${x.it.hint ? `<kbd>${esc(x.it.hint)}</kbd>` : ''}</div>`; }).join('') : `<div class="muted" style="padding:12px">${L('Niente con questo nome.')}</div>`;
     const on = document.querySelector('.pali.on'); if (on) on.scrollIntoView({ block: 'nearest' });
   }
-  function pickPalette(n) { const x = pal && pal.shown[n]; closePalette(); if (x) x.it.run(); }
+  // dopo una scelta il fuoco va alla vista aperta (keepFocus in render.js), non al body
+  function pickPalette(n) { const x = pal && pal.shown[n]; closePalette(); if (!x) return; focusWant = { nav: true }; x.it.run(); keepFocus(null, false, false); }
   function closePalette() { document.getElementById('modal').innerHTML = ''; pal = null; }
   function helpKeys() {
-    const K = [[L('Ctrl+K oppure /'), L('Cerca e comanda: task, specifiche, progetti, azioni')], ['n', L('Nuova specifica')], [L('Spazio'), L('Una alla volta: le cose da fare, in fila')], ['i', L('Da fare per te')], ['h', L('Tutti i progetti')], ['g', L('Vista del progetto')], ['b', L('Lavagna delle task del progetto')], ['j / k', L('Task successiva / precedente')], ['t', L('Terminale di Claude della task scelta')], ['d', L('Differenze della task scelta')], ['r', L('Esegui i test della task scelta')], ['m', L('Unisci la task scelta (chiede conferma)')], [`1 … ${TABS.length}`, L('Schede del progetto')], [L('Frecce'), L('Sulla lavagna: da una scheda all\'altra')], [L('Ctrl+Invio'), L('Invia le risposte · avvia la specifica')], ['Esc', L('Chiude')], ['?', L('Questa guida')]];
+    const K = [[L('Ctrl+K oppure /'), L('Cerca e comanda: task, specifiche, progetti, azioni')], ['n', L('Nuova specifica')], [L('Spazio'), L('Una alla volta: le cose da fare, in fila')], ['i', L('Da fare per te')], ['h', L('Tutti i progetti')], ['g', L('Vista del progetto')], ['b', L('Lavagna delle task del progetto')], ['j / k', L('Task successiva / precedente')], ['t', L('Terminale di Claude della task scelta')], ['d', L('Differenze della task scelta')], ['r', L('Esegui i test della task scelta')], ['m', L('Unisci la task scelta (chiede conferma)')], ['u', L('Aggiorna la task scelta dal ramo principale (un\'unione, si può annullare)')], [`1 … ${TABS.length}`, L('Schede del progetto')], [L('Frecce'), L('Sulla lavagna: da una scheda all\'altra')], [L('Ctrl+Invio'), L('Invia le risposte · avvia la specifica')], ['Esc', L('Chiude')], ['?', L('Questa guida')], ['F1', L('La guida completa: concetti, viste, legenda, problemi')]];
     const el = document.getElementById('modal');
-    el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>${L('Tasti rapidi')}</h3><table class="keys">${K.map(([k, v]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(v)}</td></tr>`).join('')}</table><div class="end"><button class="btn" data-modal="tour">${L('Rivedi il giro guidato')}</button><button class="btn primary" data-modal="ok">${L('Ho capito')}</button></div></div></div>`;
-    el.onclick = e => { const b = e.target.closest('[data-modal]'); if (b || e.target.classList.contains('modal-bg')) el.innerHTML = ''; if (b && b.dataset.modal === 'tour') startTour(); };
+    el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>${L('Tasti rapidi')}</h3><table class="keys">${K.map(([k, v]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(v)}</td></tr>`).join('')}</table><div class="end"><button class="btn" data-modal="guide">${L('Apri la guida')}</button><button class="btn" data-modal="tour">${L('Rivedi il giro guidato')}</button><button class="btn primary" data-modal="ok">${L('Ho capito')}</button></div></div></div>`;
+    el.onclick = e => { const b = e.target.closest('[data-modal]'); if (b || e.target.classList.contains('modal-bg')) el.innerHTML = ''; if (b && b.dataset.modal === 'tour') startTour(); if (b && b.dataset.modal === 'guide') openHelp('shortcuts'); };
   }
   // Il progetto a cui si riferiscono b e g: quello aperto, quello della task scelta, o l'unico.
   const curProject = () => proj() || (selTask && projOfTask(selTask)) || (projects().length === 1 ? projects()[0] : null);
@@ -99,6 +108,7 @@
   document.addEventListener('keydown', e => {
     touch();
     if (tourKey(e)) return;
+    if (!pal && (modeKey(e) || narrowKey(e))) return; // Esc chiude il menu «Altro», l'elenco o il dettaglio stretti
     if (pal) {
       if (e.key === 'ArrowDown') { e.preventDefault(); pal.i = Math.min(pal.i + 1, pal.shown.length - 1); drawPalette(); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); pal.i = Math.max(pal.i - 1, 0); drawPalette(); }
@@ -122,10 +132,11 @@
     if (e.key === 'h') return go(() => goTo({ project: '*', view: 'home' }));
     if (p && /^[1-9]$/.test(e.key) && TABS[Number(e.key) - 1]) return go(() => goTo({ view: TABS[Number(e.key) - 1][0] }));
     if (e.key === 'g' || e.key === 'b') return go(() => { const cp = curProject(); if (!cp) return toast(L('Scegli prima un progetto.')); goTo(e.key === 'b' ? { project: cp.repo, view: 'board' } : { project: cp.repo, task: null, view: 'overview' }); });
-    if (e.key === 'm' || e.key === 'r') return go(() => {
+    if (e.key === 'm' || e.key === 'r' || e.key === 'u') return go(() => {
       const kt = keyTask();
       if (!kt) return toast(L('Scegli prima una task.'));
       const repo = projOfTask(kt.id).repo;
+      if (e.key === 'u') return kt.worktree && kt.st !== 'merged' ? act('updateBase', kt.id, null, repo) : toast(L('«{0}» non ha più un worktree da aggiornare.', kt.title));
       if (e.key === 'r') return kt.worktree && kt.st !== 'merged' ? act('runTests', kt.id, null, repo) : toast(L('«{0}» non ha più un worktree dove eseguire i test.', kt.title));
       if (kt.st === 'done' && !kt.altState) return act('merge', kt.id, null, repo); // la conferma la chiede l'estensione, come sempre
       toast(kt.altState === 'choose' ? L('«{0}» è una delle proposte: prima confrontale e scegli quale tenere.', kt.title) : L('«{0}» non è ancora pronta da unire.', kt.title));

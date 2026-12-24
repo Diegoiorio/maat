@@ -421,12 +421,15 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       if (typeof p === 'string' && !files.some(f => f.file === p)) files.push({ status: 'P', file: p, planned: true });
     }
     let spec = null;
-    if (wt) { try { spec = fs.readFileSync(path.join(r.worktree, '.maat', 'studio', 'spec.md'), 'utf8'); } catch { /* richiesta breve */ } }
+    // senza la nota per l'agente su come fare le domande (lib/questions.js): nel pannello si mostra la specifica
+    if (wt) { try { spec = require('./questions').stripNote(fs.readFileSync(path.join(r.worktree, '.maat', 'studio', 'spec.md'), 'utf8')); } catch { /* richiesta breve */ } }
     const s = status || {};
     const t = {
       id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, mode: r.mode, depth: r.depth || null,
       hasSpec: !!r.hasSpec, altOf: r.altOf || null, pair: !!r.pair, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, issue: r.issue || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
       base, status, record, alive: alive.has(r.id), waitingFor, files, filesKey, commits, spec,
+      behind: wt && !r.merged ? await G.behindCount(r.worktree, base).catch(() => 0) : 0, // «Aggiorna dal main» (lib/update-base.js)
+      lastUpdate: r.lastUpdate || null,
       preview: s.preview || r.preview || null, delicate: s.delicate || null,
       now: typeof s.now === 'string' ? s.now : null,
       todo: list(s.todo, x => x && typeof x === 'object' && x.text).map(x => ({ text: String(x.text), done: !!x.done })),
@@ -507,6 +510,8 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     repo, name: path.basename(repo), base, tasks, drafts, links, order: ordered.map(t => t.id), sim,
     percent: projectPercent(tasks), events: events.slice(-120), testCommand, testCommandAuto: !settings.testCommand && !(Array.isArray(settings.testSuites) && settings.testSuites.length), testSuites: suites,
     rules: typeof settings.rules === 'string' ? settings.rules : '', sync, combined,
+    // regole proposte dai file del progetto (lib/rules-detect.js), solo finché il progetto non ne ha
+    rulesSuggested: typeof settings.rules === 'string' && settings.rules ? '' : require('./rules-detect').suggestCached(mainWt).join('\n'),
   };
 }
 

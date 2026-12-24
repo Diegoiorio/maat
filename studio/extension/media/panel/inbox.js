@@ -16,8 +16,10 @@
         }
         if (t.st === 'you') out.push({ p, kind: 'question', pri: 0, title: t.title, text: t.questions.length ? `${plural(t.questions.length, L('domanda'), L('domande'))}: ${t.questions[0].text}` : L('Aspetta una tua risposta nel terminale'), task: t.id, btn: L('Rispondi'), color: 'amber' });
         else if (t.idleMin) out.push({ p, kind: 'idle', pri: 1, title: t.title, text: L('Nessuna attività da {0} min: forse aspetta un permesso nel terminale', t.idleMin), task: t.id, btn: L('Terminale'), act: 'terminal', color: 'red' });
-        else if (t.st === 'stop') out.push({ p, kind: 'stop', pri: 2, title: t.title, text: t.state, task: t.id, btn: t.alive ? L('Vedi') : L('Riprendi'), act: t.alive ? 'terminal' : 'resume', color: 'red' });
+        else if (t.st === 'stop') out.push({ p, kind: 'stop', pri: 2, title: t.title, text: t.alive ? L('Claude si è fermato: leggi il motivo nel terminale ({0})', t.state) : L('Sessione chiusa: il lavoro resta, «Riprendi» riparte da dove era'), task: t.id, btn: t.alive ? L('Vedi') : L('Riprendi'), act: t.alive ? 'terminal' : 'resume', color: 'red' });
         else if (t.st === 'done') out.push({ p, kind: 'merge', pri: 1, title: t.title, text: L('Pronta da unire · {0}', (p.sim[t.id] || {}).text || L('simulazione in corso')), task: t.id, btn: L('Unisci…'), act: 'merge', color: 'green' });
+        // pronta ma partita da un codice vecchio: aggiornarla dal ramo principale prima di unirla (lib/update-base.js)
+        if (t.st === 'done' && t.behind > 0 && t.worktree) out.push({ p, kind: 'behind', pri: 1.2, title: t.title, text: L('{0}: aggiornala prima di unirla', behindText(t.base, t.behind)), task: t.id, btn: L('Aggiorna da {0}', t.base), act: 'updateBase', color: 'amber' });
         if (lastRun && t.st !== 'merged' && t.testState === 'stale' && t.st === 'done') out.push({ p, kind: 'tests', pri: 1.5, title: t.title, text: L('Test da rifare: il codice è cambiato dopo l\'ultima esecuzione ({0}, {1})', lastRun.ok ? L('verdi') : L('rossi'), ago(lastRun.at)), task: t.id, btn: L('Esegui i test'), act: 'runTests', color: 'amber' });
         else if (lastRun && !lastRun.ok && t.st !== 'merged' && t.testState !== 'stale') out.push({ p, kind: 'tests', pri: 1, title: t.title, text: L('Test rossi {0}', ago(lastRun.at)), task: t.id, btn: L('Dettagli'), color: 'red' });
       }
@@ -50,17 +52,19 @@
     const ev = [...(x.events || [])].reverse().find(e => e.type === 'status' && (e.state === want || (want === 'done' && e.step === 'done')));
     return ev ? ev.at : x.updated || x.created || null;
   }
-  function nextMove(items) {
+  // open: task non ancora unite e bozze nel raggio della vista; con zero, la prossima mossa è la prima specifica
+  function nextMove(items, open) {
     const it = items[0];
+    if (!it && open === 0) return `<div class="nextmove k-green start-nm"><div class="nmk">${L('Prossima mossa')}</div><div class="nmt">${L('Scrivi la prima specifica')}</div><div class="muted small">${L('Descrivi cosa vuoi: Claude la trasforma in una task con il suo worktree, e qui la segui fino all\'unione.')}</div><button class="btn small primary" data-act="newSpec">+ ${L('Nuova specifica')}</button></div>`;
     if (!it) return `<div class="nextmove calm-nm"><div class="nmk">${L('Prossima mossa')}</div><div class="nmt">${L('Niente da fare per te')}</div><div class="muted small">${L('Claude lavora da solo: quando servi, arriva una notifica.')}</div></div>`;
-    const why = { question: L('Claude è fermo finché non rispondi'), dquestion: L('La specifica non va avanti senza le tue risposte'), merge: L('È pronta: unirla libera la strada alle altre'), dready: L('Rileggila e falla diventare una task'), stop: L('La sessione è ferma'), idle: L('Forse aspetta un permesso nel terminale'), tests: L('I test sono rossi'), dstop: L('La sessione è ferma'), env: L('Senza Maat le task non avanzano di fase'), conflict: L('Meglio saperlo prima di unire: l\'ordine giusto riduce i conflitti') }[it.kind] || '';
+    const why = { behind: L('Il ramo principale è andato avanti: meglio provarla sul codice di adesso'), question: L('Claude è fermo finché non rispondi'), dquestion: L('La specifica non va avanti senza le tue risposte'), merge: L('È pronta: unirla libera la strada alle altre'), dready: L('Rileggila e falla diventare una task'), stop: L('La sessione è ferma'), idle: L('Forse aspetta un permesso nel terminale'), tests: L('I test sono rossi'), dstop: L('La sessione è ferma'), env: L('Senza Maat le task non avanzano di fase'), conflict: L('Meglio saperlo prima di unire: l\'ordine giusto riduce i conflitti') }[it.kind] || '';
     return `<div class="nextmove k-${it.color}" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
       <div class="nmk">${L('Prossima mossa')}${items.length > 1 ? ` <span class="faint">· ${L('poi altre {0}', items.length - 1)} · <a class="tlink" data-focus>${L('una alla volta')}</a></span>` : ''}</div>
       <div class="nmt ell">${esc(it.title)}</div>
       <div class="small muted">${esc(why)}${it.since ? ` · ${L('da {0}', dur(Date.now() - it.since))}` : ''}</div>
       <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"${it.view ? ` data-view="${it.view}"` : ''}` : `data-open="1"`}>${esc(it.btn)} →</button></div>`;
   }
-  const KIND_LABEL = { conflict: 'Conflitto', env: 'Ambiente', idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica', choose: 'Da scegliere', superseded: 'Da scartare' };
+  const KIND_LABEL = { behind: 'Da aggiornare', conflict: 'Conflitto', env: 'Ambiente', idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica', choose: 'Da scegliere', superseded: 'Da scartare' };
   function inboxRow(it, showProject) {
     return `<div class="irow" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
       <span class="ikind k-${it.color}">${L(KIND_LABEL[it.kind])}</span>

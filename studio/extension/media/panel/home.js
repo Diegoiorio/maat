@@ -15,9 +15,9 @@
     return `${awayBanner(ps)}<div class="hero">${ring(pct, 84, 8)}<div class="hstats">
         ${tile('active', act.length, '', L('task attive'))}${tile('run', act.filter(t => tasksMatch(t, 'run')).length, 'c-blue', L('al lavoro'))}
         <div class="hlink" data-nav="inbox"${tipAttr(L('Da fare per te'), L('Domande, sessioni ferme, test rossi, unioni e specifiche pronte. Clic per la lista.'))}><b class="c-amber">${inbox.length}</b><span>${L('da fare per te')}</span></div>${tile('done', nMatch(act, 'done'), 'c-green', L('pronte da unire'))}
-        ${tile('today', mergedToday, '', L('unite oggi'))}</div>${nextMove(inbox)}</div>
-      <div class="cols2 home2"><div class="stack">${nowPanel(ps)}<div class="panel"><h4>${L('Da fare per te')}${inbox.length ? ` · ${inbox.length}` : ''}</h4>${inbox.length ? inbox.slice(0, 6).map(it => inboxRow(it, true)).join('') + (inbox.length > 6 ? `<button class="btn small" data-nav="inbox">${L('Tutte ({0})', inbox.length)}</button>` : '') : `<div class="calm">${L('Niente da fare: Claude non aspetta nessuna risposta.')}</div>`}</div></div>
-        <div class="panel scrolly"><h4>${L('Attività recente')}</h4>${events.length ? timeline(events, true) : `<div class="muted">${L('Ancora nulla.')}</div>`}</div></div>
+        ${tile('today', mergedToday, '', L('unite oggi'))}</div>${nextMove(inbox, act.length + ps.reduce((n, p) => n + (p.drafts || []).filter(d => d.st !== 'task').length, 0))}</div>
+      <div class="cols2 home2"><div class="stack">${nowPanel(ps)}<div class="panel"><h2 class="hx">${L('Da fare per te')}${inbox.length ? ` · ${inbox.length}` : ''}</h2>${inbox.length ? inbox.slice(0, 6).map(it => inboxRow(it, true)).join('') + (inbox.length > 6 ? `<button class="btn small" data-nav="inbox">${L('Tutte ({0})', inbox.length)}</button>` : '') : `<div class="calm">${L('Niente da fare: Claude non aspetta nessuna risposta.')}</div>`}</div></div>
+        <div class="panel scrolly"><h2 class="hx">${L('Attività recente')}</h2>${events.length ? timeline(events, true) : `<div class="muted">${L('Ancora nulla.')}</div>`}</div></div>
       ${dayChart(ps.flatMap(p => (p.events || []).map(e => ({ ...e, project: p.repo }))), { quiet: true, names: Object.fromEntries(ps.map(p => [p.repo, p.name])) })}
       <h3 class="sect">${L('Progetti')}</h3><div class="pgrid">${ps.map(projectCard).join('')}</div>`;
   }
@@ -29,8 +29,8 @@
       for (const d of p.drafts || []) if (d.st === 'run') rows.push({ p, L: d.live, title: dtitle(d), sub: L('Specifica'), go: `data-go-draft="${d.id}"` });
     }
     const totTok = ps.reduce((n, p) => n + p.tasks.reduce((m, t) => m + (t.live ? t.live.tokens.total : 0), 0) + (p.drafts || []).reduce((m, d) => m + (d.live ? d.live.tokens.total : 0), 0), 0);
-    if (!rows.length) return `<div class="panel now"><h4>${L('Adesso')}</h4><div class="calm">${L('Nessuna sessione di Claude al lavoro.')}</div></div>`;
-    return `<div class="panel now"><h4>${L('Adesso')} · ${plural(rows.length, L('sessione aperta'), L('sessioni aperte'))}${totTok ? ` <span class="faint notr"${tipAttr(L('Token'), L('Somma delle sessioni delle task e delle specifiche, letta dai trascritti locali.'))}>· ${fmtTok(totTok)} token</span>` : ''}</h4>
+    if (!rows.length) return `<div class="panel now"><h2 class="hx">${L('Adesso')}</h2><div class="calm">${L('Nessuna sessione di Claude al lavoro.')}</div></div>`;
+    return `<div class="panel now"><h2 class="hx">${L('Adesso')} · ${plural(rows.length, L('sessione aperta'), L('sessioni aperte'))}${totTok ? ` <span class="faint notr"${tipAttr(L('Token'), L('Somma delle sessioni delle task e delle specifiche, letta dai trascritti locali.'))}>· ${fmtTok(totTok)} token</span>` : ''}</h2>
       ${rows.map(r => `<div class="nrow ${r.t && r.t.idleMin ? 'idle' : ''}" ${r.go} data-project="${esc(r.p.repo)}">
         <span class="pulse ${r.L && Date.now() - r.L.lastAt < 90000 ? 'on' : ''} ${r.t && r.t.idleMin ? 'red' : ''}"></span>
         <div class="grow"><div class="nh"><b class="ell">${esc(r.title)}</b><span class="faint small">· ${esc(r.p.name)} · ${esc(r.sub)}</span>${r.t ? `<span class="grow"></span>${pbarT(r.t, 'sm')}<span class="pct">${pctT(r.t)}</span>` : ''}</div>
@@ -114,6 +114,6 @@
     const resume = stopped > 1 ? `<div class="info" style="margin-top:14px;display:flex;align-items:center;gap:10px"><span class="grow">${L('{0} sessioni di Claude sono chiuse (per esempio dopo un riavvio di VS Code).', stopped)}</span><button class="btn small primary" data-resume-all${tipAttr(L('Riprendi tutte'), L('Riapre ogni sessione chiusa nel suo terminale, con la conversazione di prima.'))}>▶ ${L('Riprendi tutte')}</button></div>` : '';
     const groups = [[L('Da sistemare prima'), items.filter(x => x.kind === 'env')], [L('Domande per te'), items.filter(x => x.color === 'amber')], [L('Pronte'), items.filter(x => x.color === 'green')], [L('Ferme o con problemi'), items.filter(x => x.color === 'red' && x.kind !== 'env')]];
     const start = `<div class="focus-cta"><div class="grow"><b>${L('{0} te.', plural(items.length, L('cosa aspetta'), L('cose aspettano')))}</b> <span class="muted">${L('Sbrigale una alla volta, senza cambiare schermata.')}</span></div><button class="btn primary" data-focus>▶ ${L('Una alla volta')} <kbd>${L('Spazio')}</kbd></button></div>`;
-    return start + resume + groups.filter(g => g[1].length).map(([h, l]) => `<div class="panel" style="margin-top:14px"><h4>${h} · ${l.length}</h4>${l.map(it => inboxRow(it, true)).join('')}</div>`).join('');
+    return start + resume + groups.filter(g => g[1].length).map(([h, l]) => `<div class="panel" style="margin-top:14px"><h2 class="hx">${h} · ${l.length}</h2>${l.map(it => inboxRow(it, true)).join('')}</div>`).join('');
   }
 

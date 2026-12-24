@@ -58,8 +58,10 @@
   function taskMap(p) {
     const svg = taskMapSvg(p);
     if (!svg) return '';
+    // fino a ~1400 px la mappa si restringe e sta tutta nel riquadro; più larga scorre, e lo si dice
+    const W = Number((/ width="(\d+)"/.exec(svg) || [])[1]) || 0, scrolls = W > 1400;
     const legend = `<div class="dlegend faint small"><span><i class="sw lg-from"></i>${L('parte dal ramo di')}</span><span><i class="sw lg-wait"></i>${L('aspetta')}</span><span><i class="sw lg-ov"></i>${L('file in comune')}</span>${pairsOf(p).some(x => x.state === 'conflict') ? `<span><i class="sw lg-cf"></i>${L('conflitto previsto')}</span>` : ''}${(p.tasks || []).some(t => t.st !== 'merged' && (t.alts || []).length) ? `<span><i class="sw lg-alt"></i>${L('tentativi a confronto')}</span>` : ''}<span>①${L('ordine di unione')}</span></div>`;
-    return `<div class="panel tmap" style="margin-top:14px"><h4>${L('Mappa delle task')} <span class="qi"${tipAttr(L('Mappa delle task'), L('Le task aperte, nell\'ordine di unione consigliato. Il colore è lo stato; gli archi dicono da quale ramo parte una task, chi aspetta chi e quali toccano gli stessi file. Clic su un nodo per aprire la task.'))}>?</span></h4><div class="tmapw">${svg}</div>${legend}</div>`;
+    return `<div class="panel tmap" style="margin-top:14px"><h2 class="hx">${L('Mappa delle task')} <span class="qi"${tipAttr(L('Mappa delle task'), L('Le task aperte, nell\'ordine di unione consigliato. Il colore è lo stato; gli archi dicono da quale ramo parte una task, chi aspetta chi e quali toccano gli stessi file. Clic su un nodo per aprire la task.'))}>?</span></h2><div class="tmapw${scrolls ? ' scrolls' : ''}" tabindex="0" role="region" aria-label="${L('Mappa delle task')}">${svg}</div>${scrolls ? `<div class="faint small tmap-more">${L('Scorri a destra per vedere tutte le task →')}</div>` : ''}${legend}</div>`;
   }
 
   // ---------- Mini-grafico dei token ----------

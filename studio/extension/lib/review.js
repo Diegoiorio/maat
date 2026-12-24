@@ -32,6 +32,8 @@ async function addComment(repo, taskId, c) {
   if (!text || !file) return null;
   const line = Math.max(1, Number(c.line) || 1), endLine = Math.max(line, Number(c.endLine) || line);
   const item = { id: S.newId('c'), at: Date.now(), file, line, endLine, side: c.side === 'base' ? 'base' : 'work', text, code: clipCode(c.code), sent: null };
+  // un rilievo del secondo agente (lib/second-review.js): chi l'ha scritto, la gravità, la revisione d'origine
+  if (c.by === 'reviewer') Object.assign(item, { by: 'reviewer', severity: ['high', 'medium', 'low'].includes(c.severity) ? c.severity : 'medium', engine: c.engine || null, reviewId: c.reviewId || null });
   S.updateJson(await reviewFile(repo, taskId), { comments: [] }, d => { d.comments = [...listOf(d), item]; return true; });
   return item;
 }
@@ -87,7 +89,8 @@ function compose(list, { title = '', base = '' } = {}) {
     `Ho riletto le modifiche di questa task${base ? ` rispetto a ${base}` : ''} e ho lasciato ${list.length === 1 ? 'un commento' : `${list.length} commenti`}. ` +
     'Per ogni punto applica la richiesta, oppure spiega perché non va fatta; poi rifai i test.', ''];
   list.forEach((c, i) => {
-    out.push(`## ${i + 1}. ${where(c)}${c.side === 'base' ? ` (versione di partenza${base ? `, ${base}` : ''})` : ''}`, '');
+    const rev = c.by === 'reviewer' ? ` · dal revisore, gravità ${{ high: 'alta', medium: 'media', low: 'bassa' }[c.severity] || 'media'}` : '';
+    out.push(`## ${i + 1}. ${where(c)}${c.side === 'base' ? ` (versione di partenza${base ? `, ${base}` : ''})` : ''}${rev}`, '');
     if (c.code) { const f = fence(c.code); out.push(`${f}${lang(c.file)}`, c.code, f, ''); }
     out.push(c.text, '');
   });

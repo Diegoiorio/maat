@@ -250,7 +250,9 @@ test('giro guidato: parte da solo una volta, si salta, l\'estensione lo ricorda;
   P.ids.modal.onclick({ target: el({ modal: 'tour' }) });
   assert.ok(P.run('tour'));
   P.run("tourGo('next'); tourGo('next'); tourGo('next')");
-  assert.strictEqual(P.run('tour'), null, 'tre passi');
+  assert.ok(P.run('tour'), 'il quarto passo: la Guida');
+  P.run("tourGo('next')");
+  assert.strictEqual(P.run('tour'), null, 'quattro passi');
   assert.strictEqual(P.sent().filter(m => m.action === 'tourDone').length, 1);
   // già visto (tourDone dall'estensione): non parte
   const P2 = panel(); P2.model(fixture());

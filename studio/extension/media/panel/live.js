@@ -43,10 +43,10 @@
   function liveTab(p, t) {
     const LV = t.live;
     if (!LV) return `<div class="muted">${L('Nessuna sessione di Claude trovata per questa task. Compare quando Claude parte nel suo worktree.')}</div>`;
-    const todos = LV.todos && LV.todos.length ? `<div class="sec"><h4>${L('Il piano di Claude · {0} di {1}', LV.todos.filter(x => x.done).length, LV.todos.length)}</h4><ul class="todo">${LV.todos.map(x => `<li class="${x.done ? 'on' : ''} ${x.now ? 'now' : ''}"><span class="cbx">${x.done ? '✓' : x.now ? '▸' : ''}</span>${esc(x.text)}</li>`).join('')}</ul></div>` : '';
-    const edited = LV.edited.length ? `<div class="sec"><h4>${L('File toccati in questa sessione · {0}', LV.edited.length)}</h4><div class="chips">${LV.edited.map(f => `<button class="chip btnchip mono" data-act="openFile" data-id="${t.id}" data-arg="${esc(f)}">${esc(f)}</button>`).join('')}</div></div>` : '';
+    const todos = LV.todos && LV.todos.length ? `<div class="sec"><h2 class="hx">${L('Il piano di Claude · {0} di {1}', LV.todos.filter(x => x.done).length, LV.todos.length)}</h2><ul class="todo">${LV.todos.map(x => `<li class="${x.done ? 'on' : ''} ${x.now ? 'now' : ''}"><span class="cbx">${x.done ? '✓' : x.now ? '▸' : ''}</span>${esc(x.text)}</li>`).join('')}</ul></div>` : '';
+    const edited = LV.edited.length ? `<div class="sec"><h2 class="hx">${L('File toccati in questa sessione · {0}', LV.edited.length)}</h2><div class="chips">${LV.edited.map(f => `<button class="chip btnchip mono" data-act="openFile" data-id="${t.id}" data-arg="${esc(f)}">${esc(f)}</button>`).join('')}</div></div>` : '';
     return `${liveChips(LV, t.idleMin)}${LV.lastSay ? `<div class="lastsay"><span class="faint small">${L('Claude ha scritto')}</span><div class="md small-md">${MD.render(LV.lastSay)}</div></div>` : ''}${todos}
-      <div class="sec"><h4>${L('Diario dal vivo')}${LV.partial ? ` <span class="faint small">· ${L('sessione lunga: solo la parte recente')}</span>` : ''}</h4>${feedList(LV, t.id, 40, LV.lastSay)}</div>${edited}
+      <div class="sec"><h2 class="hx">${L('Diario dal vivo')}${LV.partial ? ` <span class="faint small">· ${L('sessione lunga: solo la parte recente')}</span>` : ''}</h2>${feedList(LV, t.id, 40, LV.lastSay)}</div>${edited}
       <div class="faint small" style="margin-top:10px">${L('Letto dal trascritto locale di Claude Code, sessione {0}. Niente esce dal computer.', `<span class="mono">${esc(LV.id.slice(0, 8))}</span>`)}</div>`;
   }
 

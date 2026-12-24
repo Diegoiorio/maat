@@ -44,7 +44,7 @@
       : `<span class="${l.ok ? 'c-green' : 'c-red'}">${l.ok ? '✓ ' + L('Insieme i test sono verdi') : '✕ ' + L('Insieme i test sono rossi')}</span> <span class="muted small">· ${L('{0} task', l.titles.length)} · ${ago(l.at)}${l.passed != null ? ` · ${plural(l.passed, L('passato'), L('passati'))}` : ''}${l.failed ? ` · ${plural(l.failed, L('fallito'), L('falliti'))}` : ''}</span>${fixCombinedBtn(l)}${!l.ok && l.tail ? `<details><summary class="small">${L('Ultime righe dell\'uscita')}</summary><pre>${esc(l.tail)}</pre></details>` : ''}`;
     const per = l && (l.suites || []).length > 1 && !l.stoppedAt ? `<div class="small" style="margin-top:4px">${l.suites.map(x => `<span class="${x.ok ? 'c-green' : 'c-red'}">${x.ok ? '✓' : '✕'} ${esc(x.name)}</span>`).join(' · ')}</div>` : '';
     const btn = (c.ready || 0) >= 2 ? `<button class="btn small" data-act="combineTest" ${busyT ? 'disabled' : ''}${tipAttr(L('Prova insieme'), L('Unisce le {0} task pronte, nell\'ordine qui sopra, in una cartella temporanea ed esegue lì «{1}». Trova i problemi che nascono solo dall\'unione, anche senza conflitti. Non tocca il ramo principale né le task.', c.ready, p.testCommand || L('il comando dei test')))}>${busyT ? '<span class="spin"></span> ' + L('Provo insieme…') : `⚗ ${L('Prova insieme ({0})', c.ready)}`}</button>` : '';
-    return `<div class="panel" style="margin-top:14px"><h4>${L('Insieme')}</h4><div class="small">${res}${per}</div>${btn ? `<div class="btnrow" style="margin-top:8px">${btn}</div>` : ''}</div>`;
+    return `<div class="panel" style="margin-top:14px"><h2 class="hx">${L('Insieme')}</h2><div class="small">${res}${per}</div>${btn ? `<div class="btnrow" style="margin-top:8px">${btn}</div>` : ''}</div>`;
   }
   function lastTests(t) {
     const r = ('lastTest' in t ? t.lastTest : (t.testRuns || []).slice(-1)[0]);
@@ -105,33 +105,52 @@
       const rivals = s.kind === 'ko' && s.files ? ordered.slice(0, i).filter(o => o.files.some(f => !f.planned && s.files.includes(f.file))) : [];
       const cls = { ok: 'ok', ko: 'ko', wait: 'wait', none: '', err: 'ko' }[s.kind];
       const icon = { ok: '✓', ko: '⚠', wait: '❙❙', none: '●', err: '✕' }[s.kind];
-      return `<li><b>${esc(t.title)}</b> <span class="muted small">· ${esc(L(STLABEL[ds(t)]))} · ${t.percent}%</span><div class="res ${cls}">${icon} ${esc(s.text)}${s.files ? `: <span class="mono">${s.files.map(esc).join(', ')}</span>` : ''}${rivals.length ? `<div class="small" style="margin-top:3px">${L('con {0}, che va unita prima. Dopo quell\'unione, Claude può portare dentro le modifiche e risolvere.', rivals.map(o => `<a class="tlink" data-task="${o.id}">«${esc(o.title)}»</a>`).join(', '))}</div>` : ''}</div>
-        ${t.st === 'done' && s.kind === 'ok' ? `<button class="btn small primary" style="margin-top:7px" data-act="merge" data-id="${t.id}">${L('Unisci…')}</button>` : ''}
+      const mt = mergeTests(p, t);
+      return `<li><b>${esc(t.title)}</b> <span class="muted small">· ${esc(L(STLABEL[ds(t)]))} · ${t.percent}%</span>${mt.html}<div class="res ${cls}">${icon} ${esc(s.text)}${s.files ? `: <span class="mono">${s.files.map(esc).join(', ')}</span>` : ''}${rivals.length ? `<div class="small" style="margin-top:3px">${L('con {0}, che va unita prima. Dopo quell\'unione, Claude può portare dentro le modifiche e risolvere.', rivals.map(o => `<a class="tlink" data-task="${o.id}">«${esc(o.title)}»</a>`).join(', '))}</div>` : ''}</div>
+        ${t.st === 'done' && s.kind === 'ok' ? mergeBtn(t, mt) : ''}
         ${s.kind === 'ko' ? `<button class="btn small" style="margin-top:7px" data-act="askResolve" data-id="${t.id}"${tipAttr(L('Chiedi a Claude'), L('Scrive nel terminale della task di portare dentro il ramo principale, risolvere i conflitti e rifare i test.'))}>${L('Chiedi a Claude di risolvere')}</button>` : ''}</li>`;
     }).join('') : `<li style="list-style:none;padding-left:10px;color:var(--muted)">${L('Nessuna task da unire.')}</li>`;
-    return `${chooseNote}<div class="merge-wrap"><div class="panel"><h4>${L('Rami delle task e ramo principale')}</h4><svg id="mgraph" style="width:100%;height:auto">${mergeGraph(p, ordered)}</svg></div>
-      <div><div class="panel"><h4>${L('Ordine di unione consigliato')}</h4><ol class="order">${list}</ol>
-        <div class="btnrow" style="margin-top:6px">${ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok').length > 1 ? `<button class="btn small primary" data-act="mergeAll"${tipAttr(L('Unisci tutte le pronte'), L('In ordine, una per volta, con conferma. Salta quelle con i test rossi e si ferma al primo problema.'))}>⑃ ${L('Unisci tutte le pronte ({0})', ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok').length)}</button>` : ''}<button class="btn small" data-act="simulate"${tipAttr(L('Simula di nuovo'), L('Rifà la simulazione sul ramo principale com\'è adesso. Non cambia nulla.'))}>↻ ${L('Simula di nuovo')}</button></div>${p.mergingElsewhere ? `<div class="small c-amber" style="margin-top:6px">⏳ ${L('Un\'altra finestra di VS Code sta unendo una task in questo progetto: le unioni da qui aspettano che finisca.')}</div>` : ''}</div>
+    // «Unisci tutte le pronte» salta quelle con i test rossi su questo codice (extension.js mergeAll): il numero è lo stesso
+    const readyN = ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok' && mergeTests(p, t).k !== 'ko').length;
+    return `${chooseNote}<div class="merge-wrap"><div class="panel"><h2 class="hx">${L('Rami delle task e ramo principale')}</h2><svg id="mgraph" style="width:100%;height:auto">${mergeGraph(p, ordered)}</svg></div>
+      <div><div class="panel"><h2 class="hx">${L('Ordine di unione consigliato')}</h2><ol class="order">${list}</ol>
+        <div class="btnrow" style="margin-top:6px">${readyN > 1 ? `<button class="btn small primary" data-act="mergeAll"${tipAttr(L('Unisci tutte le pronte'), L('In ordine, una per volta, con conferma. Salta quelle con i test rossi e si ferma al primo problema.'))}>⑃ ${L('Unisci tutte le pronte ({0})', readyN)}</button>` : ''}<button class="btn small" data-act="simulate"${tipAttr(L('Simula di nuovo'), L('Rifà la simulazione sul ramo principale com\'è adesso. Non cambia nulla.'))}>↻ ${L('Simula di nuovo')}</button></div>${p.mergingElsewhere ? `<div class="small c-amber" style="margin-top:6px">⏳ ${L('Un\'altra finestra di VS Code sta unendo una task in questo progetto: le unioni da qui aspettano che finisca.')}</div>` : ''}</div>
         ${conflictsPanel(p, true)}
         ${togetherBox(p)}
         <div class="info" style="margin-top:14px;color:var(--muted)">${L('La simulazione usa {0} sulle modifiche di ogni task, anche quelle non ancora in un commit: calcola il risultato senza toccare né i rami né le cartelle. L\'unione vera avviene solo quando premi {1} e confermi.', '<span class="mono">git merge-tree</span>', `<b style="color:var(--text)">${L('Unisci')}</b>`)}</div></div></div>`;
+  }
+  // L'esito dei test accanto all'esito della simulazione: «Unione pulita» dice solo che git non vede conflitti. Come la
+  // conferma dell'unione (extension.js doMerge): rossi su questo codice = attenzione; da rifare o mai eseguiti = prima i test.
+  function mergeTests(p, t) {
+    const has = (p.testSuites || []).some(x => x.enabled && !x.onDemand) || !!p.testCommand;
+    const r = t.lastTest;
+    const k = r && t.testState === 'fresh' ? (r.ok ? 'ok' : 'ko') : r && t.testState === 'stale' ? 'stale' : has ? 'none' : '';
+    if (!k) return { k, html: '' };
+    const txt = { ok: L('Test verdi su questo codice'), ko: L('Test rossi su questo codice'), stale: L('Test da rifare: il codice è cambiato dopo l\'ultima esecuzione'), none: L('Test non ancora eseguiti su questo codice') }[k];
+    const ic = { ok: '✓', ko: '✕', stale: '↻', none: '○' }[k];
+    return { k, html: `<div class="mtest ${k}" data-mtest="${k}">${ic} ${txt}${r && k !== 'none' ? ` <span class="faint">· ${ago(r.at)}</span>` : ''}</div>` };
+  }
+  function mergeBtn(t, mt) {
+    if (mt.k === 'ko') return `<div class="btnrow" style="margin-top:7px">${fixTestsBtn(t, t.lastTest)}<button class="btn small" data-act="merge" data-id="${t.id}"${tipAttr(L('Unisci comunque'), L('I test di questo codice sono rossi: la conferma lo ricorda prima di unire.'))}>${L('Unisci comunque…')}</button></div>`;
+    if (mt.k === 'stale' || mt.k === 'none') return `<div class="btnrow" style="margin-top:7px"><button class="btn small primary" data-act="runTests" data-id="${t.id}">${ICON.test} ${L('Esegui i test')}</button><button class="btn small" data-act="merge" data-id="${t.id}"${tipAttr(L('Unisci'), L('La conferma propone di eseguire prima i test.'))}>${L('Unisci…')}</button></div>`;
+    return `<button class="btn small primary" style="margin-top:7px" data-act="merge" data-id="${t.id}">${L('Unisci…')}</button>`;
   }
   function mergeGraph(p, ordered) {
     if (!ordered.length) return '';
     const COLORS = ['#3fb950', '#4c9aff', '#f0883e', '#e3a008', '#b083f0', '#39c5cf'];
     const n = ordered.length, Y = 60 + n * 52, W = 740;
-    let s = `<line x1="30" y1="${Y}" x2="${W}" y2="${Y}" stroke="#9aa0a6" stroke-width="3"/><text x="30" y="${Y + 26}" fill="#9aa0a6" font-size="15">${esc(p.base)}</text>`;
+    let s = `<line x1="30" y1="${Y}" x2="${W}" y2="${Y}" stroke="#9aa0a6" stroke-width="3"/><text x="30" y="${Y + 26}" style="fill:var(--muted)" font-size="15">${esc(p.base)}</text>`;
     const C = (x1, y1, x2, y2, c, dash) => `<path d="M${x1} ${y1} C ${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}" stroke="${c}" stroke-width="2.5" fill="none" ${dash ? 'stroke-dasharray="6 5"' : ''}/>`;
     ordered.forEach((t, i) => {
       const c = COLORS[i % COLORS.length], y = 50 + i * 52, x0 = 60 + i * 30, x1 = 430 + i * 290 / Math.max(1, n);
       const sim = p.sim[t.id] || {};
       s += C(x0, Y, x0 + 40, y, c) + `<line x1="${x0 + 40}" y1="${y}" x2="${x1 - 40}" y2="${y}" stroke="${c}" stroke-width="2.5"/>`;
-      s += `<circle cx="${x0}" cy="${Y}" r="5" fill="#1e1f22" stroke="#9aa0a6" stroke-width="2"/><text x="${x0 + 48}" y="${y - 9}" fill="#e6e6e6" font-size="16">${esc(t.title)}</text>`;
+      s += `<circle cx="${x0}" cy="${Y}" r="5" style="fill:var(--bg)" stroke="#9aa0a6" stroke-width="2"/><text x="${x0 + 48}" y="${y - 9}" style="fill:var(--text)" font-size="16">${esc(t.title)}</text>`;
       if (sim.kind === 'ok' || sim.kind === 'ko') {
         s += C(x1 - 40, y, x1, Y, c, true) + `<circle cx="${x1}" cy="${Y}" r="8" fill="${sim.kind === 'ok' ? '#3fb950' : '#f0883e'}" stroke="#1e1f22" stroke-width="2"/><text x="${x1}" y="${Y + 4}" text-anchor="middle" font-size="10" font-weight="700" fill="#0b1220">${sim.kind === 'ok' ? '✓' : '!'}</text>`;
       }
     });
-    s += `<text x="${W - 300}" y="${Y + 26}" fill="#9aa0a6" font-size="14">${L('unioni simulate, nell\'ordine consigliato →')}</text>`;
+    s += `<text x="${W - 300}" y="${Y + 26}" style="fill:var(--muted)" font-size="14">${L('unioni simulate, nell\'ordine consigliato →')}</text>`;
     return s.replace(/^/, `<g data-vb="20 20 ${W} ${Y + 40}"></g>`);
   }
 

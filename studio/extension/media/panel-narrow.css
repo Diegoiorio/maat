@@ -1,0 +1,249 @@
+/* Maat Studio — modalità essenziale, menu «Altro ▾», errori con la correzione, pannello stretto (320–980 px).
+   Le soglie sono le stesse di media/panel/narrow.js: 980 px il dettaglio copre la vista, 760 px la barra laterale
+   diventa un selettore in alto. I blocchi dentro la vista si adattano alla larghezza della vista (container query). */
+
+/* ---------- interruttore Essenziale / Completo ---------- */
+.pmode { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--bg3); border: 1px solid var(--line); }
+.pmode button { background: none; border: 0; border-radius: 6px; padding: 3px 9px; font-size: 12px; color: var(--muted); min-height: 24px; }
+.pmode button:hover { color: var(--text); }
+.pmode button.on { background: var(--sel); color: var(--text); font-weight: 600; }
+
+/* ---------- menu «Altro ▾» (schede del progetto e della task) ---------- */
+.tmore { position: relative; display: inline-flex; }
+.top2 .tmore-b { background: var(--bg3); border: 0; padding: 5px 11px; border-radius: 8px; color: var(--muted); min-height: 30px; display: inline-flex; gap: 5px; align-items: center; }
+.top2 .tmore-b.on, .top2 .tmore-b:hover { color: var(--text); }
+.top2 .tmore-b.on { background: var(--sel); }
+.dtabs .tmore-b { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 5px; font-size: 11.5px; white-space: nowrap; color: var(--muted); margin-bottom: -1px; }
+.dtabs .tmore-b.on { color: var(--text); border-bottom-color: var(--blue); }
+.dtabs:has(.tmore) { overflow: visible; flex-wrap: wrap; }
+.tmenu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; min-width: 230px; max-width: min(340px, 90vw); padding: 4px; background: var(--vscode-menu-background, var(--bg2)); border: 1px solid var(--line-hi); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .35); animation: ux-in .12s ease-out; }
+.dtabs .tmenu { left: auto; right: 0; }
+.tmenu button { display: flex; width: 100%; gap: 10px; align-items: center; text-align: left; background: none; border: 0; border-radius: 7px; padding: 7px 9px; min-height: 30px; color: var(--text); font-size: 12.5px; }
+.tmenu button:hover, .tmenu button:focus-visible { background: var(--bg3); }
+.tmenu button.on { background: var(--sel); }
+.tmenu .tmd { display: block; margin-top: 2px; white-space: normal; line-height: 1.35; }
+.tmenu kbd { font-size: 10.5px; }
+
+/* barra laterale: un nome lungo non copre il motore accanto */
+.nav .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav .etag { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1220px) { .nav .etag { display: none; } }
+
+/* ---------- panoramica: «Mostra di più» ---------- */
+.ovmore { display: flex; align-items: center; gap: 10px; margin: 16px 0 2px; padding-top: 12px; border-top: 1px dashed var(--line); }
+
+/* ---------- errori che dicono cosa fare ---------- */
+.fixbox { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0 2px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--amber) 55%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--amber) 8%, var(--bg2)); animation: ux-in .16s ease-out; }
+.fixbox.err { border-color: color-mix(in srgb, var(--red) 55%, var(--line)); background: color-mix(in srgb, var(--red) 7%, var(--bg2)); }
+.fix-ic { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--amber); color: #1b1300; font-weight: 800; font-size: 11px; flex: none; margin-top: 1px; }
+.fixbox.err .fix-ic { background: var(--red); color: #fff; }
+.fixbox b { display: block; line-height: 1.4; overflow-wrap: anywhere; }
+.fix-msg { margin: 3px 0; color: var(--muted); overflow-wrap: anywhere; }
+.fix-b { margin-top: 8px; }
+
+/* ---------- elementi del pannello stretto: nascosti nel pannello largo ---------- */
+.nsel, .dback, .side-scrim { display: none; }
+.nsel { align-items: center; gap: 7px; max-width: 60vw; background: var(--bg3); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; min-height: 32px; color: var(--text); }
+.nsel b { font-weight: 600; min-width: 0; }
+.nsel-i { color: var(--muted); }
+.dback { align-items: center; gap: 10px; position: sticky; top: -16px; z-index: 5; margin: -16px -18px 12px; padding: 8px 14px; background: var(--bg2); border-bottom: 1px solid var(--line); }
+.dback .ell { min-width: 0; flex: 1; }
+
+/* i blocchi della vista seguono la larghezza della vista */
+main { container-type: inline-size; container-name: mview; }
+@container mview (max-width: 760px) {
+  .top2 { flex-wrap: wrap; row-gap: 6px; }
+  .tabs { overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+  .tabs button { white-space: nowrap; }
+  .hero { flex-wrap: wrap; gap: 14px 22px; padding: 14px 16px; }
+  .hero .ring { display: none; }
+  .nextmove { width: 100%; margin-left: 0; }
+  .hstats { gap: 12px 22px; }
+  .hstats b { font-size: 20px; }
+  .cols2, .home2 { grid-template-columns: minmax(0, 1fr); }
+  .merge-wrap, .prev-grid { grid-template-columns: minmax(0, 1fr); }
+  .trow { grid-template-columns: 10px minmax(0, 1fr) 90px 34px; } .trow .tph, .trow > :nth-child(4) { display: none; }
+  .drow { grid-template-columns: minmax(90px, 130px) minmax(0, 1fr) 0; } .drow .dtot { display: none; }
+  .mini .tph { display: none; }
+  .pgrid { grid-template-columns: minmax(0, 1fr); }
+}
+@container mview (max-width: 520px) {
+  .nh { flex-wrap: wrap; row-gap: 2px; }
+  .nh b { max-width: 100%; flex: 1 1 100%; }
+  .nspec { gap: 6px; }
+  .nspec > b { width: 100%; }
+  .nspec .grow { display: none; }
+  .attn { gap: 2px 4px; }
+  .attn-sep { display: none; }
+  .mini .pbar.sm { display: none; }
+  .board { grid-template-columns: repeat(5, minmax(150px, 82%)); scroll-snap-type: x mandatory; }
+  .board > * { scroll-snap-align: start; }
+}
+
+/* ---------- fino a 980 px: il dettaglio della task copre la vista, con «← Indietro» ---------- */
+@media (max-width: 980px) {
+  .app, .app.nodetail { grid-template-columns: 196px minmax(0, 1fr); }
+  .detail { position: fixed; inset: 0 0 0 196px; z-index: 20; border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(0, 0, 0, .25); animation: ux-in .14s ease-out; }
+  .dback { display: flex; }
+  .phases-head, .lane { grid-template-columns: 0 minmax(170px, 1.3fr) repeat(5, minmax(30px, 1fr)) 86px; }
+  .phases-head > :first-child, .lane > :first-child { overflow: hidden; }
+  .cmpv { overflow-x: auto; }
+  .cgrid { min-width: 380px; }
+  .studio, .dview { grid-template-columns: minmax(0, 1fr); overflow: auto; }
+  .studio > :last-child, .dview > :last-child { border-left: 0; border-top: 1px solid var(--line); }
+}
+
+/* ---------- fino a 760 px: la barra laterale diventa un selettore in alto ---------- */
+@media (max-width: 760px) {
+  .app, .app.nodetail { grid-template-columns: minmax(0, 1fr); }
+  .side { display: none; position: fixed; top: 0; left: 0; bottom: 0; width: min(320px, 88vw); z-index: 35; box-shadow: 12px 0 36px rgba(0, 0, 0, .4); border-right: 1px solid var(--line-hi); }
+  .app.side-open .side { display: block; animation: ux-in .14s ease-out; }
+  .app.side-open .side-scrim { display: block; position: fixed; inset: 0; z-index: 34; background: rgba(0, 0, 0, .35); }
+  .nsel { display: inline-flex; }
+  .detail { inset: 0; border-left: 0; box-shadow: none; padding: 16px 14px 30px; }
+  .dback { margin: -16px -14px 12px; }
+
+  /* intestazione: due righe compatte, niente testo che si ripete */
+  .top { gap: 8px; padding: 8px 12px; }
+  .top h1 { font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  .top .sub, .top .ptot, .top .etag, .top [data-report] { display: none; }
+  .top .spacer { display: none; }
+  .nsel { flex: 1 1 100%; max-width: none; }
+  .nsel b { flex: 1; text-align: left; }
+  .top .btn.ghost.srch { min-width: 0; margin-right: 0; padding-left: 10px; padding-right: 10px; }
+  .top2 .spacer { display: none; }
+  .tabs { flex: 0 1 auto; min-width: 0; }
+  .top2 { flex-wrap: nowrap; } .top2 .pmode { flex: none; }
+  .top2 .tmore-b { padding: 5px 8px; }
+  .top h1 { display: none; } /* il selettore dice già dove sei */
+  .srch kbd, .srch .srch-l { display: none; }
+  .top2 { padding: 0 12px 8px; gap: 6px; }
+  .tabs { overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+  .tabs button { white-space: nowrap; }
+  .view { padding: 8px 12px 40px; }
+
+  /* bersagli comodi da toccare: almeno 28 px */
+  .btn, .btn.small, .nav, .row, .tabs button, .dtabs button, .dtabs .tmore-b, .pmode button, .chip.btnchip, .attn-seg, .mini.click, .irow, .tmenu button { min-height: 28px; }
+  .btn.small { padding: 4px 10px; }
+  .rtrash { min-width: 28px; min-height: 28px; display: inline-grid; place-items: center; }
+
+  /* Flusso: la scheda della task, sotto le cinque fasi, sotto le azioni in riga; le frecce fra task si nascondono */
+  .phases-head, svg.links { display: none; }
+  .lane { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .lane > :first-child:empty { display: none; }
+  .lane .track { grid-column: 1; height: 40px; }
+  .lane .acts { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; padding-left: 0; }
+  .kv { grid-template-columns: 84px minmax(0, 1fr); }
+  .modal { padding: 16px; }
+}
+@media (max-width: 480px) {
+  .top2 { flex-wrap: wrap; }
+  .top2 .tabs { max-width: calc(100% - 92px); }
+  .top2 .pmode { margin-left: auto; }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) { .app.side-open .side, .detail { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .tmenu, .fixbox { animation: none; } }
+/* ---------- correzioni del banco di prova end-to-end (test-e2e/) ---------- */
+/* il fuoco portato dal codice su una zona dopo un ridisegno (render.js keepFocus): niente riquadro su tutta la zona */
+#main:focus, #detail:focus, #side:focus { outline: none; }
+
+/* bersagli di almeno 24 px (WCAG 2.5.8), anche i pulsanti piccoli */
+.btn.small { min-height: 24px; }
+
+/* schede del dettaglio: vanno a capo invece di sparire a destra senza barra */
+.dtabs { flex-wrap: wrap; overflow: visible; }
+
+/* barra laterale stretta (fino a 1400 px è larga 220 px o meno): il motore è già nell'intestazione */
+@media (max-width: 1400px) { .nav .etag { display: none; } }
+/* la riga di una bozza: la parte cliccabile e il cestino sono fratelli (mai un pulsante dentro un pulsante) */
+.row.rdraft { padding-top: 0; padding-bottom: 0; }
+.row.rdraft .rmain { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 5px 0; cursor: pointer; border-radius: 4px; }
+.row.rdraft .rmain .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* contrasto AA (4,5:1) per i testi piccoli colorati: il colore della task resta riconoscibile, mescolato con il colore
+   del testo del tema (più scuro nei temi chiari, più chiaro in quelli scuri) */
+.tchip { color: color-mix(in srgb, var(--tc) 30%, var(--text)); }
+.ikind.k-red { color: color-mix(in srgb, var(--red) 72%, var(--text)); }
+.ikind.k-amber { color: color-mix(in srgb, var(--amber) 72%, var(--text)); }
+.ikind.k-green { color: color-mix(in srgb, var(--green) 72%, var(--text)); }
+.btn.danger { color: color-mix(in srgb, var(--red) 70%, var(--text)); }
+a.tlink { color: color-mix(in srgb, var(--blue) 80%, var(--text)); }
+
+/* Unioni: l'esito dei test accanto a quello della simulazione */
+.mtest { font-size: 12px; margin-top: 3px; }
+.mtest.ok { color: var(--green); }
+.mtest.ko { color: color-mix(in srgb, var(--red) 72%, var(--text)); font-weight: 600; }
+.mtest.stale, .mtest.none { color: color-mix(in srgb, var(--amber) 72%, var(--text)); }
+.order .btnrow { gap: 6px; flex-wrap: wrap; }
+
+/* blocchi di comando e percorsi: vanno a capo invece di uscire dal riquadro */
+.trun pre, .info .mono, .tcmd, code { overflow-wrap: anywhere; }
+.trun pre { white-space: pre-wrap; }
+
+/* mappa delle task: si restringe fino a metà prima di scorrere; il bordo sfumato dice che c'è dell'altro a destra */
+.tmapw { position: relative; }
+.tmsvg { max-width: 100%; height: auto; }
+.tmapw.scrolls .tmsvg { max-width: none; }
+.tmap-more { margin-top: 4px; }
+
+/* Flusso: le colonne seguono la larghezza della vista, non della finestra (il dettaglio aperto la restringe) */
+@container mview (max-width: 900px) {
+  .phases-head, .lane { grid-template-columns: 0 minmax(200px, 2.2fr) repeat(5, minmax(34px, 1fr)) 96px; }
+  .phases-head > :first-child, .lane > :first-child { overflow: hidden; }
+  .phases-head div { font-size: 9.5px; letter-spacing: 0; }
+  .phases-head .qi, .phases-head .phl { display: none; }
+  .phases-head .phs { display: inline; }
+  .node .lbl { display: none; }
+  .node .c { width: 26px; height: 26px; font-size: 12px; }
+  .lane { min-height: 96px; }
+}
+@container mview (max-width: 520px) {
+  .phases-head, svg.links { display: none; }
+  .lane { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .lane > :first-child:empty { display: none; }
+  .lane .track { grid-column: 1; height: 40px; }
+  .lane .acts { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; padding-left: 0; }
+}
+/* temi chiari: i colori dei grafici del tema sono fatti per linee e riempimenti, sul bianco sono troppo chiari per il
+   testo piccolo (2,8:1 il giallo): qui sono più scuri, e restano riconoscibili */
+body.vscode-light {
+  --blue: color-mix(in srgb, var(--vscode-charts-blue, #1a85ff) 72%, #000);
+  --green: color-mix(in srgb, var(--vscode-charts-green, #388a34) 85%, #000);
+  --amber: color-mix(in srgb, var(--vscode-charts-yellow, #bf8803) 70%, #000);
+  --red: color-mix(in srgb, var(--vscode-charts-red, #e51400) 85%, #000);
+  --orange: color-mix(in srgb, var(--vscode-charts-orange, #d18616) 66%, #000);
+  --cyan: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #0598bc) 70%, #000);
+}
+/* il simbolo dentro i cerchi delle fasi */
+.node.run .c { color: color-mix(in srgb, var(--blue) 75%, var(--text)); }
+.node.stop .c { color: color-mix(in srgb, var(--red) 75%, var(--text)); }
+.node.you .c { color: color-mix(in srgb, var(--amber) 75%, var(--text)); }
+/* lavagna: le task unite restano attenuate, ma il testo piccolo resta leggibile (4,5:1) */
+.bcard.bmerged { opacity: .82; }
+.bcard.sel .muted { color: color-mix(in srgb, var(--muted) 60%, var(--text)); }
+/* testi piccoli in rosso (diff, esito dei test, icone della cronologia): 4,5:1 anche sul tema scuro */
+.c-red, .btest.ko, .tl li.c-red .ei { color: color-mix(in srgb, var(--red) 70%, var(--text)); }
+/* la sigla dell'agente nelle proposte alternative («⇄ P1 CC»): piena, non sbiadita, sulla riga selezionata */
+.altn { color: color-mix(in srgb, var(--muted) 60%, var(--text)); } .altn i { opacity: 1; }
+/* vista stretta: la scelta dell'agente predefinito va a capo, il testo prende tutta la riga */
+@container mview (max-width: 520px) { .wchoose { flex-wrap: wrap; } .wchoose .grow { flex: 1 1 100%; } }
+/* barra laterale: la percentuale della riga selezionata resta leggibile sul fondo della selezione */
+.row.sel .pct { color: color-mix(in srgb, var(--muted) 60%, var(--text)); }
+/* tema chiaro: il fondo ambra dei contatori è scurito (vedi --amber sopra), quindi il numero va in bianco */
+body.vscode-light .badge.amber { color: #fff; }
+/* tema chiaro: sui fondi pieni dei colori (scuriti sopra) il testo va in bianco, come per i contatori ambra */
+body.vscode-light :is(.attn-ic, .fix-ic, .envi .envk, .ptimes .pt1, .ptimes .pt2, .ptimes .pt3, .ptimes .pt4, .on > .cbx, .on .it .cbx, li.on .cbx, .qo.on .cbx) { color: #fff; }
+/* testi tenui sul fondo della selezione (scheda della Lavagna, filtro attivo): un po' più chiari, 4,5:1 */
+.bcard.sel :is(.btok, .btest.none), .chip.on .faint { color: color-mix(in srgb, var(--muted) 60%, var(--text)); }
+.bcard.sel .btest.ko { color: color-mix(in srgb, var(--red) 50%, var(--text)); }
+/* cronologia: le icone delle voci tenui (✕, ·) e il segno del valore migliore nel confronto, 4,5:1 */
+.tl li.c-faint .ei { color: var(--muted); }
+.cmark { color: color-mix(in srgb, var(--green) 80%, var(--text)); }
+/* i contatori accanto ai titoli (colonne della Lavagna, sezioni) anche sul fondo delle colonne: 4,5:1 */
+.count { color: color-mix(in srgb, var(--muted) 75%, var(--text)); }
+/* dove sta la cartella: pulsantini a icona (mostra nel gestore di file, copia il percorso) accanto al ramo del progetto e al percorso della task */
+.fbtns { display: inline-flex; gap: 2px; vertical-align: middle; flex: none; margin-left: 4px; }
+.btn.ibtn { min-width: 24px; min-height: 24px; padding: 0 4px; display: inline-grid; place-items: center; }
+.btn.ibtn .i { width: 14px; height: 14px; }
+.fpath { display: flex; align-items: center; gap: 2px; min-width: 0; margin-top: 2px; }
+.fpath .ell { min-width: 0; flex: 1 1 auto; }

@@ -70,7 +70,7 @@
   function formGaps(item, fm) {
     const out = [];
     const qs = item.questions || [];
-    const left = qs.filter(q => { const a = fm.answers[q.id] || {}; return !(a.decide || (a.choice && a.choice.length) || (a.text && a.text.trim())); }).length;
+    const left = qs.filter(q => !qAnswered(fm.answers[q.id])).length; // media/panel/questions.js
     if (left) out.push(left === 1 ? L('1 domanda senza risposta') : L('{0} domande senza risposta', left));
     if ((item.ideas || []).length && !fm.ideas.length) out.push(L('nessuna strada scelta'));
     return out;
@@ -87,7 +87,8 @@
     touch();
     if (T.closest('[data-away-ok]')) { awayFrom = awayTo = null; persist(); return render(); }
     if (attnClick(T)) return;
-    if (T.closest('[data-focus]')) return openFocus();
+    if (modeClick(T)) return; // modalità, menu «Altro», pannello stretto, correzioni degli errori (mode.js)
+    { const ff = T.closest('[data-focus]'); if (ff && !ff.dataset.focus) return openFocus(); } // con un valore è il campo della specifica (più sotto)
     const fs = T.closest('[data-focus-step]'); if (fs) { focusI += Number(fs.dataset.focusStep); return rerenderDetailOrMain(); }
     const fg = T.closest('[data-focus-go]'); if (fg) { focusI = Number(fg.dataset.focusGo); return rerenderDetailOrMain(); }
     if (T.closest('[data-focus-open]')) { const it = inboxItems()[focusI]; if (it) { selProject = it.p.repo; if (it.task) { selTask = it.task; view = 'flow'; if (it.kind === 'choose') dtab = 'compare'; } else if (it.draft) { selDraft = it.draft; view = 'draft'; } else view = 'overview'; return render(); } }
@@ -143,7 +144,7 @@
       if (T.closest('[data-accept-rec]') && item) {
         for (const q of item.questions) {
           const a = fm.answers[q.id] = fm.answers[q.id] || {};
-          if (a.decide || (a.choice && a.choice.length) || (a.text && a.text.trim())) continue; // le risposte date restano
+          if (qAnswered(a)) continue; // le risposte date restano
           const rec = q.options.filter(o => o.recommended).map(o => o.label);
           if (rec.length) a.choice = q.multi ? rec : [rec[0]];
         }
@@ -153,7 +154,7 @@
     }
     if (T.closest('[data-spreview]') && studio) { studio.preview = !studio.preview; persist(); return rerenderMain(); }
     if (T.closest('[data-report]')) return send('action', { action: 'report', project: proj() ? proj().repo : '' });
-    if (T.closest('[data-rules]') && proj()) { const pr = proj(); return promptModal(L('Regole del progetto'), L('Una per riga. Valgono per tutte le prossime specifiche di questo progetto. Lascia vuoto per toglierle.'), L('Salva'), v => act('setRules', null, { text: v }, pr.repo), pr.rules || '- ', true); }
+    if (T.closest('[data-rules]') && proj()) { const pr = proj(); return promptModal(L('Regole del progetto'), !pr.rules && pr.rulesSuggested ? L('Te le propongo dai file del progetto (formattazione, lint, gestore di pacchetti…): correggile o salvale così. Una per riga; valgono per tutte le prossime specifiche.') : L('Una per riga. Valgono per tutte le prossime specifiche di questo progetto. Lascia vuoto per toglierle.'), L('Salva'), v => act('setRules', null, { text: v }, pr.repo), pr.rules || pr.rulesSuggested || '- ', true); }
     if (T.closest('[data-palette]')) return openPalette();
     const cp = T.closest('[data-copy]'); if (cp) return send('action', { action: 'copy', project: selProject, arg: { text: cp.dataset.copy } });
     if (T.closest('[data-resume-all]')) return send('action', { action: 'resumeAll', project: '' });
@@ -192,6 +193,8 @@
       if (['draftResume', 'draftTerminal', 'draftOpenSpec', 'draftDelete'].includes(action)) return act(action, null, { id }, projOfDraft(id).repo);
       if (action === 'openGh') return act('openGh', null, { url: a.dataset.url }, '');
       if (action === 'ghLinks') { const kind = a.dataset.kind === 'draft' ? 'draft' : 'task', pp = kind === 'draft' ? projOfDraft(id) : projOfTask(id); return act('ghLinks', null, { kind, id }, pp && pp.repo); }
+      // le cartelle: il progetto è scritto sul pulsante (anche fuori dalla vista del progetto, es. nella home)
+      if ((action === 'reveal' || action === 'copyPath') && a.dataset.project) return act(action, id, null, a.dataset.project);
       const pr = id ? (projOfTask(id) || proj()) : proj();
       return act(action, id, arg, pr && pr.repo);
     }

@@ -14,7 +14,7 @@ In alternativa: scarica il `.vsix` dalle [Releases](https://github.com/Diegoiori
 Maat Studio guarda se c'è una versione nuova e propone «Aggiorna» (si spegne con `maatStudio.updates`; a mano:
 «Maat Studio: Cerca aggiornamenti»).
 
-**Claude Code o Codex.** Nella pagina Benvenuto scegli con quale agente lavori (impostazione `maatStudio.engine`).
+**Claude Code o Codex.** Nella pagina Configurazione scegli con quale agente lavori (impostazione `maatStudio.engine`).
 Con **Codex** (beta) le task e le specifiche girano nella CLI di Codex con le skill di Maat 2.2.0; «Configura automaticamente»
 installa l'estensione Codex, apre l'accesso con l'account ChatGPT e installa Maat in Codex. Sessioni, attività e token
 di Codex si leggono dai suoi file locali (vedi «Sessioni di Codex»). Differenze: il microfono nei campi è la
@@ -31,11 +31,18 @@ serve. **Maat Assurance** aggiunge piano, revisione indipendente, prova reale e 
 la crei, o come predefinita in Configurazione (impostazione `maatStudio.taskMode`). Le specifiche guidate (domande,
 brainstorming) usano Maat.
 
-**Per cominciare basta installare l'estensione.** Al primo avvio si apre la pagina **Benvenuto**: tre passi (Claude
+**Per cominciare basta installare l'estensione.** Al primo avvio si apre la pagina **Configurazione**: tre passi (Claude
 Code, accesso a Claude, Maat) che si controllano da soli e un solo pulsante, **✦ Configura automaticamente**. L'unica cosa che fai tu
 è l'accesso nel browser con il tuo account claude.ai; il resto lo fa l'estensione, saltando quello che c'è già. Se
 preferisci, la stessa strada è nella guida di VS Code (*Guida introduttiva → Maat Studio: per cominciare*) e
 nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimanda finché non la riapri tu.
+
+**Un dubbio? La Guida.** Ogni vista e ogni sezione del pannello ha un **?** che spiega cosa stai guardando e cosa fare;
+**F1** (o il pulsante **Guida** nell'intestazione, o «Maat Studio: Guida» nella palette) apre la Guida completa: concetti,
+viste, legenda di colori e simboli, glossario, tasti rapidi, problemi frequenti e cosa si può annullare, con la ricerca.
+Le domande di Claude arrivano come schede: perché te lo chiede, le scelte con cosa comporta ognuna, quella consigliata e
+il perché, e sempre «Decidi tu» o «Non so: scegli la più prudente». Nel pannello, un **consiglio** alla volta ti dice la
+prossima mossa utile (test da rifare, ordine di unione, due task sullo stesso file) con il pulsante per farla.
 
 - **Studio delle specifiche.** Scrivi la richiesta in modo guidato (titolo, obiettivo, cosa deve succedere, criteri di
   accettazione, fuori ambito, vincoli, dove) oppure tutta insieme. A fianco, mentre scrivi:
@@ -87,9 +94,15 @@ nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimand
   danno l'avviso dei file in comune fra loro.
   «✦ Fatti consigliare» apre una sessione di Claude che legge le differenze di ogni proposta, in sola lettura, e
   scrive quale consiglia e perché: il verdetto compare sopra le schede, con la proposta consigliata evidenziata.
-- **Configura automaticamente.** Dalla pagina Benvenuto o, se manca qualcosa, dall'avviso «Prima di cominciare» con «✦ Configura automaticamente» (anche dalla palette dei
+- **Configura automaticamente.** Dalla pagina Configurazione o, se manca qualcosa, dall'avviso «Prima di cominciare» con «✦ Configura automaticamente» (anche dalla palette dei
   comandi: «Maat Studio: Configura automaticamente»): installa Claude Code se manca, apre l'accesso nel browser e aspetta che tu
   finisca, installa Maat per te (`--scope user`: vale in tutti i progetti e nei worktree, nessun file del progetto cambia).
+- **Sistema tutto automaticamente.** In cima al riquadro «Da sistemare» (e nella palette: «Maat Studio: Sistema tutto
+  automaticamente») corregge le voci una dopo l'altra: trova claude o codex dove li mettono gli installatori e ne scrive il
+  percorso, installa o aggiorna Maat, apre l'accesso nel browser, riconosce e verifica il comando dei test, committa
+  `.claude/settings.json` nel ramo principale (dopo una conferma che nomina file e ramo; mai push), installa git con winget o
+  brew (dopo una conferma). Il cambio dell'account resta a te: il comando è pronto nel terminale. Ogni voce ha anche il suo
+  pulsante; alla fine un riepilogo dice cosa è sistemato, cosa resta a te e cosa non è riuscito, con il motivo.
 - **Voce in ogni campo.** Nell'angolo di ogni campo c'è 🎙: clic, parla, clic di nuovo (o Invio) e il testo arriva nel
   campo, in coda a quello che c'è. Esc annulla. Mentre ascolta il campo pulsa in rosso, mentre trascrive è azzurro.
   Il microfono si sceglie in Configurazione («🎙 Microfono nei campi», impostazione `maatStudio.dictation`):
@@ -150,7 +163,11 @@ nella palette dei comandi («Maat Studio: Benvenuto»). «Più tardi» la rimand
    tutte. Rispondi nel modulo, oppure nel terminale.
 4. La specifica scritta da Claude si rilegge, e si ritocca nell'editor se serve. Poi **Fanne una task**.
 5. **Test** esegue il comando dei test del progetto nel worktree della task. Il comando si riconosce da solo (npm,
-   pytest, go, cargo, maven, gradle…) o si sceglie nelle impostazioni del progetto.
+   pytest, go, cargo, maven, gradle…) o si sceglie nelle impostazioni del progetto. Quando non sta nella radice
+   (monorepo con turbo, nx, pnpm, lerna o workspaces; frontend e backend in cartelle diverse), «Configura
+   automaticamente» lo trova nelle sottocartelle, con una fiducia e il motivo, lo verifica con una prova veloce (l'elenco
+   dei test, come `pytest --collect-only` o `vitest list`, oppure una corsa breve) e lo salva; con più parti crea una
+   suite per parte. Se è dubbio, una lista con il più probabile già selezionato.
    - **Più suite di verifica**: dal pulsante del comando si aggiungono altre suite (frontend, backend, integrazione,
      end-to-end, build…), proposte dai file del progetto con il motivo (script `test`, `test:e2e`, `build` di
      package.json, pytest, go test, cargo test…) o scritte a mano; clic su una suite per rinominarla, cambiarne il
