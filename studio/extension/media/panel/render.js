@@ -16,7 +16,7 @@
     persist();
     const app = document.getElementById('app');
     if (!app.__built) { app.innerHTML = '<aside class="side" id="side"></aside><main><div id="head"></div><section class="view" id="main"></section></main><aside class="detail" id="detail"></aside>'; app.__built = true; app.className = 'app'; }
-    const withDetail = p && ['flow', 'merge', 'prev', 'overview'].includes(view) && selTask && task(selTask) && projOfTask(selTask) === p;
+    const withDetail = p && ['flow', 'merge', 'prev', 'overview', 'board'].includes(view) && selTask && task(selTask) && projOfTask(selTask) === p;
     app.classList.toggle('nodetail', !withDetail);
     side(); header();
     let main = '';
@@ -29,9 +29,12 @@
     else if (view === 'merge') main = mergeView(p);
     else if (view === 'prev') main = prevView(p);
     else if (view === 'activity') main = activityView(p);
+    else if (view === 'board') main = boardView(p);
     const mainEl = document.getElementById('main');
     mainEl.classList.toggle('wide', view === 'studio' || view === 'draft');
-    setHTML(mainEl, (view !== 'welcome' ? choiceBar(data.setup || {}) : '') + main);
+    // in cima alla home, al progetto e alla lavagna: cosa aspetta te, a gruppi cliccabili (attention.js)
+    const attn = ['home', 'overview', 'board'].includes(view) ? attnStrip(p ? p.repo : null) : '';
+    setHTML(mainEl, (view !== 'welcome' ? choiceBar(data.setup || {}) : '') + attn + main);
     const g = document.querySelector('#mgraph g[data-vb]'); if (g) g.parentNode.setAttribute('viewBox', g.dataset.vb);
     setHTML(document.getElementById('detail'), withDetail ? detailView() : '');
     if (view === 'flow') requestAnimationFrame(drawLinks);
@@ -39,6 +42,7 @@
     document.querySelectorAll('textarea').forEach(autoGrow);
     markMic(); markMicState();
     markDictable();
+    markFocusable(); maybeTour();
   }
   function autoGrow(el) { if (el.tagName !== 'TEXTAREA' || el.classList.contains('big-ta')) return; el.style.height = 'auto'; el.style.height = Math.min(600, el.scrollHeight + 2) + 'px'; }
   function toast(text, ms) { const t = document.getElementById('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), ms || 2600); }

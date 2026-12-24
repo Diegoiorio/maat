@@ -208,4 +208,4 @@ function forTask(t, opts) {
 
 function _reset() { cache.clear(); }
 
-module.exports = { forTask, fromFile, transcriptOf, claudeTurns, codexTurns, MAX_TURNS, _reset };
+module.exports = { forTask, fromFile, transcriptOf, claudeTurns, codexTurns, claudePrompt, MAX_TURNS, _reset };

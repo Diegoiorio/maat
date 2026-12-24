@@ -58,6 +58,10 @@
   const ddepth = {};                           // profondità scelta per «Fanne una task», per bozza
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Colore e sigla di ogni task (media/taskcolor.js): gli stessi della barretta nell'editor e del terminale della task.
+  const TCOL = window.MaatTaskColor || { taskColor: () => ({ css: 'var(--muted)' }), taskInitials: () => '' };
+  const tcolor = t => TCOL.taskColor(t.id).css;
+  const tchip = (t, cls = '') => `<span class="tchip${cls ? ' ' + cls : ''}" style="--tc:${tcolor(t)}" aria-hidden="true">${esc(TCOL.taskInitials(t.title))}</span>`;
   const tipAttr = (title, body, extra) => ` data-tip="${esc(`<b>${esc(title)}</b>${body ? esc(body) : ''}${extra ? `<span class=k>${esc(extra)}</span>` : ''}`)}"`;
   const send = (type, payload) => vscode.postMessage({ type, ...payload });
   // Parla invece di scrivere: porta nel terminale della sessione, dove funziona il microfono di Claude Code (/voice).

@@ -41,5 +41,12 @@
   "config.codexPath.description": "Path of the codex program, if it's neither the one from the Codex extension nor the one on the PATH.",
   "config.updates.description": "Checks once a day whether GitHub has a new version of Maat Studio and offers to install it.",
   "config.notifications.description": "Shows a VS Code notification when a task or a spec is waiting for your answer, or is ready.",
-  "config.autoTests.description": "Runs the project's tests automatically when a task becomes «done»."
+  "config.autoTests.description": "Runs the project's tests automatically when a task becomes «done».",
+  "config.editorMarks.description": "In the editor, marks the lines that active tasks are changing in their branches, in the task's colour, with a hover (task, state, request, diff) and a CodeLens above code changed by more than one task.",
+  "config.notify.answer.description": "Notifies when a task or a spec is waiting for your answer, or proposals are ready to compare. Needs «Notifications» on.",
+  "config.notify.testsRed.description": "Notifies when the tests that start on their own (when a task is done) are red. Tests you run yourself always report back. Needs «Notifications» on.",
+  "config.notify.ready.description": "Notifies when a task is ready to merge or a spec is ready. Needs «Notifications» on.",
+  "config.notify.stopped.description": "Notifies when a task stops with a problem, or Claude shows no activity for a while (often a permission to give in the terminal). Needs «Notifications» on.",
+  "config.notify.sound.description": "Plays a short, quiet sound in the Maat Studio panel with each notification (only while the panel is open).",
+  "config.celebrate.description": "A small celebration in the panel when a merge completes with green tests. With «reduce motion» on in the system, only a short message."
 }

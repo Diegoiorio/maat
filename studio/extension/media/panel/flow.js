@@ -18,8 +18,8 @@
       }[t.st] || '';
       return `<div class="lane ${t.id === selTask ? 'sel' : ''}" data-task="${t.id}">
         <div></div>
-        <div class="card" data-task="${t.id}">
-          <div class="t"><span class="dot s-${t.st}"></span><span class="grow">${esc(t.title)}</span><span class="pct"${progTip(t)}>${pctT(t)}</span></div>
+        <div class="card" data-task="${t.id}" style="--tc:${tcolor(t)}">
+          <div class="t"><span class="dot s-${t.st}"></span>${tchip(t)}<span class="grow">${esc(t.title)}</span><span class="pct"${progTip(t)}>${pctT(t)}</span></div>
           ${pbarT(t, 'sm card-bar')}
           <div class="meta"><span class="mono"${tipAttr(L('Ramo e worktree'), L('La task lavora qui, separata dalle altre.'), t.worktree || L('Il worktree si crea quando la task parte'))}>${ICON.branch} ${esc(t.branch)}</span>${t.delicate ? `<span class="tag delicate"${tipAttr(L('Modifica delicata'), L('Tocca {0}: il piano si ferma sempre per la tua approvazione.', t.delicate))}>${esc(t.delicate)}</span>` : ''}${t.mode === 'free' ? `<span class="tag"${tipAttr('Claude Code', L('Claude Code nativo, senza il piano di Maat: la revisione la lanci tu quando vuoi.'))}>Claude Code</span>` : ''}${t.hasSpec ? `<span class="tag spec"${tipAttr(L('Da una specifica'), L('La task è partita da una specifica completa, in .maat/studio/spec.md.'))}>${L('specifica')}</span>` : ''}${tests}</div>
           <div class="state" style="color:var(--${t.idleMin ? 'red' : col})">${t.idleMin ? L('⚠ Nessuna attività da {0} min', t.idleMin) : esc(t.now && t.st === 'run' ? t.now : t.state)}${t.live && t.st === 'run' && !t.idleMin ? ` <span class="faint small">· ${agoS(t.live.lastAt)}</span>` : ''}</div>
@@ -76,15 +76,16 @@
     p.links.forEach(l => {
       if (!card(l.a) || !card(l.b)) return;
       const y1 = mid(l.a), y2 = mid(l.b), xx = W - 18 - step * (k++ % 4);
-      const ov = l.kind === 'overlap', col = ov ? 'var(--orange)' : 'var(--violet)';
+      const ov = l.kind === 'overlap', pr = ov ? pairFor(p, l.a, l.b) : null, bad = !!pr && pr.state === 'conflict';
+      const col = bad ? 'var(--red)' : ov ? 'var(--orange)' : 'var(--violet)';
       paths += `<path d="M${W} ${y1} H${xx} V${y2} H${W}" stroke="${col}" ${ov ? 'stroke-dasharray="5 4"' : ''}/>`;
       if (!ov) paths += `<path d="M${W - 6} ${y2 - 4} L${W} ${y2} L${W - 6} ${y2 + 4}" stroke="${col}"/>`;
       const b = document.createElement('div');
-      b.className = 'link-badge ' + (ov ? 'overlap' : 'dep');
+      b.className = 'link-badge ' + (ov ? 'overlap' : 'dep') + (bad ? ' conflict' : '');
       const full = ov ? (l.planned ? (l.files.length > 1 ? L('{0} file previsti in comune', l.files.length) : L('{0} file previsto in comune', l.files.length)) : L('{0} file in comune', l.files.length)) : L('aspetta');
-      b.textContent = ov ? `${l.planned ? '○' : '⚠'} ${l.files.length}` : '❙❙';
+      b.textContent = ov ? `${bad ? '✕' : l.planned ? '○' : '⚠'} ${l.files.length}` : '❙❙';
       b.dataset.tip = ov
-        ? `<b>${esc(full)}</b>${l.planned ? L('«{0}» e «{1}» prevedono di toccare {2}.', esc(title(l.a)), esc(title(l.b)), l.files.map(f => `<span class=mono>${esc(f)}</span>`).join(', ')) : L('«{0}» e «{1}» toccano {2}.', esc(title(l.a)), esc(title(l.b)), l.files.map(f => `<span class=mono>${esc(f)}</span>`).join(', '))}<span class=k>${l.planned ? L('Per ora è solo un avviso: almeno una delle due non ha ancora cambiato il file.') : L('Si possono unire, ma la seconda potrebbe avere conflitti. Ordine e simulazione nella vista Unioni.')}</span>`
+        ? `<b>${esc(full)}</b>${l.planned ? L('«{0}» e «{1}» prevedono di toccare {2}.', esc(title(l.a)), esc(title(l.b)), l.files.map(f => `<span class=mono>${esc(f)}</span>`).join(', ')) : L('«{0}» e «{1}» toccano {2}.', esc(title(l.a)), esc(title(l.b)), l.files.map(f => `<span class=mono>${esc(f)}</span>`).join(', '))}<span class=k>${l.planned ? L('Per ora è solo un avviso: almeno una delle due non ha ancora cambiato il file.') : pr && pr.state !== 'pending' ? esc(pairLine(p, pr)) : L('Si possono unire, ma la seconda potrebbe avere conflitti. Ordine e simulazione nella vista Unioni.')}</span>`
         : `<b>${L('Deve aspettare')}</b>${L('«{0}» parte da sola quando «{1}» è unita.', esc(title(l.b)), esc(title(l.a)))}`;
       b.style.top = (ov ? (y1 + y2) / 2 : y2 - 22) + 'px';
       b.style.left = xx + 'px';
@@ -111,6 +112,7 @@
     return `${chooseNote}<div class="merge-wrap"><div class="panel"><h4>${L('Rami delle task e ramo principale')}</h4><svg id="mgraph" style="width:100%;height:auto">${mergeGraph(p, ordered)}</svg></div>
       <div><div class="panel"><h4>${L('Ordine di unione consigliato')}</h4><ol class="order">${list}</ol>
         <div class="btnrow" style="margin-top:6px">${ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok').length > 1 ? `<button class="btn small primary" data-act="mergeAll"${tipAttr(L('Unisci tutte le pronte'), L('In ordine, una per volta, con conferma. Salta quelle con i test rossi e si ferma al primo problema.'))}>⑃ ${L('Unisci tutte le pronte ({0})', ordered.filter(t => t.st === 'done' && (p.sim[t.id] || {}).kind === 'ok').length)}</button>` : ''}<button class="btn small" data-act="simulate"${tipAttr(L('Simula di nuovo'), L('Rifà la simulazione sul ramo principale com\'è adesso. Non cambia nulla.'))}>↻ ${L('Simula di nuovo')}</button></div>${p.mergingElsewhere ? `<div class="small c-amber" style="margin-top:6px">⏳ ${L('Un\'altra finestra di VS Code sta unendo una task in questo progetto: le unioni da qui aspettano che finisca.')}</div>` : ''}</div>
+        ${conflictsPanel(p, true)}
         ${togetherBox(p)}
         <div class="info" style="margin-top:14px;color:var(--muted)">${L('La simulazione usa {0} sulle modifiche di ogni task, anche quelle non ancora in un commit: calcola il risultato senza toccare né i rami né le cartelle. L\'unione vera avviene solo quando premi {1} e confermi.', '<span class="mono">git merge-tree</span>', `<b style="color:var(--text)">${L('Unisci')}</b>`)}</div></div></div>`;
   }

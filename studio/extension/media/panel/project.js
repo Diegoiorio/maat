@@ -15,10 +15,11 @@
         <div><b>${p.tasks.reduce((n, t) => n + (t.adds || 0), 0)}<small class="c-green"> +</small> ${p.tasks.reduce((n, t) => n + (t.dels || 0), 0)}<small class="c-red"> −</small></b><span>${L('righe cambiate')}</span></div></div>${nextMove(inbox)}</div>
       ${newSpecStrip()}
       ${taskMap(p)}
+      ${conflictsPanel(p, false)}
       ${inbox.length ? `<div class="panel" style="margin-top:14px"><h4>${L('Ti aspettano')} · ${inbox.length}</h4>${inbox.map(it => inboxRow(it, false)).join('')}</div>` : ''}
       <div class="cols2">
         <div class="panel"><h4>${L('Al lavoro adesso')}</h4>${working.length ? working.map(workCard).join('') : `<div class="muted">${L('Nessuna task al lavoro.')}</div>`}</div>
-        <div class="panel"><h4>${L('Tutte le task')}</h4>${act.length ? act.map(t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${t.st}"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`).join('') : `<div class="muted">${L('Nessuna task attiva.')} <button class="btn small" data-act="newSpec">${L('+ Nuova specifica')}</button></div>`}
+        <div class="panel"><h4>${L('Tutte le task')}</h4>${act.length ? act.map(t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${t.st}"></span>${tchip(t)}<span class="grow ell">${esc(t.title)}</span><span class="muted small">${esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`).join('') : `<div class="muted">${L('Nessuna task attiva.')} <button class="btn small" data-act="newSpec">${L('+ Nuova specifica')}</button></div>`}
           ${recent.length ? `<h4 style="margin-top:16px">${L('Unite di recente')}</h4>${recent.map(t => `<div class="mini"><span class="dot s-merged"></span><span class="grow ell">${esc(t.title)}</span><span class="muted small">${ago(t.mergedAt)}</span></div>`).join('')}` : ''}</div>
       </div>
       ${drafts.length ? `<div class="panel" style="margin-top:14px"><h4>${L('Specifiche in preparazione')}</h4><div class="dgrid">${drafts.map(draftCard).join('')}</div></div>` : ''}
@@ -142,7 +143,7 @@
   function activityView(p) {
     const F = [['all', L('Tutto')], ['status', L('Fasi')], ['answer', L('Risposte')], ['tests', L('Test')], ['merged', L('Unioni')], ['spec', L('Specifiche')]];
     const ev = [...(p.events || [])].reverse().filter(e => actFilter === 'all' || e.type === actFilter || (actFilter === 'merged' && (e.type === 'removed' || e.type === 'created' || e.type === 'started')));
-    return `${dayChart(p.events || [])}<div class="chips" style="margin-top:12px">${F.map(([k, l]) => `<button class="chip btnchip ${actFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div>
+    return `${dayChart(p.events || [])}${typeof convoSearchBox === 'function' ? convoSearchBox(p) : ''}<div class="chips" style="margin-top:12px">${F.map(([k, l]) => `<button class="chip btnchip ${actFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div>
       <div class="panel" style="margin-top:12px">${ev.length ? timeline(ev.map(e => ({ ...e })), false) : `<div class="muted">${L('Niente da mostrare con questo filtro.')}</div>`}</div>`;
   }
 

@@ -41,5 +41,12 @@
   "config.codexPath.description": "Percorso del programma codex, se non è quello dell'estensione Codex né quello nel PATH.",
   "config.updates.description": "Controlla una volta al giorno se su GitHub c'è una versione nuova di Maat Studio e propone di installarla.",
   "config.notifications.description": "Avvisa con una notifica di VS Code quando una task o una specifica aspetta una tua risposta, o è pronta.",
-  "config.autoTests.description": "Esegue i test del progetto da solo quando una task diventa «fatta»."
+  "config.autoTests.description": "Esegue i test del progetto da solo quando una task diventa «fatta».",
+  "config.editorMarks.description": "Nell'editor segna le righe che le task attive stanno cambiando nei loro rami, nel colore della task, con un riquadro al passaggio del mouse (task, stato, richiesta, differenze) e un CodeLens sopra il codice cambiato da più task.",
+  "config.notify.answer.description": "Avvisa quando una task o una specifica aspetta una tua risposta, o quando le proposte sono pronte da confrontare. Serve «Notifiche» acceso.",
+  "config.notify.testsRed.description": "Avvisa quando i test partiti da soli (a task fatta) sono rossi. I test che lanci tu rispondono sempre. Serve «Notifiche» acceso.",
+  "config.notify.ready.description": "Avvisa quando una task è pronta da unire o una specifica è pronta. Serve «Notifiche» acceso.",
+  "config.notify.stopped.description": "Avvisa quando una task si ferma per un problema, o Claude non dà segni di attività da un po' (spesso un permesso da dare nel terminale). Serve «Notifiche» acceso.",
+  "config.notify.sound.description": "Con ogni notifica, un breve suono discreto nel pannello di Maat Studio (solo se il pannello è aperto).",
+  "config.celebrate.description": "Una piccola festa nel pannello quando un'unione finisce con i test verdi. Con «riduci animazioni» del sistema, solo un breve messaggio."
 }

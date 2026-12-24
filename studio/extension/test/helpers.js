@@ -42,12 +42,18 @@ function fakeVscode(repo, answers) {
     Uri, ViewColumn: { One: 1, Beside: -2 }, ProgressLocation: { Notification: 15 }, QuickPickItemKind: { Separator: -1, Default: 0 }, Selection: class { constructor(a, b) { this.anchor = a; this.active = b; } }, StatusBarAlignment: { Left: 1 }, TreeItemCollapsibleState: { None: 0, Expanded: 2 },
     ThemeIcon: class { constructor(id, c) { this.id = id; this.color = c; } }, ThemeColor: class { constructor(id) { this.id = id; } },
     MarkdownString: class { constructor(s) { this.value = s; } },
+    // segni nell'editor (lib/marks.js): decorazioni, riquadri e CodeLens, registrati per guardarli
+    Range: class { constructor(a, b, c, d) { this.start = { line: a, character: b }; this.end = { line: c, character: d }; } },
+    Hover: class { constructor(c) { this.contents = c; } }, CodeLens: class { constructor(r, c) { this.range = r; this.command = c; } },
+    OverviewRulerLane: { Left: 1, Center: 2, Right: 4, Full: 7 },
+    languages: { registerHoverProvider: (s, p) => { vscode._hover = p; return { dispose() {} }; }, registerCodeLensProvider: (s, p) => { vscode._lenses = p; return { dispose() {} }; } },
     TreeItem: class { constructor(label, st) { this.label = label; this.collapsibleState = st; } },
     EventEmitter: class { constructor() { this.event = () => ({ dispose() {} }); } fire() {} },
     window: {
       terminals: [],
       createOutputChannel: () => ({ appendLine: l => process.env.DEBUG && console.log(l), append: l => process.env.DEBUG && process.stdout.write(l), show() {}, dispose() {} }),
       createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
+      createTextEditorDecorationType: o => ({ options: o, dispose() {} }),
       registerTreeDataProvider: () => ({ dispose() {} }),
       createTerminal: o => { const t = { creationOptions: o, exitStatus: undefined, sent: [], show() {}, sendText(x) { this.sent.push(x); }, dispose() { this.exitStatus = { code: 0 }; closeEv.fire(this); } }; terminals.push(t); return t; },
       createWebviewPanel: () => ({

@@ -1,0 +1,93 @@
+/* Maat Studio — striscia dell'attenzione, lavagna delle task, giro guidato, festa dell'unione e rifiniture.
+   Caricato dopo panel.css: usa gli stessi colori del tema (--blue, --green, --amber, --red…). */
+
+/* caricamento: prima che arrivi il modello */
+.boot { display: flex; align-items: center; justify-content: center; gap: 10px; height: 100vh; color: var(--muted); }
+.boot .spin { width: 14px; height: 14px; }
+
+/* ---------- striscia dell'attenzione ---------- */
+.attn-wrap { margin: 12px 0 2px; }
+.attn { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; padding: 6px 8px 6px 10px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line)); border-radius: 10px; background: linear-gradient(90deg, color-mix(in srgb, var(--amber) 9%, var(--bg2)), var(--bg2) 70%); }
+.attn-ic { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--amber); color: #1b1300; font-weight: 800; font-size: 11px; margin-right: 4px; flex: none; }
+.attn-seg { background: none; border: 1px solid transparent; border-radius: 999px; padding: 3px 9px; color: var(--text); display: inline-flex; gap: 5px; align-items: baseline; transition: background .15s, border-color .15s; }
+.attn-seg b { font-weight: 700; }
+.attn-seg.k-amber b { color: var(--amber); } .attn-seg.k-red b { color: var(--red); } .attn-seg.k-green b { color: var(--green); }
+.attn-seg.k-amber, .attn-seg.k-red, .attn-seg.k-green { background: none; }
+.attn-seg:hover { background: var(--bg3); border-color: var(--line); }
+.attn-seg.on { background: var(--bg3); border-color: var(--line-hi); }
+.attn-sep { color: var(--faint); }
+.attn-list { margin-top: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); animation: ux-in .16s ease-out; }
+
+/* ---------- lavagna delle task ---------- */
+.bhint { margin: 12px 2px 8px; }
+.board { display: grid; grid-template-columns: repeat(5, minmax(165px, 1fr)); gap: 10px; align-items: start; overflow-x: auto; padding-bottom: 6px; }
+.bcol { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 8px; min-height: 160px; transition: border-color .15s, background .15s, box-shadow .15s; }
+.bcol header { display: flex; align-items: center; gap: 7px; padding: 2px 4px 8px; font-size: 12px; }
+.bcol header b { font-weight: 600; }
+.bcol header .count { margin-left: auto; }
+.bdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.bwhy { font-size: 11px; color: var(--muted); min-height: 0; padding: 0 4px; }
+.bwhy:empty { display: none; }
+.bcol.drop-ok { border-color: var(--green); background: color-mix(in srgb, var(--green) 8%, var(--bg2)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 30%, transparent) inset; }
+.bcol.drop-ok .bwhy { color: var(--green); padding-bottom: 6px; }
+.bcol.drop-no { border-style: dashed; border-color: color-mix(in srgb, var(--red) 55%, var(--line)); cursor: not-allowed; }
+.bcol.drop-no .bwhy { color: var(--red); padding-bottom: 6px; }
+.blist { display: flex; flex-direction: column; gap: 7px; }
+.bempty { color: var(--faint); font-size: 11.5px; text-align: center; padding: 18px 6px; border: 1px dashed var(--line); border-radius: 9px; }
+.bcard { --tc: var(--blue); position: relative; background: var(--bg); border: 1px solid var(--line); border-left: 3px solid var(--tc); border-radius: 9px; padding: 8px 10px 8px 9px; cursor: pointer; display: flex; flex-direction: column; gap: 5px; transition: border-color .15s, transform .15s, box-shadow .15s; }
+.bcard:hover { border-color: color-mix(in srgb, var(--tc) 60%, var(--line)); border-left-color: var(--tc); transform: translateY(-1px); box-shadow: 0 3px 10px rgba(0,0,0,.18); }
+.bcard:focus-visible { outline: 2px solid var(--vscode-focusBorder, var(--blue)); outline-offset: 1px; }
+.bcard.sel { background: var(--sel); }
+.bcard.bmerged { opacity: .72; }
+.bcard.bmerged .bcf:empty { display: none; }
+.bcard.dragging { opacity: .45; transform: rotate(1.5deg); }
+.bcard[draggable="true"] { cursor: grab; }
+.bch { display: flex; align-items: center; gap: 7px; }
+.bch b { font-weight: 600; }
+.bcf { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+.btest { border-radius: 999px; padding: 0 6px; border: 1px solid var(--line); }
+.btest.ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, var(--line)); }
+.btest.ko { color: var(--red); border-color: color-mix(in srgb, var(--red) 50%, var(--line)); }
+.btest.stale { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 50%, var(--line)); }
+.btest.none { color: var(--faint); }
+.btok { color: var(--faint); }
+
+/* ---------- giro guidato ---------- */
+.tour-spot { position: fixed; z-index: 70; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0,0,0,.55), 0 0 0 2px var(--blue); pointer-events: none; transition: all .25s ease; }
+.tour-dim { position: fixed; inset: 0; z-index: 70; background: rgba(0,0,0,.55); }
+.tour-tip { position: fixed; z-index: 71; width: 320px; max-width: calc(100vw - 24px); background: var(--bg2); border: 1px solid var(--line-hi); border-radius: 12px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.35); line-height: 1.5; animation: ux-in .2s ease-out; }
+.tour-tip h3 { margin: 4px 0 6px; font-size: 15px; }
+.tour-b { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.tour-dots { display: inline-flex; gap: 4px; }
+.tour-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--line-hi); }
+.tour-dots i.on { background: var(--blue); }
+
+/* ---------- festa dell'unione ---------- */
+.celebrate { position: fixed; inset: 0; pointer-events: none; z-index: 80; overflow: hidden; }
+.celebrate i { position: absolute; top: -12px; width: 7px; height: 11px; border-radius: 2px; opacity: .9; animation-name: cel-fall; animation-timing-function: cubic-bezier(.25,.6,.4,1); animation-fill-mode: forwards; }
+.cel-check { position: absolute; left: 50%; top: 38%; width: 64px; height: 64px; margin: -32px 0 0 -32px; animation: cel-pop 1.6s ease-out forwards; }
+.cel-check svg { width: 100%; height: 100%; fill: none; stroke: var(--green); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.cel-check circle { stroke-dasharray: 151; stroke-dashoffset: 151; animation: cel-draw .5s ease-out forwards; }
+.cel-check path { stroke-dasharray: 40; stroke-dashoffset: 40; animation: cel-draw .35s .35s ease-out forwards; }
+@keyframes cel-fall { to { transform: translateY(70vh) rotate(var(--r, 180deg)); opacity: 0; } }
+@keyframes cel-pop { 0% { transform: scale(.6); opacity: 0; } 15% { transform: scale(1.05); opacity: 1; } 75% { opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
+@keyframes cel-draw { to { stroke-dashoffset: 0; } }
+@keyframes ux-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+
+/* ---------- rifiniture: stesso passaggio del mouse e stesso fuoco ovunque ---------- */
+.pcard:focus-visible, .irow:focus-visible, .nextmove:focus-visible, .work:focus-visible, .mini.click:focus-visible, .trow:focus-visible, .hlink:focus-visible, .tabs button:focus-visible, .attn-seg:focus-visible { outline: 2px solid var(--vscode-focusBorder, var(--blue)); outline-offset: 1px; }
+.tabs button { transition: background .15s, color .15s; }
+.tabs button:hover:not(.on) { color: var(--text); background: color-mix(in srgb, var(--sel) 50%, transparent); }
+.hlink { cursor: pointer; border-radius: 8px; transition: opacity .15s; }
+.hlink:hover b { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.btn { transition: border-color .15s, background .15s, filter .15s; }
+.irow, .mini.click, .trow.click, .nav, .row { transition: background .12s, border-color .12s; }
+.empty { animation: ux-in .25s ease-out; }
+.empty h2 { letter-spacing: -.01em; }
+#toast { box-shadow: 0 6px 20px rgba(0,0,0,.3); }
+
+@media (max-width: 1250px) { .board { grid-template-columns: repeat(5, minmax(150px, 1fr)); } }
+@media (prefers-reduced-motion: reduce) {
+  .celebrate { display: none; }
+  .bcard, .bcard:hover, .tour-spot, .attn-list, .tour-tip, .empty { transition: none; animation: none; transform: none; }
+}

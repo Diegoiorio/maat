@@ -61,7 +61,7 @@ async function addWorktree(repo, task, startPoint) {
   // I registri già presenti al checkout sono di altre task (entrati in git con le loro unioni).
   task.preRecords = M.recordNames(wt);
   writeStatus(wt, initialStatus(task.mode, task.depth));
-  if (task.hasSpec) writeSpec(wt, task.altOf ? `${task.request.trimEnd()}\n\n## Nota di Maat Studio\n\n${ALT_NOTE}\n` : task.request);
+  if (task.hasSpec) writeSpec(wt, task.altOf || task.pair ? `${task.request.trimEnd()}\n\n## Nota di Maat Studio\n\n${ALT_NOTE}\n` : task.request);
   return wt;
 }
 
@@ -70,14 +70,17 @@ const ALT_NOTE = 'Questa è una proposta indipendente: un\'altra sessione lavora
 
 // Gli argomenti con cui avviare Claude per la task.
 function claudeArgs(t) {
-  const req = t.altOf && !t.hasSpec ? `${t.request} — ${ALT_NOTE}` : t.request;
+  const req = (t.altOf || t.pair) && !t.hasSpec ? `${t.request} — ${ALT_NOTE}` : t.request;
   if (t.mode === 'free') return [t.hasSpec ? `Leggi la specifica in ${SPEC_REL} e realizzala.` : req];
   return [`/maat:change ${t.hasSpec ? SPEC_REL : req}`];
 }
 
 // Crea la task. fromTaskId: parte dal ramo di quella task. waitForId: non parte finché quella non è unita.
 // spec: true se request è una specifica in markdown (va in .maat/studio/spec.md); depth: minimal|medium|deep.
-async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null }) {
+// engine: il motore della task (claude|codex), scelto ora; senza, lo sceglie l'avvio. pair: la prima di due tentativi
+// creati insieme (anche lei riceve la nota della proposta indipendente).
+const ENGINE_IDS = ['claude', 'codex'];
+async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null, engine = null, pair = false }) {
   if (!request || !request.trim()) throw new UserError(L('Scrivi cosa deve cambiare'));
   const repo = await mainWorktree(repoIn);
   await M.ensureExcluded(repo);
@@ -90,6 +93,8 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
     hasSpec: !!spec, depth: DEPTHS.includes(depth) ? depth : null, draftId: draftId || null,
   };
   if (altOf) task.altOf = altOf;
+  if (pair && !altOf) task.pair = true;
+  if (ENGINE_IDS.includes(engine)) task.engine = engine;
   if (issue && Number.isInteger(issue.number)) task.issue = { number: issue.number, url: String(issue.url || '') }; // Issue di GitHub d'origine
   if (!waitForId) {
     let start = await G.mainBranch(repo);
@@ -108,7 +113,8 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
 
 // Un'altra proposta per la stessa richiesta: worktree e ramo suoi, stessa modalità, specifica e profondità.
 // Le proposte di una richiesta condividono la radice (altOf = id della prima).
-async function createAlternative(repoIn, id) {
+// engine: il motore della nuova proposta (claude|codex); senza, quello dell'avvio.
+async function createAlternative(repoIn, id, { engine = null } = {}) {
   const repo = await mainWorktree(repoIn);
   const reg = await M.loadRegistry(repo);
   const o = reg.tasks.find(t => t.id === id);
@@ -117,7 +123,17 @@ async function createAlternative(repoIn, id) {
   const root = o.altOf || o.id;
   const n = reg.tasks.filter(t => t.id === root || t.altOf === root).length + 1;
   const base = o.title.replace(/ · proposta \d+$/, '');
-  return createTask(repo, { request: o.request, mode: o.mode, title: `${base} · proposta ${n}`, spec: o.hasSpec, depth: o.depth, altOf: root });
+  return createTask(repo, { request: o.request, mode: o.mode, title: `${base} · proposta ${n}`, spec: o.hasSpec, depth: o.depth, altOf: root, engine });
+}
+
+// Due tentativi a confronto: la stessa richiesta in due task create insieme, ognuna con il suo motore (engines[0] e
+// engines[1], anche uguali). Stessa partenza (attesa o ramo di partenza) per entrambe; la bozza e l'Issue d'origine
+// restano della prima. Restituisce [prima, seconda].
+async function createAttempts(repoIn, opts, engines = []) {
+  const e = [0, 1].map(i => (ENGINE_IDS.includes(engines[i]) ? engines[i] : null));
+  const first = await createTask(repoIn, { ...opts, engine: e[0], pair: true });
+  const second = await createTask(repoIn, { ...opts, title: `${first.title} · proposta 2`, draftId: null, issue: null, altOf: first.id, engine: e[1], pair: false });
+  return [first, second];
 }
 
 // Avvia le task in attesa la cui dipendenza è stata unita. Restituisce le task avviate.
@@ -388,6 +404,6 @@ async function setWaiting(repoIn, id, waitForId) {
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, createTask, createAlternative, startReady, mergeCheck, mergeTask, revertTask, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty };
+module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty };
 // sotto lucchetto (vedi withMainLock): fuori si vede solo la versione protetta
 Object.assign(module.exports, { revertTask: revertTaskLocked, withMainLock });

@@ -3,6 +3,55 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.16.0
+
+- **Two attempts, side by side.** When a spec becomes a task, choose «⇄ Two compared»: the same request runs in two
+  parallel tasks, each in its own worktree; with both Claude Code and Codex set up, pick the engine of each attempt (by
+  default one per engine). «+ Second proposal» also asks which engine to use. A new «⇄ Comparison» tab shows the
+  proposals side by side: engine, status, tests, lines changed, files touched, tokens, duration and summary, with the
+  best value of each row highlighted (fewer red tests; fewer lines and files only when the tests agree; fewer tokens;
+  less time once all have finished). There is never an automatic winner. «Keep this one» merges it and offers to discard
+  the other; «Compare the two» opens the files where they differ in VS Code's multi-file diff. Attempts are linked in the
+  sidebar, the task list, the task map and the VS Code tree.
+- **Who touched this line, in the editor.** In a file of the main checkout, a thin bar in the task's colour marks the
+  lines each active task is changing in its branch, also in the overview ruler. Hover shows the task, its state, its
+  request and the links «Open the task» and «Diff»; a CodeLens above code changed by more than one task opens one of
+  them. Inside a task's worktree it shows the *other* tasks. Lines are mapped onto the file you are looking at, so they
+  stay right after main moves on; files no task touches cost nothing. Off with `maatStudio.editorMarks`.
+- **A colour and an initial for every task.** Each task has a stable colour, taken from the theme's terminal colours,
+  and a short badge from its title. It appears in the panel, on the task map, on the board, on the editor marks and on
+  the task's terminal.
+- **Conflicts seen in advance.** For every pair of open tasks that change the same files, Maat Studio tries the real
+  merge of the two branches in the background (uncommitted changes included) with `git merge-tree --write-tree`, falling
+  back to a temporary index on git older than 2.38; no branch, ref, worktree or merge lock is touched. Clashing pairs
+  turn red on the task map; the overview and the Merges tab show the conflicting hunks of each side and a suggested merge
+  order, explained in one line; «To do for you» warns before either task is merged; the merge confirmation names the
+  tasks that will have conflicts to resolve.
+- **Risk of the changes.** A task's Files tab sorts files by risk with simple rules (code without tests, migrations,
+  security, config and env, dependencies and lockfiles, CI, very large changes, deleted, generated or binary files),
+  with the reason on each file and a «Look at these first: N files» summary, repeated in the merge confirmation.
+- **Task replay.** The Timeline tab starts with a scrubber over the agent's turns: one tick per turn, coloured by outcome,
+  a play button, arrow keys and dragging. For the chosen turn it shows the request, the files it changed, a diff «before
+  ↔ after» or «↔ now», each file as it was in a read-only document, and «Back to this point» with the usual checks.
+  Turns without a restore point stay on the scrubber, greyed out, with the reason.
+- **Search the conversations.** Find where something was decided across the sessions of every task of a project, merged
+  ones too while their transcripts exist, and in the specs. Only what you and the agent wrote is searched; case and
+  accents do not matter. A result opens the task at that turn of the replay. In Ctrl+K («In the conversations», from 3
+  letters) and in the project's Activity tab. Nothing leaves the computer.
+- **Attention, everywhere.** A strip at the top of the home, the project view and the board says what is waiting for you;
+  click a group to see its items with their action buttons. The Maat Studio icon shows the same count as a badge.
+  Notifications can be chosen per kind with `maatStudio.notify.*` (`maatStudio.notifications` still turns them all off),
+  never show twice, open the right task, and can play a short sound in the open panel (`maatStudio.notify.sound`).
+- **Task board.** A new «Board» tab shows tasks in columns: in progress, waiting for you, stopped, ready to merge, merged
+  (last 7 days). Drag a ready task onto «Merged» to open the usual merge confirmation; every other move is refused with
+  the reason. Fully usable from the keyboard.
+- **More shortcuts.** `m` merges the selected task (with the usual confirmation), `r` runs its tests, `b` opens the board,
+  `g` the project view; tabs go from 1 to 7.
+- **Guided first run and a small celebration.** A three-step tour the first time you open the panel (again from the `?`
+  help); discreet confetti when a merge completes with green tests (off with `maatStudio.celebrate`, and only a short
+  message when the system asks to reduce motion). Plus a loading state, consistent hover and focus styles, and rows and
+  cards reachable with Tab.
+
 ## 0.15.1
 
 - **Clicking a project opens the project view.** Clicking a project (in the sidebar, on the home cards or in the

@@ -59,7 +59,7 @@
     if (it.kind === 'question' && t) body = answerForm('task', t);
     else if (it.kind === 'dquestion' && d) body = answerForm('draft', d);
     else if (it.kind === 'dready' && d) body = `<div class="md small-md fspec">${MD.render(d.spec || '')}</div><div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="draftToTask" data-id="${d.id}">${L('Crea worktree e avvia /maat:change →')}</button><button class="btn" data-act="draftMore" data-id="${d.id}">${L('Chiedi una modifica…')}</button></div>`;
-    else if (it.kind === 'choose' && t) body = altsBox(it.p, t, true);
+    else if (it.kind === 'choose' && t) body = compareView(it.p, t, true);
     else if (it.kind === 'merge' && t) {
       const sim = (it.p.sim || {})[t.id] || {}, last = ('lastTest' in t ? t.lastTest : (t.testRuns || []).slice(-1)[0]);
       body = `<ul class="fcheck"><li class="${sim.kind === 'ok' ? 'ok' : sim.kind === 'ko' ? 'ko' : ''}">${L('Simulazione su {0}: {1}', esc(t.base), esc(sim.text || L('in corso')))}</li>
@@ -103,7 +103,7 @@
       const st = ds(t);
       const w = t.st === 'block' && t.waitingFor && task(t.waitingFor);
       const what = t.st === 'merged' ? L('unita {0}', ago(t.mergedAt)) : t.idleMin && t.st === 'run' ? L('ferma da {0} min', t.idleMin) : w ? L('aspetta «{0}»', w.title) : L(STLABEL[ds(t)]);
-      return `<div class="trow click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${st}"></span><span class="grow ell"><b>${esc(t.title)}</b>${many ? ` <span class="faint small">· ${esc(p.name)}</span>` : ''}</span><span class="muted small tst ell" title="${esc(what)}">${esc(what)}</span><span class="muted small tph">${t.st === 'merged' ? '' : esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`;
+      return `<div class="trow click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${st}"></span>${tchip(t)}<span class="grow ell"><b>${esc((t.alts || []).length ? t.title.replace(/ · proposta \d+$/, '') : t.title)}</b>${altNum(p, t)}${many ? ` <span class="faint small">· ${esc(p.name)}</span>` : ''}</span><span class="muted small tst ell" title="${esc(what)}">${esc(what)}</span><span class="muted small tph">${t.st === 'merged' ? '' : esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`;
     };
     return `${chips}<div class="panel" style="margin-top:12px">${list.length ? list.map(row).join('') : `<div class="muted">${L('Nessuna task {0}.', esc(L((TFILTERS.find(x => x[0] === tasksFilter) || [, ''])[1]).toLowerCase()))}${tasksFilter === 'active' && ps.length ? ` ${L('Scrivi cosa vuoi in una specifica: diventa una task.')} <button class="btn small primary" data-act="newSpec">${L('+ Nuova specifica')}</button>` : ''}</div>`}</div>`;
   }

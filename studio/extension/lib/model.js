@@ -372,6 +372,14 @@ function phaseTimes(events, now = Date.now()) {
 
 const list = (x, f) => Array.isArray(x) ? x.filter(f) : [];
 
+// Quando la task ha finito (per la durata nel confronto dei tentativi): l'ultimo stato «fatta» della cronologia, o
+// l'unione; null se lavora ancora o non si sa.
+function doneAt(t) {
+  if (t.st !== 'done' && t.st !== 'merged') return null;
+  const d = (t.events || []).filter(e => e.type === 'status' && (e.state === 'done' || e.step === 'done')).pop();
+  return d ? d.at : t.mergedAt || null;
+}
+
 // ---------- raccolta completa di un progetto ----------
 // deep: ricalcola anche righe cambiate e commit (più lenti); altrimenti li riprende da prev.
 async function collectProject(repo, { alive = new Set(), simulateMerges = true, deep = simulateMerges, prev = null } = {}) {
@@ -417,7 +425,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     const s = status || {};
     const t = {
       id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, mode: r.mode, depth: r.depth || null,
-      hasSpec: !!r.hasSpec, altOf: r.altOf || null, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, issue: r.issue || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
+      hasSpec: !!r.hasSpec, altOf: r.altOf || null, pair: !!r.pair, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, issue: r.issue || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
       base, status, record, alive: alive.has(r.id), waitingFor, files, filesKey, commits, spec,
       preview: s.preview || r.preview || null, delicate: s.delicate || null,
       now: typeof s.now === 'string' ? s.now : null,
@@ -444,6 +452,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     t.progress = progressOf(t);
     t.events = events.filter(e => e.task === r.id).slice(-60);
     t.phaseTimes = phaseTimes(t.events);
+    t.doneAt = doneAt(t);
     t.outOfPlan = outOfPlan(files, s.files);
     t.adds = files.reduce((n, f) => n + (f.add || 0), 0);
     t.dels = files.reduce((n, f) => n + (f.del || 0), 0);
@@ -574,5 +583,5 @@ function predictOverlap(request, tasks) {
 
 module.exports = {
   STEPS, loadRegistry, saveRegistry, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder,
-  simulate, snapshotCommit, collectProject, taskTestState, suitesNow, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, outOfPlan,
+  simulate, snapshotCommit, collectProject, taskTestState, suitesNow, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, doneAt, outOfPlan,
 };

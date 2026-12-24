@@ -65,6 +65,10 @@ test('giro completo dell\'estensione con un VS Code finto', async () => {
     await f.vscode._cmds['maatStudio.refresh']();
     model = f.posted.filter(m => m.type === 'model').pop().data;
     const t = model.projects[0].tasks[0];
+    // il terminale della task ha il colore della task, lo stesso del pannello e dei segni nell'editor
+    const tc = require('../media/taskcolor').taskColor(t.id).ansi;
+    assert.strictEqual(term.creationOptions.color.id, tc);
+    assert.strictEqual(term.creationOptions.iconPath.color.id, tc);
     assert.strictEqual(t.st, 'you');
     await f.send({ type: 'action', action: 'answer', project: repo, id: t.id, arg: 'Punto e virgola' });
     assert.deepStrictEqual(term.sent, ['Punto e virgola']);

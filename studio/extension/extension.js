@@ -20,6 +20,14 @@ const CX = require('./lib/codex');
 const RV = require('./lib/review');
 const FX = require('./lib/fix');
 const TH = require('./lib/timeline-host'); // cronologia e punti di ripristino delle task
+const MK = require('./lib/marks'); // «chi ha toccato questa riga» nell'editor
+const TC = require('./media/taskcolor'); // colore e sigla di ogni task
+const AT = require('./lib/attempts'); // due tentativi a confronto
+const CF = require('./lib/conflicts'); // conflitti visti in anticipo: coppie di task unite per prova, in sottofondo
+const RK = require('./lib/risk'); // rischio delle modifiche: file da guardare per primi
+const RP = require('./lib/replay'); // moviola della task
+const SR = require('./lib/search'); // ricerca nelle conversazioni
+const ATN = require('./lib/attention'); // numero sull'icona e notifiche per tipo, senza doppioni
 const Q = require('./media/specq');
 const I = require('./media/i18n');
 const L = I.L;
@@ -36,7 +44,7 @@ async function setLanguage(id) {
 const PROJECTS_KEY = 'maatStudio.projects';
 const BASE_SCHEME = 'maat-base';
 
-let ctx, panel = null, treeProvider, statusItem;
+let ctx, panel = null, treeProvider, statusItem, marks = null, tasksTree = null;
 let model = { projects: [], busy: null };
 const terminals = new Map(); // id task (o «d:<id bozza>») -> Terminal
 const lastKey = new Map();   // ultimo stato registrato nella cronologia, per task e bozze
@@ -46,6 +54,7 @@ const idleWarned = new Set(); // task già segnalate come ferme
 const runningTests = new Set();
 let lastSim = 0, pollTimer = null, firstRefresh = true;
 const out = vscode.window.createOutputChannel('Maat Studio');
+const foresight = CF.createForesight({ log: s => out.appendLine(s) });
 const filesCache = new Map();
 
 // ---------------- progetti ----------------
@@ -249,7 +258,8 @@ function refreshAuth(id = currentEngine()) {
 function openTerminal(key, name, cwd, args, env = {}, exe = agentExe(), o = {}) {
   const term = vscode.window.createTerminal({
     name, cwd, shellPath: exe, shellArgs: args,
-    env: { MAAT_STUDIO_TASK: key, ...env }, iconPath: new vscode.ThemeIcon('hubot'), isTransient: !!o.hide, hideFromUser: !!o.hide,
+    env: { MAAT_STUDIO_TASK: key, ...env }, iconPath: new vscode.ThemeIcon('hubot', o.color ? new vscode.ThemeColor(o.color) : undefined), isTransient: !!o.hide, hideFromUser: !!o.hide,
+    ...(o.color ? { color: new vscode.ThemeColor(o.color) } : {}), // il colore della task, come nel pannello e nell'editor
   });
   terminals.set(key, term);
   if (!o.hide) term.show();
@@ -295,7 +305,7 @@ function launchClaude(t, { resume = false, say = null } = {}) {
   let nat = null;
   if (t.worktree && (id === 'claude' || native)) { try { nat = nativeHooks({ native }); } catch (e) { out.appendLine(L('Agganci per lo stato non scritti: {0}', e.message)); } }
   const pre = !nat ? [] : id === 'codex' ? ['-c', `notify=${JSON.stringify(nat.notify)}`] : ['--settings', nat.settings];
-  return openTerminal(t.id, `${t.mode === 'free' ? N.engine(id).short : 'Maat'} · ${t.title}${id !== currentEngine() ? ` (${N.engine(id).label})` : ''}`, t.worktree, [...pre, ...args], nat ? { MAAT_STUDIO_WT: t.worktree } : {}, agentExe(id));
+  return openTerminal(t.id, `${t.mode === 'free' ? N.engine(id).short : 'Maat'} · ${t.title}${id !== currentEngine() ? ` (${N.engine(id).label})` : ''}`, t.worktree, [...pre, ...args], nat ? { MAAT_STUDIO_WT: t.worktree } : {}, agentExe(id), { color: TC.taskColor(t.id).ansi });
 }
 
 // Modalità delle nuove task: Claude Code nativo (predefinito) o Maat Assurance (piano, revisione, prova, registro).
@@ -1100,6 +1110,10 @@ async function doRefresh({ simulate = false, select = null } = {}) {
         if (t) { launchClaude(t); vscode.window.showInformationMessage(L('«{0}» è partita: la task che aspettava è stata unita.', t.title)); }
       }
       if (!doSim && prev) p.sim = prev.sim;
+      await RK.attach(p).catch(e => out.appendLine(L('Rischio delle modifiche: {0}', e.message)));
+      // quello che si sa adesso; il giro in sottofondo non si aspetta e, se cambia qualcosa, chiede un aggiornamento
+      p.conflicts = foresight.view(p);
+      foresight.schedule(p, () => { refresh().catch(e => out.appendLine(e.message)); });
       await track(p);
       await RV.attach(p);
       // cruscotto dei token: riepilogo per task salvato, resta anche dopo l'unione
@@ -1120,13 +1134,14 @@ async function doRefresh({ simulate = false, select = null } = {}) {
   for (const p of projects) for (const it of [...(p.tasks || []), ...(p.drafts || [])]) { const g = ghLinks.get(`${p.repo}|${it.id}`); if (g) it.gh = g; }
   const setup = setupState(projects);
   // l'avanzamento medio di tutti i progetti: lo stesso calcolo per la pagina dei progetti e la barra di stato
-  model = { projects, busy: null, claude: claudeExecutable(), setup, percent: M.projectPercent(projects.flatMap(p => p.tasks || [])) };
+  model = { projects, busy: null, claude: claudeExecutable(), setup, percent: M.projectPercent(projects.flatMap(p => p.tasks || [])), tourDone: !!ctx.globalState.get('maatStudio.tourDone', false) };
   vscode.commands.executeCommand('setContext', 'maatStudio.ready', !!setup.ready);
   post({ type: 'model', data: model, select });
   maybeWelcome(setup);
   treeProvider.changed();
   updateStatusBar();
   reviewContext();
+  if (marks) marks.update();
   firstRefresh = false;
 }
 
@@ -1150,10 +1165,10 @@ async function track(p) {
     const before = lastSt.get(it.key);
     lastSt.set(it.key, it.st);
     if (firstRefresh || before === undefined || before === it.st) continue;
-    if (!vscode.workspace.getConfiguration('maatStudio').get('notifications', true)) continue;
     const sel = it.kind === 'task' ? { project: p.repo, task: it.key } : { project: p.repo, draft: it.key.slice(2), view: 'specs' };
-    let msg = null, btn = L('Apri');
-    if (it.st === 'you') { msg = it.kind === 'task' ? L('«{0}» aspetta una tua risposta.', it.title) : L('Claude ha delle domande sulla specifica «{0}».', it.title); btn = L('Rispondi'); }
+    let msg = null, btn = L('Apri'), kind = 'ready', nkey = `ready|${it.key}`;
+    if (it.st === 'you') { kind = 'answer'; nkey = `answer|${it.key}|${(it.s && (it.s.question || it.s.note)) || ''}`; msg = it.kind === 'task' ? L('«{0}» aspetta una tua risposta.', it.title) : L('Claude ha delle domande sulla specifica «{0}».', it.title); btn = L('Rispondi'); }
+    else if (it.st === 'stop' && it.kind === 'task' && it.s && it.s.state === 'stopped') { kind = 'stopped'; nkey = `stopped|${it.key}|${it.s.note || ''}`; msg = it.s.note ? L('«{0}» si è fermata: {1}', it.title, it.s.note) : L('«{0}» si è fermata.', it.title); }
     else if (it.st === 'done') {
       const t = it.kind === 'task' && p.tasks.find(x => x.id === it.key);
       if (t && t.altState === 'choose') {
@@ -1163,11 +1178,11 @@ async function track(p) {
       } else msg = L('«{0}» è fatta: pronta da unire.', it.title);
     }
     else if (it.st === 'ready') msg = L('La specifica «{0}» è pronta.', it.title);
-    if (msg) vscode.window.showInformationMessage(msg, btn).then(b => { if (b) openPanel(sel); });
+    if (msg) notify(kind, nkey, 'info', msg, [btn], b => { if (b) openPanel(sel); });
     // Task appena fatta: i test partono da soli, così prima di unirla sai già se sono verdi.
     if (it.kind === 'task' && it.st === 'done' && hasTests(p) && vscode.workspace.getConfiguration('maatStudio').get('autoTests', true)) {
       const t = p.tasks.find(x => x.id === it.key);
-      if (t && t.worktree) setTimeout(() => runTests(p, t).catch(e => out.appendLine(L('Test automatici: {0}', e.message))), 0);
+      if (t && t.worktree) setTimeout(() => runTests(p, t, null, { auto: true }).catch(e => out.appendLine(L('Test automatici: {0}', e.message))), 0);
     }
   }
   // Sessione ferma senza motivo apparente (spesso un permesso da dare nel terminale): un avviso per volta.
@@ -1175,9 +1190,23 @@ async function track(p) {
     if (!t.idleMin) { idleWarned.delete(t.id); continue; }
     if (idleWarned.has(t.id) || firstRefresh) { idleWarned.add(t.id); continue; }
     idleWarned.add(t.id);
-    if (!vscode.workspace.getConfiguration('maatStudio').get('notifications', true)) continue;
-    vscode.window.showWarningMessage(L('«{0}»: nessuna attività di Claude da {1} minuti. Forse aspetta un permesso nel terminale.', t.title, t.idleMin), L('Apri il terminale')).then(b => { if (b) { const term = alive(t.id); if (term) term.show(); } });
+    const B_TERM = L('Apri il terminale');
+    notify('stopped', `idle|${t.id}`, 'warn', L('«{0}»: nessuna attività di Claude da {1} minuti. Forse aspetta un permesso nel terminale.', t.title, t.idleMin), [B_TERM, L('Apri')], b => {
+      if (b === B_TERM) { const term = alive(t.id); if (term) term.show(); } else if (b) openPanel({ project: p.repo, task: t.id });
+    });
   }
+}
+
+// Una notifica di un tipo (answer, testsRed, ready, stopped): solo se quel tipo è acceso e se non è già comparsa (stessa
+// chiave aperta o vista da poco). Con maatStudio.notify.sound, il pannello aperto suona un breve segnale.
+const notifier = ATN.createNotifier();
+function notify(kind, key, level, msg, buttons, onPick) {
+  const cfg = vscode.workspace.getConfiguration('maatStudio');
+  if (!ATN.wants((k, d) => cfg.get(k, d), kind) || !notifier.take(key)) return false;
+  if (cfg.get('notify.sound', false)) post({ type: 'chime', kind });
+  const shown = (level === 'warn' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage)(msg, ...buttons);
+  notifier.hold(key, Promise.resolve(shown).then(onPick)).catch(e => out.appendLine(e.message));
+  return true;
 }
 
 // Le suite che decidono se una task è verde (attive, non «solo a richiesta») e come si descrivono: il comando, se è
@@ -1296,6 +1325,7 @@ async function mergeAll(repo, { tested = false, together = false } = {}) {
   if (stale) { await refresh(); return; }
   await refresh({ simulate: true });
   if (!done.length) return;
+  if (done.every(t => fresh(t) && lastOf(t) && lastOf(t).ok)) celebrate(done);
   const B_CLEAN = L('Togli worktree e rami');
   const next = await vscode.window.showInformationMessage(L('Unite in {0}: {1}.', p.base, done.map(t => `«${t.title}»`).join(', ')), B_CLEAN, L('Più tardi'));
   if (next === B_CLEAN) {
@@ -1325,6 +1355,13 @@ async function resumeAll(repo) {
 }
 
 function post(msg) { if (panel) panel.webview.postMessage(msg); }
+// La festa per un'unione con i test verdi: coriandoli discreti nel pannello, se maatStudio.celebrate è acceso
+// (il pannello la riduce a un segno di spunta con «riduci animazioni» del sistema).
+function celebrate(tasks) {
+  if (!vscode.workspace.getConfiguration('maatStudio').get('celebrate', true)) return false;
+  post({ type: 'celebrate', titles: tasks.map(t => t.title) });
+  return true;
+}
 
 function updateStatusBar() {
   const all = model.projects.flatMap(p => p.tasks);
@@ -1336,6 +1373,9 @@ function updateStatusBar() {
   statusItem.text = `$(layers) Maat${pct !== null ? ` ${pct}%` : ''}${run ? ` $(sync~spin) ${run}` : ''}${you ? ` $(bell-dot) ${you}` : ''}`;
   statusItem.tooltip = new vscode.MarkdownString(`**Maat Studio**\n\n${L('{0} task attive', active.length)}${pct !== null ? L(', completamento medio {0}%', pct) : ''}\n\n${L('{0} al lavoro · {1} aspettano te', run, you)}\n\n${L('Clic per aprire.')}`);
   statusItem.backgroundColor = you ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
+  // il numero sull'icona di Maat Studio nella barra delle attività: le cose che aspettano te
+  const n = ATN.badgeCount(model.projects);
+  if (tasksTree) tasksTree.badge = n ? { value: n, tooltip: n === 1 ? L('1 cosa aspetta te') : L('{0} cose aspettano te', n) } : undefined;
   statusItem.show();
 }
 
@@ -1362,8 +1402,8 @@ function html(webview) {
   const u = f => webview.asWebviewUri(vscode.Uri.joinPath(ctx.extensionUri, 'media', f));
   return `<!DOCTYPE html><html lang="${uiLang()}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data:; frame-src http://localhost:* http://127.0.0.1:* https://localhost:*;">
-<link rel="stylesheet" href="${u('panel.css')}"></head><body>
-<div id="app"></div><div id="tip"></div><div id="modal"></div><div id="toast"></div>
+<link rel="stylesheet" href="${u('panel.css')}"><link rel="stylesheet" href="${u('panel-ux.css')}"></head><body>
+<div id="app"><div class="boot"><span class="spin"></span> ${L('Leggo i progetti…')}</div></div><div id="tip"></div><div id="modal"></div><div id="toast"></div>
 <script nonce="${nonce}" src="${u('i18n/en-panel.js')}"></script>
 <script nonce="${nonce}" src="${u('i18n/en-ext.js')}"></script>
 <script nonce="${nonce}" src="${u('i18n/en-lib.js')}"></script>
@@ -1372,6 +1412,8 @@ function html(webview) {
 <script nonce="${nonce}" src="${u('specq.js')}"></script>
 <script nonce="${nonce}" src="${u('day.js')}"></script>
 <script nonce="${nonce}" src="${u('away.js')}"></script>
+<script nonce="${nonce}" src="${u('taskcolor.js')}"></script>
+<script nonce="${nonce}" src="${u('attn.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/core.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/live.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/inbox.js')}"></script>
@@ -1379,11 +1421,19 @@ function html(webview) {
 <script nonce="${nonce}" src="${u('panel/home.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/project.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/viz.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/foresight.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/flow.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/specs.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/task.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/compare.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/review.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/timeline.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/replay.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/convsearch.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/attention.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/board.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/tour.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/celebrate.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/render.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/studio-save.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/setup.js')}"></script>
@@ -1401,6 +1451,7 @@ function findTask(projectRepo, id) {
 }
 function findProject(repo) { return model.projects.find(x => x.repo === repo) || null; }
 const TLH = TH.create({ vscode, post, busy, alive, out, findTask, baseScheme: BASE_SCHEME, UserError: A.UserError });
+const RPH = RP.host({ vscode, post, baseScheme: BASE_SCHEME, UserError: A.UserError });
 
 function showError(e) {
   if (e instanceof A.UserError) vscode.window.showWarningMessage(e.message);
@@ -1427,7 +1478,9 @@ async function maatGate(repo, mode = 'change') {
 
 async function startTask(repo, opts, select = true) {
   // modalità mancante: quella predefinita (nativa), mai il valore interno della libreria
-  const created = await busy(L('Creo il worktree…'), () => A.createTask(repo, { ...opts, mode: opts.mode === 'free' || opts.mode === 'change' ? opts.mode : taskMode() }));
+  const mode = opts.mode === 'free' || opts.mode === 'change' ? opts.mode : taskMode();
+  if (opts.attempts === 2) return startAttempts(repo, { ...opts, mode }, select);
+  const created = await busy(L('Creo il worktree…'), () => A.createTask(repo, { ...opts, mode }));
   if (created.worktree) {
     const nt = findTask(repo, created.id).t || { ...created };
     launchClaude(nt);
@@ -1441,7 +1494,27 @@ function startOpts(a) {
   const o = {};
   if (a.other && a.start === 'wait') o.waitForId = a.other;
   if (a.other && a.start === 'from') o.fromTaskId = a.other;
+  if (a.attempts === 2 || a.attempts === '2') { o.attempts = 2; o.engines = pairEngines(a.engines); }
   return o;
+}
+
+// Due tentativi a confronto: i motori scelti nel pannello, solo se pronti tutti e due; altrimenti il motore in uso per
+// entrambi (una task con un motore che non è pronto non partirebbe).
+function pairEngines(list) {
+  const cur = currentEngine();
+  const both = READY.claude === true && READY.codex === true;
+  const e = Array.isArray(list) ? list : [];
+  return [0, 1].map(i => (both && A.ENGINE_IDS.includes(e[i]) ? e[i] : cur));
+}
+async function startAttempts(repo, opts, select) {
+  const { attempts, engines, ...rest } = opts;
+  const [a, b] = await busy(L('Creo i due worktree…'), () => A.createAttempts(repo, rest, engines || pairEngines()));
+  if (a.worktree) {
+    for (const x of [a, b]) launchClaude(findTask(repo, x.id).t || { ...x });
+    post({ type: 'toast', text: a.engine && b.engine && a.engine !== b.engine ? L('Avviati due tentativi di «{0}»: {1} contro {2}. Alla fine li confronti fianco a fianco.', a.title, engLabel(a.engine), engLabel(b.engine)) : L('Avviati due tentativi di «{0}». Alla fine li confronti fianco a fianco.', a.title), ms: 7000 });
+  } else post({ type: 'toast', text: L('I due tentativi di «{0}» partono quando l\'altra task è unita', a.title) });
+  if (select) await refresh({ select: { project: repo, task: a.id, view: 'flow' } });
+  return a;
 }
 
 async function onMessage(m) {
@@ -1469,6 +1542,11 @@ async function onMessage(m) {
     const d = await S.saveDraft(p.repo, { ...(prevD || {}), ...m.draft });
     post({ type: 'draftSaved', id: d.id, tmp: m.tmp });
     if (m.refresh) await refresh();
+    return;
+  }
+  if (m.type === 'search') { // ricerca nelle conversazioni (lib/search.js): un progetto, o tutti
+    const ps = m.project && m.project !== '*' ? [findProject(m.project)].filter(Boolean) : model.projects;
+    post({ type: 'searchResults', seq: m.seq, scope: m.scope || '', ...await SR.search(ps, String(m.q || ''), { limit: m.limit }) });
     return;
   }
   if (m.type !== 'action') return;
@@ -1538,6 +1616,8 @@ async function onMessage(m) {
       return refresh();
     }
     case 'welcomeLater': await ctx.globalState.update('maatStudio.welcomeLater', true); return;
+    // il giro guidato del primo avvio: visto (o saltato) una volta, non ricompare da solo
+    case 'tourDone': await ctx.globalState.update('maatStudio.tourDone', true); model.tourDone = true; return;
   }
   const { p, t } = findTask(m.project, m.id);
   if (!t) throw new A.UserError(L('La task non esiste più'));
@@ -1601,6 +1681,10 @@ async function onMessage(m) {
     case 'cpSave': return TLH.save(p, t);
     case 'cpCompare': return TLH.compare(t, Number(m.arg));
     case 'cpRestore': return TLH.restore(p, t, Number(m.arg));
+    // moviola (lib/replay.js): i file di un turno, il confronto fra due punti, un file com'era
+    case 'rpChanges': return RPH.changes(t, m.arg);
+    case 'rpDiff': return RPH.diff(t, m.arg);
+    case 'rpOld': return RPH.old(t, m.arg);
     case 'openSpec': if (t.hasSpec) await vscode.window.showTextDocument(vscode.Uri.file(path.join(t.worktree, ...A.SPEC_REL.split('/'))), { preview: false }); return;
     case 'record': if (t.record) await vscode.window.showTextDocument(vscode.Uri.file(t.record), { preview: false }); return;
     case 'openFolder': return vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(t.worktree), { forceNewWindow: true });
@@ -1614,12 +1698,15 @@ async function onMessage(m) {
     }
     case 'alt': {
       if (!await maatGate(p.repo, t.mode)) return;
-      const created = await busy(L('Preparo un\'altra proposta…'), () => A.createAlternative(p.repo, t.id));
+      const engine = await altEngine(t, m.arg);
+      if (engine === undefined) return; // scelta annullata
+      const created = await busy(L('Preparo un\'altra proposta…'), () => A.createAlternative(p.repo, t.id, { engine }));
       launchClaude(findTask(p.repo, created.id).t || { ...created });
       post({ type: 'toast', text: L('Avviata «{0}»: lavora in parallelo, poi le confronti', created.title) });
       return refresh({ select: { project: p.repo, task: created.id, view: 'flow' } });
     }
     case 'keepAlt': return keepAlt(p, t);
+    case 'cmpBoth': return compareBoth(p, t, m.arg);
     case 'compare': return compareAlts(p, t);
     case 'askResolve': {
       const term = alive(t.id);
@@ -2044,7 +2131,7 @@ async function setTestCommand(repo) {
 
 // Le suite da eseguire su una task: quella scelta, oppure quelle che decidono (attive, non «solo a richiesta»); se sono
 // tutte a richiesta, il pulsante le esegue tutte. Ogni esito porta l'impronta del codice provato. true se tutte verdi.
-async function runTests(p, t, only = null) {
+async function runTests(p, t, only = null, { auto = false } = {}) {
   if (!t.worktree) throw new A.UserError(L('La task non ha ancora un worktree.'));
   const all = (p.testSuites || []).filter(s => s.enabled);
   const req = S.requiredSuites(all);
@@ -2092,15 +2179,20 @@ async function runTests(p, t, only = null) {
       await S.saveTestRun(p.repo, t.id, { ...r, ...sum, tail: r.tail.slice(-6000), tree, treeAfter, artifacts, sourceChanged, config: S.suiteKey(s), suite: s.name });
       await S.logEvent(p.repo, { type: 'tests', task: t.id, title: t.title, ok: r.ok, text: `Test ${multi ? `«${s.name}» ` : ''}${r.ok ? 'verdi' : 'rossi'}${sum.passed != null ? ` · ${sum.passed} passati` : ''}${sum.failed ? ` · ${sum.failed} falliti` : ''} · ${Math.round(r.ms / 1000)} s` });
       out.appendLine(L('─── Esito: {0} in {1} s', r.ok ? L('verdi') : L('rossi (uscita {0})', r.code), Math.round(r.ms / 1000)));
-      results.push({ s, r });
+      results.push({ s, r, tree });
     }
   } finally { runningTests.delete(k); claim.release(); }
   const bad = results.filter(x => !x.r.ok);
   const B_OUT = L('Mostra l\'uscita'), B_FIX = L('Chiedi a Claude di correggere');
-  if (bad.length) vscode.window.showWarningMessage(multi ? L('Test rossi per «{0}»: {1}.', t.title, bad.map(x => x.s.name).join(', ')) : L('Test rossi per «{0}».', t.title), B_OUT, B_FIX).then(b => {
+  const onRed = b => {
     if (b === B_OUT) out.show(true);
     if (b === B_FIX) { const term = alive(t.id); if (term) { term.show(); term.sendText(`I test (${bad.map(x => x.s.command).join(', ')}) sono rossi: trova la causa, correggila e rifai i test.`, true); } }
-  });
+  };
+  const redMsg = multi ? L('Test rossi per «{0}»: {1}.', t.title, bad.map(x => x.s.name).join(', ')) : L('Test rossi per «{0}».', t.title);
+  // i test partiti da soli avvisano come notifica (tipo «test rossi», una volta per codice provato); quelli chiesti da te
+  // rispondono sempre
+  if (bad.length && auto) notify('testsRed', `tests|${t.id}|${results.map(x => x.tree || '').join(',')}`, 'warn', redMsg, [B_OUT, B_FIX], onRed);
+  else if (bad.length) vscode.window.showWarningMessage(redMsg, B_OUT, B_FIX).then(onRed);
   else post({ type: 'toast', text: L('Test verdi') });
   await refresh();
   return !bad.length;
@@ -2131,6 +2223,7 @@ async function openDiff(t, file) {
 class BaseContent {
   async provideTextDocumentContent(uri) {
     const q = JSON.parse(uri.query);
+    if (q.empty) return ''; // il lato di un confronto dove il file non c'è
     const file = uri.path.replace(/^\//, '');
     const mb = await G.git(q.wt, ['merge-base', 'HEAD', q.base], { allowFail: true });
     const rev = mb.code === 0 ? mb.stdout.trim() : q.base;
@@ -2237,9 +2330,13 @@ async function doMerge(p, t, extra = '') {
     }
   }
   const tests = last && t.testState === 'fresh' ? (last.ok ? L('Test verdi su questo codice ({0}). ', new Date(last.at).toLocaleTimeString()) : L('ATTENZIONE: i test di questo codice sono rossi. ')) : last ? L('Test non rifatti dopo le ultime modifiche. ') : '';
+  // rischio delle modifiche (lib/risk.js) e chi litigherà con questa task dopo l'unione (lib/conflicts.js)
+  const riskLine = RK.summaryLine(t.risk || RK.assess(t.files));
+  const rivals = ((p.conflicts && p.conflicts.pairs) || []).filter(x => x.state === 'conflict' && (x.a === t.id || x.b === t.id)).map(x => (p.tasks.find(o => o.id === (x.a === t.id ? x.b : x.a)) || {}).title).filter(Boolean);
+  const foreLine = [riskLine, rivals.length ? L('Dopo questa unione dovranno sistemare dei conflitti: {0}.', rivals.map(s => `«${s}»`).join(', ')) : ''].filter(Boolean).join('\n');
   const ok = await vscode.window.showWarningMessage(
     L('Unire «{0}» in {1}?', t.title, c.base),
-    { modal: true, detail: L('{0} file, +{1} −{2} righe. ', n, t.adds || 0, t.dels || 0) + ((t.outOfPlan || []).length ? L('Fuori dal piano: {0}. ', t.outOfPlan.join(', ')) : '') + tests + (c.dirty ? L('Le modifiche della task vengono prima salvate in un commit sul suo ramo. ') : '') + L('Poi: git merge --no-ff {0} nella cartella principale. La simulazione dice che è pulita.', t.branch) + (extra ? `\n\n${extra}` : '') },
+    { modal: true, detail: L('{0} file, +{1} −{2} righe. ', n, t.adds || 0, t.dels || 0) + ((t.outOfPlan || []).length ? L('Fuori dal piano: {0}. ', t.outOfPlan.join(', ')) : '') + tests + (c.dirty ? L('Le modifiche della task vengono prima salvate in un commit sul suo ramo. ') : '') + L('Poi: git merge --no-ff {0} nella cartella principale. La simulazione dice che è pulita.', t.branch) + (foreLine ? `\n\n${foreLine}` : '') + (extra ? `\n\n${extra}` : '') },
     L('Unisci'));
   if (!ok) return;
   // l'unione si fida di un esito «di questo codice»: lo si riverifica sotto i lucchetti dell'unione, subito prima di
@@ -2252,6 +2349,8 @@ async function doMerge(p, t, extra = '') {
     await refresh();
     return;
   }
+  // unita con i test verdi su questo codice: una piccola festa nel pannello (maatStudio.celebrate)
+  if (last && last.ok && t.testState === 'fresh') celebrate([t]);
   const term = terminals.get(t.id);
   const B_CLEAN = L('Togli worktree e ramo');
   const next = await vscode.window.showInformationMessage(L('«{0}» è unita in {1} ({2}).', t.title, r.base, r.commit.slice(0, 8)), B_CLEAN, L('Più tardi'));
@@ -2278,6 +2377,42 @@ async function compareAlts(p, t) {
   await S.logEvent(p.repo, { type: 'compare', task: root, title, text: `Confronto di ${items.length} proposte chiesto a Claude` });
   post({ type: 'toast', text: L('Claude confronta le proposte: il verdetto compare qui quando ha finito') });
   return refresh();
+}
+
+// Il motore della nuova proposta: con tutti e due pronti si sceglie (arg.engine dal pannello, o una lista); altrimenti
+// quello in uso. undefined: scelta annullata.
+async function altEngine(t, arg) {
+  const want = arg && typeof arg === 'object' ? arg.engine : arg;
+  const both = READY.claude === true && READY.codex === true;
+  if (!both) return currentEngine();
+  if (A.ENGINE_IDS.includes(want)) return want;
+  const first = t.engine || currentEngine();
+  const items = [first, first === 'claude' ? 'codex' : 'claude'].map(id => ({ label: engLabel(id), description: id === first ? L('come la prima proposta') : L('motore diverso: confronti anche i due motori'), id }));
+  const pick = await vscode.window.showQuickPick(items, { title: L('Con quale motore la nuova proposta di «{0}»?', t.title.replace(/ · proposta \d+$/, '')), placeHolder: L('Le due proposte lavorano in parallelo; alla fine le confronti fianco a fianco') });
+  return pick ? pick.id : undefined;
+}
+
+// «Confronta le due»: i file in cui due proposte differiscono fra loro, nella vista a più file di VS Code (o, dove non
+// c'è, uno alla volta). Le cartelle si leggono come sono adesso, anche con le modifiche non ancora in un commit.
+async function compareBoth(p, t, otherId) {
+  const o = (p.tasks || []).find(x => x.id === otherId) || (p.tasks || []).find(x => (t.alts || []).includes(x.id) && x.worktree && x.st !== 'merged');
+  if (!o || !(t.alts || []).includes(o.id)) throw new A.UserError(L('Non trovo l\'altra proposta da confrontare.'));
+  if (!t.worktree || !o.worktree || !fs.existsSync(t.worktree) || !fs.existsSync(o.worktree)) throw new A.UserError(L('Una delle due proposte non ha più la sua cartella: non si possono confrontare.'));
+  const [a, b] = AT.attemptNumber(p.tasks, t) <= AT.attemptNumber(p.tasks, o) ? [t, o] : [o, t];
+  const na = AT.attemptNumber(p.tasks, a), nb = AT.attemptNumber(p.tasks, b);
+  const files = AT.filesBetween(a, b);
+  if (!files.length) { post({ type: 'toast', text: L('Nessuna differenza: le proposte {0} e {1} hanno gli stessi file', na, nb) }); return; }
+  const side = (x, f, has) => has ? vscode.Uri.file(path.join(x.worktree, ...f.split('/'))) : vscode.Uri.from({ scheme: BASE_SCHEME, path: '/' + f, query: JSON.stringify({ empty: true }) });
+  const title = L('Proposta {0} ↔ proposta {1} · {2}', na, nb, a.title.replace(/ · proposta \d+$/, ''));
+  try {
+    await vscode.commands.executeCommand('vscode.changes', title, files.map(f => [side(b, f.file, f.inB), side(a, f.file, f.inA), side(b, f.file, f.inB)]));
+    return;
+  } catch (e) { out.appendLine(L('Vista a più file non disponibile ({0}): un file alla volta.', e.message)); }
+  const what = f => (!f.inA ? L('solo nella proposta {0}', nb) : !f.inB ? L('solo nella proposta {0}', na) : L('diverso'));
+  const pick = files.length === 1 ? { f: files[0] } : await vscode.window.showQuickPick(files.map(f => ({ label: f.file, description: what(f), f })), { title });
+  if (!pick) return;
+  const f = pick.f;
+  return vscode.commands.executeCommand('vscode.diff', side(a, f.file, f.inA), side(b, f.file, f.inB), `${f.file} · ${L('proposta {0} ↔ proposta {1}', na, nb)}`);
 }
 
 // Tieni una proposta: la unisce (con i soliti controlli), poi offre di scartare le altre della stessa richiesta.
@@ -2337,14 +2472,36 @@ class TreeProvider {
     }
     const p = model.projects.find(x => x.repo === el.repo);
     if (!p) return [];
-    const tasks = p.tasks.filter(t => t.st !== 'merged').map(t => {
-      const it = new vscode.TreeItem(t.title, vscode.TreeItemCollapsibleState.None);
+    const open = p.tasks.filter(t => t.st !== 'merged');
+    const rootOf = t => t.altOf || t.id;
+    const taskItem = (t, inGroup) => {
+      const n = inGroup ? AT.attemptNumber(p.tasks, t) : 0;
+      const it = new vscode.TreeItem(inGroup ? L('Proposta {0}', n) + (t.engine ? ` · ${engLabel(t.engine)}` : '') : t.title, vscode.TreeItemCollapsibleState.None);
       it.description = `${t.percent}% · ${PH[t.at]} · ${t.altState === 'superseded' ? L('superata, da scartare') : t.altState === 'choose' && t.st === 'done' ? L('proposta da scegliere') : LABEL[t.st]}`;
       it.tooltip = new vscode.MarkdownString(`**${t.title}**\n\n${t.state}\n\n${t.now ? L('Adesso: {0}', t.now) + '\n\n' : ''}\`${t.branch}\``);
       it.iconPath = new vscode.ThemeIcon(ICON[t.st], new vscode.ThemeColor(COLOR[t.st]));
       it.command = { command: 'maatStudio.open', title: L('Apri'), arguments: [{ project: p.repo, task: t.id, view: 'flow' }] };
       return it;
-    });
+    };
+    // le proposte della stessa richiesta: un nodo solo, con dentro le proposte, che apre il confronto
+    if (el.group) return open.filter(t => rootOf(t) === el.group).sort((a, b) => a.created - b.created).map(t => taskItem(t, true));
+    const seen = new Set(), tasks = [];
+    for (const t of open) {
+      const r = rootOf(t), group = open.filter(x => rootOf(x) === r);
+      if (group.length < 2) { tasks.push(taskItem(t, false)); continue; }
+      if (seen.has(r)) continue;
+      seen.add(r);
+      const first = group.slice().sort((a, b) => a.created - b.created)[0];
+      const it = new vscode.TreeItem(first.title.replace(/ · proposta \d+$/, ''), vscode.TreeItemCollapsibleState.Expanded);
+      const ready = group.filter(x => x.st === 'done').length;
+      const engs = [...new Set(group.map(x => x.engine).filter(Boolean))];
+      it.description = `${L('{0} tentativi a confronto', group.length)}${engs.length > 1 ? ` · ${engs.map(engLabel).join(' / ')}` : ''}${ready ? ` · ${L('{0} pronti', ready)}` : ''}`;
+      it.tooltip = new vscode.MarkdownString(L('La stessa richiesta in {0} proposte parallele. Clic per vederle fianco a fianco e scegliere quale tenere.', group.length));
+      it.iconPath = new vscode.ThemeIcon('git-compare', new vscode.ThemeColor(ready === group.length ? 'charts.green' : 'charts.blue'));
+      it.contextValue = 'attempts'; it.repo = p.repo; it.group = r;
+      it.command = { command: 'maatStudio.open', title: L('Apri'), arguments: [{ project: p.repo, task: first.id, view: 'flow', tab: 'compare' }] };
+      tasks.push(it);
+    }
     const drafts = (p.drafts || []).filter(d => d.st !== 'task').map(d => {
       const it = new vscode.TreeItem(draftTitle(d), vscode.TreeItemCollapsibleState.None);
       it.description = L('specifica · {0}', DLABEL[d.st] || '');
@@ -2364,9 +2521,12 @@ function activate(context) {
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   statusItem.command = 'maatStudio.open';
   adoptTerminals();
+  marks = MK.createMarks(vscode, { getModel: () => model, openDiff, log: m => out.appendLine(L('Segni nell\'editor: {0}', m)) });
+  context.subscriptions.push(marks);
   context.subscriptions.push(
     out, statusItem,
-    vscode.window.registerTreeDataProvider('maatStudio.tasks', treeProvider),
+    // createTreeView (non solo il provider): serve la vista per il numero sull'icona (badge)
+    vscode.window.createTreeView ? (tasksTree = vscode.window.createTreeView('maatStudio.tasks', { treeDataProvider: treeProvider })) : vscode.window.registerTreeDataProvider('maatStudio.tasks', treeProvider),
     vscode.workspace.registerTextDocumentContentProvider(BASE_SCHEME, new BaseContent()),
     vscode.commands.registerCommand('maatStudio.open', sel => openPanel(sel)),
     // Pannello nuovo: lo script non è ancora pronto, l'editor si apre al suo «ready». Pannello già aperto: subito.
@@ -2416,7 +2576,7 @@ function activate(context) {
   if (upTimer.unref) upTimer.unref();
   context.subscriptions.push({ dispose: () => clearTimeout(upTimer) });
   // per i test d'integrazione in un VS Code vero
-  return { _test: { onMessage, refresh, model: () => model, terminals, treeProvider, checkUpdate } };
+  return { _test: { onMessage, refresh, model: () => model, terminals, treeProvider, checkUpdate, marks: () => marks } };
 }
 
 function deactivate() {}

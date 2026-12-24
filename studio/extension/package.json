@@ -2,7 +2,7 @@
   "name": "maat-studio",
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
-  "version": "0.15.1",
+  "version": "0.16.0",
   "publisher": "diegoiorio",
   "license": "MIT",
   "preview": true,
@@ -274,6 +274,41 @@
           "type": "boolean",
           "default": true,
           "description": "%config.autoTests.description%"
+        },
+        "maatStudio.editorMarks": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.editorMarks.description%"
+        },
+        "maatStudio.notify.answer": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.notify.answer.description%"
+        },
+        "maatStudio.notify.testsRed": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.notify.testsRed.description%"
+        },
+        "maatStudio.notify.ready": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.notify.ready.description%"
+        },
+        "maatStudio.notify.stopped": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.notify.stopped.description%"
+        },
+        "maatStudio.notify.sound": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.notify.sound.description%"
+        },
+        "maatStudio.celebrate": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.celebrate.description%"
         }
       }
     },

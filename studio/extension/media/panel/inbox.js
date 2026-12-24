@@ -21,6 +21,13 @@
         if (lastRun && t.st !== 'merged' && t.testState === 'stale' && t.st === 'done') out.push({ p, kind: 'tests', pri: 1.5, title: t.title, text: L('Test da rifare: il codice è cambiato dopo l\'ultima esecuzione ({0}, {1})', lastRun.ok ? L('verdi') : L('rossi'), ago(lastRun.at)), task: t.id, btn: L('Esegui i test'), act: 'runTests', color: 'amber' });
         else if (lastRun && !lastRun.ok && t.st !== 'merged' && t.testState !== 'stale') out.push({ p, kind: 'tests', pri: 1, title: t.title, text: L('Test rossi {0}', ago(lastRun.at)), task: t.id, btn: L('Dettagli'), color: 'red' });
       }
+      // conflitti visti in anticipo (foresight.js): prima che una delle due sia unita; si apre la scheda Unioni
+      const cOrder = (p.conflicts && p.conflicts.order) || [];
+      for (const r of pairsOf(p).filter(x => x.state === 'conflict')) {
+        const first = cOrder.indexOf(r.a) >= 0 && cOrder.indexOf(r.b) >= 0 && cOrder.indexOf(r.b) < cOrder.indexOf(r.a) ? r.b : r.a;
+        const files = (r.files || []).map(f => f.file).join(', ');
+        out.push({ p, kind: 'conflict', pri: 0.8, title: `${ptitle(p, r.a)} ↔ ${ptitle(p, r.b)}`, text: r.lines === 1 ? L('Litigheranno su 1 riga in {0}. Unisci prima «{1}»', files, ptitle(p, first)) : L('Litigheranno su {0} righe in {1}. Unisci prima «{2}»', r.lines, files, ptitle(p, first)), task: first, btn: L('Vedi'), act: 'select', view: 'merge', color: 'red' });
+      }
       for (const e of (p.env || []).filter(x => x.level === 'error')) out.push({ p, kind: 'env', pri: -1, title: L('{0} in {1}', e.short || e.title, p.name), text: `${e.title}. ${e.text}`, btn: L('Sistema'), color: 'red' });
       for (const d of p.drafts || []) {
         if (d.st === 'you') out.push({ p, kind: 'dquestion', pri: 0, title: dtitle(d), text: d.ideas.length && !d.questions.length ? L('{0} da scegliere', plural(d.ideas.length, L('idea'), L('idee'))) : L('{0} sulla specifica', plural(d.questions.length, L('domanda'), L('domande'))), draft: d.id, btn: L('Rispondi'), color: 'amber' });
@@ -46,18 +53,18 @@
   function nextMove(items) {
     const it = items[0];
     if (!it) return `<div class="nextmove calm-nm"><div class="nmk">${L('Prossima mossa')}</div><div class="nmt">${L('Niente da fare per te')}</div><div class="muted small">${L('Claude lavora da solo: quando servi, arriva una notifica.')}</div></div>`;
-    const why = { question: L('Claude è fermo finché non rispondi'), dquestion: L('La specifica non va avanti senza le tue risposte'), merge: L('È pronta: unirla libera la strada alle altre'), dready: L('Rileggila e falla diventare una task'), stop: L('La sessione è ferma'), idle: L('Forse aspetta un permesso nel terminale'), tests: L('I test sono rossi'), dstop: L('La sessione è ferma'), env: L('Senza Maat le task non avanzano di fase') }[it.kind] || '';
+    const why = { question: L('Claude è fermo finché non rispondi'), dquestion: L('La specifica non va avanti senza le tue risposte'), merge: L('È pronta: unirla libera la strada alle altre'), dready: L('Rileggila e falla diventare una task'), stop: L('La sessione è ferma'), idle: L('Forse aspetta un permesso nel terminale'), tests: L('I test sono rossi'), dstop: L('La sessione è ferma'), env: L('Senza Maat le task non avanzano di fase'), conflict: L('Meglio saperlo prima di unire: l\'ordine giusto riduce i conflitti') }[it.kind] || '';
     return `<div class="nextmove k-${it.color}" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
       <div class="nmk">${L('Prossima mossa')}${items.length > 1 ? ` <span class="faint">· ${L('poi altre {0}', items.length - 1)} · <a class="tlink" data-focus>${L('una alla volta')}</a></span>` : ''}</div>
       <div class="nmt ell">${esc(it.title)}</div>
       <div class="small muted">${esc(why)}${it.since ? ` · ${L('da {0}', dur(Date.now() - it.since))}` : ''}</div>
-      <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"` : `data-open="1"`}>${esc(it.btn)} →</button></div>`;
+      <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"${it.view ? ` data-view="${it.view}"` : ''}` : `data-open="1"`}>${esc(it.btn)} →</button></div>`;
   }
-  const KIND_LABEL = { env: 'Ambiente', idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica', choose: 'Da scegliere', superseded: 'Da scartare' };
+  const KIND_LABEL = { conflict: 'Conflitto', env: 'Ambiente', idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica', choose: 'Da scegliere', superseded: 'Da scartare' };
   function inboxRow(it, showProject) {
     return `<div class="irow" data-go-task="${it.task || ''}" data-go-draft="${it.draft || ''}" data-project="${esc(it.p.repo)}">
       <span class="ikind k-${it.color}">${L(KIND_LABEL[it.kind])}</span>
       <div class="grow"><b>${esc(it.title)}</b>${showProject ? ` <span class="faint">· ${esc(it.p.name)}</span>` : ''}<div class="muted small ell">${esc(it.text)}</div></div>
-      <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"` : `data-open="1"`}>${esc(it.btn)}</button></div>`;
+      <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${it.task}"${it.view ? ` data-view="${it.view}"` : ''}` : `data-open="1"`}>${esc(it.btn)}</button></div>`;
   }
 

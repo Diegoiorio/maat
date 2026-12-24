@@ -8,6 +8,7 @@ const G = require('./git');
 const S = require('./studio');
 const CP = require('./checkpoints');
 const TL = require('./timeline');
+const RP = require('./replay');
 const { L } = require('../media/i18n');
 
 const AFTER_SAY_MS = () => Number(process.env.MAAT_STUDIO_CP_QUIET_MS || 30000); // un messaggio dal pannello ha già il suo punto: l'aggancio del prompt subito dopo non ne fa un altro
@@ -48,9 +49,12 @@ function create({ vscode, post, busy, alive, out, findTask, baseScheme, UserErro
   // I dati della scheda Cronologia: i turni dal trascritto e i punti di ripristino con i file diversi da adesso.
   async function postTimeline(p, t) {
     let tl = null, cps = [];
-    try { tl = t.worktree && fs.existsSync(t.worktree) ? TL.forTask(t) : null; } catch (e) { out.appendLine(L('Cronologia di «{0}»: {1}', t.title, e.message)); }
+    // il trascritto resta anche quando la cartella della task non c'è più (task unita): la cronologia si legge lo stesso
+    try { tl = t.worktree ? TL.forTask(t) : null; } catch (e) { out.appendLine(L('Cronologia di «{0}»: {1}', t.title, e.message)); }
     try { cps = t.worktree && fs.existsSync(t.worktree) ? await CP.listWithChanges(t.worktree, t.id) : []; } catch (e) { out.appendLine(L('Cronologia di «{0}»: {1}', t.title, e.message)); }
-    post({ type: 'timeline', project: p.repo, id: t.id, data: { tl, cps, max: CP.MAX, at: Date.now() } });
+    // la moviola: per ogni turno il punto di ripristino di prima (lib/replay.js)
+    const rp = tl ? RP.steps(tl.turns, cps, { events: t.events, engine: tl.engine, live: live(t), max: CP.MAX }) : [];
+    post({ type: 'timeline', project: p.repo, id: t.id, data: { tl, cps, rp, max: CP.MAX, at: Date.now() } });
   }
 
   // Apre un file del worktree (dalla cronologia). Solo dentro il worktree.

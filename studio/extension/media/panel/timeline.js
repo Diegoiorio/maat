@@ -53,7 +53,7 @@
     const meta = [x.dur != null ? tlDur(x.dur) : '', x.tokens ? L('{0} token', fmtTok(x.tokens)) : ''].filter(Boolean).join(' · ');
     const chip = f => `<button class="chip btnchip mono" data-act="tlOpen" data-id="${t.id}" data-arg="${esc(f.file)}"${tipAttr(f.kind === 'edit' ? L('Modificato') : L('Letto'), L('Apre il file nella cartella della task.'), f.file)}><span class="${f.kind === 'edit' ? 'c-blue' : 'c-faint'}">${f.kind === 'edit' ? '✎' : '◔'}</span>${esc(f.file)}</button>`;
     const edited = files.filter(f => f.kind === 'edit'), read = files.filter(f => f.kind !== 'edit');
-    return `<li class="tlx-turn"><span class="et">${tlTime(x.at)}</span><span class="fi c-amber">↪</span><div class="grow" style="min-width:0">
+    return `<li class="tlx-turn${x.at && typeof rpCurAt === 'function' && rpCurAt(t.id) === x.at ? ' rp-cur' : ''}"${x.at ? ` data-rpat="${x.at}"` : ''}><span class="et">${tlTime(x.at)}</span><span class="fi c-amber">↪</span><div class="grow" style="min-width:0">
       <b>${x.prompt ? esc(x.prompt) : `<span class="faint">${L('Inizio della sessione non letto')}</span>`}</b>
       ${edited.length || read.length ? `<div class="tlx-files">${[...edited, ...read].map(chip).join('')}</div>` : ''}
       ${cmds.length ? `<ul class="tlx-cmds">${cmds.map(c => `<li class="mono"${tipAttr(L('Comando'), '', c.cmd)}><span class="c-violet">▸</span> ${esc(c.text)}</li>`).join('')}</ul>` : ''}
@@ -101,5 +101,6 @@
     const note = !tl ? L('Nessun trascritto della sessione trovato: qui ci sono solo test, unioni e punti di ripristino.')
       : tl.format === 'unknown' ? L('Il formato del trascritto di {0} non si riconosce: mostro solo test, unioni e punti di ripristino.', eng)
         : L('Dal trascritto locale di {0}{1}. Niente esce dal computer.', eng, tl.partial ? L(', solo la parte più recente') : '');
-    return `${bar}${rows ? `<ul class="tlx">${rows}</ul>` : `<div class="muted" style="margin-top:12px">${L('Ancora niente da mostrare.')}</div>`}<div class="faint small" style="margin-top:10px">${esc(note)}</div>`;
+    // la moviola dei turni (media/panel/replay.js)
+    return `${bar}${typeof replayBox === 'function' && f === 'all' ? replayBox(p, t, D) : ''}${rows ?`<ul class="tlx">${rows}</ul>` : `<div class="muted" style="margin-top:12px">${L('Ancora niente da mostrare.')}</div>`}<div class="faint small" style="margin-top:10px">${esc(note)}</div>`;
   }

@@ -14,6 +14,8 @@
     items.push({ g: 'Azioni', label: L('Tutte le task'), sub: L('di tutti i progetti, per stato'), icon: '≡', run: () => { tasksFilter = 'active'; goTo({ project: '*', view: 'tasks' }); } });
     items.push({ g: 'Azioni', label: L('Una alla volta'), sub: L('le cose che aspettano te, in fila, da sbrigare lì'), hint: L('Spazio'), icon: '▶', run: openFocus });
     items.push({ g: 'Azioni', label: L('Tutti i progetti'), hint: 'h', icon: '⌂', run: () => goTo({ project: '*', view: 'home' }) });
+    { const cp = curProject(); if (cp) items.push({ g: 'Azioni', label: L('Lavagna delle task'), sub: L('{0}: in corso, aspettano te, ferme, pronte, unite', cp.name), hint: 'b', icon: '▦', run: () => goTo({ project: cp.repo, view: 'board' }) }); }
+    items.push({ g: 'Azioni', label: L('Giro guidato'), sub: L('tre passi sulle parti principali del pannello'), icon: '?', run: startTour });
     if (stopped) items.push({ g: 'Azioni', label: L('Riprendi tutte le sessioni chiuse ({0})', stopped), icon: '▶', run: () => send('action', { action: 'resumeAll', project: '' }) });
     items.push({ g: 'Azioni', label: L('Resoconto della giornata'), sub: L('unite, fatte, al lavoro, in attesa: in markdown'), icon: '≡', run: () => send('action', { action: 'report', project: proj() ? proj().repo : '' }) });
     items.push({ g: 'Azioni', label: L('Aggiungi un progetto'), icon: '+', run: () => act('addProject') });
@@ -63,10 +65,10 @@
   function openPalette() {
     const el = document.getElementById('modal');
     pal = { q: '', i: 0, items: paletteItems() };
-    el.innerHTML = `<div class="modal-bg pal-bg"><div class="palette"><input id="palq" placeholder="${L('Cerca una task, una specifica, un progetto o un comando…')}" autocomplete="off"><div id="pall" class="pall"></div><div class="palf faint small">${L('↑↓ per scegliere · Invio per aprire · Esc per chiudere ·')} <b>?</b> ${L('tutti i tasti')}</div></div></div>`;
+    el.innerHTML = `<div class="modal-bg pal-bg"><div class="palette"><input id="palq" placeholder="${L('Cerca una task, una specifica, un progetto, un comando o nelle conversazioni…')}" autocomplete="off"><div id="pall" class="pall"></div><div class="palf faint small">${L('↑↓ per scegliere · Invio per aprire · Esc per chiudere ·')} <b>?</b> ${L('tutti i tasti')}</div></div></div>`;
     el.onclick = e => { const r = e.target.closest('[data-pi]'); if (r) return pickPalette(Number(r.dataset.pi)); if (e.target.classList.contains('modal-bg')) closePalette(); };
     const inp = document.getElementById('palq');
-    inp.addEventListener('input', () => { pal.q = inp.value; pal.i = 0; drawPalette(); });
+    inp.addEventListener('input', () => { pal.q = inp.value; pal.i = 0; if (typeof palConvoAsk === 'function') palConvoAsk(pal.q); drawPalette(); });
     inp.focus(); drawPalette();
   }
   function paletteList() {
@@ -75,21 +77,28 @@
   }
   function drawPalette() {
     const list = paletteList();
+    // «Nelle conversazioni» (media/panel/convsearch.js): dopo i risultati rapidi, con il loro titolo di gruppo
+    if (typeof palConvoItems === 'function') for (const it of palConvoItems(pal.q)) list.push({ it, k: list.length, s: 0 });
     pal.shown = list;
     let lastG = '';
-    document.getElementById('pall').innerHTML = list.length ? list.map((x, n) => { const g = !pal.q && x.it.g !== lastG ? `<div class="palg">${esc(x.it.gl || L(x.it.g))}</div>` : ''; lastG = x.it.g; return `${g}<div class="pali ${n === pal.i ? 'on' : ''}" data-pi="${n}"><span class="palic"${x.it.col ? ` style="color:var(--${x.it.col})"` : ''}>${esc(x.it.icon || '·')}</span><span class="grow ell"><b>${esc(x.it.label)}</b>${x.it.sub ? ` <span class="faint small">${esc(x.it.sub)}</span>` : ''}</span>${x.it.hint ? `<kbd>${esc(x.it.hint)}</kbd>` : ''}</div>`; }).join('') : `<div class="muted" style="padding:12px">${L('Niente con questo nome.')}</div>`;
+    document.getElementById('pall').innerHTML = list.length ? list.map((x, n) => { const g = (!pal.q || x.it.conv) && x.it.g !== lastG ? `<div class="palg">${esc(x.it.gl || L(x.it.g))}</div>` : ''; lastG = x.it.g; return `${g}<div class="pali ${n === pal.i ? 'on' : ''}" data-pi="${n}"><span class="palic"${x.it.col ? ` style="color:var(--${x.it.col})"` : ''}>${esc(x.it.icon || '·')}</span><span class="grow ell">${x.it.html ? x.it.html : `<b>${esc(x.it.label)}</b>${x.it.sub ? ` <span class="faint small">${esc(x.it.sub)}</span>` : ''}`}</span>${x.it.hint ? `<kbd>${esc(x.it.hint)}</kbd>` : ''}</div>`; }).join('') : `<div class="muted" style="padding:12px">${L('Niente con questo nome.')}</div>`;
     const on = document.querySelector('.pali.on'); if (on) on.scrollIntoView({ block: 'nearest' });
   }
   function pickPalette(n) { const x = pal && pal.shown[n]; closePalette(); if (x) x.it.run(); }
   function closePalette() { document.getElementById('modal').innerHTML = ''; pal = null; }
   function helpKeys() {
-    const K = [[L('Ctrl+K oppure /'), L('Cerca e comanda: task, specifiche, progetti, azioni')], ['n', L('Nuova specifica')], [L('Spazio'), L('Una alla volta: le cose da fare, in fila')], ['i', L('Da fare per te')], ['h', L('Tutti i progetti')], ['j / k', L('Task successiva / precedente')], ['t', L('Terminale di Claude della task scelta')], ['d', L('Differenze della task scelta')], ['1 … 6', L('Schede del progetto')], [L('Ctrl+Invio'), L('Invia le risposte · avvia la specifica')], ['Esc', L('Chiude')], ['?', L('Questa guida')]];
+    const K = [[L('Ctrl+K oppure /'), L('Cerca e comanda: task, specifiche, progetti, azioni')], ['n', L('Nuova specifica')], [L('Spazio'), L('Una alla volta: le cose da fare, in fila')], ['i', L('Da fare per te')], ['h', L('Tutti i progetti')], ['g', L('Vista del progetto')], ['b', L('Lavagna delle task del progetto')], ['j / k', L('Task successiva / precedente')], ['t', L('Terminale di Claude della task scelta')], ['d', L('Differenze della task scelta')], ['r', L('Esegui i test della task scelta')], ['m', L('Unisci la task scelta (chiede conferma)')], [`1 … ${TABS.length}`, L('Schede del progetto')], [L('Frecce'), L('Sulla lavagna: da una scheda all\'altra')], [L('Ctrl+Invio'), L('Invia le risposte · avvia la specifica')], ['Esc', L('Chiude')], ['?', L('Questa guida')]];
     const el = document.getElementById('modal');
-    el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>${L('Tasti rapidi')}</h3><table class="keys">${K.map(([k, v]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(v)}</td></tr>`).join('')}</table><div class="end"><button class="btn primary" data-modal="ok">${L('Ho capito')}</button></div></div></div>`;
-    el.onclick = e => { if (e.target.closest('[data-modal]') || e.target.classList.contains('modal-bg')) el.innerHTML = ''; };
+    el.innerHTML = `<div class="modal-bg"><div class="modal"><h3>${L('Tasti rapidi')}</h3><table class="keys">${K.map(([k, v]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(v)}</td></tr>`).join('')}</table><div class="end"><button class="btn" data-modal="tour">${L('Rivedi il giro guidato')}</button><button class="btn primary" data-modal="ok">${L('Ho capito')}</button></div></div></div>`;
+    el.onclick = e => { const b = e.target.closest('[data-modal]'); if (b || e.target.classList.contains('modal-bg')) el.innerHTML = ''; if (b && b.dataset.modal === 'tour') startTour(); };
   }
+  // Il progetto a cui si riferiscono b e g: quello aperto, quello della task scelta, o l'unico.
+  const curProject = () => proj() || (selTask && projOfTask(selTask)) || (projects().length === 1 ? projects()[0] : null);
+  // m e r: la scheda della lavagna che ha il fuoco, altrimenti la task scelta.
+  const keyTask = () => boardFocused() || (selTask && task(selTask)) || null;
   document.addEventListener('keydown', e => {
     touch();
+    if (tourKey(e)) return;
     if (pal) {
       if (e.key === 'ArrowDown') { e.preventDefault(); pal.i = Math.min(pal.i + 1, pal.shown.length - 1); drawPalette(); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); pal.i = Math.max(pal.i - 1, 0); drawPalette(); }
@@ -100,6 +109,7 @@
     if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openPalette(); return; }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
     if (typing || e.ctrlKey || e.metaKey || e.altKey || document.getElementById('modal').innerHTML) return;
+    if (boardKey(e)) return;
     const p = proj();
     const go = k => { e.preventDefault(); k(); };
     if (e.key === '/') return go(openPalette);
@@ -110,12 +120,21 @@
     if (e.key === 'n') return go(() => { if (!p && projects().length) selProject = projects()[0].repo; newStudio(); });
     if (e.key === 'i') return go(() => goTo({ project: '*', view: 'inbox' }));
     if (e.key === 'h') return go(() => goTo({ project: '*', view: 'home' }));
-    if (p && /^[1-6]$/.test(e.key)) return go(() => goTo({ view: TABS[Number(e.key) - 1][0] }));
+    if (p && /^[1-9]$/.test(e.key) && TABS[Number(e.key) - 1]) return go(() => goTo({ view: TABS[Number(e.key) - 1][0] }));
+    if (e.key === 'g' || e.key === 'b') return go(() => { const cp = curProject(); if (!cp) return toast(L('Scegli prima un progetto.')); goTo(e.key === 'b' ? { project: cp.repo, view: 'board' } : { project: cp.repo, task: null, view: 'overview' }); });
+    if (e.key === 'm' || e.key === 'r') return go(() => {
+      const kt = keyTask();
+      if (!kt) return toast(L('Scegli prima una task.'));
+      const repo = projOfTask(kt.id).repo;
+      if (e.key === 'r') return kt.worktree && kt.st !== 'merged' ? act('runTests', kt.id, null, repo) : toast(L('«{0}» non ha più un worktree dove eseguire i test.', kt.title));
+      if (kt.st === 'done' && !kt.altState) return act('merge', kt.id, null, repo); // la conferma la chiede l'estensione, come sempre
+      toast(kt.altState === 'choose' ? L('«{0}» è una delle proposte: prima confrontale e scegli quale tenere.', kt.title) : L('«{0}» non è ancora pronta da unire.', kt.title));
+    });
     if (p && (e.key === 'j' || e.key === 'k')) return go(() => {
       const list = active(p); if (!list.length) return;
       const i = list.findIndex(t => t.id === selTask);
       const n = list[(i + (e.key === 'j' ? 1 : -1) + list.length) % list.length];
-      goTo({ task: n.id, view: ['flow', 'merge', 'prev', 'overview'].includes(view) ? view : 'flow' });
+      goTo({ task: n.id, view: ['flow', 'merge', 'prev', 'overview', 'board'].includes(view) ? view : 'flow' });
     });
     const t = selTask && task(selTask);
     if (t && t.worktree && e.key === 't') return go(() => act('terminal', t.id, null, projOfTask(t.id).repo));

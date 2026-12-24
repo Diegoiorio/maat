@@ -33,6 +33,8 @@
     else if (m.type === 'draftSaved') { if (studio && (studio.tmp === m.tmp || studio.id === m.id)) { studio.id = m.id; persist(); } }
     else if (m.type === 'newSpec') newStudio();
     else if (m.type === 'toast') toast(m.text, m.ms);
+    else if (m.type === 'chime') chime();
+    else if (m.type === 'celebrate') celebrate(m);
     else if (m.type === 'dictated') dictated(m);
     else if (m.type === 'micTarget') { micSel = m.sel; markMic(); }
     else if (m.type === 'micState') { mic = { sel: m.sel, state: m.state }; markMicState(); }

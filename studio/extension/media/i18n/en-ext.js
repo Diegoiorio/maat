@@ -1,6 +1,9 @@
 // Traduzioni in inglese (ext): testo italiano esatto, come scritto dentro L(...) → testo inglese.
 (function (root) {
   const d = {
+    // rischio delle modifiche e conflitti visti in anticipo
+    'Rischio delle modifiche: {0}': 'Risk of the changes: {0}',
+    'Dopo questa unione dovranno sistemare dei conflitti: {0}.': 'After this merge these will have conflicts to resolve: {0}.',
     'azione\u0004Ferma': 'Stop',
     'programma': 'program',
     'accesso': 'sign-in',
@@ -466,6 +469,34 @@
     'Nessun test rosso da correggere': 'No red tests to fix',
     'Parte dal ramo di «{0}» (le modifiche non ancora in un commit restano fuori).': 'Starts from the branch of «{0}» (changes not yet committed are left out).',
     'Correggi con una task di Maat Studio': 'Fix with a Maat Studio task',
+
+    'Segni nell\'editor: {0}': 'Editor marks: {0}',
+    // due tentativi a confronto
+    'Creo i due worktree…': 'Creating the two worktrees…',
+    'Avviati due tentativi di «{0}»: {1} contro {2}. Alla fine li confronti fianco a fianco.': 'Started two attempts at «{0}»: {1} versus {2}. When they finish you compare them side by side.',
+    'Avviati due tentativi di «{0}». Alla fine li confronti fianco a fianco.': 'Started two attempts at «{0}». When they finish you compare them side by side.',
+    'I due tentativi di «{0}» partono quando l\'altra task è unita': 'The two attempts at «{0}» start when the other task is merged',
+    'come la prima proposta': 'same as the first proposal',
+    'motore diverso: confronti anche i due motori': 'different engine: you also compare the two engines',
+    'Con quale motore la nuova proposta di «{0}»?': 'Which engine for the new proposal of «{0}»?',
+    'Le due proposte lavorano in parallelo; alla fine le confronti fianco a fianco': 'The two proposals work in parallel; at the end you compare them side by side',
+    'Non trovo l\'altra proposta da confrontare.': 'I can\'t find the other proposal to compare.',
+    'Una delle due proposte non ha più la sua cartella: non si possono confrontare.': 'One of the two proposals no longer has its folder: they can\'t be compared.',
+    'Nessuna differenza: le proposte {0} e {1} hanno gli stessi file': 'No differences: proposals {0} and {1} have the same files',
+    'Proposta {0} ↔ proposta {1} · {2}': 'Proposal {0} ↔ proposal {1} · {2}',
+    'Vista a più file non disponibile ({0}): un file alla volta.': 'Multi-file view not available ({0}): one file at a time.',
+    'solo nella proposta {0}': 'only in proposal {0}',
+    'diverso': 'different',
+    'proposta {0} ↔ proposta {1}': 'proposal {0} ↔ proposal {1}',
+    '{0} tentativi a confronto': '{0} attempts compared',
+    '{0} pronti': '{0} ready',
+    'La stessa richiesta in {0} proposte parallele. Clic per vederle fianco a fianco e scegliere quale tenere.': 'The same request in {0} parallel proposals. Click to see them side by side and choose which one to keep.',
+    // attenzione: notifiche per tipo, numero sull'icona, caricamento del pannello
+    '«{0}» si è fermata: {1}': '“{0}” has stopped: {1}',
+    '«{0}» si è fermata.': '“{0}” has stopped.',
+    '1 cosa aspetta te': '1 thing is waiting for you',
+    '{0} cose aspettano te': '{0} things are waiting for you',
+    'Leggo i progetti…': 'Reading the projects…',
   };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);
