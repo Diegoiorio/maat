@@ -30,7 +30,7 @@ jobs:
         working-directory: studio/extension
         run: node --test test/*.test.js
   # macOS counts: a test failure there fails the workflow. A release (a tag) skips it, and a job that is
-  # cancelled (for example a runner that never starts) is reported as a warning, not as a failure.
+  # cancelled or abandoned (for example a runner that never starts) is reported as a warning, not as a failure.
   extension-macos:
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: macos-latest
@@ -75,6 +75,6 @@ jobs:
           echo "macOS: $r"
           case "$r" in
             success|skipped) ;;
-            cancelled) echo "::warning::macOS job cancelled: not counted" ;;
+            cancelled|abandoned) echo "::warning::macOS job $r (runner not assigned or stopped): not counted" ;;
             *) echo "::error::macOS tests failed"; exit 1 ;;
           esac
