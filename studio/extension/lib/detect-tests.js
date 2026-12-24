@@ -6,6 +6,7 @@
 // in verify, con un esecutore passato da chi chiama).
 const fs = require('fs');
 const path = require('path');
+const SQ = require('./shq');
 const { L } = require('../media/i18n');
 
 const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'target', 'vendor', '.venv', 'venv', 'env', '__pycache__', '.next', '.nuxt', '.output', 'coverage', '.maat', 'bin', 'obj', '.gradle', '.idea', '.vscode', 'site-packages', 'Pods', 'DerivedData', '.turbo', '.cache', 'tmp', 'temp', 'logs']);
@@ -91,10 +92,12 @@ const anyFile = (dir, re, depth = 0) => {
 
 // I candidati di una cartella. rel: la sottocartella rispetto al progetto ('' = la radice), con le barre «/».
 // Ognuno: { command, list, dir, eco, runner, kind, confidence, why, onDemand?, aggregate? }
-function candidatesIn(dir, rel, root) {
+// platform: la shell che eseguirà i comandi (cmd.exe su Windows, sh altrove); la cartella nel «cd» è protetta per
+// quella (spazi, apostrofi, &, (, #, $, %, lettere accentate: lib/shq.js).
+function candidatesIn(dir, rel, root, platform = process.platform) {
   const out = [];
   const where = rel ? L(' in {0}', rel) : '';
-  const inDir = c => (c && rel ? `cd ${rel} && ${c}` : c);
+  const inDir = c => SQ.inDir(rel, c, platform);
   const add = o => out.push({ dir: rel, kind: null, ...o, command: inDir(o.command), list: inDir(o.list || null) });
   const names = new Set(listDir(dir).map(e => e.name));
 
@@ -155,8 +158,8 @@ function candidatesIn(dir, rel, root) {
   // altri linguaggi
   if (names.has('go.mod')) add({ command: 'go test ./...', list: 'go test -list . ./...', eco: 'go', runner: 'go', kind: 'backend', confidence: anyFile(dir, /_test\.go$/, 3) ? 0.95 : 0.85, why: L('go.mod{0}: progetto Go', where) });
   if (names.has('Cargo.toml')) { const ws = /^\s*\[workspace\]/m.test(readText(path.join(dir, 'Cargo.toml'))); add({ command: ws ? 'cargo test --workspace' : 'cargo test', list: ws ? 'cargo test --workspace -- --list' : 'cargo test -- --list', eco: 'rust', runner: 'cargo', kind: 'backend', confidence: 0.9, why: L('Cargo.toml{0}: progetto Rust', where) }); }
-  if (names.has('pom.xml')) add({ command: names.has('mvnw') || names.has('mvnw.cmd') ? (process.platform === 'win32' ? 'mvnw.cmd -q test' : './mvnw -q test') : 'mvn -q test', eco: 'java', runner: 'maven', kind: 'backend', confidence: 0.85, why: L('pom.xml{0}: Maven', where) });
-  if (names.has('build.gradle') || names.has('build.gradle.kts')) { const w = names.has('gradlew') || names.has('gradlew.bat'); add({ command: w ? (process.platform === 'win32' ? 'gradlew.bat test' : './gradlew test') : 'gradle test', eco: 'java', runner: 'gradle', kind: 'backend', confidence: w ? 0.85 : 0.8, why: L('build.gradle{0}: Gradle', where) }); }
+  if (names.has('pom.xml')) add({ command: names.has('mvnw') || names.has('mvnw.cmd') ? (platform === 'win32' ? 'mvnw.cmd -q test' : './mvnw -q test') : 'mvn -q test', eco: 'java', runner: 'maven', kind: 'backend', confidence: 0.85, why: L('pom.xml{0}: Maven', where) });
+  if (names.has('build.gradle') || names.has('build.gradle.kts')) { const w = names.has('gradlew') || names.has('gradlew.bat'); add({ command: w ? (platform === 'win32' ? 'gradlew.bat test' : './gradlew test') : 'gradle test', eco: 'java', runner: 'gradle', kind: 'backend', confidence: w ? 0.85 : 0.8, why: L('build.gradle{0}: Gradle', where) }); }
   const dotnet = [...names].filter(n => /\.(sln|csproj|fsproj)$/.test(n));
   if (dotnet.length) { const testProj = dotnet.some(n => /\.(cs|fs)proj$/.test(n) && /Microsoft\.NET\.Test\.Sdk|xunit|nunit|MSTest/i.test(readText(path.join(dir, n)))) || /test/i.test(dotnet.join(' ')); add({ command: 'dotnet test', list: 'dotnet test --list-tests', eco: 'dotnet', runner: 'dotnet', kind: 'backend', confidence: testProj ? 0.85 : 0.6, why: L('progetto .NET{0}', where) }); }
   if (names.has('.rspec') || has(dir, path.join('spec', 'spec_helper.rb'))) add({ command: 'bundle exec rspec', list: 'bundle exec rspec --dry-run', eco: 'ruby', runner: 'rspec', kind: 'backend', confidence: 0.9, why: L('RSpec{0} (.rspec o spec/spec_helper.rb)', where) });
@@ -171,14 +174,15 @@ function candidatesIn(dir, rel, root) {
 }
 
 // Tutti i candidati del progetto: la radice e le sottocartelle (fino a maxDepth livelli, al più budget cartelle).
-function scan(root, { maxDepth = 4, budget = 800 } = {}) {
+function scan(root, { maxDepth = 4, budget = 800, platform = process.platform } = {}) {
   const out = [];
   let left = budget;
   const walk = (dir, rel, depth) => {
     if (left-- <= 0) return;
-    for (const c of candidatesIn(dir, rel, root)) out.push({ ...c, depth });
+    for (const c of candidatesIn(dir, rel, root, platform)) out.push({ ...c, depth });
     if (depth >= maxDepth) return;
-    const ents = listDir(dir).filter(e => e.isDirectory() && !e.name.startsWith('.') && !SKIP.has(e.name)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    // un nome con un a capo (o un altro carattere di controllo) non si può scrivere in una riga di comando
+    const ents = listDir(dir).filter(e => e.isDirectory() && !e.name.startsWith('.') && !SKIP.has(e.name) && !/[\x00-\x1f]/.test(e.name) && !(platform === 'win32' && e.name.includes('"'))).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of ents) walk(path.join(dir, e.name), rel ? `${rel}/${e.name}` : e.name, depth + 1);
   };
   walk(root, '', 0);

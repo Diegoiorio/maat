@@ -35,6 +35,37 @@
   function renderMsg(m) { return isMsg(m) ? L(m.k, ...m.a.map(x => (isMsg(x) ? renderMsg(x) : x))) : ''; }
   function LK(s, ...a) { return { k: s, a }; }
   function LE(s, ...a) { const msg = { k: s, a }; return { text: renderMsg(msg), msg }; }
-  const api = { L, LK, LE, renderMsg, isMsg, setLang, getLang, fill, dict: () => load(), _reset: () => { dict = null; } };
+  // Il contrario, per le scritte di stato che arrivano già in inglese (dal plugin Maat, o calcolate quando la lingua era
+  // l'inglese) mentre il pannello è in italiano: una frase nota dei dizionari torna nel suo testo italiano, anche con i
+  // segnaposto (le parti variabili si traducono a loro volta). Una frase sconosciuta resta com'è. In inglese non cambia nulla.
+  let rev = null;
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function reverse() {
+    if (rev) return rev;
+    const exact = new Map(), pats = [];
+    for (const [k, v] of Object.entries(load())) {
+      const it = k.includes(CTX) ? k.slice(k.indexOf(CTX) + 1) : k;
+      if (typeof v !== 'string' || v === it || v.trim().length < 4) continue;
+      if (!/\{\d+\}/.test(v)) { if (!exact.has(v.trim())) exact.set(v.trim(), it); continue; }
+      if (v.replace(/\{\d+\}/g, '').replace(/[^A-Za-z]/g, '').length < 8) continue; // troppo generica: prenderebbe tutto
+      const order = [];
+      const src = v.trim().split(/(\{\d+\})/).map(x => { const m = /^\{(\d+)\}$/.exec(x); if (m) { order.push(+m[1]); return '(.+?)'; } return esc(x); }).join('');
+      pats.push({ re: new RegExp(`^${src}$`), order, it });
+    }
+    rev = { exact, pats, memo: new Map() };
+    return rev;
+  }
+  function toIt(s, depth = 0) {
+    if (lang !== 'it' || typeof s !== 'string' || !s.trim() || depth > 2) return s;
+    const r = reverse(), t = s.trim();
+    if (r.memo.has(t)) return r.memo.get(t);
+    let out = s;
+    if (r.exact.has(t)) out = r.exact.get(t);
+    else for (const p of r.pats) { const m = p.re.exec(t); if (m) { const a = []; p.order.forEach((n, i) => { a[n] = toIt(m[i + 1], depth + 1); }); out = fill(p.it, a); break; } }
+    if (r.memo.size > 500) r.memo.clear();
+    r.memo.set(t, out);
+    return out;
+  }
+  const api = { L, LK, LE, renderMsg, isMsg, setLang, getLang, fill, toIt, dict: () => load(), _reset: () => { dict = null; rev = null; } };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.MaatI18n = api;
 })(typeof window !== 'undefined' ? window : globalThis);

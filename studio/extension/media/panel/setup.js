@@ -34,14 +34,14 @@
   function langBlock(st) {
     const cur = st.lang === 'it' ? 'it' : 'en';
     const chips = [['en', 'English'], ['it', 'Italiano']].map(([id, lab]) => cur === id ? `<span class="etag on">✓ ${lab}</span>` : `<button class="btn small" data-act="setLanguage" data-id="${id}">${lab}</button>`).join('');
-    return `<div class="weng wdict"><div class="wengh"><b>🌐 ${L('Lingua')}</b></div><div class="wdchips">${chips}</div></div>`;
+    return `<div class="weng wdict"><div class="wengh"><b>${ICON.globe} ${L('Lingua')}</b></div><div class="wdchips">${chips}</div></div>`;
   }
   function modeBlock(st) {
     const cur = st.taskMode === 'change' ? 'maat' : 'native';
     const opts = [['native', 'Claude Code', L('Claude Code com\'è, nella cartella e nel ramo della task; a fine turno il pannello dice che tocca a te. Non serve Maat.')],
       ['maat', 'Maat Assurance', L('Piano, codice e test, revisione indipendente, prova reale, registro. Serve il plugin Maat.')]];
     const chips = opts.map(([id, lab, tipx]) => cur === id ? `<span class="etag on"${tipAttr(lab, tipx)}>✓ ${lab}</span>` : `<button class="btn small" data-act="setTaskMode" data-id="${id}"${tipAttr(lab, tipx)}>${lab}</button>`).join('');
-    return `<div class="weng wdict"><div class="wengh"><b>⚙ ${L('Come lavorano le nuove task')}</b></div>
+    return `<div class="weng wdict"><div class="wengh"><b>${ICON.gear} ${L('Come lavorano le nuove task')}</b></div>
       <div class="small muted">${L('La predefinita; quando crei una task puoi sceglierne un\'altra.')}</div>
       <div class="wdchips">${chips}</div></div>`;
   }
@@ -55,7 +55,7 @@
       ['vscode', 'VS Code', L('La dettatura di VS Code, in un editor accanto.')]];
     const chips = opts.map(([id, lab, tipx]) => d.setting === id ? `<span class="etag on"${tipAttr(lab, tipx)}>✓ ${lab}</span>` : `<button class="btn small" data-act="setDictation" data-id="${id}"${tipAttr(lab, tipx)}>${lab}</button>`).join('');
     const key = `<button class="btn small ghost" data-act="setOpenAIKey">${d.hasKey ? L('Cambia la chiave OpenAI') : L('Imposta la chiave OpenAI')}</button>`;
-    return `<div class="weng wdict"><div class="wengh"><b>🎙 ${L('Microfono nei campi')}</b><span class="small muted">${L('in uso')}: <b>${esc(d.label)}</b> · ${esc(d.why)}</span></div>
+    return `<div class="weng wdict"><div class="wengh"><b>${ICON.mic} ${L('Microfono nei campi')}</b><span class="small muted">${L('in uso')}: <b>${esc(d.label)}</b> · ${esc(d.why)}</span></div>
       <div class="small muted">${L('Clic sul 🎙 di un campo, parla, clic di nuovo (o Invio): il testo arriva nel campo. Esc annulla.')}</div>
       <div class="wdchips">${chips}${key}</div></div>`;
   }

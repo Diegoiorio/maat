@@ -3,6 +3,37 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.17.1
+
+A reliability release: no new features.
+
+### Fixed
+- **Restore points.** Files whose names contain spaces, accents/Unicode, quotes, `#`, `*`, `[`, a leading `-`, newlines
+  or tabs are restored correctly (and counted correctly in the replay). Going back to a point is all-or-nothing: if a
+  file cannot be removed or written halfway, the worktree is put back exactly as it was. The point before starting or
+  resuming an agent is saved before its terminal opens, and messages sent to an open session get their point first.
+  Going back is refused while the task's agent is working, even from another VS Code window; saving and restoring
+  points across windows use a shared lock with orphan recovery.
+- **Second opinion.** Every review is bound to the exact code it read (HEAD plus a fingerprint of uncommitted changes).
+  The reviewer works in a temporary detached copy that is removed afterwards (Codex with `--sandbox workspace-write`),
+  and a review is rejected if the task's worktree changed while it ran. A review whose code changed since is flagged
+  «Review out of date», with «Review again»; findings follow the current lines or are marked «no longer placeable»
+  instead of landing on the wrong line. A review running in another window is no longer closed as failed.
+- **Review comments.** Comments are marked delivered only once the line has reached the agent's terminal: cancelling
+  the session choice, a missing session or a failed launch leaves them pending. Claude Code sessions resume with their
+  id, Codex sessions with the noted one or the one you pick. Two clicks or two windows never send them twice, and the
+  panel says «delivered to the terminal». Each review message gets a unique file name and never overwrites another.
+- **Fix tasks.** Fix tasks from the editor or from a task's red tests start from that task's branch; those from a red
+  combined test start from the merge of the tasks involved. Uncommitted changes are never ignored silently: commit
+  them first or start without them. A fix is merged only after the tasks whose code it contains.
+- **Test commands.** Folders and test files with spaces, apostrophes, `&`, `(`, `#`, `$`, `%` or non-ASCII letters are
+  quoted correctly for cmd.exe on Windows and for sh on Linux and macOS, in detection (monorepos and subfolders
+  included), suite management and targeted runs.
+- **Panel.** Tasks started from a short request (`/maat:change`) also get the note on structured questions, through the
+  session-start hook (command line unchanged). With the panel in Italian, known English status phrases are shown in
+  Italian. Emoji icons that some fonts draw as empty squares are replaced by small SVG icons or plain symbols. «No
+  activity for N min» has a Terminal button, and the project overview shows stopped tasks with Terminal or Resume.
+
 ## 0.17.0
 
 - **Fix everything automatically.** One button («✦ Fix everything automatically», command `Maat Studio: Fix everything

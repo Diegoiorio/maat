@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const G = require('./git');
+const SQ = require('./shq');
 const QN = require('./questions');
 const I = require('../media/i18n');
 const { L } = I;
@@ -91,17 +92,18 @@ async function saveSettings(repo, s) { writeJson(path.join(await home(repo), 'se
 
 // I comandi di test che una cartella suggerisce, ognuno con il motivo, dal più probabile. Pura e veloce: legge
 // solo i file della cartella. `rel` è la sottocartella rispetto al progetto ('' = la radice).
-function testCandidatesIn(dir, rel, build = false) {
+// platform: la shell che eseguirà i comandi; la cartella è protetta per quella (lib/shq.js).
+function testCandidatesIn(dir, rel, build = false, platform = process.platform) {
   const has = f => fs.existsSync(path.join(dir, f));
   const where = rel ? L(' in {0}', rel) : '';
-  const inDir = c => rel ? `cd ${rel} && ${c}` : c;
+  const inDir = c => SQ.inDir(rel, c, platform);
   const out = [];
   if (has('package.json')) {
     const pkg = readJson(path.join(dir, 'package.json'), {});
     const sc = pkg.scripts || {};
     const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : 'npm';
     const run = k => k === 'test' ? `${pm} test` : `${pm} run ${k}`;
-    const npmIn = k => rel ? (pm === 'npm' ? `npm --prefix ${rel} ${k === 'test' ? 'test' : 'run ' + k}` : inDir(run(k))) : run(k);
+    const npmIn = k => rel ? (pm === 'npm' ? `npm --prefix ${SQ.quote(rel, platform)} ${k === 'test' ? 'test' : 'run ' + k}` : inDir(run(k))) : run(k);
     if (sc.test && !/no test specified/.test(sc.test)) out.push({ cmd: npmIn('test'), why: L('package.json{0} ha lo script «test» ({1})', where, sc.test.slice(0, 60)) });
     for (const k of Object.keys(sc)) if (k !== 'test' && /^test[:\-]/.test(k)) out.push({ cmd: npmIn(k), why: L('script «{0}» di package.json{1}', k, where) });
     if (build && sc.build) out.push({ cmd: npmIn('build'), why: L('script «{0}» di package.json{1}', 'build', where) });
@@ -113,7 +115,7 @@ function testCandidatesIn(dir, rel, build = false) {
   if (has('Cargo.toml')) out.push({ cmd: inDir('cargo test'), why: L('Cargo.toml{0}: progetto Rust', where) });
   if (has('platformio.ini')) out.push({ cmd: inDir('pio test -e native'), why: L('platformio.ini{0}: Arduino/PlatformIO, test sul PC (ambiente native)', where) });
   if (has('pom.xml')) out.push({ cmd: inDir('mvn -q test'), why: `pom.xml${where}: Maven` });
-  if (has('build.gradle') || has('build.gradle.kts')) out.push({ cmd: inDir(process.platform === 'win32' ? 'gradlew.bat test' : './gradlew test'), why: `build.gradle${where}: Gradle` });
+  if (has('build.gradle') || has('build.gradle.kts')) out.push({ cmd: inDir(platform === 'win32' ? 'gradlew.bat test' : './gradlew test'), why: `build.gradle${where}: Gradle` });
   try { if (fs.readdirSync(dir).some(f => /\.(sln|csproj)$/.test(f))) out.push({ cmd: inDir('dotnet test'), why: L('progetto .NET{0}', where) }); } catch {}
   if (has('composer.json')) out.push({ cmd: inDir('composer test'), why: `composer.json${where}: PHP` });
   if (has('Gemfile')) out.push({ cmd: inDir('bundle exec rake test'), why: `Gemfile${where}: Ruby` });
@@ -138,7 +140,7 @@ function testCandidates(root, maxDepth = 3, budget = 600, build = false) {
     if (depth >= maxDepth) return;
     let ents = [];
     try { ents = fs.readdirSync(dir, { withFileTypes: true }).sort((x, y) => x.name < y.name ? -1 : x.name > y.name ? 1 : 0); } catch { return; }
-    for (const e of ents) if (e.isDirectory() && !e.name.startsWith('.') && !SKIP_DIRS.has(e.name)) walk(path.join(dir, e.name), rel ? `${rel}/${e.name}` : e.name, depth + 1);
+    for (const e of ents) if (e.isDirectory() && !e.name.startsWith('.') && !SKIP_DIRS.has(e.name) && !/[\x00-\x1f]/.test(e.name)) walk(path.join(dir, e.name), rel ? `${rel}/${e.name}` : e.name, depth + 1);
   };
   walk(root, '', 0);
   return out;

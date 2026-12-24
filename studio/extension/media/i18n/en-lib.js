@@ -73,6 +73,9 @@
     'Nel worktree c\'è un\'operazione di git a metà ({0}): finiscila o annullala, poi riprova.': 'There is a git operation halfway through in the worktree ({0}): finish or abort it, then try again.',
     'Prima del ritorno al punto delle {0}': 'Before going back to the point of {0}',
     '«{0}» sta lavorando adesso: aspetta che finisca il turno (o fermalo), poi riprova.': '«{0}» is working right now: wait for the turn to end (or stop it), then try again.',
+    'Un\'altra finestra di VS Code sta salvando o ripristinando un punto di questa task: riprova tra poco.': 'Another VS Code window is saving or restoring a point of this task: try again shortly.',
+    'Ritorno al punto non riuscito ({0}): ho rimesso i file com\'erano, niente è cambiato.': 'Going back to the point failed ({0}): I put the files back as they were, nothing changed.',
+    'Ritorno al punto non riuscito ({0}) e non sono riuscito a rimettere tutti i file com\'erano: torna al punto «Prima del ritorno» per recuperarli.': 'Going back to the point failed ({0}) and I could not put all the files back as they were: go back to the «Before going back» point to recover them.',
     'Sta usando {0}': 'Using {0}',
     'Unione di «{0}»': 'Merge of «{0}»',
     'Annullamento di «{0}»': 'Undo of «{0}»',
@@ -498,6 +501,10 @@
     '«{0}» non ha ancora modifiche rispetto a {1}: niente da rivedere.': '“{0}” has no changes against {1} yet: nothing to review.',
     'La task è stata unita o tolta durante la revisione: rilievi non importati.': 'The task was merged or removed during the review: findings not imported.',
     'La revisione si è chiusa senza scrivere il risultato.': 'The review ended without writing its result.',
+    'Revisione non accettata: il codice della task è cambiato durante la revisione.': 'Review not accepted: the task\'s code changed during the review.',
+    'Revisione non accettata: il codice della task è cambiato durante la revisione ({0}). Rifai la revisione a task ferma.': 'Review not accepted: the task\'s code changed during the review ({0}). Run the review again while the task is idle.',
+    'nuovi commit': 'new commits',
+    'Non riesco a preparare la copia del codice per il revisore: {0}': 'I can\'t prepare the copy of the code for the reviewer: {0}',
     'consigliato: gli occhi di un altro modello': 'recommended: a different model\'s eyes',
     'lo stesso motore, in una sessione nuova': 'the same engine, in a fresh session',
     'Chi rivede «{0}»?': 'Who reviews “{0}”?',
@@ -624,6 +631,7 @@
     'lo script «{0}» ({1}) non permette di scegliere i file di test': 'script “{0}” ({1}) can\'t be pointed at specific test files',
     'il comando «{0}» non permette di scegliere i file di test': 'the command “{0}” can\'t be pointed at specific test files',
     'il comando «{0}» esegue più comandi': 'the command “{0}” runs several commands',
+    'un percorso non si può scrivere nel comando: {0}': 'a path cannot be written into the command: {0}',
     // cronologia e correzioni del banco di prova end-to-end
     'Pull request #{0} aggiornata': 'Pull request #{0} updated',
     'Pull request #{0} aperta': 'Pull request #{0} opened',
@@ -754,6 +762,10 @@
     'Rientro con le tabulazioni (.editorconfig).': 'Indent with tabs (.editorconfig).',
     'Rientro di {0} spazi (.editorconfig).': 'Indent with {0} spaces (.editorconfig).',
     'Segui {0}.': 'Follow {0}.',
+    'Non riesco a creare un file nuovo per i commenti in {0}.': 'Can\'t create a new file for the comments in {0}.',
+    'Il commit di partenza {0} non c\'è più.': 'The starting commit {0} no longer exists.',
+    'Questa correzione contiene il codice di «{0}», che è stata eliminata senza essere unita: unendola porterei anche quel codice. Scartala, o uniscila a mano con git.': 'This fix contains the code of «{0}», which was deleted without being merged: merging it would bring that code in too. Discard it, or merge it by hand with git.',
+    'Prima va unita «{0}»: questa correzione parte dal suo codice.': '«{0}» must be merged first: this fix starts from its code.',
   };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,6 +1,12 @@
 // Pannello di Maat Studio — dettaglio di una task e proposte alternative.
 'use strict';
   // ---------- dettaglio di una task ----------
+  // stato · fase · avanzamento, senza ripetere le parti uguali (una task fatta diceva «Fatta · Fatta · Fatta»)
+  function stateLine(t) {
+    const st = L(STLABEL[ds(t)]), ph = L(PHASES[t.at]), pl = String(prog(t).label || '');
+    const norm = x => String(x).trim().toLowerCase();
+    return `${esc(st)}${norm(ph) !== norm(st) ? ` · ${esc(ph)}` : ''}${pl && norm(pl) !== norm(st) && norm(pl) !== norm(ph) ? ` <span class="faint progsrc"${progTip(t)}>· ${esc(pl)}</span>` : ''}`;
+  }
   function detailView() {
     const t = task(selTask);
     if (!t) return `<div class="calm" style="margin-top:30px">${L('Seleziona una task per vedere a che punto è, cosa aspetta e quali file tocca.')}</div>`;
@@ -19,7 +25,7 @@
     else if (dtab === 'timeline') body = timelineTab(p, t);
     else if (dtab === 'history') body = historyTab(t);
     else body = adviceBox(taskAdvice(p, t)) + summaryTab(p, t); // il consiglio del momento (advice.js)
-    return `<div class="dhead">${ring(prog(t).pct, 54, 5, t.st === 'done' || t.st === 'merged' ? 'var(--green)' : t.st === 'you' ? 'var(--amber)' : t.st === 'stop' ? 'var(--red)' : undefined)}<div class="grow"><div class="small" style="color:var(--${STCOLOR[ds(t)]})">${L(STLABEL[ds(t)])} · ${L(PHASES[t.at])} <span class="faint progsrc"${progTip(t)}>· ${esc(prog(t).label)}</span></div><h2 class="dtitle">${tchip(t, 'lg')}${esc(t.title)}</h2><div class="faint small mono ell"${tipAttr(L('Ramo'), '', t.worktree || '')}>${esc(t.branch)}</div>${t.worktree ? `<div class="fpath"><span class="mono faint small ell"${tipAttr(L('Cartella della task'), '', t.worktree)}>${esc(t.worktree)}</span>${folderBtns(p.repo, t.id, t.worktree)}</div>` : ''}${ghLine('task', t, p)}</div></div>
+    return `<div class="dhead">${ring(prog(t).pct, 54, 5, t.st === 'done' || t.st === 'merged' ? 'var(--green)' : t.st === 'you' ? 'var(--amber)' : t.st === 'stop' ? 'var(--red)' : undefined)}<div class="grow"><div class="small" style="color:var(--${STCOLOR[ds(t)]})">${stateLine(t)}</div><h2 class="dtitle">${tchip(t, 'lg')}${esc(t.title)}</h2><div class="faint small mono ell"${tipAttr(L('Ramo'), '', t.worktree || '')}>${esc(t.branch)}</div>${t.worktree ? `<div class="fpath"><span class="mono faint small ell"${tipAttr(L('Cartella della task'), '', t.worktree)}>${esc(t.worktree)}</span>${folderBtns(p.repo, t.id, t.worktree)}</div>` : ''}${ghLine('task', t, p)}</div></div>
       <div class="dtabs">${(DT = detailTabs(tabs, t)).shown.map(([k, l]) => `<button class="${dtab === k ? 'on' : ''}" data-dtab="${k}" ${k === 'questions' && t.st !== 'you' ? 'disabled' : ''}>${l}</button>`).join('')}${DT.more}${helpBtn(DTAB_HELP[dtab] || 'detail', 'hq-tabs')}</div>
       <div class="dbody">${body}</div>`;
   }

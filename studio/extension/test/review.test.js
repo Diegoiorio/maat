@@ -13,6 +13,16 @@ const { fakeVscode } = require('./helpers');
 const S = require('../lib/studio');
 const RV = require('../lib/review');
 
+// mai i trascritti veri: le sessioni di Claude Code e di Codex in cartelle temporanee
+process.env.MAAT_STUDIO_CLAUDE_PROJECTS = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-rv-claude-'));
+process.env.MAAT_STUDIO_CODEX_SESSIONS = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-rv-codex-'));
+// Il trascritto della sessione di Claude Code di una task, dove Claude Code lo scrive (lib/sessions.js).
+function transcript(wt, sid) {
+  const dir = path.join(process.env.MAAT_STUDIO_CLAUDE_PROJECTS, require('../lib/sessions').encodeCwd(wt));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${sid}.jsonl`), '{}\n');
+}
+
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const last = f => f.posted.filter(m => m.type === 'model').pop().data;
 function repoWith(files) {
@@ -51,7 +61,7 @@ function editorOn(f, uri, text, a, b, ch = 1) {
 const ctxValues = f => f.executed.filter(x => x[0] === 'setContext' && x[1] === 'maatStudio.taskFile').map(x => x[2]);
 
 // ---------- lib pura ----------
-test('commenti: aggiunti, tolti (solo se non inviati), salvati per task; presi e segnati inviati una volta sola', async () => {
+test('commenti: aggiunti, tolti (solo se non inviati), salvati per task; presi in consegna e confermati una volta sola', async () => {
   const { repo } = repoWith({ 'a.txt': 'a\n' });
   assert.strictEqual(await RV.addComment(repo, 't1', { file: 'a.js', line: 2, text: '   ' }), null, 'testo vuoto: niente');
   const c1 = await RV.addComment(repo, 't1', { file: 'src\\a.js', line: 3, endLine: 1, text: ' Rinomina ', code: 'let x = 1;\n\n' });
@@ -67,14 +77,75 @@ test('commenti: aggiunti, tolti (solo se non inviati), salvati per task; presi e
   assert.strictEqual(await RV.removeComment(repo, 't1', c1.id), true);
   assert.strictEqual(await RV.removeComment(repo, 't1', c1.id), false, 'già tolto');
   await RV.addComment(repo, 't1', { file: 'd.js', line: 4, text: 'Terzo' });
-  const taken = await RV.takePending(repo, 't1');
-  assert.deepStrictEqual(taken.map(c => c.file), ['b.js', 'd.js']);
-  assert.deepStrictEqual(await RV.takePending(repo, 't1'), [], 'una seconda volta non c\'è niente da prendere');
-  assert.ok((await RV.comments(repo, 't1')).every(c => c.sent), 'segnati inviati');
-  assert.strictEqual(await RV.removeComment(repo, 't1', c2.id), false, 'un commento inviato non si toglie');
-  await RV.unmark(repo, 't1', [c2.id]);
-  assert.deepStrictEqual((await RV.takePending(repo, 't1')).map(c => c.id), [c2.id], 'invio fallito: torna da inviare');
+  const a = await RV.claim(repo, 't1');
+  assert.deepStrictEqual(a.list.map(c => c.file), ['b.js', 'd.js']);
+  assert.ok(a.list.every(c => !c.sent && !c.sending), 'la copia per il messaggio è pulita');
+  assert.deepStrictEqual((await RV.claim(repo, 't1')).list, [], 'in consegna: un secondo invio (o un\'altra finestra) non li riprende');
+  assert.ok((await RV.comments(repo, 't1')).every(c => !c.sent), 'presi ma non ancora consegnati');
+  assert.strictEqual(await RV.removeComment(repo, 't1', c2.id), false, 'un commento in consegna non si toglie');
+  // invio annullato o non partito: tornano da inviare
+  await RV.release(repo, 't1', a.token);
+  assert.ok((await RV.comments(repo, 't1')).every(c => !c.sent && !c.sending));
+  const b = await RV.claim(repo, 't1');
+  assert.deepStrictEqual(b.list.map(c => c.id), a.list.map(c => c.id), 'di nuovo da inviare, tutti');
+  assert.strictEqual(await RV.confirm(repo, 't1', a.token), 0, 'il gettone di un invio annullato non conferma niente');
+  assert.strictEqual(await RV.confirm(repo, 't1', b.token, { how: 'resume' }), 2);
+  const after = await RV.comments(repo, 't1');
+  assert.ok(after.every(c => c.sent && c.delivery === 'resume' && !c.sending), JSON.stringify(after));
+  assert.strictEqual(await RV.confirm(repo, 't1', b.token), 0, 'confermati una volta sola');
+  assert.strictEqual(await RV.removeComment(repo, 't1', c2.id), false, 'un commento consegnato non si toglie');
+  assert.deepStrictEqual((await RV.claim(repo, 't1')).list, [], 'niente da inviare');
+  // una finestra chiusa a metà invio: dopo LEASE_MS il commento torna da inviare
+  const c4 = await RV.addComment(repo, 't1', { file: 'e.js', line: 1, text: 'Quarto' });
+  const old = await RV.claim(repo, 't1', Date.now() - RV.LEASE_MS - 1000);
+  assert.deepStrictEqual(old.list.map(c => c.id), [c4.id]);
+  const again = await RV.claim(repo, 't1');
+  assert.deepStrictEqual(again.list.map(c => c.id), [c4.id], 'segno scaduto: si riprende');
+  assert.strictEqual(await RV.confirm(repo, 't1', old.token), 0, 'e l\'invio vecchio non lo conferma più');
   assert.ok(!fs.existsSync((await RV.reviewFile(repo, 't1')) + '.lock'), 'il lucchetto si toglie');
+  // dati salvati prima (solo sent, senza delivery): restano consegnati
+  S.writeJson(await RV.reviewFile(repo, 't3'), { comments: [{ id: 'v1', file: 'a.js', line: 1, endLine: 1, text: 'vecchio', sent: 123 }] });
+  assert.deepStrictEqual((await RV.claim(repo, 't3')).list, []);
+  assert.strictEqual(await RV.removeComment(repo, 't3', 'v1'), false);
+});
+
+test('commenti: due finestre che inviano insieme non li prendono entrambe (processi veri, stesso file)', { timeout: 60000 }, async () => {
+  const { repo } = repoWith({ 'a.txt': 'a\n' });
+  for (let i = 0; i < 5; i++) await RV.addComment(repo, 't1', { file: `f${i}.js`, line: 1, text: `commento ${i}` });
+  const { spawn } = require('child_process');
+  const lib = path.join(__dirname, '..', 'lib', 'review.js');
+  const one = () => new Promise((res, rej) => {
+    const ch = spawn(process.execPath, ['-e', `require(${JSON.stringify(lib)}).claim(${JSON.stringify(repo)}, 't1').then(r => process.stdout.write(JSON.stringify(r.list.map(c => c.id))))`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let o = ''; ch.stdout.on('data', d => { o += d; });
+    ch.on('exit', c => (c === 0 ? res(JSON.parse(o)) : rej(new Error('uscita ' + c))));
+  });
+  const got = await Promise.all([one(), one(), one(), one()]);
+  const all = got.flat();
+  assert.strictEqual(all.length, 5, `ogni commento preso da una finestra sola: ${JSON.stringify(got)}`);
+  assert.strictEqual(new Set(all).size, 5);
+  assert.strictEqual(got.filter(x => x.length).length, 1, 'uno li prende tutti, gli altri trovano la lista vuota');
+});
+
+test('messaggi di revisione: nello stesso millisecondo nomi diversi, nessuno sovrascrive un altro', () => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-rv-msg-'));
+  const now = Date.UTC(2026, 11, 24, 10, 30, 5, 123);
+  const rels = Array.from({ length: 200 }, (_, i) => RV.writeMessage(wt, `messaggio ${i}`, now));
+  assert.strictEqual(new Set(rels).size, 200, 'nomi tutti diversi');
+  rels.forEach((r, i) => assert.strictEqual(fs.readFileSync(path.join(wt, ...r.split('/')), 'utf8'), `messaggio ${i}`, 'ognuno col suo testo'));
+  assert.match(rels[0], /^\.maat\/studio\/reviews\/20261224-103005-123-[a-z0-9]+-[0-9a-f]{6}\.md$/, rels[0]);
+  // il nome scelto esiste già (un'altra finestra l'ha appena creato): non lo si tocca, se ne prende un altro
+  const orig = fs.writeFileSync;
+  let clash = null;
+  fs.writeFileSync = function (p, d, o) {
+    if (!clash && o && o.flag === 'wx') { clash = p; orig.call(fs, p, 'di un\'altra finestra'); const e = new Error('EEXIST: file already exists'); e.code = 'EEXIST'; throw e; }
+    return orig.apply(fs, arguments);
+  };
+  let rel;
+  try { rel = RV.writeMessage(wt, 'il mio', now); } finally { fs.writeFileSync = orig; }
+  assert.ok(clash, 'scrittura esclusiva (wx)');
+  assert.notStrictEqual(path.join(wt, ...rel.split('/')), clash);
+  assert.strictEqual(fs.readFileSync(clash, 'utf8'), 'di un\'altra finestra', 'il file che c\'era resta com\'era');
+  assert.strictEqual(fs.readFileSync(path.join(wt, ...rel.split('/')), 'utf8'), 'il mio');
 });
 
 test('frammento citato: al massimo 40 righe, segnalato il taglio', () => {
@@ -204,22 +275,41 @@ test('pannello: file cambiati, confronto con la base, commenti dall\'editor, inv
     const md = fs.readFileSync(path.join(t0.worktree, m[1]), 'utf8');
     assert.match(md, /## 1\. src\/a\.js:2-3\n\n```js\nDUE\ntre\n```\n\nUsa le minuscole come prima/);
     assert.match(md, /## 2\. src\/a\.js:1 \(versione di partenza, main\)/);
-    assert.ok(task().review.every(c => c.sent), 'segnati inviati');
+    assert.ok(task().review.every(c => c.sent && c.delivery === 'terminal'), 'segnati consegnati al terminale');
     assert.ok(!sh(t0.worktree, 'status', '--porcelain').includes('.maat'), 'il file dei commenti resta fuori da git');
     // un secondo clic non rimanda niente
     await f.send({ type: 'action', action: 'reviewSend', project: repo, id: t0.id });
     assert.strictEqual(term.sent.length, before + 1, 'inviato una volta sola');
     assert.ok(f.posted.some(x => x.type === 'toast' && x.text === 'Nessun commento da inviare'));
 
-    // terminale chiuso: la conversazione riprende con la riga dei commenti come primo messaggio
+    // terminale chiuso e sessione di Claude Code non più trovata: non si riapre a vuoto, i commenti restano da inviare
     term.dispose();
     editorOn(f, f.vscode.Uri.file(path.join(t0.worktree, 'src', 'a.js')), text, 3, 3);
     answers.push('Aggiungi un test', undefined);
     await f.vscode._cmds['maatStudio.reviewComment']();
-    const nTerm = f.terminals.length;
+    const reviews = path.join(t0.worktree, '.maat', 'studio', 'reviews');
+    const nMsg = fs.readdirSync(reviews).length;
+    let nTerm = f.terminals.length;
+    answers.push(undefined); // l'avviso «sessione non trovata»: chiuso
+    await f.send({ type: 'action', action: 'reviewSend', project: repo, id: t0.id });
+    assert.strictEqual(f.terminals.length, nTerm, 'nessun terminale aperto su una sessione che non c\'è');
+    assert.ok(f.shown.some(x => /La sessione di Claude Code di «Coupon» non si trova più/.test(x)), f.shown.join('\n'));
+    assert.ok(f.posted.some(x => x.type === 'toast' && x.text === 'Commenti non inviati: restano da inviare.'));
+    assert.deepStrictEqual(task().review.filter(c => !c.sent).map(c => c.text), ['Aggiungi un test'], 'non segnato consegnato');
+    assert.ok(!task().review.some(c => c.sending), 'e non resta «in consegna»');
+    assert.strictEqual(fs.readdirSync(reviews).length, nMsg, 'il file del messaggio non partito non resta');
+    // con il trascritto della sua sessione: la conversazione riprende con il suo id e la riga dei commenti come primo messaggio
+    const sid = task().sessionId;
+    assert.ok(sid, 'la sessione della task');
+    transcript(t0.worktree, sid);
+    nTerm = f.terminals.length;
     await f.send({ type: 'action', action: 'reviewSend', project: repo, id: t0.id });
     assert.strictEqual(f.terminals.length, nTerm + 1, 'riaperto il terminale della task');
-    assert.match(JSON.stringify(f.terminals[nTerm].creationOptions), /Ho lasciato un commento di revisione nel pannello di Maat Studio/);
+    const ra = f.terminals[nTerm].creationOptions.shellArgs;
+    assert.deepStrictEqual(ra.slice(ra.indexOf('--resume'), ra.indexOf('--resume') + 2), ['--resume', sid], 'la sessione giusta');
+    assert.match(ra[ra.length - 1], /^Ho lasciato un commento di revisione nel pannello di Maat Studio/);
+    assert.ok(task().review.every(c => c.sent), 'ora consegnato');
+    assert.strictEqual(task().review.find(c => c.text === 'Aggiungi un test').delivery, 'resume');
 
     // descrizione della PR: documento markdown e «Copia»
     answers.push('Copia');
@@ -231,6 +321,77 @@ test('pannello: file cambiati, confronto con la base, commenti dall\'editor, inv
     assert.match(doc.content, /### Test\n\nNessun test eseguito da Maat Studio su questa task\./);
     assert.ok(!doc.content.includes('Refs #'), 'senza Issue collegata');
     assert.deepStrictEqual(f.executed.filter(x => x[0] === 'clipboard').pop(), ['clipboard', doc.content], 'copiata negli appunti');
+  } finally { close(); }
+});
+
+test('invio dei commenti a una task di Codex: scelta annullata o «Nuova sessione» non li consegnano; la sua sessione sì; un avvio che fallisce li rimette', { timeout: 60000 }, async () => {
+  const { repo, root } = repoWith({ 'a.js': 'uno\n' });
+  const { f, refresh, close } = boot(repo);
+  // un Codex finto con l'accesso fatto: il motore non risulta «non pronto» (si arriverebbe all'avviso, non alla scelta)
+  const codex = path.join(root, 'codex');
+  fs.writeFileSync(codex, '#!/bin/sh\necho "Logged in using ChatGPT"\n', { mode: 0o755 });
+  f.vscode._config.codexPath = codex;
+  try {
+    await f.vscode._cmds['maatStudio.open']();
+    await f.send({ type: 'ready' });
+    await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Export', mode: 'change', start: 'go' } });
+    const t0 = last(f).projects[0].tasks.find(x => x.title === 'Export');
+    const M = require('../lib/model');
+    const reg = await M.loadRegistry(repo);
+    reg.tasks.find(x => x.id === t0.id).engine = 'codex';
+    await M.saveRegistry(repo, reg);
+    f.terminals.find(x => x.creationOptions.cwd === t0.worktree).dispose();
+    await refresh();
+    const task = () => last(f).projects[0].tasks.find(x => x.id === t0.id);
+    const pending = () => task().review.filter(c => !c.sent);
+    const send = () => f.send({ type: 'action', action: 'reviewSend', project: repo, id: t0.id });
+    assert.strictEqual(task().engine, 'codex');
+    await RV.addComment(repo, t0.id, { file: 'a.js', line: 1, text: 'Rinomina' });
+    const picks = [];
+    let answer = () => undefined;
+    f.vscode.window.showQuickPick = async items => { picks.push(items); return answer(items); };
+    // nessuna sessione certa: si chiede quale riprendere; Esc → niente terminale, i commenti restano da inviare
+    let n = f.terminals.length;
+    await send();
+    assert.strictEqual(picks.length, 1, `scelta della sessione chiesta: ${f.shown.join(' | ')}`);
+    assert.strictEqual(f.terminals.length, n);
+    assert.strictEqual(pending().length, 1, 'scelta annullata: non consegnato');
+    assert.ok(!pending()[0].sending, 'e di nuovo da inviare');
+    // «Nuova sessione»: parte, ma con la richiesta della task, non con i commenti
+    answer = items => items.find(i => i.fresh);
+    await send();
+    await new Promise(r => setTimeout(r, 50));
+    assert.strictEqual(picks.length, 2);
+    assert.strictEqual(f.terminals.length, n + 1, 'la nuova sessione è partita');
+    assert.ok(!JSON.stringify(f.terminals[n].creationOptions.shellArgs).includes('Ho lasciato'), 'senza la riga dei commenti');
+    assert.strictEqual(pending().length, 1, 'quindi non consegnati');
+    f.terminals[n].dispose();
+    // la sessione di Codex annotata per la task: si riprende quella, con la riga come primo messaggio
+    const sid = '0199aaaa-1111-7222-8333-444455556666';
+    const sdir = path.join(process.env.MAAT_STUDIO_CODEX_SESSIONS, '2026', '12', '24');
+    fs.mkdirSync(sdir, { recursive: true });
+    const file = path.join(sdir, `rollout-2026-12-24T09-00-00-${sid}.jsonl`);
+    fs.writeFileSync(file, JSON.stringify({ timestamp: new Date().toISOString(), type: 'session_meta', payload: { id: sid, cwd: t0.worktree } }) + '\n');
+    fs.writeFileSync(path.join(t0.worktree, '.maat', 'studio', 'codex-session.json'), JSON.stringify({ id: sid, file }) + '\n');
+    n = f.terminals.length;
+    await send();
+    assert.strictEqual(picks.length, 2, 'sessione certa: nessuna domanda');
+    assert.strictEqual(f.terminals.length, n + 1);
+    const args = f.terminals[n].creationOptions.shellArgs;
+    assert.deepStrictEqual(args.slice(args.indexOf('resume'), args.indexOf('resume') + 2), ['resume', sid]);
+    assert.match(args[args.length - 1], /^Ho lasciato un commento di revisione/);
+    assert.deepStrictEqual(pending(), []);
+    assert.strictEqual(task().review[0].delivery, 'resume');
+    // l'avvio del terminale fallisce: l'errore si vede e il commento torna da inviare
+    f.terminals[n].dispose();
+    await RV.addComment(repo, t0.id, { file: 'a.js', line: 1, text: 'Secondo' });
+    const create = f.vscode.window.createTerminal;
+    f.vscode.window.createTerminal = () => { throw new Error('shell non trovata'); };
+    try { await send(); } finally { f.vscode.window.createTerminal = create; }
+    assert.ok(f.shown.some(x => /shell non trovata/.test(x)), f.shown.join('\n'));
+    await refresh();
+    assert.deepStrictEqual(pending().map(c => c.text), ['Secondo']);
+    assert.ok(!pending()[0].sending);
   } finally { close(); }
 });
 

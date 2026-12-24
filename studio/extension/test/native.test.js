@@ -133,6 +133,14 @@ test('predefinita nativa: parte senza Maat, con gli agganci; fine turno → tocc
     const mh = JSON.parse(fs.readFileSync(ma[1], 'utf8')).hooks;
     assert.ok(mh.SessionStart && mh.PostToolUse, 'anche con Maat: trascritto e attività dagli agganci');
     assert.ok(!mh.Stop, 'lo stato lo scrive Maat, non gli agganci');
+    // la nota sulle domande spiegate: senza specifica non sta negli argomenti, la dà l'aggancio all'avvio (non alla ripresa)
+    const mo = f.terminals[1].creationOptions;
+    const startOut = src => execFileSync('sh', ['-c', mh.SessionStart[0].hooks[0].command], { cwd: mo.cwd, input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 's2', source: src }), env: { ...process.env, ...mo.env }, encoding: 'utf8' });
+    assert.ok(startOut('startup').includes(require('../lib/questions').NOTE_HEAD), 'all\'avvio Claude riceve la nota sulle domande');
+    assert.strictEqual(startOut('resume'), '', 'alla ripresa non si ripete');
+    assert.strictEqual(sh(mo.cwd, 'status', '--porcelain'), '', 'la nota resta fuori da git');
+    const natOut = execFileSync('sh', ['-c', hooks.SessionStart[0].hooks[0].command], { cwd: o.cwd, input: '{"hook_event_name":"SessionStart","source":"startup"}', env: { ...process.env, ...o.env }, encoding: 'utf8' });
+    assert.strictEqual(natOut, '', 'nativa: senza Maat nessuna nota');
     assert.deepStrictEqual(mh.UserPromptSubmit[0].hooks.map(h => / prompt hook$/.test(h.command)), [true], 'al messaggio solo il punto di ripristino, non lo stato');
     assert.match(f.terminals[1].creationOptions.name, /^Maat · /);
   } finally {

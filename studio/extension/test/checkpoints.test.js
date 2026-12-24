@@ -144,3 +144,125 @@ test('togliere la task toglie i suoi punti (e solo i suoi)', async () => {
   assert.strictEqual(sh(repo, 'for-each-ref', `refs/maat-studio/checkpoints/${t.id}/`), '');
   assert.strictEqual((await CP.list(repo, t2.id)).length, 1, 'quelli dell\'altra restano');
 });
+
+// ---------- regressioni: nomi speciali, tutto o niente, agente al lavoro, più finestre ----------
+
+// Nomi che git cita (accenti, a capo, tab, virgolette) o che una shell o un pathspec leggerebbero male (*, [, #, «-»).
+const SPECIAL = process.platform === 'win32'
+  ? ['con spazio.txt', 'àccénto €.txt', '#hash.txt', '[quadra].txt', '-trattino.txt', 'cartella è/sotto file.js']
+  : ['con spazio.txt', 'àccénto €.txt', 'virgo"lette.txt', '#hash.txt', 'stella*.txt', '[quadra].txt', '-trattino.txt', 'a\ncapo.txt', 'tab\tqui.txt', 'cartella è/sotto file.js', 'cartella è/\\barra.txt'];
+const put = (wt, f, s) => { fs.mkdirSync(path.dirname(path.join(wt, f)), { recursive: true }); fs.writeFileSync(path.join(wt, f), s); };
+
+test('ritorno a un punto: file con spazi, accenti, virgolette, #, *, [, «-» iniziale, a capo e tab', async () => {
+  const { repo, wt, t } = await taskRepo();
+  for (const f of SPECIAL) put(wt, f, `com'era ${f}\n`);
+  const p1 = (await CP.create(wt, t.id, { reason: 'start' })).checkpoint;
+  assert.deepStrictEqual(sh(wt, 'ls-tree', '-r', '-z', '--name-only', p1.tree).split('\0').filter(f => SPECIAL.includes(f)).sort(), [...SPECIAL].sort(), 'tutti nel punto');
+  // dopo: metà cambiati, metà tolti, e altri nomi speciali aggiunti
+  SPECIAL.forEach((f, i) => { if (i % 2) fs.unlinkSync(path.join(wt, f)); else put(wt, f, 'cambiato\n'); });
+  const added = SPECIAL.map(f => f.replace(/(\.\w+)$/, ' nuovo$1'));
+  for (const f of added) put(wt, f, 'aggiunto dopo\n');
+  const changes = (await CP.listWithChanges(wt, t.id))[0].changes.map(c => c.file).sort();
+  assert.deepStrictEqual(changes, [...SPECIAL, ...added].sort(), 'i file diversi con il loro nome vero');
+  const r = await CP.restore(repo, t.id, p1.n);
+  assert.ok(r.exact, 'contenuto uguale al punto');
+  for (const f of SPECIAL) assert.strictEqual(read(wt, f), `com'era ${f}\n`, JSON.stringify(f));
+  for (const f of added) assert.ok(!has(wt, f), `tolto: ${JSON.stringify(f)}`);
+  assert.strictEqual(await G.contentTree(wt), p1.tree);
+});
+
+test('ritorno a un punto: se a metà qualcosa non riesce, i file tornano tutti come prima (niente a metà)', async t0 => {
+  if (process.platform === 'win32' || (process.getuid && process.getuid() === 0)) return t0.skip('serve una cartella in sola lettura vera');
+  const { repo, wt, t } = await taskRepo();
+  put(wt, 'ro/m.txt', 'm\n');
+  const p1 = (await CP.create(wt, t.id, { reason: 'start' })).checkpoint;
+  // dopo: a.txt cambiato, un file nuovo in cima (da togliere), un file in una cartella che non si può scrivere
+  fs.writeFileSync(path.join(wt, 'a.txt'), 'a dopo\n');
+  put(wt, 'n1.txt', 'nuovo\n');
+  put(wt, 'ro/m.txt', 'm dopo\n');
+  const now = await G.contentTree(wt);
+  fs.chmodSync(path.join(wt, 'ro'), 0o555);
+  try {
+    await assert.rejects(CP.restore(repo, t.id, p1.n), e => e instanceof A.UserError && /non riuscito .*niente è cambiato/s.test(e.message), 'l\'errore lo dice');
+  } finally { fs.chmodSync(path.join(wt, 'ro'), 0o755); }
+  assert.strictEqual(read(wt, 'n1.txt'), 'nuovo\n', 'il file già tolto è tornato');
+  assert.strictEqual(read(wt, 'a.txt'), 'a dopo\n', 'il file già riscritto è tornato com\'era');
+  assert.strictEqual(read(wt, 'ro/m.txt'), 'm dopo\n');
+  assert.strictEqual(await G.contentTree(wt), now, 'tutto come prima del ritorno');
+  // il punto «prima del ritorno» resta, e con la cartella di nuovo scrivibile il ritorno riesce
+  assert.strictEqual((await CP.list(wt, t.id))[0].reason, 'before-restore');
+  assert.ok((await CP.restore(repo, t.id, p1.n)).exact);
+  assert.strictEqual(read(wt, 'a.txt'), 'a\n');
+});
+
+test('ritorno a un punto: rifiutato mentre l\'agente lavora, anche se il terminale è in un\'altra finestra', async () => {
+  const { repo, wt, t } = await taskRepo();
+  const p1 = (await CP.create(wt, t.id)).checkpoint;
+  fs.writeFileSync(path.join(wt, 'a.txt'), 'dopo\n');
+  const agents = path.join(await G.commonDir(repo), 'maat-studio', 'agents');
+  // un'altra finestra viva (il processo padre: vivo e non questo) ha il terminale dell'agente aperto; la task è al lavoro
+  fs.mkdirSync(agents, { recursive: true });
+  const other = path.join(agents, `${t.id}.${process.ppid}.json`);
+  fs.writeFileSync(other, JSON.stringify({ pid: process.ppid, at: Date.now() }));
+  A.writeStatus(wt, { step: 'code', state: 'running', note: 'Al lavoro', native: true });
+  await assert.rejects(CP.restore(repo, t.id, p1.n), e => e instanceof A.UserError && /sta lavorando adesso/.test(e.message));
+  assert.strictEqual(read(wt, 'a.txt'), 'dopo\n', 'niente cambiato');
+  assert.strictEqual((await CP.list(wt, t.id)).length, 1, 'nessun punto per un ritorno rifiutato');
+  assert.strictEqual(await CP.sessionWorking(wt, t.id), true);
+  // anche con il terminale in questa finestra (il segno scritto all'apertura)
+  fs.unlinkSync(other);
+  await CP.markAgent(wt, t.id, true);
+  await assert.rejects(CP.restore(repo, t.id, p1.n), e => /sta lavorando adesso/.test(e.message));
+  // terminale chiuso (segno tolto) o finestra morta: la task «al lavoro» non lavora davvero, si può
+  await CP.markAgent(wt, t.id, false);
+  fs.writeFileSync(path.join(agents, `${t.id}.999999.json`), JSON.stringify({ pid: 999999, at: Date.now() }));
+  assert.strictEqual(await CP.sessionWorking(wt, t.id), false, 'processo morto: non conta');
+  // ferma da tanto, con il terminale aperto: si può, come nel pannello
+  await CP.markAgent(wt, t.id, true);
+  A.writeStatus(wt, { step: 'code', state: 'waiting', native: true });
+  assert.strictEqual(await CP.sessionWorking(wt, t.id), false, 'fine turno: non lavora');
+  fs.writeFileSync(path.join(wt, '.maat', 'status.json'), JSON.stringify({ step: 'code', state: 'running', updated: new Date(Date.now() - 3600e3).toISOString() }));
+  assert.strictEqual(await CP.sessionWorking(wt, t.id), false, 'ferma da un\'ora');
+  const r = await CP.restore(repo, t.id, p1.n);
+  assert.ok(r.exact);
+  assert.strictEqual(read(wt, 'a.txt'), 'a\n');
+  await CP.markAgent(wt, t.id, false);
+});
+
+test('più finestre: un punto non si salva né si ripristina mentre un\'altra finestra lavora sui punti della stessa task', async () => {
+  const { repo, wt, t } = await taskRepo();
+  const p1 = (await CP.create(wt, t.id)).checkpoint;
+  fs.writeFileSync(path.join(wt, 'a.txt'), 'dopo\n');
+  const busy = path.join(await G.commonDir(repo), 'maat-studio', 'busy', `cp-${t.id}.json`);
+  const hold = pid => fs.writeFileSync(busy, JSON.stringify({ pid, at: Date.now(), what: 'punti di ripristino', token: 'altra' }));
+  process.env.MAAT_STUDIO_CP_LOCK_MS = '400';
+  try {
+    hold(process.ppid); // un'altra finestra viva tiene il lucchetto dei punti della task
+    await assert.rejects(CP.create(wt, t.id, { reason: 'say' }), e => e instanceof A.UserError && /altra finestra/.test(e.message));
+    await assert.rejects(CP.restore(repo, t.id, p1.n), e => e instanceof A.UserError && /altra finestra/.test(e.message));
+    assert.strictEqual(read(wt, 'a.txt'), 'dopo\n', 'niente cambiato');
+    assert.strictEqual((await CP.list(wt, t.id)).length, 1, 'nessun punto nuovo');
+    // si aspetta il proprio turno: quando l'altra finestra lascia, il punto si salva (con il contenuto di quel momento)
+    process.env.MAAT_STUDIO_CP_LOCK_MS = '10000';
+    const waiting = CP.create(wt, t.id, { reason: 'say' });
+    await new Promise(r => setTimeout(r, 300));
+    assert.strictEqual((await CP.list(wt, t.id)).length, 1, 'aspetta');
+    fs.writeFileSync(path.join(wt, 'a.txt'), 'scritto dall\'altra finestra\n');
+    fs.unlinkSync(busy);
+    const got = await waiting;
+    assert.ok(got.created);
+    assert.strictEqual(sh(wt, 'show', `${got.checkpoint.commit}:a.txt`), 'scritto dall\'altra finestra');
+    // un lucchetto orfano (processo morto) non blocca
+    hold(999999);
+    fs.writeFileSync(path.join(wt, 'a.txt'), 'ancora\n');
+    process.env.MAAT_STUDIO_CP_LOCK_MS = '400';
+    assert.ok((await CP.create(wt, t.id, { reason: 'say' })).created);
+    assert.ok(!fs.existsSync(busy), 'lucchetto lasciato dopo l\'uso');
+    // nella stessa finestra: salvataggi e ritorni ravvicinati uno dopo l'altro, mai sovrapposti
+    const tAncora = await G.contentTree(wt);
+    const [a] = await Promise.all([CP.restore(repo, t.id, p1.n), CP.create(wt, t.id, { reason: 'say' }), CP.create(wt, t.id, { reason: 'prompt' })]);
+    assert.ok(a.exact);
+    assert.strictEqual(read(wt, 'a.txt'), 'a\n');
+    for (const cp of await CP.list(wt, t.id)) assert.ok([p1.tree, tAncora].includes(cp.tree) || cp.n < p1.n + 2, `punto ${cp.n}: mai un contenuto a metà`);
+  } finally { delete process.env.MAAT_STUDIO_CP_LOCK_MS; }
+});

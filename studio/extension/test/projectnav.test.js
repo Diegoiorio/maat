@@ -55,3 +55,14 @@ test('vista del progetto: nuova specifica con le tre strade, anche quando ci son
   for (const how of ['guided', 'free', 'brainstorm']) assert.match(html, new RegExp(`data-act="newSpec" data-how="${how}"`));
   assert.match(html, /Nuova specifica/);
 });
+
+test('dettaglio: la riga di stato non ripete le parti uguali («Fatta · Fatta · Fatta»)', () => {
+  const P = panel();
+  P.model(DATA);
+  // stato e fase uguali, avanzamento uguale: una parola sola
+  const done = P.run("stateLine({ ...task('b'), st: 'done', at: 4, percent: 100, progress: { pct: 100, label: 'Fatta' } })");
+  assert.strictEqual(done.replace(/<[^>]+>/g, '').split('·').length, 1, done);
+  // parti diverse: restano tutte e tre
+  const run = P.run("stateLine({ ...task('a'), st: 'run', at: 1, progress: { pct: 30, label: '1 di 2 passi del piano' } })");
+  assert.strictEqual(run.replace(/<[^>]+>/g, '').split('·').length, 3, run);
+});

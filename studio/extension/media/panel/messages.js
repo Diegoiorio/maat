@@ -12,11 +12,26 @@
   document.addEventListener('mouseover', e => { const el = e.target.closest('[data-tip]'); if (el) showTip(el); else tip.classList.remove('on'); });
   window.addEventListener('resize', () => requestAnimationFrame(drawLinks));
 
+  // Le scritte di stato già in inglese (dal plugin Maat, che scrive nella lingua della richiesta, o calcolate quando la
+  // lingua era l'inglese) con il pannello in italiano: le frasi note tornano in italiano (MaatI18n.toIt), le altre restano.
+  function statusInLang(d) {
+    if (!I18N.toIt || !I18N.getLang || I18N.getLang() !== 'it') return;
+    const it = I18N.toIt, note = o => (o && typeof o.note === 'string' ? { ...o, note: it(o.note) } : o);
+    for (const p of (d && d.projects) || []) {
+      for (const t of p.tasks || []) {
+        for (const k of ['state', 'now']) if (typeof t[k] === 'string') t[k] = it(t[k]);
+        if (t.progress && typeof t.progress.label === 'string') t.progress = { ...t.progress, label: it(t.progress.label) };
+        t.status = note(t.status); t.tests = note(t.tests);
+      }
+      for (const dr of p.drafts || []) dr.status = note(dr.status);
+    }
+  }
   window.addEventListener('message', e => {
     const m = e.data || {};
     if (m.type === 'model') {
       data = m.data;
       I18N.setLang(((data && data.setup) || {}).lang);
+      statusInLang(data);
       if (studio && studio.id && !draft(studio.id)) { studio = null; if (view === 'studio') view = 'specs'; }
       if (selDraft && !draft(selDraft)) { selDraft = null; if (view === 'draft') view = 'specs'; }
       if (m.select) {

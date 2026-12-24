@@ -113,4 +113,8 @@ function fromTests({ taskTitle = null, together = null, suite = null, command = 
   return { kind: 'tests', instruction, context: parts.join('\n'), names, summary: names.length ? L('Con i test falliti ({0}) e la coda dell\'uscita.', names.length) : L('Con la coda dell\'uscita dei test.') };
 }
 
-module.exports = { fromSelection, fromDiagnostics, fromTests, request, usefulTail, failedTestNames, MAX, CODE_MAX, DIAG_MAX };
+// Da dove viene il codice da correggere (una task non ancora unita, la prova insieme), in testa al contesto: la cartella
+// della correzione parte da lì, e l'agente lo deve sapere.
+function withOrigin(fix, text) { return text ? { ...fix, context: `${text}\n${fix.context}` } : fix; }
+
+module.exports = { withOrigin, fromSelection, fromDiagnostics, fromTests, request, usefulTail, failedTestNames, MAX, CODE_MAX, DIAG_MAX };

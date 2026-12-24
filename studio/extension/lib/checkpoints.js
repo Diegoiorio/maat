@@ -11,6 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const G = require('./git');
 const M = require('./model');
+const S = require('./studio');
 const { L } = require('../media/i18n');
 
 const MAX = 30;
@@ -49,7 +50,7 @@ async function list(dir, taskId) {
 }
 
 // Un punto alla volta per task in questa finestra: due richieste ravvicinate (messaggio dal pannello e aggancio) non
-// prendono lo stesso numero e la seconda vede la prima.
+// prendono lo stesso numero e la seconda vede la prima. Anche il ritorno a un punto passa di qui.
 const chains = new Map();
 function serial(taskId, fn) {
   const prev = chains.get(taskId) || Promise.resolve();
@@ -59,30 +60,47 @@ function serial(taskId, fn) {
   return next;
 }
 
+// Fra finestre di VS Code: il lucchetto dei punti della task (lib/model.js claimBusy: file nella cartella comune di git
+// scritto con wx, con pid e ora; quello di un processo morto si riprende). Mentre un'altra finestra torna a un punto non
+// si salva un punto (né parte l'agente, che lo aspetta), e due ritorni non si sovrappongono. Si aspetta il proprio turno.
+const LOCK_WAIT_MS = () => Number(process.env.MAAT_STUDIO_CP_LOCK_MS || 60000);
+async function withLock(wt, taskId, fn) {
+  const until = Date.now() + LOCK_WAIT_MS();
+  for (;;) {
+    const c = await M.claimBusy(wt, `cp-${taskId}`, 'punti di ripristino');
+    if (c.ok) { try { return await fn(); } finally { c.release(); } }
+    if (c.error) throw c.error;
+    if (Date.now() >= until) throw userError(L('Un\'altra finestra di VS Code sta salvando o ripristinando un punto di questa task: riprova tra poco.'));
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+
 // Salva un punto del contenuto attuale del worktree. reason: prompt | say | start | resume | before-restore | manual.
 // Se il contenuto è uguale a quello dell'ultimo punto non ne crea un altro: { created: false, checkpoint: ultimo }; con
 // force sì (il punto «prima del ritorno» deve esserci, riconoscibile, anche se uguale all'ultimo).
-async function create(wt, taskId, { reason = 'manual', label = '', force = false } = {}) {
+async function create(wt, taskId, opts = {}) {
   if (!validId(taskId)) throw new Error(`id di task non valido: ${taskId}`);
   if (!wt || !fs.existsSync(wt)) throw userError(L('La cartella della task non c\'è più.'));
-  return serial(taskId, async () => {
-    const tree = await G.contentTree(wt);
-    const cps = await list(wt, taskId);
-    if (!force && cps[0] && cps[0].tree === tree) return { created: false, checkpoint: cps[0] };
-    const at = Date.now();
-    const msg = `Maat Studio: punto di ripristino\n\nMaat-Task: ${taskId}\nMaat-Reason: ${oneLine(reason, 40)}\nMaat-At: ${at}\nMaat-Label: ${oneLine(label)}\n`;
-    const commit = await G.out(wt, ['commit-tree', tree, '-m', msg], { env: IDENT });
-    let n = (cps[0] ? cps[0].n : 0) + 1;
-    // solo creazione (valore di prima: nessuno): se un'altra finestra ha appena preso quel numero, si passa al successivo
-    for (let i = 0; ; i++, n++) {
-      const r = await G.git(wt, ['update-ref', `${NS}/${taskId}/${n}`, commit, ZERO], { allowFail: true });
-      if (r.code === 0) break;
-      if (i >= 5) throw new Error(`git update-ref: ${r.stderr.trim()}`);
-    }
-    const all = await list(wt, taskId);
-    for (const old of all.slice(MAX)) await G.git(wt, ['update-ref', '-d', old.ref, old.commit], { allowFail: true });
-    return { created: true, checkpoint: all.find(c => c.n === n) || { n, commit, tree, at, reason, label: oneLine(label) } };
-  });
+  return serial(taskId, () => withLock(wt, taskId, () => createHeld(wt, taskId, opts)));
+}
+// Il salvataggio vero, con il lucchetto già preso.
+async function createHeld(wt, taskId, { reason = 'manual', label = '', force = false } = {}) {
+  const tree = await G.contentTree(wt);
+  const cps = await list(wt, taskId);
+  if (!force && cps[0] && cps[0].tree === tree) return { created: false, checkpoint: cps[0] };
+  const at = Date.now();
+  const msg = `Maat Studio: punto di ripristino\n\nMaat-Task: ${taskId}\nMaat-Reason: ${oneLine(reason, 40)}\nMaat-At: ${at}\nMaat-Label: ${oneLine(label)}\n`;
+  const commit = await G.out(wt, ['commit-tree', tree, '-m', msg], { env: IDENT });
+  let n = (cps[0] ? cps[0].n : 0) + 1;
+  // solo creazione (valore di prima: nessuno): se un'altra finestra ha appena preso quel numero, si passa al successivo
+  for (let i = 0; ; i++, n++) {
+    const r = await G.git(wt, ['update-ref', `${NS}/${taskId}/${n}`, commit, ZERO], { allowFail: true });
+    if (r.code === 0) break;
+    if (i >= 5) throw new Error(`git update-ref: ${r.stderr.trim()}`);
+  }
+  const all = await list(wt, taskId);
+  for (const old of all.slice(MAX)) await G.git(wt, ['update-ref', '-d', old.ref, old.commit], { allowFail: true });
+  return { created: true, checkpoint: all.find(c => c.n === n) || { n, commit, tree, at, reason, label: oneLine(label) } };
 }
 
 // I punti con i file che differiscono dal contenuto attuale (per il pannello): [{ ...punto, changes: [{ status, file }] }].
@@ -110,9 +128,75 @@ function busyMessage(c) {
   return L('La task è in fase di unione, rimozione o ritorno a un punto: aspetta che finisca, poi riprova.');
 }
 
+// Porta i file del worktree dall'impronta from a quella to (from: il contenuto attuale). Prima si tolgono i file che in
+// to non ci sono (una cartella può diventare un file), poi si scrivono gli altri con git checkout-index da un indice
+// temporaneo, con i nomi separati da \0 (spazi, accenti, virgolette, a capo, «-» iniziale: così come sono).
+async function applyTree(wt, from, to) {
+  const changes = await G.treeChanges(wt, from, to);
+  const skipped = [];
+  for (const c of changes.filter(x => x.status === 'D')) {
+    const p = path.join(wt, c.file);
+    try { fs.unlinkSync(p); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    for (let d = path.dirname(p); d.length > wt.length && path.relative(wt, d) && !path.relative(wt, d).startsWith('..'); d = path.dirname(d)) {
+      try { fs.rmdirSync(d); } catch { break; } // non vuota: lì c'è altro (anche file ignorati), si lascia
+    }
+  }
+  const write = [];
+  for (const c of changes.filter(x => x.status !== 'D')) {
+    // un file nuovo per il punto ma già sul disco, fuori dall'impronta: oggi è ignorato. Non si tocca.
+    if (c.status === 'A') { try { if (fs.lstatSync(path.join(wt, c.file)).isFile()) { skipped.push(c.file); continue; } } catch { /* assente: si scrive */ } }
+    write.push(c.file);
+  }
+  if (write.length) {
+    const tmp = path.join(os.tmpdir(), `maat-studio-ripristino-${crypto.randomBytes(6).toString('hex')}`);
+    try {
+      const env = { GIT_INDEX_FILE: tmp };
+      await G.git(wt, ['read-tree', to], { env });
+      await G.git(wt, ['checkout-index', '-f', '-z', '--stdin'], { env, input: write.join('\0') + '\0' });
+    } finally { try { fs.unlinkSync(tmp); } catch { /* già tolto */ } }
+  }
+  return { changes, skipped };
+}
+
+// L'agente della task sta lavorando adesso, visto da qualunque finestra: un terminale della task aperto in una finestra
+// viva (il segno scritto da markAgent) e la task «al lavoro» (status.json) con un segno di vita recente (strumento,
+// messaggio o stato negli ultimi minuti, come nel pannello). Chiuso il terminale, o ferma da tanto: non lavora.
+const IDLE_MS = 6 * 60 * 1000;
+async function agentDir(wt) { return path.join(await G.commonDir(wt), 'maat-studio', 'agents'); }
+async function agentOpen(wt, taskId) {
+  let names = []; const dir = await agentDir(wt).catch(() => null);
+  try { names = fs.readdirSync(dir); } catch { return false; }
+  for (const n of names) {
+    if (!n.startsWith(taskId + '.') || !n.endsWith('.json')) continue;
+    let j = null; try { j = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); } catch { continue; }
+    if (j && j.pid && S.pidAlive(j.pid)) return true;
+  }
+  return false;
+}
+async function sessionWorking(wt, taskId) {
+  const st = M.readStatus(wt);
+  if (!st || st.state !== 'running') return false;
+  const times = [Date.parse(st.updated) || 0];
+  try { times.push(Number(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', 'activity.json'), 'utf8')).at) || 0); } catch { /* nessuna attività */ }
+  try { times.push(fs.statSync(path.join(wt, '.maat', 'studio', 'prompt.json')).mtimeMs); } catch { /* nessun messaggio */ }
+  if (Date.now() - Math.max(...times) > IDLE_MS) return false;
+  return agentOpen(wt, taskId);
+}
+// Il segno «terminale dell'agente aperto in questa finestra» (uno per processo, così due finestre non se lo tolgono).
+async function markAgent(wt, taskId, open) {
+  if (!validId(taskId) || !wt) return;
+  try {
+    const dir = await agentDir(wt), f = path.join(dir, `${taskId}.${process.pid}.json`);
+    if (open) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, JSON.stringify({ pid: process.pid, at: Date.now() })); }
+    else { try { fs.unlinkSync(f); } catch { /* già tolto */ } }
+  } catch { /* senza segno: il ritorno a un punto si basa sul resto */ }
+}
+
 // Riporta il worktree della task al contenuto del punto n. Prima salva un punto dello stato attuale (restituito in
 // before: tornando a quello si annulla il ritorno). Non tocca ramo, commit, indice, file ignorati né .maat/.
-// Rifiuta: task inesistente, unita o senza cartella; operazione di git a metà; task occupata (unione, rimozione, test).
+// Rifiuta: task inesistente, unita o senza cartella; agente al lavoro (anche da un'altra finestra); operazione di git a
+// metà; task occupata (unione, rimozione, test, un altro ritorno). Tutto o niente: se a metà qualcosa non riesce, i file
+// tornano come prima (dal punto appena salvato) e l'errore lo dice.
 async function restore(repo, taskId, n) {
   const reg = await M.loadRegistry(repo);
   const t = reg.tasks.find(x => x.id === taskId);
@@ -120,41 +204,30 @@ async function restore(repo, taskId, n) {
   if (t.merged) throw userError(L('«{0}» è già unita: i punti di ripristino valgono solo per le task in corso.', t.title));
   if (!t.worktree || !fs.existsSync(t.worktree)) throw userError(L('La cartella della task non c\'è più.'));
   const wt = t.worktree;
+  const working = async () => { if (await sessionWorking(wt, taskId)) throw userError(L('«{0}» sta lavorando adesso: aspetta che finisca il turno (o fermalo), poi riprova.', t.title)); };
+  await working();
   const claim = await M.claimBusy(repo, `task-${taskId}`, 'ripristino');
   if (!claim.ok) throw userError(busyMessage(claim));
   try {
-    const target = (await list(wt, taskId)).find(c => c.n === Number(n));
-    if (!target) throw userError(L('Il punto di ripristino non esiste più.'));
-    const mid = await midway(wt);
-    if (mid) throw userError(L('Nel worktree c\'è un\'operazione di git a metà ({0}): finiscila o annullala, poi riprova.', mid));
-    const when = new Date(target.at).toLocaleString();
-    const before = (await create(wt, taskId, { reason: 'before-restore', force: true, label: L('Prima del ritorno al punto delle {0}', when) })).checkpoint;
-    const changes = await G.treeChanges(wt, before.tree, target.tree);
-    const skipped = [];
-    // prima si tolgono i file che nel punto non c'erano (una cartella può diventare un file), poi si scrivono gli altri
-    for (const c of changes.filter(x => x.status === 'D')) {
-      const p = path.join(wt, c.file);
-      try { fs.unlinkSync(p); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      for (let d = path.dirname(p); d.length > wt.length && path.relative(wt, d) && !path.relative(wt, d).startsWith('..'); d = path.dirname(d)) {
-        try { fs.rmdirSync(d); } catch { break; } // non vuota: lì c'è altro (anche file ignorati), si lascia
+    return await serial(taskId, () => withLock(wt, taskId, async () => {
+      const target = (await list(wt, taskId)).find(c => c.n === Number(n));
+      if (!target) throw userError(L('Il punto di ripristino non esiste più.'));
+      const mid = await midway(wt);
+      if (mid) throw userError(L('Nel worktree c\'è un\'operazione di git a metà ({0}): finiscila o annullala, poi riprova.', mid));
+      await working(); // nel frattempo l'agente può essere ripartito
+      const when = new Date(target.at).toLocaleString();
+      const before = (await createHeld(wt, taskId, { reason: 'before-restore', force: true, label: L('Prima del ritorno al punto delle {0}', when) })).checkpoint;
+      let r;
+      try { r = await applyTree(wt, before.tree, target.tree); } catch (e) {
+        let back = false;
+        try { await applyTree(wt, await G.contentTree(wt), before.tree); back = (await G.contentTree(wt)) === before.tree; } catch { /* resta il punto «prima del ritorno» */ }
+        throw userError(back
+          ? L('Ritorno al punto non riuscito ({0}): ho rimesso i file com\'erano, niente è cambiato.', e.message)
+          : L('Ritorno al punto non riuscito ({0}) e non sono riuscito a rimettere tutti i file com\'erano: torna al punto «Prima del ritorno» per recuperarli.', e.message));
       }
-    }
-    const write = [];
-    for (const c of changes.filter(x => x.status !== 'D')) {
-      // un file nuovo per il punto ma già sul disco, fuori dall'impronta: oggi è ignorato. Non si tocca.
-      if (c.status === 'A') { try { if (fs.lstatSync(path.join(wt, c.file)).isFile()) { skipped.push(c.file); continue; } } catch { /* assente: si scrive */ } }
-      write.push(c.file);
-    }
-    if (write.length) {
-      const tmp = path.join(os.tmpdir(), `maat-studio-ripristino-${crypto.randomBytes(6).toString('hex')}`);
-      try {
-        const env = { GIT_INDEX_FILE: tmp };
-        await G.git(wt, ['read-tree', target.tree], { env });
-        await G.git(wt, ['checkout-index', '-f', '-z', '--stdin'], { env, input: write.join('\0') + '\0' });
-      } finally { try { fs.unlinkSync(tmp); } catch { /* già tolto */ } }
-    }
-    const after = await G.contentTree(wt);
-    return { target, before, changes, skipped, exact: after === target.tree };
+      const after = await G.contentTree(wt);
+      return { target, before, changes: r.changes, skipped: r.skipped, exact: after === target.tree };
+    }));
   } finally { claim.release(); }
 }
 
@@ -168,4 +241,4 @@ function agentWorking(t, termAlive) {
   return termAlive && t.st === 'run' && !t.idleMin ? L('«{0}» sta lavorando adesso: aspetta che finisca il turno (o fermalo), poi riprova.', t.title) : null;
 }
 
-module.exports = { MAX, NS, list, create, listWithChanges, restore, removeAll, agentWorking, parseBody, midway };
+module.exports = { MAX, NS, list, create, listWithChanges, restore, removeAll, agentWorking, sessionWorking, markAgent, parseBody, midway };

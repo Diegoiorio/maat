@@ -67,7 +67,7 @@
       criteria: [L('Tutti i test esistenti passano senza modifiche'), L('[Misura della riorganizzazione: file, righe, duplicazioni]')],
       outOfScope: L('Nessuna nuova funzione, nessun cambiamento visibile.'),
     } },
-    perf: { label: L('Prestazioni'), icon: '⚡', fields: {
+    perf: { label: L('Prestazioni'), icon: '↯', fields: {
       goal: L('[Operazione] oggi impiega [tempo]; deve scendere sotto [valore].'),
       behaviour: L('Misura di partenza: [come la misuri, su quali dati].'),
       criteria: [L('[Operazione] sotto [valore] con [quantità di dati]'), L('I risultati restano identici a prima')],

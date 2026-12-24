@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const G = require('./git');
+const SQ = require('./shq');
 const { L } = require('../media/i18n');
 
 // ---------- quali file sono test ----------
@@ -115,13 +116,13 @@ function reader(worktree) {
 }
 
 // ---------- il comando che esegue solo quei file ----------
-const quote = f => /^[\w./@:+=,-]+$/.test(f) ? f : `"${f.replace(/(["\\$`])/g, '\\$1')}"`;
 const JS = /\.([cm]?[jt]sx?|vue|svelte)$/i;
 const isPathArg = a => /[/*]/.test(a) || /\.[cm]?[jt]sx?$/i.test(a);
 
 // core: il comando senza «cd cartella &&»; files: relativi alla cartella del comando. Restituisce { runner, command, files }
 // oppure { fallback: motivo }. pkg(dir): gli script di package.json di quella cartella (per npm/pnpm/yarn).
-function buildCore(core, files, scripts, depth = 0) {
+// quote: come proteggere un percorso per la shell che eseguirà il comando (cmd.exe su Windows, sh altrove: lib/shq.js).
+function buildCore(core, files, scripts, depth = 0, quote = f => SQ.quote(f)) {
   const c = core.trim();
   const pick = re => files.filter(f => re.test(f));
   // pytest
@@ -158,7 +159,7 @@ function buildCore(core, files, scripts, depth = 0) {
     if (!script) return { fallback: L('non trovo lo script «{0}» in package.json', name || c) };
     if (/&&|\|\||;|\|/.test(script)) return { fallback: L('lo script «{0}» esegue più comandi', name) };
     const inner = /^(vitest|jest)\b/.test(script.trim()) ? `npx ${script.trim()}` : script.trim();
-    const r = buildCore(inner, files, null, depth + 1);
+    const r = buildCore(inner, files, null, depth + 1, quote);
     if (r.fallback) return { fallback: L('lo script «{0}» ({1}) non permette di scegliere i file di test', name, script.trim().slice(0, 60)) };
     return r;
   }
@@ -168,13 +169,18 @@ function buildCore(core, files, scripts, depth = 0) {
 // Il comando mirato per una suite. command: quello della suite; tests: i test scelti (relativi alla radice);
 // root: la cartella della task (per package.json). Restituisce { runner, command, files } (files relativi alla radice),
 // { none: true } se nessuno dei test scelti è di questa suite, o { fallback: motivo }.
-function targetedCommand(command, tests, root) {
+// platform: la shell che eseguirà il comando (per i test; di solito quella di questo computer).
+function targetedCommand(command, tests, root, platform = process.platform) {
+  try { return targetedIn(command, tests, root, platform); } catch (e) { return { fallback: L('un percorso non si può scrivere nel comando: {0}', e.message) }; }
+}
+function targetedIn(command, tests, root, platform) {
   const c = String(command || '').trim();
+  const q = f => SQ.quote(f, platform);
   let rel = '', core = c, prefix = '';
-  const cd = /^cd\s+("?)([^"&]+?)\1\s*&&\s*(.+)$/.exec(c);
-  const npre = /^npm\s+--prefix\s+(\S+)\s+(.+)$/.exec(c);
-  if (cd) { rel = cd[2].trim().replace(/\\/g, '/').replace(/^\.\/|\/$/g, ''); core = cd[3]; prefix = `cd ${quote(rel)} && `; }
-  else if (npre) { rel = npre[1].replace(/\\/g, '/').replace(/^\.\/|\/$/g, ''); core = `npm ${npre[2]}`; prefix = `cd ${quote(rel)} && `; }
+  const cd = SQ.parseCd(c);
+  const npre = cd ? null : /^npm\s+--prefix\s+("[^"]+"|'[^']+'|\S+)\s+(.+)$/.exec(c);
+  if (cd) { rel = cd.rel.trim().replace(/\\/g, '/').replace(/^\.\/|\/$/g, ''); core = cd.rest; prefix = `cd ${SQ.quote(rel, platform)} && `; }
+  else if (npre) { rel = (SQ.readWord(npre[1], 0) || { value: npre[1] }).value.replace(/\\/g, '/').replace(/^\.\/|\/$/g, ''); core = `npm ${npre[2]}`; prefix = `cd ${SQ.quote(rel, platform)} && `; }
   if (/&&|\|\||;|\|/.test(core)) return { fallback: L('il comando «{0}» esegue più comandi', c.slice(0, 80)) };
   const inDir = rel ? tests.filter(f => f.startsWith(rel + '/')).map(f => f.slice(rel.length + 1)) : tests.slice();
   let scripts = null;
@@ -183,10 +189,10 @@ function targetedCommand(command, tests, root) {
   }
   if (!inDir.length) {
     // nessun test scelto in questa cartella: se il comando sa scegliere i file, non c'è niente di mirato da eseguire
-    const probe = buildCore(core, ['x.test.js', 'test_x.py', 'x_test.go'], scripts);
+    const probe = buildCore(core, ['x.test.js', 'test_x.py', 'x_test.go'], scripts, 0, q);
     return probe.fallback ? probe : { none: true };
   }
-  const r = buildCore(core, inDir, scripts);
+  const r = buildCore(core, inDir, scripts, 0, q);
   if (!r.command) return r;
   // il comando di npm vuole l'argomento «--» prima dei file: qui si eseguono direttamente, non serve
   return { runner: r.runner, command: prefix + r.command, files: r.files.map(f => rel ? `${rel}/${f}` : f) };

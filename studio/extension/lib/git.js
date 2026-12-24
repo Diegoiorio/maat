@@ -139,8 +139,11 @@ async function contentTree(wt) {
 // Cosa è cambiato fra due impronte: [{ status, file }] (A aggiunto, M modificato, D tolto…).
 async function treeChanges(repo, a, b) {
   if (!a || !b || a === b) return [];
-  const r = await git(repo, ['diff-tree', '-r', '--no-renames', '--name-status', a, b], { allowFail: true });
-  return r.stdout.split(/\r?\n/).filter(Boolean).map(l => { const [status, ...f] = l.split('\t'); return { status, file: f.join('\t') }; });
+  // -z: i nomi così come sono (senza -z git cita fra virgolette quelli con accenti, a capo, tab o virgolette)
+  const r = await git(repo, ['diff-tree', '-r', '-z', '--no-renames', '--name-status', a, b], { allowFail: true });
+  const parts = r.stdout.split('\0'), outl = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) { if (parts[i]) outl.push({ status: parts[i], file: parts[i + 1] }); }
+  return outl;
 }
 
 async function revParse(repo, ref) { return out(repo, ['rev-parse', ref]); }

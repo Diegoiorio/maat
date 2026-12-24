@@ -4,6 +4,7 @@
 // lucchetto (S.updateJson), così due finestre di VS Code non si perdono i commenti a vicenda.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const S = require('./studio');
 const { L } = require('../media/i18n');
 
@@ -33,43 +34,67 @@ async function addComment(repo, taskId, c) {
   const line = Math.max(1, Number(c.line) || 1), endLine = Math.max(line, Number(c.endLine) || line);
   const item = { id: S.newId('c'), at: Date.now(), file, line, endLine, side: c.side === 'base' ? 'base' : 'work', text, code: clipCode(c.code), sent: null };
   // un rilievo del secondo agente (lib/second-review.js): chi l'ha scritto, la gravità, la revisione d'origine
-  if (c.by === 'reviewer') Object.assign(item, { by: 'reviewer', severity: ['high', 'medium', 'low'].includes(c.severity) ? c.severity : 'medium', engine: c.engine || null, reviewId: c.reviewId || null });
+  // (origin: lo stato rivisto e le righe lì, per riportarle sul codice di adesso)
+  if (c.by === 'reviewer') Object.assign(item, { by: 'reviewer', severity: ['high', 'medium', 'low'].includes(c.severity) ? c.severity : 'medium', engine: c.engine || null, reviewId: c.reviewId || null, ...(c.origin && c.origin.tree ? { origin: { tree: String(c.origin.tree), line, endLine } } : {}) });
   S.updateJson(await reviewFile(repo, taskId), { comments: [] }, d => { d.comments = [...listOf(d), item]; return true; });
   return item;
 }
 
-// Toglie un commento non ancora inviato. true se l'ha tolto.
+// Un commento «in consegna»: preso da un invio partito ma non ancora concluso (in questa o in un'altra finestra). Il
+// segno scade dopo LEASE_MS, così una finestra chiusa a metà invio non lo blocca per sempre.
+const LEASE_MS = 10 * 60 * 1000;
+const leased = (c, now = Date.now()) => !!(c && c.sending && !c.sent && now - (Number(c.sendingAt) || 0) < LEASE_MS);
+
+// Toglie un commento non ancora inviato (né in consegna). true se l'ha tolto.
 async function removeComment(repo, taskId, id) {
   let done = false;
+  const now = Date.now();
   S.updateJson(await reviewFile(repo, taskId), { comments: [] }, d => {
     const before = listOf(d);
-    d.comments = before.filter(c => !(c.id === id && !c.sent));
+    d.comments = before.filter(c => !(c.id === id && !c.sent && !leased(c, now)));
     done = d.comments.length < before.length;
     return done;
   });
   return done;
 }
 
-// Prende i commenti da inviare e li segna inviati, in un colpo solo sotto lucchetto: un secondo clic (o un'altra
-// finestra) trova la lista vuota e non li manda due volte. Restituisce quelli presi.
-async function takePending(repo, taskId, now = Date.now()) {
+// La consegna in due tempi, sempre sotto lucchetto (S.updateJson: una finestra per volta, scrittura atomica).
+// 1. claim: prende i commenti da inviare e li segna «in consegna» con un gettone suo. Un secondo clic, o un'altra
+//    finestra, non li trova più da inviare: non partono due volte.
+// 2. confirm: solo quando la riga è arrivata al terminale dell'agente (scritta in un terminale aperto, o passata come
+//    primo messaggio alla sessione riaperta) diventano consegnati: sent = ora, delivery = 'terminal' | 'resume'.
+//    Maat Studio non può sapere se l'agente li ha letti: «consegnato al terminale» è ciò che si verifica davvero.
+//    release: invio annullato o non partito, tornano da inviare.
+// I dati di prima (solo sent) restano validi: un commento con sent è consegnato.
+async function claim(repo, taskId, now = Date.now()) {
+  const token = S.newId('s');
   let taken = [];
   S.updateJson(await reviewFile(repo, taskId), { comments: [] }, d => {
-    const all = listOf(d);
-    taken = all.filter(c => !c.sent);
+    taken = listOf(d).filter(c => !c.sent && !leased(c, now));
     if (!taken.length) return false;
-    for (const c of taken) c.sent = now;
+    for (const c of taken) { c.sending = token; c.sendingAt = now; }
+    return true;
+  });
+  return { token, list: taken.map(c => { const x = { ...c }; delete x.sending; delete x.sendingAt; return x; }) };
+}
+async function confirm(repo, taskId, token, { how = 'terminal', now = Date.now() } = {}) {
+  let n = 0;
+  S.updateJson(await reviewFile(repo, taskId), { comments: [] }, d => {
+    const all = listOf(d);
+    for (const c of all) if (c.sending === token && !c.sent) { c.sent = now; c.delivery = how; delete c.sending; delete c.sendingAt; n++; }
+    if (!n) return false;
     const sent = all.filter(c => c.sent);
     d.comments = all.filter(c => !c.sent || sent.indexOf(c) >= sent.length - KEEP_SENT);
     return true;
   });
-  return taken.map(c => ({ ...c, sent: null }));
+  return n;
 }
-
-// L'invio non è partito: i commenti presi tornano da inviare.
-async function unmark(repo, taskId, ids) {
-  const set = new Set(ids);
-  S.updateJson(await reviewFile(repo, taskId), { comments: [] }, d => { d.comments = listOf(d).map(c => (set.has(c.id) ? { ...c, sent: null } : c)); return true; });
+async function release(repo, taskId, token) {
+  S.updateJson(await reviewFile(repo, taskId), { comments: [] }, d => {
+    let n = 0;
+    for (const c of listOf(d)) if (c.sending === token && !c.sent) { delete c.sending; delete c.sendingAt; n++; }
+    return n > 0;
+  });
 }
 
 // I commenti di ogni task del progetto, per il pannello (t.review).
@@ -90,7 +115,9 @@ function compose(list, { title = '', base = '' } = {}) {
     'Per ogni punto applica la richiesta, oppure spiega perché non va fatta; poi rifai i test.', ''];
   list.forEach((c, i) => {
     const rev = c.by === 'reviewer' ? ` · dal revisore, gravità ${{ high: 'alta', medium: 'media', low: 'bassa' }[c.severity] || 'media'}` : '';
-    out.push(`## ${i + 1}. ${where(c)}${c.side === 'base' ? ` (versione di partenza${base ? `, ${base}` : ''})` : ''}${rev}`, '');
+    // un rilievo le cui righe sono cambiate dopo la revisione: le righe sono quelle della versione rivista
+    const lost = c.unplaced ? ' (righe della versione rivista: il codice è cambiato e non si ritrovano più, cerca il codice citato)' : '';
+    out.push(`## ${i + 1}. ${where(c)}${c.side === 'base' ? ` (versione di partenza${base ? `, ${base}` : ''})` : ''}${rev}${lost}`, '');
     if (c.code) { const f = fence(c.code); out.push(`${f}${lang(c.file)}`, c.code, f, ''); }
     out.push(c.text, '');
   });
@@ -98,13 +125,20 @@ function compose(list, { title = '', base = '' } = {}) {
 }
 
 // Scrive il messaggio nel worktree della task (in .maat/studio/, fuori da git e dall'impronta dei test) e restituisce
-// il percorso relativo, con le barre /.
+// il percorso relativo, con le barre /. Il nome è unico: data e ora al millisecondo, il processo con un contatore e un
+// suffisso casuale; il file si crea in modo esclusivo (wx) e, se il nome c'è già, se ne prova un altro. Due messaggi
+// nello stesso istante, anche da due finestre, non si sovrascrivono mai.
+let msgSeq = 0;
 function writeMessage(worktree, md, now = Date.now()) {
-  const rel = `.maat/studio/reviews/${new Date(now).toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')}.md`;
-  const p = path.join(worktree, ...rel.split('/'));
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, md);
-  return rel;
+  const dir = path.join(worktree, '.maat', 'studio', 'reviews');
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = new Date(now).toISOString().replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace(/Z$/, '');
+  for (let i = 0; i < 50; i++) {
+    msgSeq = (msgSeq + 1) % 1679616;
+    const name = `${stamp}-${process.pid.toString(36)}${msgSeq.toString(36)}-${crypto.randomBytes(3).toString('hex')}.md`;
+    try { fs.writeFileSync(path.join(dir, name), md, { flag: 'wx' }); return `.maat/studio/reviews/${name}`; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+  throw new Error(L('Non riesco a creare un file nuovo per i commenti in {0}.', dir));
 }
 
 // La riga da scrivere nel terminale dell'agente: una sola riga, che rimanda al file con tutti i commenti.
@@ -149,4 +183,4 @@ function prDescription(t, p = {}) {
   return out.join('\n');
 }
 
-module.exports = { reviewFile, comments, addComment, removeComment, takePending, unmark, attach, compose, writeMessage, sendLine, prDescription, clipCode, where };
+module.exports = { reviewFile, comments, addComment, removeComment, claim, confirm, release, leased, LEASE_MS, attach, compose, writeMessage, sendLine, prDescription, clipCode, where };

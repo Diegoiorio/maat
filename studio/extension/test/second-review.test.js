@@ -160,7 +160,7 @@ async function startedTask(f, repo) {
   return t0;
 }
 
-test('pannello: la revisione parte in sola lettura nel worktree, i rilievi diventano commenti «dal revisore» con il codice, si scartano e si inviano', async () => {
+test('pannello: la revisione parte in sola lettura su una copia del worktree, i rilievi diventano commenti «dal revisore» con il codice, si scartano e si inviano', async () => {
   const { repo } = repoWith({ 'src/a.js': 'uno\ndue\ntre\n', 'b.txt': 'b\n' });
   const { f, refresh, close } = boot(repo);
   try {
@@ -171,7 +171,10 @@ test('pannello: la revisione parte in sola lettura nel worktree, i rilievi diven
     await f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id });
     assert.strictEqual(f.terminals.length, nTerm + 1, 'un terminale nuovo, non quello dell\'agente');
     const term = f.terminals[nTerm];
-    assert.strictEqual(term.creationOptions.cwd, t0.worktree, 'nel worktree della task');
+    const st0 = await SR.getState(repo, t0.id);
+    assert.notStrictEqual(term.creationOptions.cwd, t0.worktree, 'non nel worktree della task');
+    assert.strictEqual(term.creationOptions.cwd, st0.copy, 'nella copia');
+    assert.ok(path.basename(st0.copy).startsWith(SR.COPY_PREFIX));
     assert.strictEqual(term.creationOptions.env.MAAT_STUDIO_TASK, `r:${t0.id}`);
     assert.ok(!term.creationOptions.shellArgs.includes('--settings'), 'senza gli agganci della task: lo stato della task non cambia');
     const st = await SR.getState(repo, t0.id);
@@ -180,12 +183,14 @@ test('pannello: la revisione parte in sola lettura nel worktree, i rilievi diven
     const arg = term.creationOptions.shellArgs.join(' ');
     assert.match(arg, /^\/maat:review /, 'Claude Code con Maat installato: /maat:review');
     assert.ok(arg.includes(SR.outRel(st.id)));
-    const diff = fs.readFileSync(path.join(t0.worktree, ...SR.diffRel(st.id).split('/')), 'utf8');
+    const diff = fs.readFileSync(path.join(st.copy, ...SR.diffRel(st.id).split('/')), 'utf8');
+    assert.ok(!fs.existsSync(path.join(t0.worktree, ...SR.diffRel(st.id).split('/'))), 'nel worktree della task non si scrive niente');
     assert.match(diff, /^-due$/m, 'il diff contiene le modifiche non ancora in un commit');
     assert.match(diff, /^\+DUE$/m);
     assert.match(diff, /c\.js/, 'anche i file nuovi');
-    assert.match(fs.readFileSync(path.join(t0.worktree, ...SR.briefRel(st.id).split('/')), 'utf8'), /## Richiesta\n\nCoupon/);
-    assert.ok(!sh(t0.worktree, 'status', '--porcelain').includes('.maat'), 'i file del revisore restano fuori da git');
+    assert.match(fs.readFileSync(path.join(st.copy, ...SR.briefRel(st.id).split('/')), 'utf8'), /## Richiesta\n\nCoupon/);
+    assert.ok(!sh(st.copy, 'status', '--porcelain').includes('.maat'), 'i file del revisore restano fuori da git');
+    assert.strictEqual(fs.readFileSync(path.join(st.copy, 'src', 'a.js'), 'utf8'), 'uno\nDUE\ntre\nquattro\n', 'la copia ha anche le modifiche non in un commit');
     assert.strictEqual(agent.sent.length, 0, 'nessun messaggio all\'agente della task');
     assert.strictEqual(fs.readFileSync(path.join(t0.worktree, '.maat', 'status.json'), 'utf8').length, status0, 'stato della task invariato');
     const task = () => last(f).projects[0].tasks.find(x => x.id === t0.id);
@@ -196,7 +201,7 @@ test('pannello: la revisione parte in sola lettura nel worktree, i rilievi diven
     assert.strictEqual(f.terminals.length, nTerm + 1);
 
     // il risultato arriva: tre rilievi validi (uno fuori dal worktree scartato)
-    fs.writeFileSync(path.join(t0.worktree, ...SR.outRel(st.id).split('/')), good([
+    fs.writeFileSync(path.join(st.copy, ...SR.outRel(st.id).split('/')), good([
       { file: 'src/a.js', line: 2, endLine: 3, severity: 'high', title: 'Maiuscole perse', scenario: 'Chi legge «due» non lo trova più', fix: 'Torna alle minuscole' },
       { file: 'c.js', line: 1, severity: 'low', title: 'File senza uso', scenario: 'Nessuno lo importa' },
       { file: 'src/a.js', line: 4, severity: 'medium', title: 'Riga in più', scenario: 'Il conteggio delle righe cambia' },
@@ -229,12 +234,16 @@ test('pannello: la revisione parte in sola lettura nel worktree, i rilievi diven
     assert.match(md, /## 2\. src\/a\.js:4 · dal revisore, gravità media/);
     assert.ok(!md.includes('c.js'), 'lo scartato non parte');
 
+    // la sessione del revisore è ancora aperta: la copia resta finché il terminale non si chiude
+    assert.ok(fs.existsSync(st.copy));
     // una seconda revisione: nessun difetto
     term.dispose();
+    assert.ok(await until(() => !fs.existsSync(st.copy)), 'terminale chiuso: copia tolta');
+    assert.ok(!sh(repo, 'worktree', 'list').includes(SR.COPY_PREFIX), 'e tolta anche dall\'elenco dei worktree');
     await f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id });
     const st2 = await SR.getState(repo, t0.id);
     assert.notStrictEqual(st2.id, st.id);
-    fs.writeFileSync(path.join(t0.worktree, ...SR.outRel(st2.id).split('/')), good([]));
+    fs.writeFileSync(path.join(st2.copy, ...SR.outRel(st2.id).split('/')), good([]));
     await refresh();
     assert.strictEqual(task().secondReview.label, 'Nessun difetto trovato');
   } finally { close(); }
@@ -248,7 +257,7 @@ test('pannello: risultato non valido segnalato senza rompere niente; sessione ch
     const task = () => last(f).projects[0].tasks.find(x => x.id === t0.id);
     await f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id });
     const st = await SR.getState(repo, t0.id);
-    const out = path.join(t0.worktree, ...SR.outRel(st.id).split('/'));
+    const out = path.join(st.copy, ...SR.outRel(st.id).split('/'));
     fs.writeFileSync(out, '{"schema": "maat-studio/review@1", "verdict": ');
     await refresh();
     assert.strictEqual(task().secondReview.state, 'running', 'appena scritto e a metà: si aspetta');
@@ -330,11 +339,11 @@ test('pannello: stato della revisione, rilievo «dal revisore» con «Scarta», 
     { id: 'c1', file: 'src/a.js', line: 2, endLine: 3, side: 'work', code: 'x', text: 'Totale negativo', sent: null, by: 'reviewer', severity: 'high' },
   ] };
   const h = reviewBox({}, t);
-  assert.match(h, /data-second-review="done"[^>]*>🔎 1 rilievo · 2 rilievi non validi ignorati/);
+  assert.match(h, /data-second-review="done"[^>]*>⌕ 1 rilievo · 2 rilievi non validi ignorati/);
   assert.match(h, /dal revisore · alta/);
   assert.match(h, /data-act="reviewRemove" data-id="t1" data-arg="c1"[^>]*>Scarta</);
-  assert.match(reviewBox({}, { ...t, secondReview: { state: 'running', label: 'Revisione in corso…' } }), /⏳ Revisione in corso…/);
-  assert.match(reviewBox({}, { ...t, secondReview: { state: 'malformed', label: 'Risultato della revisione non valido: x' } }), /color:var\(--red\)[^>]*>⚠️ Risultato della revisione non valido/);
+  assert.match(reviewBox({}, { ...t, secondReview: { state: 'running', label: 'Revisione in corso…' } }), /◔ Revisione in corso…/);
+  assert.match(reviewBox({}, { ...t, secondReview: { state: 'malformed', label: 'Risultato della revisione non valido: x' } }), /color:var\(--red\)[^>]*>⚠ Risultato della revisione non valido/);
   assert.match(reviewHint({ review: [], secondReview: { state: 'running', label: 'Revisione in corso…' } }), /Revisione in corso…/);
   const b = prButton(t);
   assert.match(b, /data-act="prDescription"/);
@@ -343,4 +352,258 @@ test('pannello: stato della revisione, rilievo «dal revisore» con «Scarta», 
   assert.match(prButton({ ...t, pr: { number: 12, url: 'https://github.com/a/b/pull/12' } }), />Aggiorna la PR #12</);
   const merged = prButton({ ...t, st: 'merged' });
   assert.ok(!/secondReview|openPr/.test(merged), 'task unita: solo la descrizione');
+});
+
+// ---------- stato rivisto, revisione superata, righe dei rilievi, sola lettura garantita ----------
+const G = require('../lib/git');
+const outIn = st => path.join(st.copy, ...SR.outRel(st.id).split('/'));
+const task0 = (f, id) => last(f).projects[0].tasks.find(x => x.id === id);
+const reviewerTerm = (f, id) => f.terminals.filter(x => x.creationOptions.env && x.creationOptions.env.MAAT_STUDIO_TASK === `r:${id}`).pop();
+
+test('righe di un rilievo nel codice di adesso: spostate dalle righe aggiunte o tolte sopra, mai attaccate a righe cambiate', () => {
+  const H = text => require('../lib/marks').parseHunks(text);
+  assert.deepStrictEqual(SR.relocate([], 4, 6), { line: 4, endLine: 6 }, 'niente cambiato');
+  assert.deepStrictEqual(SR.relocate(H('@@ -0,0 +1,2 @@'), 4, 6), { line: 6, endLine: 8 }, 'due righe in cima');
+  assert.deepStrictEqual(SR.relocate(H('@@ -1,2 +0,0 @@'), 4, 6), { line: 2, endLine: 4 }, 'due righe tolte sopra');
+  assert.deepStrictEqual(SR.relocate(H('@@ -2 +2,3 @@'), 4, 6), { line: 6, endLine: 8 }, 'una riga sopra diventa tre');
+  assert.deepStrictEqual(SR.relocate(H('@@ -9 +9 @@'), 4, 6), { line: 4, endLine: 6 }, 'cambiata sotto: niente');
+  assert.deepStrictEqual(SR.relocate(H('@@ -6,0 +7 @@'), 4, 6), { line: 4, endLine: 6 }, 'aggiunta subito dopo il tratto');
+  assert.deepStrictEqual(SR.relocate(H('@@ -3,0 +4 @@'), 4, 6), { line: 5, endLine: 7 }, 'aggiunta subito prima del tratto');
+  assert.strictEqual(SR.relocate(H('@@ -5 +5 @@'), 4, 6), null, 'una riga del tratto cambiata');
+  assert.strictEqual(SR.relocate(H('@@ -6 +5,0 @@'), 4, 6), null, 'l\'ultima riga del tratto tolta');
+  assert.strictEqual(SR.relocate(H('@@ -3,2 +3 @@'), 4, 6), null, 'un blocco che tocca la prima riga');
+  assert.strictEqual(SR.relocate(H('@@ -4,0 +5 @@'), 4, 6), null, 'una riga aggiunta in mezzo al tratto');
+  assert.deepStrictEqual(SR.relocate(H('@@ -4,0 +5 @@'), 4, 4), { line: 4, endLine: 4 }, 'tratto di una riga: aggiunta dopo');
+});
+
+test('la revisione è legata allo stato esatto rivisto: HEAD, impronta del contenuto, istantanea tenuta da un ref', async () => {
+  const { repo } = repoWith({ 'src/a.js': 'uno\ndue\ntre\n' });
+  const { f, close } = boot(repo);
+  try {
+    const t0 = await startedTask(f, repo);
+    await f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id });
+    const st = await SR.getState(repo, t0.id);
+    assert.strictEqual(st.head, sh(t0.worktree, 'rev-parse', 'HEAD'));
+    assert.strictEqual(st.tree, await G.contentTree(t0.worktree), 'l\'impronta delle modifiche non in un commit');
+    assert.notStrictEqual(st.snap, st.head, 'con modifiche non in un commit: un\'istantanea propria');
+    assert.strictEqual(sh(repo, 'rev-parse', `${st.snap}^{tree}`), st.tree);
+    assert.strictEqual(sh(repo, 'rev-parse', SR.refOf(t0.id, st.id)), st.snap, 'il ref tiene l\'istantanea');
+    assert.strictEqual(sh(st.copy, 'rev-parse', 'HEAD'), st.snap, 'la copia è sull\'istantanea');
+    assert.strictEqual(sh(st.copy, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD', 'in detached HEAD');
+    assert.strictEqual(execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: t0.worktree, encoding: 'utf8' }).split('\n').filter(Boolean).sort().join('|'), ' M src/a.js|?? c.js', 'worktree e indice della task intatti');
+    assert.strictEqual(st.pid, process.pid);
+  } finally { close(); }
+});
+
+test('sola lettura garantita: le scritture del revisore restano nella copia; se il worktree della task cambia, la revisione non si accetta', async () => {
+  const { repo } = repoWith({ 'src/a.js': 'uno\ndue\ntre\n' });
+  const { f, refresh, close } = boot(repo);
+  try {
+    const t0 = await startedTask(f, repo);
+    // 1. il revisore scrive (e fa un commit) nella sua copia: il worktree della task non cambia, la revisione vale
+    await f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id });
+    let st = await SR.getState(repo, t0.id);
+    fs.writeFileSync(path.join(st.copy, 'src', 'a.js'), 'rovinato\n');
+    sh(st.copy, '-c', 'user.email=r@x', '-c', 'user.name=R', 'commit', '-qam', 'revisore');
+    fs.writeFileSync(outIn(st), good([{ file: 'src/a.js', line: 2, severity: 'high', title: 'Maiuscole', scenario: 'S' }]));
+    await refresh();
+    assert.strictEqual(task0(f, t0.id).secondReview.state, 'done');
+    assert.strictEqual(fs.readFileSync(path.join(t0.worktree, 'src', 'a.js'), 'utf8'), 'uno\nDUE\ntre\nquattro\n', 'il file della task non è cambiato');
+    assert.strictEqual(task0(f, t0.id).review[0].code, 'DUE', 'il codice citato è quello rivisto, non quello che il revisore ha scritto dopo');
+    reviewerTerm(f, t0.id).dispose();
+    assert.ok(await until(() => !fs.existsSync(st.copy)));
+    await f.send({ type: 'action', action: 'reviewRemove', project: repo, id: t0.id, arg: task0(f, t0.id).review[0].id });
+
+    // 2. durante la revisione cambia un file del worktree della task: non accettata, nessun rilievo importato
+    await f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id });
+    st = await SR.getState(repo, t0.id);
+    fs.writeFileSync(path.join(t0.worktree, 'src', 'a.js'), 'uno\nDUE\ntre\nquattro\ncinque\n');
+    fs.writeFileSync(outIn(st), good([{ file: 'src/a.js', line: 2, severity: 'high', title: 'T', scenario: 'S' }]));
+    await refresh();
+    let sr = task0(f, t0.id).secondReview;
+    assert.strictEqual(sr.state, 'rejected');
+    assert.match(sr.label, /^Revisione non accettata: il codice della task è cambiato durante la revisione \(src\/a\.js\)\. Rifai la revisione a task ferma\.$/);
+    assert.deepStrictEqual(task0(f, t0.id).review, [], 'nessun rilievo entra');
+    assert.ok(f.posted.some(m => m.type === 'toast' && /Revisione non accettata/.test(m.text)), 'lo si dice');
+    reviewerTerm(f, t0.id).dispose();
+    assert.ok(await until(() => !fs.existsSync(st.copy)), 'copia tolta anche così');
+
+    // 3. un commit nel ramo della task durante la revisione (stesso contenuto): non accettata nemmeno
+    await f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id });
+    st = await SR.getState(repo, t0.id);
+    sh(t0.worktree, 'commit', '-q', '--allow-empty', '-m', 'di nascosto');
+    fs.writeFileSync(outIn(st), good([]));
+    await refresh();
+    sr = task0(f, t0.id).secondReview;
+    assert.strictEqual(sr.state, 'rejected');
+    assert.match(sr.label, /\(nuovi commit\)/);
+    // 4. chiusa senza risultato mentre il codice è cambiato: si dice che è cambiato
+    reviewerTerm(f, t0.id).dispose();
+    await f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id });
+    st = await SR.getState(repo, t0.id);
+    fs.writeFileSync(path.join(t0.worktree, 'nuovo.txt'), 'x\n');
+    reviewerTerm(f, t0.id).dispose();
+    assert.ok(await until(async () => (await SR.getState(repo, t0.id)).state !== 'running'));
+    assert.strictEqual((await SR.getState(repo, t0.id)).state, 'rejected');
+    assert.match((await SR.getState(repo, t0.id)).error, /nuovo\.txt/);
+  } finally { close(); }
+});
+
+test('revisione superata: il pannello lo dice con «Rifai la revisione»; i rilievi si spostano sulle righe di adesso o diventano «non più collocabili»', async () => {
+  const { repo } = repoWith({ 'src/a.js': 'uno\ndue\ntre\n', 'b.js': 'b1\nb2\n' });
+  const { f, refresh, close } = boot(repo);
+  try {
+    const t0 = await startedTask(f, repo); // src/a.js = uno DUE tre quattro, c.js = nuovo
+    fs.writeFileSync(path.join(t0.worktree, 'b.js'), 'b1\nB2\nb3\nb4\n');
+    await f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id });
+    const st = await SR.getState(repo, t0.id);
+    fs.writeFileSync(outIn(st), good([
+      { file: 'src/a.js', line: 3, endLine: 4, severity: 'high', title: 'Fondo', scenario: 'S1' },
+      { file: 'src/a.js', line: 2, severity: 'medium', title: 'Due', scenario: 'S2' },
+      { file: 'b.js', line: 4, severity: 'low', title: 'B4', scenario: 'S3' },
+      { file: 'c.js', line: 1, severity: 'low', title: 'C', scenario: 'S4' },
+    ]));
+    await refresh();
+    const view = () => task0(f, t0.id);
+    const at = () => Object.fromEntries(view().review.map(c => [c.text.split('\n')[0], [c.line, c.endLine, !!c.unplaced]]));
+    assert.strictEqual(view().secondReview.stale, false, 'appena rivista: non superata');
+    assert.deepStrictEqual(at(), { Fondo: [3, 4, false], Due: [2, 2, false], B4: [4, 4, false], C: [1, 1, false] });
+
+    // due righe in cima a src/a.js, la riga 2 di b.js cambiata, c.js tolto
+    fs.writeFileSync(path.join(t0.worktree, 'src', 'a.js'), 'zero\nmezzo\nuno\nDUE\ntre\nquattro\n');
+    fs.writeFileSync(path.join(t0.worktree, 'b.js'), 'b1\nBB\nb3\nb4\n');
+    fs.unlinkSync(path.join(t0.worktree, 'c.js'));
+    await refresh();
+    assert.strictEqual(view().secondReview.stale, true);
+    assert.strictEqual(view().secondReview.staleFiles, 3);
+    assert.deepStrictEqual(at(), { Fondo: [5, 6, false], Due: [4, 4, false], B4: [4, 4, false], C: [1, 1, true] }, 'spostati; quello del file tolto non più collocabile');
+    assert.strictEqual(view().review.find(c => c.text.startsWith('Fondo')).code, 'tre\nquattro', 'il codice citato resta quello rivisto, ora alle righe 5-6');
+    // ora cambia proprio la riga commentata: «Due» non si attacca a un'altra riga
+    fs.writeFileSync(path.join(t0.worktree, 'src', 'a.js'), 'zero\nmezzo\nuno\nDue!\ntre\nquattro\n');
+    await refresh();
+    assert.deepStrictEqual(at(), { Fondo: [5, 6, false], Due: [2, 2, true], B4: [4, 4, false], C: [1, 1, true] }, 'righe della versione rivista, segnate');
+
+    // nel pannello: la riga «superata» con il bottone, il rilievo segnato
+    const vm = require('vm');
+    const ctx = { L: require('../media/i18n').L, esc: s => String(s == null ? '' : s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), tipAttr: () => '', ago: () => 'ora' };
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'media', 'panel', 'review.js'), 'utf8') + '\n;this.out = { reviewBox };', ctx);
+    const h = ctx.out.reviewBox({}, view());
+    assert.match(h, /data-second-review-stale="1">⚠ Revisione superata: 3 file sono cambiati dopo la revisione\. <button class="btn small ghost" data-act="secondReview" data-id="[^"]+"[^>]*>Rifai la revisione</);
+    assert.strictEqual((h.match(/data-unplaced="1"/g) || []).length, 2);
+
+    // l'invio riallinea subito (anche senza un aggiornamento) e dice all'agente quali righe non si ritrovano
+    fs.writeFileSync(path.join(t0.worktree, 'src', 'a.js'), 'meno\nzero\nmezzo\nuno\nDue!\ntre\nquattro\n');
+    await f.send({ type: 'action', action: 'reviewSend', project: repo, id: t0.id });
+    const agent = f.terminals.find(x => x.creationOptions.cwd === t0.worktree);
+    const rel = /leggi (\.maat\/studio\/reviews\/[\w-]+\.md)/.exec(agent.sent.pop())[1];
+    const md = fs.readFileSync(path.join(t0.worktree, rel), 'utf8');
+    assert.match(md, /## \d\. src\/a\.js:6-7 · dal revisore, gravità alta\n/, 'spostato di un\'altra riga prima di partire');
+    assert.match(md, /## \d\. src\/a\.js:2 · dal revisore, gravità media \(righe della versione rivista: il codice è cambiato e non si ritrovano più, cerca il codice citato\)/);
+    assert.match(md, /## \d\. c\.js:1 · dal revisore, gravità bassa \(righe della versione rivista/);
+    assert.match(md, /## \d\. b\.js:4 · dal revisore, gravità bassa\n/);
+
+    // tornato com'era: non più superata
+    fs.writeFileSync(path.join(t0.worktree, 'src', 'a.js'), 'uno\nDUE\ntre\nquattro\n');
+    fs.writeFileSync(path.join(t0.worktree, 'b.js'), 'b1\nB2\nb3\nb4\n');
+    fs.writeFileSync(path.join(t0.worktree, 'c.js'), 'nuovo\n');
+    await refresh();
+    assert.strictEqual(view().secondReview.stale, false);
+  } finally { close(); }
+});
+
+test('Codex rivede con la sandbox che scrive solo nella copia; Claude Code senza argomenti in più', async () => {
+  assert.deepStrictEqual(SR.sandboxArgs('codex'), ['--sandbox', 'workspace-write']);
+  assert.deepStrictEqual(SR.sandboxArgs('claude'), []);
+  const { repo } = repoWith({ 'a.js': 'uno\n' });
+  fs.writeFileSync(path.join(repo, 'a.js'), 'UNO\n');
+  const t = { id: 'tc', title: 'X', worktree: repo, base: 'main', st: 'run' };
+  class UE extends Error {}
+  const r = await SR.prepare(repo, t, { engine: 'codex', maat: true, UserError: UE });
+  assert.deepStrictEqual(r.args.slice(0, 2), ['--sandbox', 'workspace-write']);
+  assert.match(r.args[2], /^Usa la skill «review» del plugin Maat/);
+  assert.strictEqual(r.args.length, 3, 'nessun altro argomento: niente token in più');
+  const c = await SR.prepare(repo, t, { engine: 'claude', maat: true, UserError: UE });
+  assert.strictEqual(c.args.length, 1);
+  assert.match(c.args[0], /^\/maat:review /);
+  assert.ok(!fs.existsSync(r.cwd), 'la copia della revisione abbandonata si toglie quando ne parte un\'altra');
+  await SR.setState(repo, 'tc', { ...(await SR.getState(repo, 'tc')), state: 'failed' });
+  await SR.tidy(repo, t);
+  assert.ok(!fs.existsSync(c.cwd));
+});
+
+test('errori e annullamento: nessuna copia, nessun ref, nessuno stato, nessun terminale', async () => {
+  const { root, repo } = repoWith({ 'a.js': 'uno\n' });
+  fs.writeFileSync(path.join(repo, 'a.js'), 'UNO\n');
+  const t = { id: 'te', title: 'X', worktree: repo, base: 'main', st: 'run' };
+  class UE extends Error {}
+  const notDir = path.join(root, 'un-file');
+  fs.writeFileSync(notDir, '');
+  await assert.rejects(SR.prepare(repo, t, { engine: 'claude', UserError: UE, tmpRoot: notDir }), e => e instanceof UE && /Non riesco a preparare la copia del codice per il revisore/.test(e.message));
+  assert.strictEqual(await SR.getState(repo, 'te'), null);
+  assert.strictEqual(sh(repo, 'for-each-ref', 'refs/maat-studio/reviews/'), '', 'il ref tolto');
+  assert.strictEqual(sh(repo, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).length, 1);
+  // senza modifiche: niente ref, niente copia
+  const { repo: r2 } = repoWith({ 'a.js': 'uno\n' });
+  await assert.rejects(SR.prepare(r2, { ...t, worktree: r2 }, { engine: 'claude', UserError: UE }), /non ha ancora modifiche/);
+  assert.strictEqual(sh(r2, 'for-each-ref', 'refs/maat-studio/'), '');
+  assert.strictEqual(sh(r2, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).length, 1);
+  // scelta del motore annullata: niente
+  const opened = [];
+  const h = SR.host({
+    vscode: { window: { showQuickPick: async () => undefined } }, post: () => {}, refresh: async () => {}, ready: () => ({ claude: true, codex: true }), currentEngine: () => 'claude', engLabel: x => x,
+    alive: () => null, maatFor: () => ({}), openTerminal: (...a) => opened.push(a), agentExe: () => 'claude', UserError: UE,
+  });
+  await h.start({ repo }, t);
+  assert.deepStrictEqual(opened, []);
+  assert.strictEqual(await SR.getState(repo, 'te'), null);
+  assert.strictEqual(sh(repo, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).length, 1);
+});
+
+test('due finestre: la revisione avviata in un\'altra finestra ancora aperta non si chiude da qui; di una finestra chiusa sì', async () => {
+  const { repo } = repoWith({ 'a.js': 'uno\n' });
+  fs.writeFileSync(path.join(repo, 'a.js'), 'UNO\n');
+  const t = { id: 'tw', title: 'X', worktree: repo, base: 'main', st: 'run' };
+  class UE extends Error {}
+  const r = await SR.prepare(repo, t, { engine: 'claude', UserError: UE });
+  const other = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+  try {
+    const st = await SR.getState(repo, 'tw');
+    await SR.setState(repo, 'tw', { ...st, pid: other.pid, at: Date.now() - 5 * 60000 }); // avviata 5 minuti fa altrove
+    const h = SR.host({ vscode: {}, post: () => {}, refresh: async () => {}, alive: () => null, log: () => {} });
+    const p = { repo, tasks: [t] };
+    await h.poll(p);
+    assert.strictEqual((await SR.getState(repo, 'tw')).state, 'running', 'l\'altra finestra la sta ancora facendo');
+    assert.ok(fs.existsSync(r.cwd), 'e la sua copia resta');
+    // il risultato arriva: chi lo legge per primo lo importa (una volta sola), la copia la toglie chi l'ha aperta
+    fs.writeFileSync(path.join(r.cwd, ...SR.outRel(r.id).split('/')), good([{ file: 'a.js', line: 1, severity: 'low', title: 'T', scenario: 'S' }]));
+    await h.poll(p);
+    assert.strictEqual((await SR.getState(repo, 'tw')).state, 'done');
+    assert.ok(fs.existsSync(r.cwd), 'la sessione dell\'altra finestra è ancora nella copia');
+    other.kill();
+    await new Promise(res => other.once('exit', res));
+    await h.poll(p);
+    assert.ok(!fs.existsSync(r.cwd), 'la finestra non c\'è più: la copia si toglie');
+    assert.strictEqual((await RV.comments(repo, 'tw')).length, 1);
+    // una revisione rimasta «in corso» di una finestra chiusa: fallita, non per sempre in corso
+    const r2 = await SR.prepare(repo, t, { engine: 'claude', UserError: UE });
+    await SR.setState(repo, 'tw', { ...(await SR.getState(repo, 'tw')), pid: other.pid, at: Date.now() - 5 * 60000 });
+    await h.poll(p);
+    assert.strictEqual((await SR.getState(repo, 'tw')).state, 'failed');
+    assert.ok(!fs.existsSync(r2.cwd));
+  } finally { try { other.kill(); } catch { /* già finito */ } }
+});
+
+test('dati di prima: revisione senza stato rivisto e rilievi senza origine restano come sono, senza errori', async () => {
+  const { repo } = repoWith({ 'a.js': 'uno\ndue\n' });
+  const t = { id: 'to', title: 'X', worktree: repo, base: 'main', st: 'run' };
+  await SR.setState(repo, 'to', { id: 'v1', state: 'done', engine: 'claude', at: 1, count: 1 });
+  await RV.addComment(repo, 'to', { file: 'a.js', line: 2, text: 'vecchio', code: 'due', by: 'reviewer', severity: 'low', reviewId: 'v1' });
+  fs.writeFileSync(path.join(repo, 'a.js'), 'zero\nuno\ndue\n');
+  const h = SR.host({ vscode: {}, post: () => {}, refresh: async () => {}, alive: () => null, log: m => { throw new Error(m); } });
+  const p = { repo, tasks: [t] };
+  await h.poll(p);
+  assert.strictEqual(t.secondReview.stale, false, 'senza lo stato rivisto non si sa: nessun avviso');
+  assert.deepStrictEqual((await RV.comments(repo, 'to')).map(c => [c.line, c.unplaced]), [[2, undefined]]);
+  assert.strictEqual(await h.realign(p, t), 0);
 });

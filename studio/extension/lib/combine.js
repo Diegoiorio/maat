@@ -23,6 +23,20 @@ async function currentKey(repo, base, tasks) {
   return { key: combinedKey(baseSha, parts, base), baseSha, parts };
 }
 
+// Le task unite in sequenza su commit temporanei, a partire da baseSha (un commit): { commit } o, al primo conflitto,
+// { stoppedAt: { id, title }, conflicts }. Le cartelle delle task non si toccano: di ognuna un'istantanea
+// (model.snapshotCommit, anche le modifiche non in un commit) o, con committed, solo il suo ultimo commit.
+async function mergeSnapshots(repo, baseSha, tasks, { committed = false } = {}) {
+  let cur = baseSha;
+  for (const t of tasks) {
+    const snap = committed ? await G.revParse(t.worktree, 'HEAD') : await M.snapshotCommit(t);
+    const sim = await G.simulateMerge(repo, cur, snap);
+    if (!sim.clean) return { stoppedAt: { id: t.id, title: t.title }, conflicts: sim.conflicts };
+    cur = await G.tempCommit(repo, sim.tree, [cur, snap]);
+  }
+  return { commit: cur };
+}
+
 async function combineFile(repo) { return path.join(await S.home(repo), 'tests', 'insieme.json'); }
 async function lastCombined(repo) { return S.readJson(await combineFile(repo), null); }
 
@@ -33,17 +47,13 @@ async function combineAndTest(repo, base, tasks, command, { onData, keep = false
   command = suites.map(s => s.command).join(' ; ');
   const config = S.suitesKey(suites); // l'esito vale solo per queste suite, con questi comandi
   const { key, baseSha, parts } = await currentKey(repo, base, tasks);
-  let cur = baseSha;
-  for (const t of tasks) {
-    const snap = await M.snapshotCommit(t);
-    const sim = await G.simulateMerge(repo, cur, snap);
-    if (!sim.clean) {
-      const res = { ok: false, key, config, at: Date.now(), tasks: tasks.map(x => ({ id: x.id, title: x.title })), stoppedAt: { id: t.id, title: t.title }, conflicts: sim.conflicts, command, tail: '', ms: 0 };
-      S.writeJson(await combineFile(repo), res);
-      return res;
-    }
-    cur = await G.tempCommit(repo, sim.tree, [cur, snap]);
+  const m = await mergeSnapshots(repo, baseSha, tasks);
+  if (m.stoppedAt) {
+    const res = { ok: false, key, config, at: Date.now(), tasks: tasks.map(x => ({ id: x.id, title: x.title })), stoppedAt: m.stoppedAt, conflicts: m.conflicts, command, tail: '', ms: 0 };
+    S.writeJson(await combineFile(repo), res);
+    return res;
   }
+  const cur = m.commit;
   const dir = path.join(os.tmpdir(), `maat-studio-insieme-${crypto.randomBytes(5).toString('hex')}`);
   await G.git(repo, ['worktree', 'add', '--detach', '-q', dir, cur]);
   let r;
@@ -87,4 +97,4 @@ async function combinedState(repo, base, tasks, suites = null) {
   catch { return { state: 'stale', why: 'code', last }; }
 }
 
-module.exports = { combineAndTest, combinedState, lastCombined, combinedKey, DEP_DIRS };
+module.exports = { mergeSnapshots, combineAndTest, combinedState, lastCombined, combinedKey, DEP_DIRS };

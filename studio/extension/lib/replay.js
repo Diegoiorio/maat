@@ -76,10 +76,11 @@ function whyText(why, max = 30) {
 // I file cambiati fra due impronte (from → to), con le righe aggiunte e tolte: [{ file, status, add, del }].
 async function treeStats(wt, from, to) {
   if (!from || !to || from === to) return [];
-  const ns = await G.git(wt, ['diff-tree', '-r', '--no-renames', '--numstat', from, to], { allowFail: true });
+  // -z: i nomi così come sono, uguali a quelli di G.treeChanges (senza, git cita quelli con accenti o a capo)
+  const ns = await G.git(wt, ['diff-tree', '-r', '-z', '--no-renames', '--numstat', from, to], { allowFail: true });
   const num = new Map();
-  for (const l of ns.stdout.split(/\r?\n/)) {
-    const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(l);
+  for (const l of ns.stdout.split('\0')) {
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(l);
     if (m) num.set(m[3], { add: m[1] === '-' ? null : Number(m[1]), del: m[2] === '-' ? null : Number(m[2]) });
   }
   return (await G.treeChanges(wt, from, to)).slice(0, MAX_CHANGES).map(c => ({ file: c.file, status: c.status[0], ...(num.get(c.file) || { add: null, del: null }) }));

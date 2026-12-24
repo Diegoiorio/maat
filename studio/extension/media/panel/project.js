@@ -8,6 +8,9 @@
     const act = active(p);
     const inbox = inboxItems(p.repo); // stesso elenco della barra laterale e della striscia: dà la prossima mossa
     const working = act.filter(t => tasksMatch(t, 'run'));
+    // ferme, o senza attività da molti minuti: senza lavoro in corso le mostra qui, con l'azione per sbloccarle
+    const stuck = act.filter(t => ds(t) === 'stop');
+    const stuckRow = t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-stop"></span>${tchip(t)}<span class="grow ell">${esc(t.title)}</span><span class="small c-red">${t.idleMin ? L('Nessuna attività da {0} min', t.idleMin) : L('Ferma')}</span>${t.alive ? `<button class="btn small" data-act="terminal" data-id="${t.id}">${L('Terminale')}</button>` : `<button class="btn small" data-act="resume" data-id="${t.id}">${L('Riprendi')}</button>`}</div>`;
     const ready = act.filter(t => tasksMatch(t, 'done'));
     const recent = p.tasks.filter(t => t.st === 'merged').sort((a, b) => (b.mergedAt || 0) - (a.mergedAt || 0)).slice(0, 5);
     const drafts = (p.drafts || []).filter(d => d.st !== 'task');
@@ -21,7 +24,7 @@
         <div><b>${p.tasks.reduce((n, t) => n + (t.adds || 0), 0)}<small class="c-green"> +</small> ${p.tasks.reduce((n, t) => n + (t.dels || 0), 0)}<small class="c-red"> −</small></b><span>${L('righe cambiate')}</span></div>`}</div>${nextMove(inbox, act.length + (p.drafts || []).filter(d => d.st !== 'task').length)}</div>`;
     const readyRow = t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-done"></span>${tchip(t)}<span class="grow ell">${esc(t.title)}</span>${t.lastTest ? `<span class="small ${t.lastTest.ok && t.testState === 'fresh' ? 'c-green' : t.lastTest.ok ? 'c-amber' : 'c-red'}">⚗ ${t.lastTest.ok ? (t.testState === 'fresh' ? L('verdi') : L('da rifare')) : L('rossi')}</span>` : ''}<button class="btn small primary" data-act="merge" data-id="${t.id}">${L('Unisci…')}</button></div>`;
     const now = `<div class="cols2">
-        <div class="panel"><h2 class="hx">${L('Al lavoro adesso')}${working.length ? ` · ${working.length}` : ''}</h2>${working.length ? working.map(workCard).join('') : `<div class="muted">${L('Nessuna task al lavoro.')}</div>`}</div>
+        <div class="panel"><h2 class="hx">${L('Al lavoro adesso')}${working.length ? ` · ${working.length}` : ''}</h2>${working.length ? working.map(workCard).join('') : stuck.length ? `<div class="muted">${L('Nessuna task al lavoro: queste sono ferme.')}</div>${stuck.map(stuckRow).join('')}` : `<div class="muted">${L('Nessuna task al lavoro.')}</div>`}</div>
         <div class="panel"><h2 class="hx">${L('Pronte da unire')}${ready.length ? ` · ${ready.length}` : ''}</h2>${ready.length ? ready.map(readyRow).join('') : `<div class="muted">${L('Nessuna task pronta da unire.')}</div>`}</div>
       </div>`;
     const all = `<div class="panel" style="margin-top:14px"><h2 class="hx">${L('Tutte le task')} · ${act.length}</h2>${act.length ? act.map(t => `<div class="mini click" data-task="${t.id}" data-project="${esc(p.repo)}"><span class="dot s-${t.st}"></span>${tchip(t)}<span class="grow ell">${esc(t.title)}</span><span class="muted small tph">${esc(L(PHASES[t.at]))}</span>${pbarT(t, 'sm')}<span class="pct">${pctT(t)}</span></div>`).join('') : `<div class="muted">${L('Nessuna task attiva.')}</div>`}

@@ -80,7 +80,7 @@ test('il comando mirato per ogni runner', () => {
   const T = (cmd, list) => TG.targetedCommand(cmd, list, root);
   assert.deepStrictEqual(T('python -m pytest -q', ['tests/test_a.py', 'src/a.test.js']), { runner: 'pytest', command: 'python -m pytest -q tests/test_a.py', files: ['tests/test_a.py'] });
   assert.deepStrictEqual(T('cd api && python -m pytest -q', ['api/tests/test_a.py', 'web/a.test.js']), { runner: 'pytest', command: 'cd api && python -m pytest -q tests/test_a.py', files: ['api/tests/test_a.py'] });
-  assert.deepStrictEqual(T('pytest -x', ['t/test_a b.py']), { runner: 'pytest', command: 'pytest -x "t/test_a b.py"', files: ['t/test_a b.py'] }, 'nomi con spazi tra virgolette');
+  assert.deepStrictEqual(T('pytest -x', ['t/test_a b.py']), { runner: 'pytest', command: `pytest -x ${process.platform === 'win32' ? '"t/test_a b.py"' : "'t/test_a b.py'"}`, files: ['t/test_a b.py'] }, 'nomi con spazi protetti per la shell (lib/shq.js)');
   assert.deepStrictEqual(T('go test ./...', ['pkg/a/a_test.go', 'pkg/a/b_test.go', 'c_test.go']), { runner: 'go', command: 'go test ./pkg/a .', files: ['pkg/a/a_test.go', 'pkg/a/b_test.go', 'c_test.go'] });
   assert.strictEqual(T('go test -race ./...', ['pkg/a/a_test.go']).command, 'go test -race ./pkg/a');
   assert.strictEqual(T('npx vitest run', ['src/a.test.ts']).command, 'npx vitest run src/a.test.ts');

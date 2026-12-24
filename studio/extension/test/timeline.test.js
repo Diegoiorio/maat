@@ -284,3 +284,52 @@ test('pannello: la scheda Cronologia disegna turni, test, unioni e punti, con i 
   assert.doesNotMatch(merged, /cpRestore|cpSave/);
   assert.match(merged, /formato del trascritto di Codex non si riconosce/);
 });
+
+// Regressione: il punto dell'avvio e della ripresa c'era solo «prima o poi» (salvato in parallelo all'apertura del
+// terminale). Ora c'è già quando nasce il terminale dell'agente, con il contenuto di quel momento.
+test('pannello: il punto dell\'avvio e della ripresa è salvato prima che si apra il terminale dell\'agente', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-tlo-')));
+  process.env.MAAT_STUDIO_NATIVE_DIR = path.join(root, 'agganci');
+  const repo = path.join(root, 'negozio');
+  fs.mkdirSync(repo);
+  sh(root, 'init', '-q', '-b', 'main', repo);
+  sh(repo, 'config', 'user.email', 't@example.com'); sh(repo, 'config', 'user.name', 'T');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'inizio');
+  const f = fakeVscode(repo, []);
+  // al momento esatto in cui si apre un terminale: i punti già scritti in git e, dell'ultimo, il contenuto di a.txt
+  const seen = [];
+  const create0 = f.vscode.window.createTerminal;
+  f.vscode.window.createTerminal = o => {
+    const refs = sh(repo, 'for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/maat-studio/checkpoints/').split('\n').filter(Boolean);
+    const lastRef = refs.sort((x, y) => Number(y.split('/').pop()) - Number(x.split('/').pop()))[0];
+    seen.push({ n: refs.length, a: lastRef ? sh(repo, 'show', `${lastRef}:a.txt`) : null });
+    return create0(o);
+  };
+  const orig = Module._load;
+  Module._load = function (req, ...rest) { return req === 'vscode' ? f.vscode : orig.call(this, req, ...rest); };
+  delete require.cache[require.resolve('../extension.js')];
+  const ext = require('../extension.js');
+  const subs = [];
+  ext.activate({ subscriptions: subs, extensionUri: f.vscode.Uri.file(path.join(__dirname, '..')), globalState: { get: (k, d) => d, update: async () => {} } });
+  try {
+    await f.vscode._cmds['maatStudio.open']();
+    await f.send({ type: 'ready' });
+    await f.vscode._cmds['maatStudio.refresh']();
+    await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Sconto', mode: 'free' } });
+    const t0 = last(f).projects[0].tasks.find(t => t.title === 'Sconto');
+    assert.strictEqual(f.terminals.length, 1);
+    assert.deepStrictEqual(seen[0], { n: 1, a: 'a' }, 'all\'avvio: il punto c\'è già quando nasce il terminale');
+    assert.strictEqual((await CP.list(t0.worktree, t0.id))[0].reason, 'start');
+    // il terminale si chiude, i file cambiano, la task si riprende: il punto con il contenuto di adesso, prima
+    f.terminals[0].dispose();
+    fs.writeFileSync(path.join(t0.worktree, 'a.txt'), 'cambiato a mano\n');
+    await f.send({ type: 'action', action: 'resume', project: repo, id: t0.id });
+    assert.strictEqual(f.terminals.length, 2);
+    assert.deepStrictEqual(seen[1], { n: 2, a: 'cambiato a mano' }, 'alla ripresa: il punto c\'è già quando nasce il terminale');
+    assert.strictEqual((await CP.list(t0.worktree, t0.id))[0].reason, 'resume');
+  } finally {
+    for (const s of subs) { try { s.dispose(); } catch { /* finto */ } }
+    Module._load = orig;
+    delete process.env.MAAT_STUDIO_NATIVE_DIR;
+  }
+});

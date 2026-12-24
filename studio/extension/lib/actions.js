@@ -56,6 +56,15 @@ function writeSpec(wt, spec) {
   fs.writeFileSync(p, spec.endsWith('\n') ? spec : spec + '\n');
 }
 
+// Senza specifica (/maat:change <richiesta>) la nota sulle domande non sta nella riga di comando: la legge l'aggancio
+// SessionStart della task (extension.js, nativeHooks) e Claude Code la aggiunge al contesto all'avvio.
+const QUESTIONS_NOTE_REL = '.maat/studio/questions-note.md';
+function writeQuestionsNote(wt) {
+  const p = path.join(wt, ...QUESTIONS_NOTE_REL.split('/'));
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, QN.NOTE);
+}
+
 async function addWorktree(repo, task, startPoint) {
   const wt = uniqueDir(repo, task.branch.replace(/^maat\//, ''));
   await G.git(repo, ['worktree', 'add', '-b', task.branch, wt, startPoint]);
@@ -66,7 +75,7 @@ async function addWorktree(repo, task, startPoint) {
     const spec = task.altOf || task.pair ? `${task.request.trimEnd()}\n\n## Nota di Maat Studio\n\n${ALT_NOTE}\n` : task.request;
     // con Maat le domande del piano compaiono nel pannello: l'istruzione su come scriverle spiegate (lib/questions.js)
     writeSpec(wt, task.mode === 'free' ? spec : QN.withNote(spec));
-  }
+  } else if (task.mode !== 'free') writeQuestionsNote(wt);
   return wt;
 }
 
@@ -85,7 +94,10 @@ function claudeArgs(t) {
 // engine: il motore della task (claude|codex), scelto ora; senza, lo sceglie l'avvio. pair: la prima di due tentativi
 // creati insieme (anche lei riceve la nota della proposta indipendente).
 const ENGINE_IDS = ['claude', 'codex'];
-async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null, engine = null, pair = false }) {
+// Correzioni (lib/fix.js): fromCommit parte da quel commit (il codice unito della prova insieme); mergeAfter:
+// [{ id, title }] le task di cui la correzione contiene il codice: si unisce solo dopo di loro (mergeCheck), così non
+// porta in main il loro codice prima del tempo.
+async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null, engine = null, pair = false, fromCommit = null, mergeAfter = null }) {
   if (!request || !request.trim()) throw new UserError(L('Scrivi cosa deve cambiare'));
   const repo = await mainWorktree(repoIn);
   await M.ensureExcluded(repo);
@@ -101,12 +113,18 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
   if (pair && !altOf) task.pair = true;
   if (ENGINE_IDS.includes(engine)) task.engine = engine;
   if (issue && Number.isInteger(issue.number)) task.issue = { number: issue.number, url: String(issue.url || '') }; // Issue di GitHub d'origine
+  const after = (Array.isArray(mergeAfter) ? mergeAfter : []).filter(x => x && x.id).map(x => ({ id: String(x.id), title: String(x.title || '') }));
+  if (after.length) task.mergeAfter = after;
   if (!waitForId) {
     let start = await G.mainBranch(repo);
     if (fromTaskId) {
       const from = reg.tasks.find(t => t.id === fromTaskId);
       if (!from) throw new UserError(L('La task di partenza non esiste più'));
       start = from.branch; task.startedFrom = fromTaskId;
+    } else if (fromCommit) {
+      const ok = await G.git(repo, ['cat-file', '-e', `${fromCommit}^{commit}`], { allowFail: true });
+      if (ok.code !== 0) throw new UserError(L('Il commit di partenza {0} non c\'è più.', String(fromCommit).slice(0, 10)));
+      start = fromCommit; task.startedAt = fromCommit;
     }
     task.worktree = await addWorktree(repo, task, start);
   }
@@ -169,6 +187,23 @@ async function startReady(repoIn) {
   return started;
 }
 
+// Salva in un commit sul ramo della task le modifiche non ancora in un commit (come fa l'unione), sotto il lucchetto
+// della task: non mentre girano i suoi test o la si unisce. Per le correzioni (lib/fix.js): partono dal ramo della
+// task, e il codice da correggere deve esserci; stando nella storia del ramo, all'unione non si duplica.
+// true se ha fatto il commit.
+async function commitPending(repoIn, id, note) {
+  const repo = await mainWorktree(repoIn);
+  const c = await holdBusy(repo, `task-${id}`, id);
+  try {
+    const t = (await M.loadRegistry(repo)).tasks.find(x => x.id === id);
+    if (!t || !t.worktree) throw new UserError(L('La task non esiste più'));
+    if (!await isDirty(t.worktree)) return false;
+    await G.git(t.worktree, ['add', '-A']);
+    await G.git(t.worktree, ['commit', '-m', t.title, '-m', note]);
+    return true;
+  } finally { c.release(); }
+}
+
 async function isDirty(dir, { untracked = true } = {}) {
   const r = await G.out(dir, ['status', '--porcelain', untracked ? '--untracked-files=all' : '--untracked-files=no']);
   return r.split(/\r?\n/).filter(l => l && !l.endsWith('.maat/status.json')).length > 0;
@@ -186,6 +221,13 @@ async function mergeCheck(repoIn, id) {
   if (cur !== base) problems.push(L('La cartella principale è sul ramo «{0}», non su «{1}».', cur || L('nessuno'), base));
   if (await isDirty(repo, { untracked: false })) problems.push(L('La cartella principale ha modifiche non salvate in un commit.'));
   if (t.waitingFor && reg.tasks.some(x => x.id === t.waitingFor && !x.merged)) problems.push(L('Prima va unita la task che questa aspetta.'));
+  // una correzione che contiene il codice di altre task (lib/fix.js) si unisce dopo di loro: prima porterebbe in main
+  // anche il loro codice
+  for (const a of t.mergeAfter || []) {
+    const s = reg.tasks.find(x => x.id === a.id);
+    if (!s) problems.push(L('Questa correzione contiene il codice di «{0}», che è stata eliminata senza essere unita: unendola porterei anche quel codice. Scartala, o uniscila a mano con git.', a.title || a.id));
+    else if (!s.merged) problems.push(L('Prima va unita «{0}»: questa correzione parte dal suo codice.', s.title));
+  }
   let conflicts = [];
   if (!problems.length && t.worktree) {
     const snap = await M.snapshotCommit({ worktree: t.worktree });
@@ -409,6 +451,6 @@ async function setWaiting(repoIn, id, waitForId) {
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty };
+module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, QUESTIONS_NOTE_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, commitPending, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty };
 // sotto lucchetto (vedi withMainLock): fuori si vede solo la versione protetta
 Object.assign(module.exports, { revertTask: revertTaskLocked, withMainLock });
