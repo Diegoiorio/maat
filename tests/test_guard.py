@@ -100,6 +100,11 @@ git --git-dir="/c/my repo/.git" push
 git --work-tree="a b" reset --hard
 git -c user.name='A B' reset --hard
 git --attr-source HEAD push
+echo "a\" "x git commit -m "; git push; echo "y"
+echo "a`" ; git commit -m "; git push #"
+echo $'a\' git commit -m '; git push; echo 'b'
+git commit -m "x"; git push
+git add -A && git commit -m "wip" && git push
 git commit -m "`rm -rf build`"
 git tag -a v1 -m "x" && git reset --hard
 """.strip().splitlines()
@@ -206,6 +211,20 @@ class Rules(unittest.TestCase):
         # the words of a commit message do not ask, but production rules read the whole command
         cfg = {"production": [re.compile(r"prod\.example", re.I)], "ask": [], "allow": []}
         self.assertIsNotNone(guard.check('git commit -m "deploy to prod.example"', cfg))
+
+    def test_message_only_in_a_lone_command(self):
+        # quotes cannot be read as every shell does: a message is skipped only when the whole command is one git
+        # command; an apostrophe in a heredoc, a comment or a here-string must not turn a real command into a message
+        for c in ["cat <<EOF\nit's\nEOF\necho 'x git commit -m '; git push; echo 'y'",
+                  "# don't\necho 'x git commit -m '; git push; echo 'y'",
+                  "git status # what's up\necho 'x git commit -m '; git reset --hard; echo 'y'",
+                  "$s = @'\nit's\n'@\necho 'x git commit -m '; git push; echo 'y'"]:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+        for c in ['git commit -m "fix git push retry"', 'git -C repo commit -am "after git reset --hard"',
+                  '/usr/bin/git tag -a v1 -m "git push --force is banned"']:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
 
 
 class Config(unittest.TestCase):

@@ -103,41 +103,21 @@ def load_config(folder):
 
 # A line ending with \ (bash) or ` (PowerShell) continues on the next one: it is the same command.
 CONTINUED = re.compile(r"(?:\\|`)\r?\n")
-# The message of a commit, tag, stash, note or merge, between quotes that contain no other quote: its words are not
-# commands. Not between double quotes with $ or a backtick, which the shell runs ("$(rm -rf x)"). Only for the built-in
-# rules: production and the project's rules always read the whole command. No quote between the git command and -m
-# (except a message already removed, ''), and git outside any string (strip_messages): otherwise the "message" could be
-# the end of one string and the start of another, with real commands between them (echo "git commit -m "; git push).
-MESSAGE = re.compile("(" + CMD + r"(?P<g>git)" + GIT_TAIL + r"(?:commit|tag|stash|notes|merge)\b(?:[^;&|\n\"'`]|'')*?\s(?:-[a-zA-Z]*m|--message)(?:\s+|=))"
-                     r"""(?:"[^"'$`\n]+"|'[^'"\n]+')""", re.I | re.M)
-
-
-def quoted(text, end):
-    """Whether position end of text is inside quotes, read as a shell does."""
-    q, i = "", 0
-    while i < end:
-        c = text[i]
-        if c == "\\" and q != "'":
-            i += 1
-        elif q == "" and c in "'\"":
-            q = c
-        elif c == q:
-            q = ""
-        i += 1
-    return q != ""
+# The message of a commit, tag, stash, note or merge: its words are not commands, but only when the whole command is
+# that one git command, with nothing the shell could read as another command or as a different string: no ; & | < >,
+# no newline, no $ ( ) or backtick, no backslash, and quotes only around the messages. Reading quotes as every shell
+# does (bash, PowerShell, heredocs, comments) is not possible from the text: anything else is read whole, as before.
+PLAIN = r"""[^;&|<>\n"'`$()\\]"""
+MESSAGE_ARG = r"""((?:-[a-zA-Z]*m|--message)(?:\s+|=))(?:"[^"'`$\\\n]+"|'[^'"\\\n]+')"""
+LONE_MESSAGE = re.compile(r"""\s*(?:[^\s;&|<>"'`$()\\]*/)?git(?:\.exe)?""" r"(?:\s+-[Cc]\s+" + PLAIN + r"+|\s+-" + PLAIN + r"+)*"
+                          r"\s+(?:commit|tag|stash|notes|merge)\b(?:" + PLAIN + r"|" + MESSAGE_ARG + r")*", re.I)
 
 
 def strip_messages(text):
-    """The text with the messages of git commands replaced by '' (see MESSAGE)."""
-    pos = 0
-    while True:
-        m = MESSAGE.search(text, pos)
-        if not m:
-            return text
-        if quoted(text, m.start("g")):
-            pos = m.start("g") + 1
-            continue
-        text, pos = text[:m.end(1)] + "''" + text[m.end():], 0
+    """The text with the messages replaced by '', if it is a lone git command with messages (see LONE_MESSAGE)."""
+    if not LONE_MESSAGE.fullmatch(text):
+        return text
+    return re.sub(MESSAGE_ARG, lambda m: m.group(1) + "''", text)
 
 
 def check(command, config):

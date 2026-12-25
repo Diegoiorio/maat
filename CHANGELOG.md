@@ -7,11 +7,12 @@
   `restore` that touches the working tree, also with `--staged -W`, `switch -f` and `checkout -f` also among other short
   options (`-qf`), `--discard-changes` also abbreviated, `switch -C`, `checkout -B`, and
   commands split over several lines with `\` or a backtick.
-- It no longer asks for harmless commands: `git restore -S`, and a commit, tag, stash, note or merge whose message
-  only mentions a dangerous command (`git commit -m "fix git push retry"`). A message between double quotes with `$`
-  or a backtick is still read, because the shell runs it. Production rules and the project's rules always read the
-  whole command, messages included. A message is skipped only when it really is one: the git command outside any
-  string and no quotes between it and `-m`, so `echo "git commit -m "; git push` still asks.
+- It no longer asks for harmless commands: `git restore -S`, and a lone commit, tag, stash, note or merge whose
+  message only mentions a dangerous command (`git commit -m "fix git push retry"`). Only when the whole command is
+  that one git command, with no `;`, `&`, `|`, redirection, newline, `$`, parentheses, backtick or backslash, and quotes
+  only around the messages: the guard cannot read quotes as every shell does, so anything else is read whole, as
+  before (`git add -A && git commit -m "fix git push"` still asks). Production rules and the project's rules always
+  read the whole command, messages included.
 - The guard is still a check on the commands the agent proposes, not a sandbox. It does not follow git aliases
   (`git -c alias.p='!git push' p`) and asks, harmlessly, for `git branch --sort -refname`.
 
