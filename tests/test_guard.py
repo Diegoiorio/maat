@@ -85,6 +85,21 @@ git checkout -B main origin/main
 git commit -m "msg" && git push
 git commit -m "it's done; git push now"
 git commit -m "$(git push --force)"
+# a quote that is not a message: the end of one string and the start of another, real commands between them
+grep -rn "git commit -m " docs/ && git push origin main && echo "done"
+echo "git commit -m "; git reset --hard; echo "y"
+git commit -m "fix: don't use -m "; git push; echo "ok"
+git commit -m "bump $V -m "; git push --force; echo "x"
+git commit --author="x -m "; git push; echo "
+git commit -m "a" -m "b"; git push
+git switch -fq main
+git switch -qf main
+git checkout -qf main
+git switch --disc main
+git --git-dir="/c/my repo/.git" push
+git --work-tree="a b" reset --hard
+git -c user.name='A B' reset --hard
+git --attr-source HEAD push
 git commit -m "`rm -rf build`"
 git tag -a v1 -m "x" && git reset --hard
 """.strip().splitlines()
@@ -135,6 +150,10 @@ git commit -m "rm -rf build when cleaning"
 git commit -am 'fix git push retry'
 git tag -a v1 -m "after git reset --hard"
 git commit --message="drop table docs"
+git commit -m "first" -m "then git push"
+git commit -m 'one' -m "rm -rf old build"
+git switch -q main
+git checkout -q main
 """.strip().splitlines()
 
 ASK = [c for c in ASK if not c.startswith("#")]

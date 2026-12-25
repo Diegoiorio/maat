@@ -14,19 +14,21 @@ import os
 import re
 import sys
 
-ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"';&|]+)"""
+ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"';&|]+)+"""  # a word, also with quoted parts (--git-dir="a b")
 # The start of a command: also inside a wrapper (wsl -- bash -lc "..."), after a path or with .exe
 CMD = r"""(?:^|[\s;&|(`"'{])(?:[^\s;&|"'()]*[/\\])?"""
 # git's global options, also those whose value is a separate word (git --git-dir .git push)
-GIT = CMD + r"git(?:\.exe)?\"?(?:\s+(?:-[Cc]\s+" + ARG + r"|--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path)\s+(?!-)" + ARG + r"|-" + ARG + r"))*\s+"
+GIT_TAIL = r"(?:\.exe)?\"?(?:\s+(?:-[Cc]\s+" + ARG + r"|--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path|attr-source)\s+(?!-)" + ARG + r"|-" + ARG + r"))*\s+"
+GIT = CMD + r"git" + GIT_TAIL
 OPTS = r"(?:\s+[^;&|\n]*?)?\s"  # anything up to the option, in the same command
 
 RULES = [(re.compile(p, re.I | re.M), why) for p, why in [
     (GIT + r"push\b", "it publishes commits outside this machine"),
     (GIT + r"reset" + OPTS + r"--hard\b", "it discards uncommitted changes"),
     (GIT + r"clean" + OPTS + r"(?:-[a-z]*f|--force\b)", "it deletes files git does not track"),
-    (GIT + r"checkout(?:" + OPTS + r"(?:--(?=\s)|\.(?=[\s;&|\"']|$)|-f\b|--force\b))", "it discards uncommitted changes"),
-    (GIT + r"switch" + OPTS + r"(?:-f\b|--force\b|--discard-changes\b)", "it discards uncommitted changes"),
+    # -f also among other short options (-qf), --discard-changes also abbreviated (--disc)
+    (GIT + r"checkout(?:" + OPTS + r"(?:--(?=\s)|\.(?=[\s;&|\"']|$)|(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--force\b))", "it discards uncommitted changes"),
+    (GIT + r"switch" + OPTS + r"(?:(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--force\b|--di\w*)", "it discards uncommitted changes"),
     # restore touches the files unless it touches only the index: no --staged/-S, or --worktree/-W as well
     (GIT + r"restore\b(?:(?![^;&|\n]*?\s(?-i:--staged\b|-[a-zA-Z]*S[a-zA-Z]*\b))|(?=[^;&|\n]*?\s(?-i:--worktree\b|-[a-zA-Z]*W[a-zA-Z]*\b)))",
      "it discards uncommitted changes"),
@@ -102,9 +104,40 @@ def load_config(folder):
 # A line ending with \ (bash) or ` (PowerShell) continues on the next one: it is the same command.
 CONTINUED = re.compile(r"(?:\\|`)\r?\n")
 # The message of a commit, tag, stash, note or merge, between quotes that contain no other quote: its words are not
-# commands. Not between double quotes with $ or a backtick, which the shell runs ("$(rm -rf x)"). Only for the built-in rules: production and the project's rules always read the whole command.
-MESSAGE = re.compile("(" + GIT + r"(?:commit|tag|stash|notes|merge)\b[^;&|\n]*?\s(?:-[a-zA-Z]*m|--message)(?:\s+|=))"
-                     r"""(?:"[^"'$`\n]*"|'[^'"\n]*')""", re.I | re.M)
+# commands. Not between double quotes with $ or a backtick, which the shell runs ("$(rm -rf x)"). Only for the built-in
+# rules: production and the project's rules always read the whole command. No quote between the git command and -m
+# (except a message already removed, ''), and git outside any string (strip_messages): otherwise the "message" could be
+# the end of one string and the start of another, with real commands between them (echo "git commit -m "; git push).
+MESSAGE = re.compile("(" + CMD + r"(?P<g>git)" + GIT_TAIL + r"(?:commit|tag|stash|notes|merge)\b(?:[^;&|\n\"'`]|'')*?\s(?:-[a-zA-Z]*m|--message)(?:\s+|=))"
+                     r"""(?:"[^"'$`\n]+"|'[^'"\n]+')""", re.I | re.M)
+
+
+def quoted(text, end):
+    """Whether position end of text is inside quotes, read as a shell does."""
+    q, i = "", 0
+    while i < end:
+        c = text[i]
+        if c == "\\" and q != "'":
+            i += 1
+        elif q == "" and c in "'\"":
+            q = c
+        elif c == q:
+            q = ""
+        i += 1
+    return q != ""
+
+
+def strip_messages(text):
+    """The text with the messages of git commands replaced by '' (see MESSAGE)."""
+    pos = 0
+    while True:
+        m = MESSAGE.search(text, pos)
+        if not m:
+            return text
+        if quoted(text, m.start("g")):
+            pos = m.start("g") + 1
+            continue
+        text, pos = text[:m.end(1)] + "''" + text[m.end():], 0
 
 
 def check(command, config):
@@ -118,9 +151,7 @@ def check(command, config):
     for rule in config["ask"]:
         if rule.search(command) or rule.search(joined):
             return "this project asks to confirm this command (%s)." % rule.pattern
-    text, before = joined, None
-    while text != before:  # more than one -m
-        before, text = text, MESSAGE.sub(lambda m: m.group(1) + "''", text)
+    text = strip_messages(joined)
     for rule, why in RULES:
         if rule.search(text):
             return why + "."
