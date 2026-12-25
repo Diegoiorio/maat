@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.1 — guard
+
+- The guard now also asks for destructive git commands written in other forms: global options with a separate value
+  (`git --git-dir .git push`), every forced branch operation (`branch -f`, `--delete --force`, `-df`, `-M`, `-C`),
+  `restore` that touches the working tree, also with `--staged -W`, `switch -f`, `--discard-changes`, `switch -C`, `checkout -B`, and
+  commands split over several lines with `\` or a backtick.
+- It no longer asks for harmless commands: `git restore -S`, and a commit, tag, stash, note or merge whose message
+  only mentions a dangerous command (`git commit -m "fix git push retry"`). A message between double quotes with `$`
+  or a backtick is still read, because the shell runs it. Production rules and the project's rules always read the
+  whole command, messages included.
+- The guard is still a check on the commands the agent proposes, not a sandbox.
+
 ## 2.2.0 — Codex
 
 - Maat also installs in the OpenAI Codex CLI (beta): `codex plugin marketplace add Diegoiorio/maat --ref v2.2.0`, then

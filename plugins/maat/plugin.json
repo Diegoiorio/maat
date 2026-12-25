@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "maat",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Controlled AI development for Claude Code and Codex: a short plan, an independent review and a real try for delicate changes, with a guard on dangerous commands.",
   "author": {
     "name": "Diego Iorio",

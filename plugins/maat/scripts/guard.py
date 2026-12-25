@@ -17,7 +17,8 @@ import sys
 ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"';&|]+)"""
 # The start of a command: also inside a wrapper (wsl -- bash -lc "..."), after a path or with .exe
 CMD = r"""(?:^|[\s;&|(`"'{])(?:[^\s;&|"'()]*[/\\])?"""
-GIT = CMD + r"git(?:\.exe)?\"?(?:\s+(?:-[Cc]\s+" + ARG + r"|-" + ARG + r"))*\s+"
+# git's global options, also those whose value is a separate word (git --git-dir .git push)
+GIT = CMD + r"git(?:\.exe)?\"?(?:\s+(?:-[Cc]\s+" + ARG + r"|--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path)\s+(?!-)" + ARG + r"|-" + ARG + r"))*\s+"
 OPTS = r"(?:\s+[^;&|\n]*?)?\s"  # anything up to the option, in the same command
 
 RULES = [(re.compile(p, re.I | re.M), why) for p, why in [
@@ -25,8 +26,13 @@ RULES = [(re.compile(p, re.I | re.M), why) for p, why in [
     (GIT + r"reset" + OPTS + r"--hard\b", "it discards uncommitted changes"),
     (GIT + r"clean" + OPTS + r"(?:-[a-z]*f|--force\b)", "it deletes files git does not track"),
     (GIT + r"checkout(?:" + OPTS + r"(?:--(?=\s)|\.(?=[\s;&|\"']|$)|-f\b|--force\b))", "it discards uncommitted changes"),
-    (GIT + r"restore\b(?!\s+--staged(?![^;&|\n]*--worktree))", "it discards uncommitted changes"),
-    (GIT + r"(?-i:branch" + OPTS + r"-[a-z]*D)", "it deletes a branch even if it was not merged"),
+    (GIT + r"switch" + OPTS + r"(?:-f\b|--force\b|--discard-changes\b)", "it discards uncommitted changes"),
+    # restore touches the files unless it touches only the index: no --staged/-S, or --worktree/-W as well
+    (GIT + r"restore\b(?:(?![^;&|\n]*?\s(?-i:--staged\b|-[a-zA-Z]*S[a-zA-Z]*\b))|(?=[^;&|\n]*?\s(?-i:--worktree\b|-[a-zA-Z]*W[a-zA-Z]*\b)))",
+     "it discards uncommitted changes"),
+    # every forced form: -D, -d --force, -df, -f (moves a branch), -M and -C (overwrite another branch)
+    (GIT + r"branch" + OPTS + r"(?:(?-i:-[a-zA-Z]*[DMCf][a-zA-Z]*\b)|--force\b)", "it deletes, moves or overwrites a branch without the usual checks"),
+    (GIT + r"(?:(?-i:checkout" + OPTS + r"-[a-zA-Z]*B)|(?-i:switch" + OPTS + r"-[a-zA-Z]*C))\b", "it resets a branch that may already exist"),
     (GIT + r"stash\s+(?:drop|clear)\b", "it deletes saved changes"),
     (GIT + r"(?:rebase|filter-branch|filter-repo)\b", "it rewrites the history"),
     (GIT + r"worktree\s+remove" + OPTS + r"(?:-f\b|--force\b)", "it deletes a folder with its changes"),
@@ -93,18 +99,30 @@ def load_config(folder):
     return {key: [re.compile(p, re.I) for p in value] for key, value in config.items()}
 
 
+# A line ending with \ (bash) or ` (PowerShell) continues on the next one: it is the same command.
+CONTINUED = re.compile(r"(?:\\|`)\r?\n")
+# The message of a commit, tag, stash, note or merge, between quotes that contain no other quote: its words are not
+# commands. Not between double quotes with $ or a backtick, which the shell runs ("$(rm -rf x)"). Only for the built-in rules: production and the project's rules always read the whole command.
+MESSAGE = re.compile("(" + GIT + r"(?:commit|tag|stash|notes|merge)\b[^;&|\n]*?\s(?:-[a-zA-Z]*m|--message)(?:\s+|=))"
+                     r"""(?:"[^"'$`\n]*"|'[^'"\n]*')""", re.I | re.M)
+
+
 def check(command, config):
     """The reason to ask, or None."""
+    joined = CONTINUED.sub(" ", command)
     for rule in config["production"]:
-        if rule.search(command):
+        if rule.search(command) or rule.search(joined):
             return "this command mentions production (%s)." % rule.pattern
     if any(rule.fullmatch(command.strip()) for rule in config["allow"]):
         return None
     for rule in config["ask"]:
-        if rule.search(command):
+        if rule.search(command) or rule.search(joined):
             return "this project asks to confirm this command (%s)." % rule.pattern
+    text, before = joined, None
+    while text != before:  # more than one -m
+        before, text = text, MESSAGE.sub(lambda m: m.group(1) + "''", text)
     for rule, why in RULES:
-        if rule.search(command):
+        if rule.search(text):
             return why + "."
     return None
 

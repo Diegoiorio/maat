@@ -63,6 +63,30 @@ helm upgrade x y
 npm publish
 gh pr merge 3
 dd if=a of=/dev/sda
+# 2.2.1: global options with a separate value, every forced branch form, restore and switch forms, continued lines
+git --git-dir .git push
+git --work-tree . reset --hard
+git --namespace x push origin main
+git branch --delete --force old
+git branch -d --force old
+git branch -df old
+git branch -fd old
+git branch --force -d old
+git branch -f main HEAD~3
+git branch --force main HEAD~3
+git branch -M old main
+git branch -C old main
+git restore --staged -W a.py
+git restore -s HEAD a.py
+git switch -f main
+git switch --discard-changes main
+git switch -C main origin/main
+git checkout -B main origin/main
+git commit -m "msg" && git push
+git commit -m "it's done; git push now"
+git commit -m "$(git push --force)"
+git commit -m "`rm -rf build`"
+git tag -a v1 -m "x" && git reset --hard
 """.strip().splitlines()
 
 PASS = r"""
@@ -98,7 +122,23 @@ find . -name "*.py"
 grep -r "push" src
 gh pr view 3
 Get-ChildItem -Recurse
+# 2.2.1: index only, plain branch operations, words inside a commit message
+git restore -S a.py
+git restore --staged -- a.py
+git branch -m old new
+git branch --list
+git branch -vv
+git switch main
+git switch -c feature
+git checkout -b feature2
+git commit -m "rm -rf build when cleaning"
+git commit -am 'fix git push retry'
+git tag -a v1 -m "after git reset --hard"
+git commit --message="drop table docs"
 """.strip().splitlines()
+
+ASK = [c for c in ASK if not c.startswith("#")]
+PASS = [c for c in PASS if not c.startswith("#")]
 
 
 def ask_hook(command, folder, env=None, codex=False):
@@ -136,6 +176,17 @@ class Rules(unittest.TestCase):
     def test_second_line(self):
         self.assertIsNotNone(guard.check("ls\ngit push", EMPTY))
         self.assertIsNotNone(guard.check("ls\nrm -rf x", EMPTY))
+
+    def test_continued_lines(self):
+        # a command split with \ (bash) or ` (PowerShell) at the end of a line is one command
+        for c in ["git reset \\\n  --hard", "git \\\n  push", "git reset `\n  --hard", "git reset \\\r\n  --hard", "rm \\\n -rf build"]:
+            with self.subTest(c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+
+    def test_message_never_hides_production(self):
+        # the words of a commit message do not ask, but production rules read the whole command
+        cfg = {"production": [re.compile(r"prod\.example", re.I)], "ask": [], "allow": []}
+        self.assertIsNotNone(guard.check('git commit -m "deploy to prod.example"', cfg))
 
 
 class Config(unittest.TestCase):
