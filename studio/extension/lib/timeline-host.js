@@ -63,16 +63,24 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
   const SAY_HOOK_MS = 120000;
   const keep = (set, k) => { set.delete(k); set.add(k); };
   const logs = new Map(); // task → { off, said, pending, hooked, handled, prompt }
-  function noteSent(t) {
+  // text: la riga mandata al terminale. Se ne registra solo l'impronta (lib/cp-hook.js, promptHash), e la sessione se
+  // nota. Non è la prova che il messaggio sia arrivato: lo prova soltanto un esito dell'aggancio con la stessa impronta.
+  function noteSent(t, text) {
     if (!live(t) || (t.engine && t.engine !== 'claude')) return; // Codex non ha l'aggancio del messaggio
-    try { CPH.append(t.worktree, { said: true, at: Date.now(), pid: process.pid }); } catch (e) { out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); }
+    const sid = CPH.sessionOf(t.sessionId);
+    try { CPH.append(t.worktree, { said: true, at: Date.now(), pid: process.pid, ...(text != null ? { h: CPH.promptHash(text) } : {}), ...(sid ? { sid } : {}) }); } catch (e) { out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); }
   }
-  // il primo invio del pannello ancora libero prima di «at» (e non più vecchio di SAY_HOOK_MS) copre questo esito
-  function cover(st, at) {
-    st.said = st.said.filter(s => at - s <= SAY_HOOK_MS);
-    const i = st.said.findIndex(s => s <= at);
+  // Un esito dell'aggancio è coperto da un invio del pannello solo se è lo STESSO messaggio: stessa impronta del testo,
+  // stessa sessione (se entrambe note), inviato prima e da non più di SAY_HOOK_MS. Prima bastava l'ordine: un invio
+  // rimasto nel campo (mai inviato, o cancellato) copriva il messaggio diverso scritto poi a mano, e il suo fallimento
+  // spariva. Si consuma solo l'invio accoppiato (due messaggi uguali: uno per esito). Senza impronta (registri di prima,
+  // aggancio senza testo) non si copre niente: meglio un avviso in più che un fallimento nascosto.
+  function cover(st, at, h, sid) {
+    st.said = st.said.filter(s => at - s.at <= SAY_HOOK_MS || s.at > at);
+    if (!h) return false;
+    const i = st.said.findIndex(s => s.at <= at && s.h === h && (!s.sid || !sid || s.sid === sid));
     if (i < 0) return false;
-    st.said.splice(0, i + 1);
+    st.said.splice(i, 1);
     return true;
   }
   // Righe intere da off; whole: anche l'ultima senza a capo (il file .old non cresce più).
@@ -128,7 +136,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
     post({ type: 'toast', text: L('«{0}»: il punto di ripristino prima del tuo messaggio non si è salvato ({1}). Quello di adesso può contenere già modifiche dell\'agente.', t.title, why), ms: 9000 });
     await checkpointBefore(t, 'late', label, { ask: false });
   }
-  const promptLabel = t => { try { return String(JSON.parse(fs.readFileSync(path.join(t.worktree, '.maat', 'studio', 'prompt.json'), 'utf8')).prompt || ''); } catch { return ''; } };
+  const promptJson = t => { try { const j = JSON.parse(fs.readFileSync(path.join(t.worktree, '.maat', 'studio', 'prompt.json'), 'utf8')); return j && typeof j === 'object' ? j : {}; } catch { return {}; } };
   async function promptCheckpoints(p) {
     for (const t of p.tasks || []) {
       if (!live(t)) continue;
@@ -141,7 +149,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
       // la prima lettura (VS Code appena aperto) ripercorre il registro per la sequenza, ma non riavvisa per cose vecchie
       const stale = at => first && now - (at || 0) > PROMPT_FRESH_MS;
       for (const r of lines) {
-        if (r.said) { st.said.push(Number(r.at) || 0); continue; }
+        if (r.said) { st.said.push({ at: Number(r.at) || 0, h: typeof r.h === 'string' ? r.h : '', sid: typeof r.sid === 'string' ? r.sid : '' }); continue; }
         if (r.handled) { st.handled.add(String(r.handled)); continue; }
         if (typeof r.id !== 'string') continue;
         if (typeof r.prompt === 'number') st.hooked.push(r.prompt);
@@ -149,7 +157,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
         // nuovo e non prende la copertura di un altro messaggio (prima consumava l'invio del pannello che seguiva)
         if (st.done.has(r.id)) { if (r.state && r.state !== 'trying') out.appendLine(L('Esito in ritardo dell\'aggancio del punto per «{0}»: {1}', t.title, r.state)); continue; }
         let e = st.pending.get(r.id);
-        if (!e) { e = { covered: cover(st, Number(r.at) || 0), at: Number(r.at) || 0, old: stale(r.at), label: '' }; st.pending.set(r.id, e); }
+        if (!e) { e = { covered: cover(st, Number(r.at) || 0, typeof r.h === 'string' ? r.h : '', typeof r.sid === 'string' ? r.sid : ''), at: Number(r.at) || 0, old: stale(r.at), label: '' }; st.pending.set(r.id, e); }
         if (r.label) e.label = String(r.label);
         if (r.state === 'trying') continue;
         st.pending.delete(r.id); keep(st.done, r.id);
@@ -171,7 +179,8 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
         else if (now - m > HOOK_WAIT_MS) {
           st.prompt = m;
           const key = `p:${Math.round(m)}`;
-          if (!cover(st, m) && !st.handled.has(key)) await report(p, t, st, key, L('l\'aggancio non ha risposto'), promptLabel(t));
+          const pj = promptJson(t);
+          if (!cover(st, m, pj.prompt != null ? CPH.promptHash(pj.prompt) : '', CPH.sessionOf(pj.session_id)) && !st.handled.has(key)) await report(p, t, st, key, L('l\'aggancio non ha risposto'), String(pj.prompt || ''));
         }
       }
       if (st.hooked.length > 50) st.hooked = st.hooked.slice(-50);

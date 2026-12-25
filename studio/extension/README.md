@@ -327,4 +327,8 @@ Maat stesso, se l'ha installato «Configura automaticamente»: `claude plugin un
 - Con più finestre di VS Code aperte sugli stessi progetti, ognuna li controlla e manda le sue notifiche. Unioni,
   pubblicazioni e ricezioni sono bloccate fra le finestre.
 - La pubblicazione gira nella cartella del progetto, non in una copia isolata: i file non tracciati non si controllano.
+  Le pubblicazioni su DEV registrate prima della 0.18.5 non valgono per la produzione: ripubblica su DEV.
+- Una risposta a più domande si ferma se la richiesta cambia fra un tasto e l'altro: la completi nel terminale.
+- Un messaggio del pannello rimasto nel campo più di due minuti, o unito ad altro testo, conta come scritto a mano:
+  il suo punto di ripristino si segnala come mancante (e se ne salva uno tardivo).
 - Le risposte arrivano a Claude in un file per invio (`answers-<id>.md`); `answers.md` è l'ultimo invio arrivato.

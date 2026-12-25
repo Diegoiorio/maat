@@ -2,7 +2,7 @@
   "name": "maat-studio",
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
-  "version": "0.18.4",
+  "version": "0.18.5",
   "publisher": "diegoiorio",
   "license": "MIT",
   "preview": true,

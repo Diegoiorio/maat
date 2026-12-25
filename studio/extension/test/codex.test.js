@@ -147,6 +147,27 @@ test('Codex: Benvenuto e Prepara tutto con i comandi di Codex, task e revisione 
     const third = f.terminals.filter(x => x.creationOptions.name.startsWith('Maat · Esporta gli ordini in CSV')).pop();
     assert.deepStrictEqual(third.creationOptions.shellArgs.slice(0, 2), ['resume', sid]);
     assert.strictEqual(picks.length, 1, 'sessione certa: nessuna domanda');
+    // approvazione dal pannello con Codex (0.18.5): una richiesta di permesso elevato vera nel file della sessione. La
+    // risposta è un tasto solo («y»), verificato sulla richiesta di adesso; una scelta a più tasti o una richiesta
+    // vecchia non arrivano al terminale.
+    {
+      const ts = s => new Date(Date.now() - s * 1000).toISOString();
+      fs.appendFileSync(path.join(sdir, `rollout-2026-12-23T09-00-00-${sid}.jsonl`), [
+        JSON.stringify({ timestamp: ts(800), type: 'turn_context', payload: { model: 'gpt-5.5-codex', approval_policy: 'on-request' } }),
+        JSON.stringify({ timestamp: ts(60), type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'await tools.exec_command({command: "git push origin main", sandbox_permissions: "require_escalated", justification: "Posso pubblicare il ramo?"})' } }),
+      ].join('\n') + '\n');
+      await new Promise(r => setTimeout(r, 600));
+      await f.vscode._cmds['maatStudio.refresh']();
+      const ct = () => last(f).projects[0].tasks.find(x => x.id === t.id);
+      assert.strictEqual((ct().ask || {}).kind, 'perm', JSON.stringify(ct().ask));
+      const at = ct().ask.at, k = third.keys.length;
+      for (const bad of [`q:0,1@${at}`, `q:0@${at}`, `yes@${at - 5000}`]) {
+        await f.send({ type: 'action', action: 'askAnswer', project: repo, id: t.id, arg: bad });
+        assert.strictEqual(third.keys.length, k, `${bad}: nessun tasto a Codex`);
+      }
+      await f.send({ type: 'action', action: 'askAnswer', project: repo, id: t.id, arg: `yes@${at}` });
+      assert.deepStrictEqual(third.keys.slice(k), [['y', false]], 'Codex: «y», solo questa volta');
+    }
     // due sessioni nate insieme nel worktree della task nativa: si sceglie dall'elenco, e la scelta resta annotata
     nt.dispose();
     const ntWt = ntask().worktree, now = Date.now(), cx = n => `0199cccc-1111-7222-8333-00000000000${n}`;

@@ -31,6 +31,10 @@ function append(wt, obj, { rotate = true } = {}) {
   }
   S.appendMeta(f, JSON.stringify(obj) + '\n'); // niente collegamenti né hardlink (lib/studio.js)
 }
+// L'impronta di un messaggio (0.18.5): 16 caratteri di sha256 del testo con gli spazi normalizzati. Serve solo ad
+// accoppiare un invio del pannello con il messaggio che Claude Code ha davvero ricevuto; il testo non va nel registro.
+const promptHash = text => crypto.createHash('sha256').update(String(text == null ? '' : text).replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 16);
+const sessionOf = s => /^[\w-]{8,80}$/.test(String(s || '')) ? String(s) : '';
 function record(wt, rec) {
   const full = { ...rec, at: Date.now() };
   try { require('./studio').writeMeta(path.join(wt, '.maat', 'studio', 'cp-hook.json'), JSON.stringify(full)); } catch { /* niente (anche .maat collegato fuori): il pannello lo vedrà come mancante */ }
@@ -41,11 +45,12 @@ async function main() {
   const wt = process.env.MAAT_STUDIO_WT, id = process.env.MAAT_STUDIO_TASK;
   if (!wt || !/^[\w-]{1,80}$/.test(String(id || '')) || !fs.existsSync(wt)) return; // bozze («d:…») e altro: niente punto
   const pf = path.join(wt, '.maat', 'studio', 'prompt.json');
-  let label = '', prompt = 0;
-  try { prompt = fs.statSync(pf).mtimeMs; label = String(JSON.parse(fs.readFileSync(pf, 'utf8')).prompt || ''); } catch { /* senza etichetta */ }
+  let label = '', prompt = 0, sid = '';
+  try { prompt = fs.statSync(pf).mtimeMs; const j = JSON.parse(fs.readFileSync(pf, 'utf8')); label = String(j.prompt || ''); sid = sessionOf(j.session_id); } catch { /* senza etichetta */ }
   const run = crypto.randomBytes(6).toString('hex');
   const short = label.replace(/\s+/g, ' ').trim().slice(0, 120);
-  record(wt, { id: run, prompt, label: short, state: 'trying' });
+  // h e sid: quale messaggio è arrivato, e a quale sessione (lib/timeline-host.js, cover)
+  record(wt, { id: run, prompt, label: short, state: 'trying', h: promptHash(label), ...(sid ? { sid } : {}) });
   // l'aggancio ha 15 secondi: un ritorno a un punto in un'altra finestra si aspetta al più 10
   if (!process.env.MAAT_STUDIO_CP_LOCK_MS) process.env.MAAT_STUDIO_CP_LOCK_MS = '10000';
   try {
@@ -62,4 +67,4 @@ if (require.main === module) {
     .finally(() => process.exit(0));
 }
 
-module.exports = { main, record, append, logFile, LOG_MAX };
+module.exports = { main, record, append, logFile, LOG_MAX, promptHash, sessionOf };

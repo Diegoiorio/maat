@@ -1672,6 +1672,7 @@
     "Comando terminato senza errori": "Command finished without errors",
     "Il comando è terminato con codice 0 su questo commit, con la cartella rimasta com'era. Maat Studio non può verificare che il server giri davvero questa versione: controllalo.": "The command finished with code 0 on this commit, with the folder unchanged. Maat Studio can't verify that the server really runs this version: check it.",
     "in corso in un'altra finestra, da {0}": "running in another window, for {0}",
+  "registrata senza i controlli di adesso: per la produzione ripubblica su DEV": "recorded without today's checks: deploy to DEV again before production",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -225,3 +225,52 @@ test('mentre una pubblicazione gira, unione e ricezione nella cartella principal
     await A.mergeTask(x.repo, t.id); // finita la pubblicazione, l'unione va
   } finally { x.close(); }
 });
+
+// Registri delle versioni precedenti (0.18.5): fino alla 0.18.4 deploy.json non diceva con quali controlli era stato
+// scritto (prima della 0.18.3 nemmeno i file modificati). Un DEV «riuscito» di allora resta nella storia, ma non
+// autorizza la produzione: niente informazione non vuol dire controllo superato. Lo stesso per un registro incompleto.
+test('registri DEV vecchi o incompleti: restano visibili, ma la produzione chiede un DEV nuovo', async () => {
+  const x = await setup();
+  try {
+    const a = sh(x.repo, 'rev-parse', 'HEAD');
+    const f = path.join(await S.home(x.repo), 'deploy.json');
+    const prodRuns = () => x.runs().filter(r => r.startsWith('prod')).length;
+    // com'erano i registri prima della 0.18.3: commit, ora, ok
+    S.writeJson(f, { dev: { commit: a, branch: 'main', at: Date.now() - 86400000, ok: true, code: 0, ms: 1200, command: x.cmd } });
+    await x.f.send({ type: 'ready' });
+    const old = x.proj().deployed.dev;
+    assert.strictEqual(old.commit, a, 'lo storico resta consultabile');
+    assert.strictEqual(old.ok, true); assert.strictEqual(old.checked, false);
+    x.answers.push(GO_PROD); await x.deploy('prod');
+    assert.strictEqual(prodRuns(), 0, 'un DEV vecchio non autorizza la produzione');
+    assert.ok(x.f.shown.some(m => /versione precedente di Maat Studio/.test(m)), x.f.shown.join('\n'));
+    // come li scriveva la 0.18.4 (state, ma senza versione dei controlli): stessa cosa
+    S.writeJson(f, { dev: { commit: a, branch: 'main', at: Date.now(), started: Date.now() - 1000, state: 'ok', ok: true, code: 0, command: x.cmd } });
+    x.answers.push(GO_PROD); await x.deploy('prod');
+    assert.strictEqual(prodRuns(), 0);
+    // versione giusta ma incompleto o danneggiato: non vale
+    for (const bad of [
+      { v: 2, commit: a, branch: 'main', at: Date.now(), state: 'ok', ok: true, command: x.cmd }, // manca dirty
+      { v: 2, commit: a, branch: 'main', at: Date.now(), state: 'ok', ok: true, dirty: 'zero', command: x.cmd },
+      { v: 2, commit: a, at: Date.now(), state: 'ok', ok: true, dirty: 0, command: x.cmd }, // manca il ramo
+      { v: 2, commit: a, branch: 'main', at: Date.now(), state: 'boh', ok: true, dirty: 0, command: x.cmd },
+      { v: 2, commit: a, branch: 'main', state: 'ok', ok: true, dirty: 0, command: x.cmd }, // manca l'ora
+    ]) {
+      S.writeJson(f, { dev: bad });
+      x.answers.push(GO_PROD); await x.deploy('prod');
+      assert.strictEqual(prodRuns(), 0, JSON.stringify(bad));
+    }
+    fs.writeFileSync(f, '{"dev": {"commit": '); // file troncato
+    x.answers.push(GO_PROD); await x.deploy('prod');
+    assert.strictEqual(prodRuns(), 0);
+    // un DEV nuovo dello stesso commit: la produzione parte
+    x.answers.push(GO_DEV); await x.deploy('dev');
+    const d = (await x.dj()).dev;
+    assert.strictEqual(d.v, 2); assert.strictEqual(d.dirty, 0);
+    await x.f.send({ type: 'ready' });
+    assert.strictEqual(x.proj().deployed.dev.checked, true);
+    x.answers.push(GO_PROD); await x.deploy('prod');
+    assert.strictEqual(prodRuns(), 1, x.f.shown.join('\n'));
+    assert.strictEqual((await x.dj()).prod.v, 2);
+  } finally { x.close(); }
+});

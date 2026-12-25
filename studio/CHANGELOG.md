@@ -3,8 +3,45 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
-## 0.18.4
+## 0.18.5
 
+Three last fixes from an independent review of 0.18.4. No new features; still in feature freeze.
+
+### Fixed
+- **Old deploy records no longer authorize production.** Records written before this version did not say which checks
+  were applied (and before 0.18.3 they had no modified-files count, read as «clean»): a DEV deploy of the same commit
+  could let production start. Each record now carries the version of the checks (`v: 2`) and always the number of
+  modified files; production starts only from a complete DEV record of this version. Older or incomplete records stay
+  in the history (and still mark merged tasks as «in DEV»), the panel says they don't count for production, and
+  production asks to deploy that commit to DEV again. **After updating, deploy to DEV once before production.**
+- **Answers to several questions stop if the request changes halfway.** The request was checked only before the
+  first key: if the agent's request changed between keys, the remaining keys and the final Enter went to the new one
+  and the answer counted as given. Now, before every key, Maat Studio re-reads the request, the terminal and the
+  session; if one of them changed it stops, says how many keys it pressed, shows the terminal and the answer is not
+  marked as given. Single-key answers (Claude Code «1»/Esc, Codex «y»/Esc) are unchanged.
+- **A panel message that never reached Claude no longer hides a restore-point failure.** A panel send covered the
+  first hook outcome after it, whatever the message: a line left in the input (or cleared, or the terminal closed
+  before Enter) covered a different message typed by hand, whose failed restore point then had no warning, no history
+  entry and no late point. Now the send records a fingerprint of the text (16 hex characters of SHA-256, never the
+  text) and the session; the hook records the fingerprint of the message Claude Code actually received; only the same
+  message is covered. Sends without a fingerprint (older versions) cover nothing: one warning too many rather than a
+  hidden failure.
+
+### Known limits
+- A panel message that sits in the input for more than two minutes before you submit it counts as typed by hand: its
+  restore point is warned about as missing (a late one is saved).
+- A panel message merged with other text in the input before submitting (two sends, or text added by hand) is not
+  recognised as the panel's: a warning, not a hidden failure.
+- Between the last check and a key press there are still a few milliseconds.
+
+### Manual checks (real CLIs)
+- Claude Code: answer from the panel a question with two or more choices; while it runs nothing should be interrupted.
+- Claude Code: start a task in Maat mode (`/maat:change …`) and send a message from the panel: no «restore point not
+  saved» warning should appear (the hook must receive the same text the panel sent).
+- Codex: approve an elevated-permission request from the panel («y»).
+- After updating, a project already deployed to DEV: production asks for a new DEV deploy.
+
+## 0.18.4
 The `studio-v0.18.3` tag exists but was never released: on the CI runner, with no Claude Code sessions folder, the test
 helpers read the machine's real one; they now always use a temporary one. The code is the same as 0.18.3.
 

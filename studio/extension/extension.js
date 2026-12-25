@@ -154,7 +154,7 @@ async function warnOverlaps(p) {
           if (!term) { vscode.window.showInformationMessage(byEng(newer, L('La sessione di «{0}» è chiusa: riprendila per avvisare Claude.', newer.title))); return; }
           const note = `Nota da Maat Studio: anche la task «${older.title}» (ramo ${older.branch}) sta modificando ${files}. Tieni le modifiche a questi file piccole e mirate, così l'unione resta semplice.`;
           if ((await TLH.checkpointBefore(newer, 'say', note)) === false) return; // il punto del turno, prima dell'invio
-          sayLine(term, note); TLH.noteSent(newer); watchDelivery(newer.id, newer.worktree, newer.title, newer.engine || currentEngine()); // inviato dal pannello: il punto c'è già
+          sayLine(term, note); TLH.noteSent(newer, note); watchDelivery(newer.id, newer.worktree, newer.title, newer.engine || currentEngine()); // inviato dal pannello: il punto c'è già
           await S.logEvent(p.repo, { type: 'answer', task: newer.id, title: newer.title, ...LE('Avvisato: file in comune con «{0}»', older.title) });
         } else if (b2 === B_MERGES) await refresh({ select: { project: p.repo, view: 'merge' } });
       } catch (e) { vscode.window.showErrorMessage(e.message); }
@@ -361,18 +361,41 @@ function askCheck(ask, what, seen) {
   }
   return '';
 }
-async function answerAsk({ what, seen, engine, termKey, term, current, who }) {
+// L'identità di una richiesta: tipo, ora, e che cosa chiede (domande e opzioni, o il comando). Fra un tasto e l'altro di
+// una risposta a più domande non cambia (Claude Code non chiama agganci finché lo strumento non finisce): se cambia, i
+// tasti che restano andrebbero a un'altra richiesta.
+const askSig = a => a ? JSON.stringify([a.kind, String(a.at), a.questions || null, a.cmd || '', a.text || '']) : '';
+// session (facoltativo): l'id della sessione dell'agente, che deve restare lo stesso per tutta la risposta
+async function answerAsk({ what, seen, engine, termKey, term, current, who, session = () => null }) {
   const keys = askKeys(what, engine);
   if (!keys) return false;
   await refresh();
   const now = alive(termKey);
-  const why = now !== term ? 'closed' : askCheck(current(), what, seen);
+  const ask0 = current();
+  const why = now !== term ? 'closed' : askCheck(ask0, what, seen);
   if (why) {
     post({ type: 'toast', text: byEng(who, why === 'changed' ? L('La richiesta di Claude è cambiata o ha già avuto risposta: guarda quella nuova prima di rispondere.') : why === 'closed' ? L('Il terminale di questa richiesta non c\'è più: non ho premuto niente.') : L('Questa risposta non corrisponde alla richiesta che c\'è adesso nel terminale: non ho premuto niente. Rispondi nel terminale.')), ms: 7000 });
     if (now && why === 'bad') now.show();
     return false;
   }
-  for (let i = 0; i < keys.length; i++) { if (i) await new Promise(r => setTimeout(r, enterMs())); if (term.exitStatus !== undefined) return false; term.sendText(keys[i], false); }
+  const sig = askSig(ask0), sid = session();
+  for (let i = 0; i < keys.length; i++) {
+    if (i) {
+      // prima di ogni tasto dopo il primo: di nuovo dal disco, stesso terminale, stessa richiesta, stessa sessione.
+      // Altrimenti ci si ferma: nessun tasto (né la conferma finale) a una richiesta che non hai visto.
+      await new Promise(r => setTimeout(r, enterMs()));
+      await refresh();
+      const t2 = alive(termKey);
+      const stop = t2 !== term || term.exitStatus !== undefined ? 'closed' : askSig(current()) !== sig || session() !== sid ? 'changed' : '';
+      if (stop) {
+        post({ type: 'toast', text: byEng(who, stop === 'closed' ? L('Il terminale si è chiuso mentre rispondevo: ho premuto {0} tasti su {1}. La risposta non è completa.', i, keys.length) : L('La richiesta è cambiata mentre rispondevo: ho premuto {0} tasti su {1} e mi sono fermato. Completa la risposta nel terminale, guardando che cosa chiede adesso.', i, keys.length)), ms: 12000 });
+        if (t2) t2.show();
+        return false;
+      }
+    }
+    if (term.exitStatus !== undefined) return false;
+    term.sendText(keys[i], false);
+  }
   return true;
 }
 function sayLine(term, text) {
@@ -488,7 +511,7 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null } 
   try { term = openTerminal(t.id, `${t.mode === 'free' ? N.engine(id).short : 'Maat'} · ${t.title}${id !== currentEngine() ? ` (${N.engine(id).label})` : ''}`, t.worktree, [...pre, ...args], nat ? { MAAT_STUDIO_WT: t.worktree } : {}, agentExe(id), { color: TC.taskColor(t.id).ansi }); }
   catch (e) { unmark(); throw e; } // nessun terminale: nessun turno; l'errore arriva a chi ha chiamato (anche a deliverToAgent)
   // il messaggio d'avvio (titolo, o la riga di una ripresa) parte con il terminale: il suo punto è già salvato
-  if (id === 'claude' && t.worktree && (!resume || say)) TLH.noteSent({ ...t, engine: 'claude' });
+  if (id === 'claude' && t.worktree && (!resume || say)) TLH.noteSent({ ...t, engine: 'claude', sessionId: sid || t.sessionId }, resume ? say : A.claudeArgs(t)[0]);
   agentExits.delete(t.id);
   if (!resume || say) launchedAt.set(t.id, Date.now()); // per accorgersi di una sessione che non parte (startWatch)
   if (id === 'claude' && !resume && sid) await A.setSession(t.worktree || t.repo || '', t.id, sid).catch(e => out.appendLine(e.message));
@@ -2156,7 +2179,8 @@ async function doAction(m) {
       if (!d || !term) { post({ type: 'toast', text: byEng(d, L('La sessione di Claude è chiusa: riprendila dalla specifica.')) }); return refresh(); }
       const [what, seen] = String(a.arg || '').split('@');
       const cur = () => { const p2 = findProject(m.project), d2 = p2 && p2.drafts.find(x => x.id === a.id); return d2 && d2.ask; };
-      if (!await answerAsk({ what, seen, engine: draftEngine(d), termKey: 'd:' + a.id, term, current: cur, who: d })) return refresh();
+      const sess = () => { const p2 = findProject(m.project), d2 = p2 && p2.drafts.find(x => x.id === a.id); return (d2 && d2.sessionId) || null; };
+      if (!await answerAsk({ what, seen, engine: draftEngine(d), termKey: 'd:' + a.id, term, current: cur, who: d, session: sess })) return refresh();
       try { S.writeMeta(path.join(S.draftWorkDir(p.repo, d.id), '.maat', 'studio', 'ask-done.json'), JSON.stringify({ at: Date.now() })); } catch { /* il riquadro sparisce quando Claude va avanti */ }
       await S.logEvent(p.repo, { type: 'answer', draft: d.id, ...LE('Risposta nel terminale dal pannello: {0}', String(a.arg || '').slice(0, 40)) });
       return refresh();
@@ -2289,7 +2313,8 @@ async function doAction(m) {
       // niente tasti al buio — si aggiorna il pannello e lo si dice
       const [what, seen] = String(m.arg || '').split('@');
       const cur = () => (findTask(m.project, t.id).t || {}).ask;
-      if (!await answerAsk({ what, seen, engine: t.engine || currentEngine(), termKey: t.id, term, current: cur, who: t })) return refresh();
+      const sess = () => (findTask(m.project, t.id).t || {}).sessionId || null;
+      if (!await answerAsk({ what, seen, engine: t.engine || currentEngine(), termKey: t.id, term, current: cur, who: t, session: sess })) return refresh();
       try { S.writeMeta(path.join(t.worktree, '.maat', 'studio', 'ask-done.json'), JSON.stringify({ at: Date.now() })); } catch { /* il riquadro sparisce comunque quando Claude va avanti */ }
       await S.logEvent(p.repo, { type: 'answer', task: t.id, title: t.title, ...LE('Risposta nel terminale dal pannello: {0}', String(m.arg || '').slice(0, 40)) });
       return refresh();
@@ -2380,7 +2405,7 @@ async function doAction(m) {
       if (!alive(t.id)) { await launchClaude(t, { resume: true, say: ask, settle: x => { if (x) { mark(); watchDelivery(t.id, t.worktree, t.title, eng); safeRefresh(); } } }); return refresh(); }
       const term = alive(t.id);
       if ((await TLH.checkpointBefore(t, 'say', '/maat:review')) === false) return refresh();
-      mark(); sayLine(term, ask); TLH.noteSent(t); watchDelivery(t.id, t.worktree, t.title, eng);
+      mark(); sayLine(term, ask); TLH.noteSent(t, ask); watchDelivery(t.id, t.worktree, t.title, eng);
       return refresh();
     }
     case 'markDone': A.writeStatus(t.worktree, { step: 'done', state: 'done', note: 'Segnata fatta a mano' }); return refresh({ simulate: true });
@@ -3035,6 +3060,10 @@ function deployBlock(env, tree, dj, liveHere = false) {
   if (dev.state === 'running') return L('Su DEV c\'è una pubblicazione in corso: aspetta che finisca e controllala, poi la produzione.');
   if (dev.commit !== tree.head) return L('In DEV c\'è il commit {0}, non {1} (quello di adesso): prima pubblica questo su DEV e controllalo, poi in produzione.', dev.commit.slice(0, 8), short);
   if (dev.state !== 'ok') return L('L\'ultima pubblicazione su DEV di questo commit {0}: non so che cosa c\'è su DEV. Ripubblicalo su DEV e controllalo, poi la produzione.', deployStateText(dev));
+  // un DEV registrato senza i controlli di adesso (versione precedente) o con la voce incompleta non prova niente
+  if (!dev.checked) return dev.legacy
+    ? L('Questo commit è andato su DEV con una versione precedente di Maat Studio, che non registrava se la cartella era pulita né se è rimasta ferma mentre il comando girava: non so che cosa c\'è su DEV. Ripubblicalo su DEV, poi la produzione.')
+    : L('La registrazione della pubblicazione su DEV è incompleta o danneggiata: non so che cosa c\'è su DEV. Ripubblicalo su DEV, poi la produzione.');
   if (dev.dirty) return L('Questo commit è andato su DEV con {0} file modificati non in un commit: su DEV c\'è un codice diverso dal commit. Ripubblicalo su DEV da una cartella pulita, poi la produzione.', dev.dirty);
   return '';
 }
@@ -3090,7 +3119,7 @@ async function deployRun(repo, env) {
     // la voce «in corso» va scritta prima di partire: se la finestra si chiude a metà, resta «interrotta», mai l'esito
     // di prima (per DEV, una produzione autorizzata da un DEV che intanto è stato sovrascritto a metà)
     const started = Date.now();
-    try { S.updateJson(djPath, {}, dj => { dj[env] = { commit: head, branch, at: started, state: 'running', pid: process.pid, command: cmd, ...(now.dirty.length ? { dirty: now.dirty.length } : {}) }; return dj; }); } catch (e) {
+    try { S.updateJson(djPath, {}, dj => { dj[env] = { v: S.DEPLOY_V, commit: head, branch, at: started, state: 'running', pid: process.pid, command: cmd, dirty: now.dirty.length }; return dj; }); } catch (e) {
       return stop(L('Non riesco a registrare la pubblicazione ({0}): non parto, perché poi non saprei dire che cosa è stato pubblicato.', e.message));
     }
     deployLive.set(p.repo, { env, at: started, tail: '' });
@@ -3105,7 +3134,7 @@ async function deployRun(repo, env) {
     const after = await deployTree(dir);
     const moved = !sameTree(now, after);
     const state = r.timedOut ? 'uncertain' : !r.ok ? 'failed' : moved ? 'uncertain' : 'ok';
-    rec = { commit: head, branch, at: Date.now(), started, state, ok: state === 'ok', code: r.code, ms: r.ms, command: cmd, tail: String(r.tail || '').slice(-4000), ...(r.timedOut ? { timedOut: true } : {}), ...(now.dirty.length ? { dirty: now.dirty.length } : {}), ...(moved && !r.timedOut ? { why: treeChange(now, after) } : {}) };
+    rec = { v: S.DEPLOY_V, commit: head, branch, at: Date.now(), started, state, ok: state === 'ok', code: r.code, ms: r.ms, command: cmd, tail: String(r.tail || '').slice(-4000), ...(r.timedOut ? { timedOut: true } : {}), dirty: now.dirty.length, ...(moved && !r.timedOut ? { why: treeChange(now, after) } : {}) };
     // l'esito si scrive comunque: una voce rimasta «in corso» con il pid di questa finestra bloccherebbe le prossime
     try { S.updateJson(djPath, {}, dj => { dj[env] = rec; return dj; }); } catch (e) {
       try { const dj = S.readJson(djPath, {}) || {}; dj[env] = rec; S.writeJson(djPath, dj); } catch (e2) { out.appendLine(L('Esito della pubblicazione non registrato: {0}', e2.message)); }
@@ -3370,7 +3399,7 @@ function deliverToAgent(t, line, { answers = false } = {}) {
         if ((await TLH.checkpointBefore(t, 'say', line)) === false) { end(null); return; } // il punto del turno, prima dell'invio; «Annulla»: non parte
         const term = alive(t.id);
         if (!term) { end(null); return; } // chiuso nel frattempo
-        term.show(); sayLine(term, line); TLH.noteSent(t); watchDelivery(t.id, t.worktree, t.title, t.engine || currentEngine()); end('terminal');
+        term.show(); sayLine(term, line); TLH.noteSent(t, line); watchDelivery(t.id, t.worktree, t.title, t.engine || currentEngine()); end('terminal');
         return;
       }
       if ((t.engine || 'claude') === 'claude' && claudeSessionGone(t)) {

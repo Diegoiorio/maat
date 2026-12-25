@@ -37,13 +37,15 @@ function host() {
   return { h, posted, lines, warned };
 }
 const pf = wt => path.join(wt, '.maat', 'studio', 'prompt.json');
-// quello che fa l'aggancio UserPromptSubmit per un messaggio: prompt.json, poi l'esito (una o più righe con lo stesso id)
+// quello che fa l'aggancio UserPromptSubmit per un messaggio: prompt.json, poi l'esito (una o più righe con lo stesso id).
+// Come lib/cp-hook.js main: la riga «trying» porta l'impronta del testo ricevuto (h) e la sessione (sid), se c'è.
 let seq = 0;
 function message(wt, text, ...states) {
-  put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: text }));
+  const sid = states.length && typeof states[states.length - 1] === 'object' && states[states.length - 1].sid !== undefined ? states.pop().sid : '';
+  put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: text, ...(sid ? { session_id: sid } : {}) }));
   const m = Date.now() + (++seq); fs.utimesSync(pf(wt), m / 1000, m / 1000);
   const prompt = fs.statSync(pf(wt)).mtimeMs, id = `r${seq}`;
-  for (const s of states) CPH.record(wt, { id, prompt, label: text, ...(typeof s === 'string' ? { state: s } : s) });
+  for (const s of states) CPH.record(wt, { id, prompt, label: text, ...(typeof s === 'string' ? { state: s } : s), ...(s === 'trying' ? { h: CPH.promptHash(text), ...(sid ? { sid } : {}) } : {}) });
   return { id, prompt };
 }
 const lates = async (wt, t) => (await CP.list(wt, t.id)).filter(c => c.reason === 'late');
@@ -53,7 +55,7 @@ test('il caso riprodotto: messaggio dal pannello, poi entro 30 s uno nel termina
   const H = host();
   // il pannello: il punto prima del turno, l'invio, l'aggancio di quel messaggio che riesce
   await H.h.checkpointBefore(t, 'say', 'Aggiungi il coupon');
-  H.h.noteSent(t);
+  H.h.noteSent(t, 'Aggiungi il coupon');
   message(wt, 'Aggiungi il coupon', 'trying', { state: 'same', n: 1 });
   await H.h.promptCheckpoints(p);
   assert.strictEqual(H.warned().length, 0);
@@ -77,7 +79,7 @@ test('messaggio del pannello con l\'aggancio fallito: il suo punto c\'è, niente
   const { wt, t, p } = await setup();
   const H = host();
   await H.h.checkpointBefore(t, 'say', 'Aggiungi il coupon');
-  H.h.noteSent(t);
+  H.h.noteSent(t, 'Aggiungi il coupon');
   message(wt, 'Aggiungi il coupon', 'trying', { state: 'failed', error: 'tempo' });
   await H.h.promptCheckpoints(p);
   assert.strictEqual(H.warned().length, 0);
@@ -105,7 +107,7 @@ test('un invio del pannello copre un solo esito: il messaggio a mano che segue s
   const { wt, t, p } = await setup();
   const H = host();
   await H.h.checkpointBefore(t, 'say', 'uno');
-  H.h.noteSent(t);
+  H.h.noteSent(t, 'uno');
   message(wt, 'uno', 'trying', { state: 'failed', error: 'a' }); // coperto dal pannello
   message(wt, 'due', 'trying', { state: 'failed', error: 'b' }); // a mano: non coperto
   await H.h.promptCheckpoints(p);
@@ -173,10 +175,12 @@ test('VS Code riaperto: le cose vecchie e quelle già dette non si ripetono, una
 test('Codex: nessun invio annotato (non ha l\'aggancio del messaggio)', async () => {
   const { wt, t } = await setup();
   const H = host();
-  H.h.noteSent({ ...t, engine: 'codex' });
+  H.h.noteSent({ ...t, engine: 'codex' }, 'ciao');
   assert.ok(!fs.existsSync(CPH.logFile(wt)));
-  H.h.noteSent(t);
-  assert.match(fs.readFileSync(CPH.logFile(wt), 'utf8'), /"said":true/);
+  H.h.noteSent(t, 'Un testo riservato');
+  const log = fs.readFileSync(CPH.logFile(wt), 'utf8');
+  assert.match(log, /"said":true/);
+  assert.ok(!/riservato/.test(log), 'del messaggio solo l\'impronta, mai il testo');
 });
 
 // Rotazione del registro (0.18.4): oltre LOG_MAX cp-hook.jsonl passa a cp-hook.jsonl.old e ricomincia. Prima il lettore
@@ -234,9 +238,97 @@ test('esito arrivato dopo il «tempo scaduto»: non si prende la copertura del m
   assert.strictEqual(H.warned().length, 1, 'tempo scaduto: detto');
   // poi un messaggio dal pannello (il suo punto c'è) e, in ritardo, l'esito del messaggio lento
   await H.h.checkpointBefore(t, 'say', 'Dal pannello');
-  H.h.noteSent(t);
+  H.h.noteSent(t, 'Dal pannello');
   CPH.append(wt, { id: 'lento', prompt, label: 'Lento', state: 'created', n: 9, at: Date.now() });
   message(wt, 'Dal pannello', 'trying', { state: 'failed', error: 'lucchetto' });
   await H.h.promptCheckpoints(p);
   assert.strictEqual(H.warned().length, 1, 'il messaggio del pannello resta coperto: nessun falso avviso ' + JSON.stringify(H.warned()));
+});
+
+// Invii del pannello mai arrivati (0.18.5). Prima un invio copriva il primo esito dell'aggancio che lo seguiva, qualunque
+// fosse il messaggio: una riga rimasta nel campo (o cancellata, o il terminale chiuso prima dell'Invio) copriva il
+// messaggio diverso scritto poi a mano, e il suo punto fallito spariva — nessun avviso, nessuna riga nella cronologia,
+// nessun punto tardivo. Ora l'invio copre solo il messaggio con la stessa impronta del testo e la stessa sessione.
+test('invio del pannello rimasto nel campo o annullato, poi un messaggio a mano con il punto fallito: avviso e punto tardivo', async () => {
+  const { wt, t, p, repo } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  // il pannello salva il punto e scrive la riga, ma Claude non la riceve (resta nel campo, o l'utente la cancella)
+  await H.h.checkpointBefore(t, 'say', 'Aggiungi il coupon');
+  H.h.noteSent(t, 'Aggiungi il coupon');
+  // l'utente scrive a mano un'altra cosa; l'aggancio del suo punto fallisce
+  put(wt, 'a.js', 'cambiato a mano\n');
+  message(wt, 'Lascia stare, correggi il totale', 'trying', { state: 'failed', error: 'disco pieno' });
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 1, 'il fallimento non è coperto dall\'invio che non è arrivato');
+  assert.match(H.warned()[0].text, /disco pieno/);
+  assert.strictEqual((await lates(wt, t)).length, 1, 'il punto tardivo');
+  const ev = await require('../lib/studio').readEvents(repo);
+  assert.ok(ev.some(e => e.type === 'checkpoint'), 'nella cronologia');
+  // il terminale chiuso prima dell'Invio: l'invio è annotato, nessun aggancio arriva; il messaggio a mano dopo si valuta da sé
+  H.h.noteSent(t, 'Poi aggiorna i test');
+  message(wt, 'aggiorna i test', 'trying', { state: 'failed', error: 'secondo' });
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 2);
+});
+
+test('messaggi uguali di fila dal pannello: uno per esito; un terzo uguale scritto a mano si valuta da sé', async () => {
+  const { wt, t, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  H.h.noteSent(t, 'continua'); H.h.noteSent(t, '  continua \n'); // gli spazi non contano
+  message(wt, 'continua', 'trying', { state: 'failed', error: 'a' });
+  message(wt, 'continua', 'trying', { state: 'failed', error: 'b' });
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 0, 'ricevuti davvero, i loro punti c\'erano: nessun avviso');
+  assert.strictEqual(H.lines.filter(l => /veniva dal pannello/.test(l)).length, 2);
+  message(wt, 'continua', 'trying', { state: 'failed', error: 'c' });
+  await H.h.promptCheckpoints(p);
+  assert.deepStrictEqual(H.warned().map(m => /\(c\)/.test(m.text)), [true], 'un solo avviso, per il terzo');
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 1, 'niente doppioni ai giri dopo');
+});
+
+test('correlazione: sessione diversa, invio senza impronta (versione di prima), aggancio che non risponde', async () => {
+  const { wt, t, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  // stesso testo, ma l'invio era per un'altra sessione: non è lo stesso messaggio
+  H.h.noteSent({ ...t, sessionId: 'sessione-aaaa-1111' }, 'rifai la build');
+  message(wt, 'rifai la build', 'trying', { state: 'failed', error: 'x1' }, { sid: 'sessione-bbbb-2222' });
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 1);
+  // stessa sessione: coperto
+  H.h.noteSent({ ...t, sessionId: 'sessione-bbbb-2222' }, 'rifai la build');
+  message(wt, 'rifai la build', 'trying', { state: 'failed', error: 'x2' }, { sid: 'sessione-bbbb-2222' });
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 1);
+  // un invio annotato da una versione di prima (senza impronta) non copre niente: meglio un avviso in più
+  CPH.append(wt, { said: true, at: Date.now(), pid: process.pid });
+  message(wt, 'qualcosa', 'trying', { state: 'failed', error: 'x3' });
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 2);
+  // l'aggancio non risponde (prompt.json senza esito): coperto solo se è il messaggio inviato dal pannello
+  // (l'invio annotato come lo scrive noteSent, ma 26 s fa: prima del messaggio, come nella realtà)
+  CPH.append(wt, { said: true, at: Date.now() - 26000, pid: process.pid, h: CPH.promptHash('messaggio senza esito') });
+  put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: 'messaggio senza esito' }));
+  let old = (Date.now() - 25000) / 1000; fs.utimesSync(pf(wt), old, old);
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 2, 'il messaggio del pannello: coperto');
+  put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: 'un altro, a mano' }));
+  old = (Date.now() - 24000) / 1000; fs.utimesSync(pf(wt), old, old);
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 3, 'uno diverso: avviso');
+  assert.match(H.warned()[2].text, /non ha risposto/);
+});
+
+test('aggancio vero (lib/cp-hook.js): impronta del testo ricevuto e sessione nella riga «trying»', async () => {
+  const { wt, t } = await setup();
+  put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: 'Un segreto: 1234', session_id: 'sessione-cccc-3333' }));
+  execFileSync(process.execPath, [path.join(__dirname, '..', 'lib', 'cp-hook.js')], { env: { ...process.env, MAAT_STUDIO_WT: wt, MAAT_STUDIO_TASK: t.id } });
+  const rows = fs.readFileSync(CPH.logFile(wt), 'utf8').trim().split('\n').map(JSON.parse);
+  const tr = rows.find(r => r.state === 'trying');
+  assert.strictEqual(tr.h, CPH.promptHash('Un segreto: 1234'));
+  assert.strictEqual(tr.sid, 'sessione-cccc-3333');
+  assert.ok(rows.some(r => r.state === 'created' || r.state === 'same'), JSON.stringify(rows));
 });

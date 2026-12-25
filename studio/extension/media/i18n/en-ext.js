@@ -765,6 +765,10 @@
     "Ripresa di «{0}» non riuscita: {1}": "Resuming “{0}” failed: {1}",
     "Con un errore: {0} (dettagli in Output › Maat Studio).": "With an error: {0} (details in Output › Maat Studio).",
   "Esito della pubblicazione non registrato: {0}": "Deploy outcome not recorded: {0}",
+  "Questo commit è andato su DEV con una versione precedente di Maat Studio, che non registrava se la cartella era pulita né se è rimasta ferma mentre il comando girava: non so che cosa c'è su DEV. Ripubblicalo su DEV, poi la produzione.": "This commit went to DEV with an earlier version of Maat Studio, which did not record whether the folder was clean or stayed still while the command ran: I don't know what is on DEV. Deploy it to DEV again, then to production.",
+  "La registrazione della pubblicazione su DEV è incompleta o danneggiata: non so che cosa c'è su DEV. Ripubblicalo su DEV, poi la produzione.": "The record of the DEV deploy is incomplete or damaged: I don't know what is on DEV. Deploy it to DEV again, then to production.",
+  "Il terminale si è chiuso mentre rispondevo: ho premuto {0} tasti su {1}. La risposta non è completa.": "The terminal closed while I was answering: I pressed {0} of {1} keys. The answer is not complete.",
+  "La richiesta è cambiata mentre rispondevo: ho premuto {0} tasti su {1} e mi sono fermato. Completa la risposta nel terminale, guardando che cosa chiede adesso.": "The request changed while I was answering: I pressed {0} of {1} keys and stopped. Finish the answer in the terminal, looking at what it asks now.",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

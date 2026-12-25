@@ -120,7 +120,9 @@ saving a point of the current state, so going back can itself be undone.
 
 - One window at a time per project is the tested case; with several windows each one checks and notifies.
   Merges, publishing and pulls are locked across windows.
-- Publishing runs in the project folder (not in an isolated copy): untracked files are not checked.
+- Publishing runs in the project folder (not in an isolated copy): untracked files are not checked. DEV records
+  written before 0.18.5 do not count for production: deploy to DEV again.
+- An answer to several questions stops if the request changes between keys: finish it in the terminal.
 - The panel shows tokens, not money.
 - Codex support is beta (see above for the restore-point limit).
 - The day view is rebuilt from status changes seen while the panel was running.

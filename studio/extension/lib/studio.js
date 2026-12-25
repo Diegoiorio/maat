@@ -558,6 +558,12 @@ const wrongArtifacts = run => Array.isArray(run.artifacts) && run.artifacts.some
 //   failed       il comando è terminato con un errore
 //   uncertain    terminato, ma non si sa che cosa è arrivato: fermato per tempo, o la cartella è cambiata mentre girava
 // Le voci delle versioni precedenti (senza state): ok o failed come prima, quelle fermate per tempo incerte.
+// v (DEPLOY_V): con quali controlli è stata scritta. 2 = dalla 0.18.5: commit confermato e ricontrollato sotto il
+// lucchetto, cartella ferma mentre il comando girava, dirty sempre scritto (anche 0). checked dice se la voce ha tutto
+// questo, completo e ben formato: solo allora un DEV «ok» autorizza la produzione. Le voci di prima (senza v, o con v
+// più basso) e quelle incomplete restano nella storia, ma checked è falso: informazione mancante non è un controllo
+// superato. Non si guarda la data.
+const DEPLOY_V = 2;
 const DEPLOY_STATES = ['running', 'interrupted', 'ok', 'failed', 'uncertain'];
 const DEPLOY_RUN_MAX_MS = 2 * 60 * 60 * 1000; // il comando si ferma dopo un'ora: oltre due, «in corso» è un resto
 function deployRecord(d) {
@@ -568,11 +574,14 @@ function deployRecord(d) {
     commit: d.commit, branch: typeof d.branch === 'string' ? d.branch : '', at: Number(d.at) || 0, state, ok: state === 'ok',
     code: d.code == null ? null : d.code, ms: Number(d.ms) || 0, command: String(d.command || ''), tail: String(d.tail || ''),
     timedOut: !!d.timedOut, dirty: Number(d.dirty) || 0, why: typeof d.why === 'string' ? d.why : '', mine: state === 'running' && Number(d.pid) === process.pid,
+    legacy: !(Number(d.v) >= DEPLOY_V),
+    checked: Number(d.v) >= DEPLOY_V && /^[0-9a-f]{40}$/.test(d.commit) && typeof d.branch === 'string' && d.branch !== ''
+      && DEPLOY_STATES.includes(d.state) && Number.isInteger(d.dirty) && d.dirty >= 0 && Number(d.at) > 0,
   };
 }
 
 module.exports = {
-  isTestArtifact, deployRecord,
+  isTestArtifact, deployRecord, DEPLOY_V,
   withFileLock, updateJson, pidAlive,
   compareRel, compareFile, compareHooksDir, comparePrompt, readCompare,
   home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testState, combinedKey, suiteKey, suitesKey, configOk, testRuns, saveTestRun,
