@@ -41,13 +41,14 @@ function fakeVscode(repo, answers) {
     from: o => o,
   };
   // Una risposta può essere { match, reply }: vale solo per la domanda che corrisponde, e le altre (per esempio una notifica
-  // arrivata prima su una macchina lenta) non la consumano.
+  // arrivata prima su una macchina lenta) non la consumano. reply può essere una funzione: gira mentre la domanda è aperta
+  // (per simulare che cosa cambia mentre l'utente decide) e ne restituisce la risposta.
   const ask = async (msg, o, ...rest) => {
     shown.push(msg);
     buttons.push({ msg, items: [o, ...rest].filter(x => typeof x === 'string') });
     if (o && typeof o === 'object' && o.detail) shown.push('DETTAGLIO ' + o.detail);
     const a = answers[0];
-    if (a && typeof a === 'object' && a.match instanceof RegExp) { if (!a.match.test(msg)) return undefined; answers.shift(); return a.reply; }
+    if (a && typeof a === 'object' && a.match instanceof RegExp) { if (!a.match.test(msg)) return undefined; answers.shift(); const r = a.reply; return typeof r === 'function' ? r(msg, o) : r; }
     return answers.shift();
   };
   // Documenti ed editor di testo, quanto basta: un documento senza nome con il suo testo, gli editor visibili.

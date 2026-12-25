@@ -101,8 +101,8 @@ test('git senza limite esplicito: vale quello predefinito; fermato, lo dice con 
     const t0 = Date.now();
     await assert.rejects(G2.git(dir, ['hash-object', '--stdin']), e => e.timedOut === true && /git hash-object non ha risposto in 1 minuti.*firma del commit \(GPG\).*nel terminale/.test(e.message));
     assert.ok(Date.now() - t0 < 10000);
-    // nessun prompt su un terminale che non c'è
-    assert.strictEqual(await G2.out(dir, ['-c', 'alias.tp=!printenv GIT_TERMINAL_PROMPT', 'tp']), '0');
+    // nessun prompt su un terminale che non c'è (limite esplicito: con la macchina carica 400 ms non bastano a un alias)
+    assert.strictEqual(await G2.out(dir, ['-c', 'alias.tp=!printenv GIT_TERMINAL_PROMPT', 'tp'], { timeout: 30000 }), '0');
   } finally {
     if (old === undefined) delete process.env.MAAT_STUDIO_GIT_MS; else process.env.MAAT_STUDIO_GIT_MS = old;
     delete require.cache[require.resolve('../lib/git')];

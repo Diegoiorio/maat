@@ -109,10 +109,18 @@ saving a point of the current state, so going back can itself be undone.
   otherwise the browser's online service, Google for Chrome and Microsoft for Edge; or OpenAI with your own API key,
   stored in VS Code's secret storage).
 - It reads the agents' local transcripts (`~/.claude/projects`, `~/.codex/sessions`) without changing them.
+- Its own files inside your projects (`.maat/`, `maat-studio/` in the Git folder) are never written, deleted or read
+  for the agent through a symbolic link, a junction or a hard link: a repository may contain them. A link swapped in
+  the milliseconds between the check and the write is the remaining limit.
+- An answer from the panel to a permission prompt is sent only after re-reading the current request; «Yes» always
+  means «this time only». Publishing to production asks for an explicit confirmation and runs only the commit that was
+  confirmed, already published to DEV; Maat Studio cannot verify what the server actually runs.
 
 ## Known limits
 
 - One window at a time per project is the tested case; with several windows each one checks and notifies.
+  Merges, publishing and pulls are locked across windows.
+- Publishing runs in the project folder (not in an isolated copy): untracked files are not checked.
 - The panel shows tokens, not money.
 - Codex support is beta (see above for the restore-point limit).
 - The day view is rebuilt from status changes seen while the panel was running.

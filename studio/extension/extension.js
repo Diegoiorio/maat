@@ -344,6 +344,37 @@ function askKeys(arg, engine = 'claude') {
   const k = q[1].split(',').map(n => String(Number(n) + 1));
   return k.length > 1 ? [...k, '\r'] : k;
 }
+// Una risposta a una richiesta del terminale (permesso, domande a scelta, piano) parte solo dopo averla verificata su
+// quello che c'è ADESSO: prima si aggiorna lo stato dal disco (il pannello può avere qualche secondo, e intanto Claude può
+// aver fatto un'altra richiesta, a cui i tasti arriverebbero), poi si controlla che la richiesta sia la stessa che
+// vedevi (stessa ora), che il terminale sia lo stesso e che i tasti siano adatti a lei: scelte dentro le opzioni, nessuna
+// scelta multipla (si fa nel terminale), «Sì» solo a un permesso o a un piano. Mai un'approvazione più larga di quella
+// mostrata: «Sì» è il tasto 1 («Yes», solo questa volta), mai «non chiedere più». Se non torna: nessun tasto, lo si dice
+// e si mostra il terminale. Limite: fra la verifica e i tasti resta una finestra di millisecondi.
+function askCheck(ask, what, seen) {
+  if (!ask || String(ask.at) !== String(seen || '')) return 'changed';
+  if (what === 'yes' && !['perm', 'plan'].includes(ask.kind)) return 'bad';
+  const q = /^q:(.+)$/.exec(what);
+  if (q) {
+    const qs = Array.isArray(ask.questions) ? ask.questions : [], idx = q[1].split(',').map(Number);
+    if (ask.kind !== 'question' || idx.length !== qs.length || qs.some((x, i) => x.multi || !Array.isArray(x.options) || !(idx[i] < x.options.length))) return 'bad';
+  }
+  return '';
+}
+async function answerAsk({ what, seen, engine, termKey, term, current, who }) {
+  const keys = askKeys(what, engine);
+  if (!keys) return false;
+  await refresh();
+  const now = alive(termKey);
+  const why = now !== term ? 'closed' : askCheck(current(), what, seen);
+  if (why) {
+    post({ type: 'toast', text: byEng(who, why === 'changed' ? L('La richiesta di Claude è cambiata o ha già avuto risposta: guarda quella nuova prima di rispondere.') : why === 'closed' ? L('Il terminale di questa richiesta non c\'è più: non ho premuto niente.') : L('Questa risposta non corrisponde alla richiesta che c\'è adesso nel terminale: non ho premuto niente. Rispondi nel terminale.')), ms: 7000 });
+    if (now && why === 'bad') now.show();
+    return false;
+  }
+  for (let i = 0; i < keys.length; i++) { if (i) await new Promise(r => setTimeout(r, enterMs())); if (term.exitStatus !== undefined) return false; term.sendText(keys[i], false); }
+  return true;
+}
 function sayLine(term, text) {
   term.sendText(text, false);
   setTimeout(() => { if (term.exitStatus === undefined) term.sendText('\r', false); }, enterMs());
@@ -535,29 +566,47 @@ function nativeHooks({ native = true } = {}) {
   let shell, cmd, notify;
   if (process.platform === 'win32') {
     const ps1 = path.join(dir, `stato-${ver}.ps1`);
+    // Al riparo dai collegamenti (come lib/studio.js, guardMeta): .maat e .maat/studio devono essere cartelle vere
+    // (niente junction né collegamenti, anche rotti), il file finale né collegamento né cartella; il temporaneo ha un
+    // nome casuale e nasce nuovo (CreateNew: mai attraverso qualcosa che c'è già), poi rename. Un percorso non sicuro:
+    // niente scritto, una riga su stderr, l'agente prosegue (exit 0). Limite: fra controllo e uso resta una finestra
+    // minima (TOCTOU), per questo il controllo si ripete dopo New-Item e prima del rename.
     writeAtomic(ps1, [
       'param([string]$state, [string]$how)',
       '$wt = $env:MAAT_STUDIO_WT; if (-not $wt) { exit 0 }',
+      'function Test-MaatLink($p) { try { return [bool]([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::ReparsePoint) } catch { return $false } }',
+      'function Stop-MaatUnsafe($p) { [Console]::Error.WriteLine("Maat Studio: non scrivo in " + $p + " (collegamento, junction o percorso non sicuro)"); exit 0 }',
+      'function Assert-MaatDir($p) { if ((Test-MaatLink $p) -or [System.IO.File]::Exists($p)) { Stop-MaatUnsafe $p } }',
+      'function Write-MaatFile($g, $text) {',
+      '  if ((Test-MaatLink $g) -or [System.IO.Directory]::Exists($g)) { Stop-MaatUnsafe $g }',
+      '  $t = $g + "." + [System.IO.Path]::GetRandomFileName() + ".tmp"; $b = (New-Object System.Text.UTF8Encoding($false)).GetBytes($text)',
+      '  $fs = New-Object System.IO.FileStream($t, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write); try { $fs.Write($b, 0, $b.Length) } finally { $fs.Close() }',
+      '  if ((Test-MaatLink $g) -or [System.IO.Directory]::Exists($g)) { Remove-Item -LiteralPath $t -Force; Stop-MaatUnsafe $g }',
+      '  Move-Item -LiteralPath $t -Destination $g -Force',
+      '}',
+      '$m = Join-Path $wt ".maat"; Assert-MaatDir $m',
       'if ($state -eq "session" -or $state -eq "activity" -or $state -eq "prompt" -or $state -eq "ask") {',
       // l'evento arriva in UTF-8: si leggono i byte (Console.In userebbe la codifica della console, 850 o 1252)
-      '  $ms = New-Object System.IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($ms); $raw = (New-Object System.Text.UTF8Encoding($false)).GetString($ms.ToArray()); $s = Join-Path (Join-Path $wt ".maat") "studio"; New-Item -ItemType Directory -Force -Path $s | Out-Null',
+      '  $ms = New-Object System.IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($ms); $raw = (New-Object System.Text.UTF8Encoding($false)).GetString($ms.ToArray())',
+      '  $s = Join-Path $m "studio"; Assert-MaatDir $s; New-Item -ItemType Directory -Force -Path $s | Out-Null; Assert-MaatDir $m; Assert-MaatDir $s',
       '  if ($state -eq "session" -or $state -eq "prompt" -or $state -eq "ask") { $o = $raw; $g = Join-Path $s ($state + ".json") }',
       '  else { $tool = ""; try { $tool = [string](($raw | ConvertFrom-Json).tool_name) } catch {}; $o = \'{"at":\' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + \',"tool":"\' + ($tool -replace "[^\\w.:-]", "") + \'"}\'; $g = Join-Path $s "activity.json" }',
-      '  [System.IO.File]::WriteAllText($g + ".tmp", $o, (New-Object System.Text.UTF8Encoding($false))); Move-Item -LiteralPath ($g + ".tmp") -Destination $g -Force',
+      '  Write-MaatFile $g $o',
       // il punto di ripristino del messaggio, prima che Claude lo legga (lib/cp-hook.js, con il programma di VS Code come node).
       // Sempre come file di script: con ELECTRON_RUN_AS_NODE=1 Code.exe esegue un file, ma «-e codice» esce con 1.
       `  if ($state -eq "prompt") { $env:ELECTRON_RUN_AS_NODE = "1"; try { & ${psq(process.execPath)} ${psq(CP_HOOK)} *> $null } catch {} }`,
-      // all'avvio (non alla ripresa) la nota sulle domande, se la task la ha: Claude Code aggiunge l'uscita al contesto
-      '  $q = Join-Path $s "questions-note.md"; if ($state -eq "session" -and $raw -notmatch \'"source"\\s*:\\s*"resume"\' -and (Test-Path -LiteralPath $q)) { $b = [System.IO.File]::ReadAllBytes($q); $w = [Console]::OpenStandardOutput(); $w.Write($b, 0, $b.Length); $w.Flush() }',
+      // all'avvio (non alla ripresa) la nota sulle domande, se la task la ha: Claude Code aggiunge l'uscita al contesto.
+      // Mai attraverso un collegamento: porterebbe nel contesto dell'agente un file qualunque (una chiave, un segreto).
+      '  $q = Join-Path $s "questions-note.md"; if ($state -eq "session" -and $raw -notmatch \'"source"\\s*:\\s*"resume"\' -and [System.IO.File]::Exists($q) -and -not (Test-MaatLink $q)) { $b = [System.IO.File]::ReadAllBytes($q); $w = [Console]::OpenStandardOutput(); $w.Write($b, 0, $b.Length); $w.Flush() }',
       '  exit 0',
       '}',
       'if ($how -eq "hook") { $null = [Console]::In.ReadToEnd() }',
-      '$d = Join-Path $wt ".maat"; $f = Join-Path $d "status.json"',
-      'if ($state -eq "waiting" -and (Test-Path -LiteralPath $f) -and ((Get-Content -Raw -LiteralPath $f) -match \'"state":\\s*"done"\')) { exit 0 }',
-      'New-Item -ItemType Directory -Force -Path $d | Out-Null',
+      '$f = Join-Path $m "status.json"',
+      'if ($state -eq "waiting" -and [System.IO.File]::Exists($f) -and -not (Test-MaatLink $f) -and ((Get-Content -Raw -LiteralPath $f) -match \'"state":\\s*"done"\')) { exit 0 }',
+      'New-Item -ItemType Directory -Force -Path $m | Out-Null; Assert-MaatDir $m',
       `$note = if ($state -eq "waiting") { "${NATIVE_WAIT}" } else { "Al lavoro" }`,
       '$j = \'{"step":"code","state":"\' + $state + \'","note":"\' + $note + \'","native":true,"updated":"\' + (Get-Date).ToUniversalTime().ToString("o") + \'"}\'',
-      '[System.IO.File]::WriteAllText($f + ".tmp", $j, (New-Object System.Text.UTF8Encoding($false))); Move-Item -LiteralPath ($f + ".tmp") -Destination $f -Force',
+      'Write-MaatFile $f $j',
       '',
     ].join('\r\n'));
     shell = 'powershell';
@@ -565,25 +614,35 @@ function nativeHooks({ native = true } = {}) {
     notify = ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1, 'waiting'];
   } else {
     const sh = path.join(dir, `stato-${ver}.sh`);
+    // Al riparo dai collegamenti, come la versione PowerShell: .maat e .maat/studio cartelle vere (né collegamenti, anche
+    // rotti), il file finale né collegamento né cartella (mv vi metterebbe dentro il file); il temporaneo nasce con mktemp
+    // (nome casuale, O_EXCL: mai attraverso qualcosa che c'è già), poi mv. Un hardlink sul file finale non tocca l'altro
+    // file: mv sostituisce la voce, non riscrive il contenuto. Percorso non sicuro: niente scritto, stderr, exit 0.
     writeAtomic(sh, [
       '#!/bin/sh',
       '[ -n "$MAAT_STUDIO_WT" ] || exit 0',
+      'no() { echo "Maat Studio: non scrivo in $1 (collegamento o percorso non sicuro)" >&2; exit 0; }',
+      'dirok() { if [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; then no "$1"; fi; }',
+      'put() { if [ -L "$1" ] || [ -d "$1" ]; then no "$1"; fi; tf=$(mktemp "$1.XXXXXX") || exit 0',
+      '  if cat > "$tf" && [ ! -L "$1" ] && [ ! -d "$1" ]; then mv -f "$tf" "$1"; else rm -f "$tf"; no "$1"; fi; }',
+      'm="$MAAT_STUDIO_WT/.maat"; dirok "$m"',
       'if [ "$1" = session ] || [ "$1" = activity ] || [ "$1" = prompt ] || [ "$1" = ask ]; then',
-      '  s="$MAAT_STUDIO_WT/.maat/studio"; mkdir -p "$s"',
-      '  if [ "$1" = session ] || [ "$1" = prompt ] || [ "$1" = ask ]; then cat > "$s/$1.json.tmp" && mv -f "$s/$1.json.tmp" "$s/$1.json"',
-      '    if [ "$1" = session ] && [ -f "$s/questions-note.md" ] && ! grep -q \'"source" *: *"resume"\' "$s/session.json"; then cat "$s/questions-note.md"; fi',
+      '  s="$m/studio"; dirok "$s"; mkdir -p "$s" || exit 0; dirok "$m"; dirok "$s"',
+      '  if [ "$1" = session ] || [ "$1" = prompt ] || [ "$1" = ask ]; then put "$s/$1.json"',
+      // la nota mai attraverso un collegamento: porterebbe nel contesto dell'agente un file qualunque
+      '    if [ "$1" = session ] && [ -f "$s/questions-note.md" ] && [ ! -L "$s/questions-note.md" ] && ! grep -q \'"source" *: *"resume"\' "$s/session.json"; then cat "$s/questions-note.md"; fi',
       // il punto di ripristino del messaggio, prima che Claude lo legga (lib/cp-hook.js, con il programma di VS Code come node).
       // Sempre come file di script, mai con -e: con ELECTRON_RUN_AS_NODE=1 l'eseguibile di VS Code esegue un file, «-e» no.
       `    if [ "$1" = prompt ]; then ELECTRON_RUN_AS_NODE=1 ${SHQ.quote(process.execPath, 'linux')} ${SHQ.quote(CP_HOOK, 'linux')} </dev/null >/dev/null 2>&1; fi`,
-      '  else t=$(cat | grep -o \'"tool_name" *: *"[A-Za-z0-9_.:-]*"\' | sed -n \'1s/.*"\\([^"]*\\)"$/\\1/p\'); printf \'{"at":%s000,"tool":"%s"}\\n\' "$(date +%s)" "$t" > "$s/activity.json.tmp" && mv -f "$s/activity.json.tmp" "$s/activity.json"; fi',
+      '  else t=$(cat | grep -o \'"tool_name" *: *"[A-Za-z0-9_.:-]*"\' | sed -n \'1s/.*"\\([^"]*\\)"$/\\1/p\'); printf \'{"at":%s000,"tool":"%s"}\\n\' "$(date +%s)" "$t" | put "$s/activity.json"; fi',
       '  exit 0',
       'fi',
       'if [ "$2" = hook ]; then cat > /dev/null; fi',
-      'd="$MAAT_STUDIO_WT/.maat"; f="$d/status.json"',
-      'if [ "$1" = waiting ] && grep -q \'"state": *"done"\' "$f" 2>/dev/null; then exit 0; fi',
-      'mkdir -p "$d"',
+      'f="$m/status.json"',
+      'if [ "$1" = waiting ] && [ ! -L "$f" ] && grep -q \'"state": *"done"\' "$f" 2>/dev/null; then exit 0; fi',
+      'mkdir -p "$m" || exit 0; dirok "$m"',
       `if [ "$1" = waiting ]; then n='${NATIVE_WAIT}'; else n='Al lavoro'; fi`,
-      'printf \'{"step":"code","state":"%s","note":"%s","native":true,"updated":"%s"}\\n\' "$1" "$n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$f.tmp" && mv -f "$f.tmp" "$f"',
+      'printf \'{"step":"code","state":"%s","note":"%s","native":true,"updated":"%s"}\\n\' "$1" "$n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | put "$f"',
       '',
     ].join('\n'), { mode: 0o755 });
     shell = 'bash';
@@ -1658,14 +1717,18 @@ async function removeTaskUI(repo, id, opts) {
 // Riprende tutte le sessioni chiuse: dopo un riavvio di VS Code, un clic invece di uno per task.
 async function resumeAll(repo) {
   let n = 0, tried = 0;
+  const failed = [];
   for (const p of model.projects) {
     if (repo && p.repo !== repo) continue;
     // anche quelle che aspettano una risposta con il terminale chiuso (dopo un riavvio): la domanda è nella loro sessione
-    for (const t of p.tasks) if ((t.st === 'stop' || t.st === 'you') && !t.alive && t.worktree && !t.merged) { tried++; if (await launchClaude(t, { resume: true })) n++; }
-    for (const d of p.drafts || []) if (d.st === 'stop' && !d.alive) { tried++; if (launchDraft(p, d, { resume: true })) n++; }
+    // una alla volta (le richieste di conferma non si sovrappongono), ma l'errore di una non ferma le altre: prima la
+    // prima che falliva interrompeva il giro, senza riprendere le successive né dire niente
+    const one = async (what, fn) => { tried++; try { if (await fn()) n++; } catch (e) { failed.push(what); out.appendLine(L('Ripresa di «{0}» non riuscita: {1}', what, (e && e.message) || e)); } };
+    for (const t of p.tasks) if ((t.st === 'stop' || t.st === 'you') && !t.alive && t.worktree && !t.merged) await one(t.title, () => launchClaude(t, { resume: true }));
+    for (const d of p.drafts || []) if (d.st === 'stop' && !d.alive) await one(draftTitle(d), () => launchDraft(p, d, { resume: true }));
   }
   // contate solo quelle ripartite davvero: una ripresa annullata (punto non salvato) o in attesa di una scelta non vale
-  post({ type: 'toast', text: !tried ? L('Nessuna sessione da riprendere') : n === tried ? L('Riprese {0} sessioni', n) : L('Riprese {0} sessioni su {1}: le altre non sono ripartite.', n, tried) });
+  post({ type: 'toast', text: !tried ? L('Nessuna sessione da riprendere') : n === tried ? L('Riprese {0} sessioni', n) : L('Riprese {0} sessioni su {1}: le altre non sono ripartite.', n, tried) + (failed.length ? ' ' + L('Con un errore: {0} (dettagli in Output › Maat Studio).', failed.map(x => `«${x}»`).join(', ')) : ''), ms: failed.length ? 9000 : undefined });
   return refresh();
 }
 
@@ -2092,10 +2155,8 @@ async function doAction(m) {
       const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id), term = alive('d:' + a.id);
       if (!d || !term) { post({ type: 'toast', text: byEng(d, L('La sessione di Claude è chiusa: riprendila dalla specifica.')) }); return refresh(); }
       const [what, seen] = String(a.arg || '').split('@');
-      const keys = askKeys(what, draftEngine(d));
-      if (!keys) return refresh();
-      if (!d.ask || String(d.ask.at) !== String(seen || '')) { post({ type: 'toast', text: byEng(d, L('La richiesta di Claude è cambiata o ha già avuto risposta: guarda quella nuova prima di rispondere.')), ms: 6000 }); return refresh(); }
-      for (let i = 0; i < keys.length; i++) { if (i) await new Promise(r => setTimeout(r, enterMs())); term.sendText(keys[i], false); }
+      const cur = () => { const p2 = findProject(m.project), d2 = p2 && p2.drafts.find(x => x.id === a.id); return d2 && d2.ask; };
+      if (!await answerAsk({ what, seen, engine: draftEngine(d), termKey: 'd:' + a.id, term, current: cur, who: d })) return refresh();
       try { S.writeMeta(path.join(S.draftWorkDir(p.repo, d.id), '.maat', 'studio', 'ask-done.json'), JSON.stringify({ at: Date.now() })); } catch { /* il riquadro sparisce quando Claude va avanti */ }
       await S.logEvent(p.repo, { type: 'answer', draft: d.id, ...LE('Risposta nel terminale dal pannello: {0}', String(a.arg || '').slice(0, 40)) });
       return refresh();
@@ -2227,10 +2288,8 @@ async function doAction(m) {
       // la risposta vale per la richiesta che vedevi (arg «yes@<ora della richiesta>»): se intanto è cambiata o è sparita,
       // niente tasti al buio — si aggiorna il pannello e lo si dice
       const [what, seen] = String(m.arg || '').split('@');
-      const keys = askKeys(what, t.engine || currentEngine());
-      if (!keys) return refresh();
-      if (!t.ask || String(t.ask.at) !== String(seen || '')) { post({ type: 'toast', text: byEng(t, L('La richiesta di Claude è cambiata o ha già avuto risposta: guarda quella nuova prima di rispondere.')), ms: 6000 }); return refresh(); }
-      for (let i = 0; i < keys.length; i++) { if (i) await new Promise(r => setTimeout(r, enterMs())); term.sendText(keys[i], false); }
+      const cur = () => (findTask(m.project, t.id).t || {}).ask;
+      if (!await answerAsk({ what, seen, engine: t.engine || currentEngine(), termKey: t.id, term, current: cur, who: t })) return refresh();
       try { S.writeMeta(path.join(t.worktree, '.maat', 'studio', 'ask-done.json'), JSON.stringify({ at: Date.now() })); } catch { /* il riquadro sparisce comunque quando Claude va avanti */ }
       await S.logEvent(p.repo, { type: 'answer', task: t.id, title: t.title, ...LE('Risposta nel terminale dal pannello: {0}', String(m.arg || '').slice(0, 40)) });
       return refresh();
@@ -2345,10 +2404,9 @@ async function doAction(m) {
       const root = t.altOf || t.id, term = alive('c:' + root), lv = t.compareLive;
       if (!term) { post({ type: 'toast', text: L('Il confronto non ha più il suo terminale.') }); return refresh(); }
       const [what, seen] = String(m.arg || '').split('@');
-      const keys = askKeys(what, 'claude');
-      if (!keys) return refresh();
-      if (!lv || !lv.ask || String(lv.ask.at) !== String(seen || '')) { post({ type: 'toast', text: L('La richiesta di Claude è cambiata o ha già avuto risposta: guarda quella nuova prima di rispondere.'), ms: 6000 }); return refresh(); }
-      for (let i = 0; i < keys.length; i++) { if (i) await new Promise(r => setTimeout(r, enterMs())); term.sendText(keys[i], false); }
+      void lv;
+      const cur = () => { const t2 = findTask(m.project, t.id).t; return t2 && t2.compareLive && t2.compareLive.ask; };
+      if (!await answerAsk({ what, seen, engine: 'claude', termKey: 'c:' + root, term, current: cur, who: null })) return refresh();
       try { S.writeMeta(path.join(S.compareHooksDir(p.repo, root), '.maat', 'studio', 'ask-done.json'), JSON.stringify({ at: Date.now() })); } catch { /* il riquadro sparisce quando Claude va avanti */ }
       return refresh();
     }
@@ -2358,10 +2416,9 @@ async function doAction(m) {
       const term = alive('r:' + t.id), lv = t.secondReview && t.secondReview.live;
       if (!term) { post({ type: 'toast', text: L('La revisione di «{0}» non ha più il suo terminale.', t.title) }); return refresh(); }
       const [what, seen] = String(m.arg || '').split('@');
-      const keys = askKeys(what, (t.secondReview && t.secondReview.engine) || 'claude');
-      if (!keys) return refresh();
-      if (!lv || !lv.ask || String(lv.ask.at) !== String(seen || '')) { post({ type: 'toast', text: byEng(null, L('La richiesta di Claude è cambiata o ha già avuto risposta: guarda quella nuova prima di rispondere.')), ms: 6000 }); return refresh(); }
-      for (let i = 0; i < keys.length; i++) { if (i) await new Promise(r => setTimeout(r, enterMs())); term.sendText(keys[i], false); }
+      void lv;
+      const cur = () => { const t2 = findTask(m.project, t.id).t; return t2 && t2.secondReview && t2.secondReview.live && t2.secondReview.live.ask; };
+      if (!await answerAsk({ what, seen, engine: (t.secondReview && t.secondReview.engine) || 'claude', termKey: 'r:' + t.id, term, current: cur, who: null })) return refresh();
       const copy = (await SRV.getState(p.repo, t.id).catch(() => null) || {}).copy;
       if (copy) { try { S.writeMeta(path.join(copy, '.maat', 'studio', 'ask-done.json'), JSON.stringify({ at: Date.now() })); } catch { /* il riquadro sparisce quando il revisore va avanti */ } }
       return refresh();
@@ -2408,7 +2465,7 @@ async function specStart(repo, a) {
   const dir = S.draftWorkDir(p.repo, d.id);
   // con l'istruzione su come scrivere le domande (lib/questions.js): dubbio, scelte e cosa comportano, la consigliata
   S.writeMeta(path.join(dir, 'brief.md'), QN.withNote(Q.compose(d, { depth, mode, rules })));
-  for (const f of ['spec.md', 'answers.md']) S.removeMeta(path.join(dir, f));
+  S.removeMeta(path.join(dir, 'spec.md')); S.clearAnswers(path.join(dir, 'answers.md'));
   S.writeJson(path.join(dir, 'status.json'), a.voice
     ? { step: 'read', state: 'you', note: 'Racconta a voce a Claude cosa vuoi, nel terminale', depth, mode }
     : { step: mode === 'brainstorm' ? 'ideas' : 'read', state: 'running', note: mode === 'brainstorm' ? 'Claude legge il codice e prepara delle idee' : 'Claude legge l\'idea e il codice coinvolto', depth, mode });
@@ -2478,8 +2535,11 @@ async function sendAnswers(repo, a) {
   // Le risposte vanno nel file subito (Claude lo legge dopo la riga); lo stato cambia solo quando la riga è arrivata.
   // Prima: domande tolte e «running» anche con l'invio annullato (punto non salvato → «Annulla») o la sessione non
   // ripresa, con «Risposte inviate» nel registro.
+  // Ogni invio ha il suo file (answers-<id>.md, lib/studio.js): un altro invio, anche da un'altra finestra, non cambia
+  // quello che l'agente legge; answers.md si aggiorna solo quando la riga è arrivata.
   let raw; try { raw = fs.readFileSync(statusPath, 'utf8'); } catch { raw = undefined; }
-  const rel = S.writeAnswers({ answersPath, statusPath, cwd, md, mark: false });
+  const sendId = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+  const rel = S.writeAnswers({ answersPath, statusPath, cwd, md, mark: false, id: sendId });
   const line = `Ho risposto nel pannello di Maat Studio: leggi ${rel} e continua.`;
   let sent;
   if (a.target === 'draft') {
@@ -2493,6 +2553,7 @@ async function sendAnswers(repo, a) {
     post({ type: 'toast', text: L('Risposte non inviate: restano nel modulo. Riprova quando la sessione è aperta.'), ms: 7000 });
     return refresh();
   }
+  try { S.answersDelivered(answersPath, sendId); } catch (e) { out.appendLine(e.message); }
   if (raw !== undefined) S.markAnswered(statusPath, raw, answersPath);
   post({ type: 'answersSent', key: `${a.target}:${a.id}` });
   const n = (item.questions || []).length;
@@ -2533,7 +2594,11 @@ async function gitSync(repo, what) {
   const env = { GIT_TERMINAL_PROMPT: '0' };
   if (!process.env.GIT_SSH_COMMAND && !(await G.out(p.repo, ['config', '--get', 'core.sshCommand']).catch(() => ''))) env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
   const label = what === 'push' ? L('Invio a {0}…', sy.remote) : L('Ricevo da {0}…', sy.remote);
-  const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: label }, () => G.git(p.repo, args, { allowFail: true, env, timeout: GIT_NET_MS }));
+  // la ricezione muove il ramo della cartella principale: non mentre lì si unisce, si annulla o si pubblica (chiave «merge»)
+  const lock = what === 'pull' ? await M.claimBusy(p.repo, 'merge', 'pull') : null;
+  if (lock && !lock.ok) throw new A.UserError(A.busyText('merge', lock));
+  let r;
+  try { r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: label }, () => G.git(p.repo, args, { allowFail: true, env, timeout: GIT_NET_MS })); } finally { if (lock) lock.release(); }
   const tail = `${r.stdout || ''}\n${r.stderr || ''}`.trim().split('\n').map(x => x.trim()).filter(Boolean).slice(-4).join('\n');
   if (r.code === 0) {
     await S.logEvent(p.repo, { type: what, ...(what === 'push' ? LE('Inviato: {0}', cmd) : LE('Ricevuto: {0}', cmd)) });
@@ -2932,54 +2997,124 @@ async function deploySetup(repo, env) {
 }
 async function deployHide(repo, id) {
   const p = findProject(repo); if (!p || !id) return;
-  const f = path.join(await S.home(p.repo), 'deploy.json'), dj = S.readJson(f, {}) || {};
-  dj.hidden = [...new Set([...(Array.isArray(dj.hidden) ? dj.hidden : []), id])].slice(-200);
-  S.writeJson(f, dj);
+  const f = path.join(await S.home(p.repo), 'deploy.json');
+  S.updateJson(f, {}, dj => { dj.hidden = [...new Set([...(Array.isArray(dj.hidden) ? dj.hidden : []), id])].slice(-200); return true; });
   return refresh();
+}
+// Lo stato della cartella principale che decide che cosa si pubblica: commit, ramo, file tracciati modificati o in stage
+// (i non tracciati, come .env, no: il comando li usa ma non sono codice del commit) e un'impronta del loro contenuto,
+// per accorgersi anche di una modifica a un file già modificato. dirty null = git non risponde.
+async function deployTree(dir) {
+  const head = (await G.out(dir, ['rev-parse', 'HEAD']).catch(() => '')).trim();
+  const branch = await G.currentBranch(dir).catch(() => null);
+  const st = await G.git(dir, ['status', '--porcelain', '-z', '--untracked-files=no'], { allowFail: true }).catch(() => null);
+  const dirty = st && st.code === 0 ? st.stdout.split('\0').filter(Boolean) : null;
+  const h = crypto.createHash('sha1');
+  for (const line of dirty || []) {
+    h.update(line + '\0');
+    try { h.update(fs.readFileSync(path.join(dir, line.slice(3)))); } catch { h.update('-'); }
+  }
+  return { head, branch, dirty, mark: h.digest('hex') };
+}
+const sameTree = (a, b) => !!(a.head && a.head === b.head && a.branch === b.branch && a.dirty && b.dirty && a.mark === b.mark);
+function treeChange(a, b) {
+  if (a.head !== b.head) return L('il commit è passato da {0} a {1}', a.head.slice(0, 8), (b.head || '?').slice(0, 8));
+  if (a.branch !== b.branch) return L('il ramo è passato da «{0}» a «{1}»', a.branch, b.branch || '?');
+  return L('sono cambiati i file modificati non in un commit');
+}
+// Perché questa pubblicazione non può partire, o '' se può: le stesse regole prima della conferma e dopo, sul disco.
+function deployBlock(env, tree, dj, liveHere = false) {
+  const short = tree.head.slice(0, 8);
+  const cur = S.deployRecord(dj[env]);
+  // «in corso» di questa stessa finestra ma senza un comando che gira qui: un resto (esito non scritto), non blocca
+  if (cur && cur.state === 'running' && (!cur.mine || liveHere)) return L('C\'è già una pubblicazione {0} in corso (commit {1}, {2}): aspetta che finisca.', env === 'prod' ? L('in produzione') : L('su DEV'), cur.commit.slice(0, 8), cur.mine ? L('in questa finestra') : L('in un\'altra finestra'));
+  if (env !== 'prod') return '';
+  if (tree.dirty.length) return L('Nella cartella principale ci sono {0} file tracciati modificati o in stage, non in un commit: la produzione parte solo da un commit pulito, perché il comando pubblicherebbe anche quelli. Fai il commit (o annulla le modifiche), pubblicalo su DEV, poi in produzione.', tree.dirty.length);
+  const dev = S.deployRecord(dj.dev);
+  if (!dev) return L('Prima pubblica su DEV e controlla che vada: la produzione parte solo dopo un DEV riuscito sullo stesso commit.');
+  if (dev.state === 'running') return L('Su DEV c\'è una pubblicazione in corso: aspetta che finisca e controllala, poi la produzione.');
+  if (dev.commit !== tree.head) return L('In DEV c\'è il commit {0}, non {1} (quello di adesso): prima pubblica questo su DEV e controllalo, poi in produzione.', dev.commit.slice(0, 8), short);
+  if (dev.state !== 'ok') return L('L\'ultima pubblicazione su DEV di questo commit {0}: non so che cosa c\'è su DEV. Ripubblicalo su DEV e controllalo, poi la produzione.', deployStateText(dev));
+  if (dev.dirty) return L('Questo commit è andato su DEV con {0} file modificati non in un commit: su DEV c\'è un codice diverso dal commit. Ripubblicalo su DEV da una cartella pulita, poi la produzione.', dev.dirty);
+  return '';
+}
+function deployStateText(r) {
+  return r.state === 'interrupted' ? L('si è interrotta a metà (finestra chiusa o VS Code fermato): esito sconosciuto')
+    : r.state === 'uncertain' ? (r.timedOut ? L('è stata fermata dopo un\'ora: esito incerto') : L('ha un esito incerto: la cartella principale è cambiata mentre il comando girava'))
+    : r.state === 'failed' ? L('non è riuscita (codice {0})', r.code) : r.state === 'running' ? L('è in corso') : L('è riuscita');
 }
 async function deployRun(repo, env) {
   const p = findProject(repo); if (!p) return;
   const cmd = (p.deploy || {})[env];
   if (!cmd) return deploySetup(repo, env);
   if (deployLive.has(p.repo)) { post({ type: 'toast', text: L('Una pubblicazione di questo progetto è già in corso') }); return; }
+  const ENV = env === 'prod' ? L('in produzione') : L('su DEV');
   const wt = (await G.worktrees(p.repo).catch(() => []))[0];
   const dir = wt ? wt.path : p.repo;
-  const head = (await G.out(dir, ['rev-parse', 'HEAD']).catch(() => '')).trim();
+  const djPath = path.join(await S.home(p.repo), 'deploy.json');
+  const stop = msg => { vscode.window.showWarningMessage(msg, { modal: true }); };
   // si pubblica il ramo aperto nella cartella principale (lì si uniscono le task), con il suo ultimo commit
-  const branch = await G.currentBranch(dir).catch(() => null);
-  if (!head || !branch) { vscode.window.showWarningMessage(L('La cartella principale non è su un ramo (HEAD staccato): apri il ramo da pubblicare e riprova.'), { modal: true }); return; }
-  const short = head.slice(0, 8);
-  const dirtyN = (await G.git(dir, ['status', '--porcelain', '--untracked-files=no'], { allowFail: true })).stdout.split('\n').filter(Boolean).length;
-  const dirtyNote = dirtyN ? '\n' + L('Attenzione: nella cartella principale ci sono {0} file modificati e non salvati in un commit. Se il comando copia i file, pubblica anche quelli.', dirtyN) : '';
-  const dev = (p.deployed || {}).dev;
+  const shown = await deployTree(dir);
+  if (!shown.head || !shown.branch) return stop(L('La cartella principale non è su un ramo (HEAD staccato): apri il ramo da pubblicare e riprova.'));
+  if (!shown.dirty) return stop(L('Git non risponde nella cartella principale: non so che cosa pubblicherei, quindi non parto.'));
+  const head = shown.head, branch = shown.branch, short = head.slice(0, 8);
+  const block = deployBlock(env, shown, S.readJson(djPath, {}) || {}, deployLive.has(p.repo));
+  if (block) return stop(block);
+  const dirtyNote = shown.dirty.length ? '\n' + L('Attenzione: nella cartella principale ci sono {0} file modificati e non salvati in un commit. Se il comando copia i file, pubblica anche quelli; lo segno, e questa versione non potrà andare in produzione.', shown.dirty.length) : '';
+  const check = '\n' + L('Dopo la conferma ricontrollo commit, ramo, file e comando: se qualcosa è cambiato non parto.');
   if (env === 'prod') {
-    if (!dev || !dev.ok || dev.commit !== head) {
-      vscode.window.showWarningMessage(dev && dev.ok ? L('In DEV c\'è il commit {0}, non {1} (quello di adesso): prima pubblica questo su DEV e controllalo, poi in produzione.', dev.commit.slice(0, 8), short) : L('Prima pubblica su DEV e controlla che vada: la produzione parte solo dopo un DEV riuscito sullo stesso commit.'), { modal: true });
-      return;
-    }
+    const dev = S.deployRecord((S.readJson(djPath, {}) || {}).dev);
     const GO = L('Pubblica in produzione');
-    const b = await vscode.window.showWarningMessage(L('Pubblicare in PRODUZIONE il commit {0} di «{1}»?', short, branch), { modal: true, detail: L('Comando: {0}\nIn DEV dal {1}, riuscito. Gli utenti vedranno subito questa versione. Non si annulla da qui: se serve tornare indietro, usa la procedura di ripristino del progetto.', cmd, new Date(dev.at).toLocaleString()) + dirtyNote }, GO);
+    const b = await vscode.window.showWarningMessage(L('Pubblicare in PRODUZIONE il commit {0} di «{1}»?', short, branch), { modal: true, detail: L('Comando: {0}\nIn DEV dal {1}, riuscito. Gli utenti vedranno subito questa versione. Non si annulla da qui: se serve tornare indietro, usa la procedura di ripristino del progetto.', cmd, new Date(dev.at).toLocaleString()) + (dev.branch && dev.branch !== branch ? '\n' + L('Su DEV era stato pubblicato dal ramo «{0}» (stesso commit).', dev.branch) : '') + check }, GO);
     if (b !== GO) return;
   } else {
     const GO = L('Pubblica su DEV');
-    const b = await vscode.window.showInformationMessage(L('Pubblicare su DEV il commit {0} di «{1}»?', short, branch), { modal: true, detail: L('Comando: {0}\nGira nella cartella principale senza tastiera; l\'uscita la vedi nel Flusso.', cmd) + dirtyNote }, GO);
+    const b = await vscode.window.showInformationMessage(L('Pubblicare su DEV il commit {0} di «{1}»?', short, branch), { modal: true, detail: L('Comando: {0}\nGira nella cartella principale senza tastiera; l\'uscita la vedi nel Flusso.', cmd) + dirtyNote + check }, GO);
     if (b !== GO) return;
   }
-  deployLive.set(p.repo, { env, at: Date.now(), tail: '' });
-  out.appendLine(`\n[Maat Studio] ${env === 'prod' ? 'PRODUZIONE' : 'DEV'} · ${short} · ${cmd}`);
-  await refresh();
-  let r;
+  // Dopo la conferma: il ramo principale bloccato per tutte le finestre (niente unioni, annullamenti, aggiornamenti né
+  // ricezioni da Maat Studio finché il comando gira), poi di nuovo ogni controllo, su quello che c'è adesso sul disco.
+  if (deployLive.has(p.repo)) { post({ type: 'toast', text: L('Una pubblicazione di questo progetto è già in corso') }); return; }
+  const lock = await M.claimBusy(p.repo, 'merge', `deploy ${env} ${short}`);
+  if (!lock.ok) return stop(lock.by && /^deploy\b/.test(String(lock.by.what || '')) ? L('C\'è già una pubblicazione di questo progetto in corso, {0}: non ne parto un\'altra.', lock.here ? L('in questa finestra') : L('in un\'altra finestra')) : A.busyText('merge', lock));
+  let r, rec;
   try {
-    r = await S.runCommand(dir, cmd, { timeoutMs: 60 * 60 * 1000, env: { MAAT_DEPLOY_ENV: env, MAAT_COMMIT: head }, onData: x => { out.append(x); const v = deployLive.get(p.repo); if (v) { v.tail = (v.tail + x).slice(-3000); throttledRefresh(); } } });
-  } finally { deployLive.delete(p.repo); }
-  const f = path.join(await S.home(p.repo), 'deploy.json'), dj = S.readJson(f, {}) || {};
-  dj[env] = { commit: head, branch, at: Date.now(), ok: !!r.ok, code: r.code, ms: r.ms, command: cmd, tail: String(r.tail || '').slice(-4000), ...(r.timedOut ? { timedOut: true } : {}) };
-  // un DEV nuovo non vale più per la produzione di un commit diverso: lo dice già il confronto dei commit
-  S.writeJson(f, dj);
-  await S.logEvent(p.repo, { type: 'deploy', env, commit: head, ok: !!r.ok, ...(env === 'prod' ? (r.ok ? LE('Pubblicato in produzione il commit {0}', short) : LE('Pubblicazione in produzione non riuscita (commit {0})', short)) : (r.ok ? LE('Pubblicato su DEV il commit {0}', short) : LE('Pubblicazione su DEV non riuscita (commit {0})', short))) });
+    const now = await deployTree(dir);
+    const s2 = await S.loadSettings(p.repo).catch(() => null);
+    const cmd2 = s2 && s2.deploy && typeof s2.deploy[env] === 'string' ? s2.deploy[env].trim() : '';
+    const why = !now.dirty ? L('Git non risponde nella cartella principale: non so che cosa pubblicherei, quindi non parto.')
+      : !sameTree(shown, now) ? L('Da quando hai chiesto la pubblicazione la cartella principale è cambiata ({0}): non parto. Riprova per vedere che cosa pubblicherei adesso.', treeChange(shown, now))
+      : cmd2 !== cmd ? L('Il comando di pubblicazione è cambiato mentre confermavi: non parto. Riprova per vedere quello nuovo.')
+      : deployBlock(env, now, S.readJson(djPath, {}) || {}, deployLive.has(p.repo));
+    if (why) return stop(why);
+    // la voce «in corso» va scritta prima di partire: se la finestra si chiude a metà, resta «interrotta», mai l'esito
+    // di prima (per DEV, una produzione autorizzata da un DEV che intanto è stato sovrascritto a metà)
+    const started = Date.now();
+    try { S.updateJson(djPath, {}, dj => { dj[env] = { commit: head, branch, at: started, state: 'running', pid: process.pid, command: cmd, ...(now.dirty.length ? { dirty: now.dirty.length } : {}) }; return dj; }); } catch (e) {
+      return stop(L('Non riesco a registrare la pubblicazione ({0}): non parto, perché poi non saprei dire che cosa è stato pubblicato.', e.message));
+    }
+    deployLive.set(p.repo, { env, at: started, tail: '' });
+    out.appendLine(`\n[Maat Studio] ${env === 'prod' ? 'PRODUZIONE' : 'DEV'} · ${short} · ${cmd}`);
+    await refresh();
+    try {
+      r = await S.runCommand(dir, cmd, { timeoutMs: 60 * 60 * 1000, env: { MAAT_DEPLOY_ENV: env, MAAT_COMMIT: head }, onData: x => { out.append(x); const v = deployLive.get(p.repo); if (v) { v.tail = (v.tail + x).slice(-3000); throttledRefresh(); } } });
+    } catch (e) { r = { ok: false, code: null, ms: Date.now() - started, tail: String(e && e.message || e) }; }
+    finally { deployLive.delete(p.repo); }
+    // che cosa c'era alla fine: se la cartella è cambiata mentre girava (un pull, un checkout, un altro programma), non
+    // si sa quale codice il comando ha preso, e l'esito non vale come pubblicazione di quel commit
+    const after = await deployTree(dir);
+    const moved = !sameTree(now, after);
+    const state = r.timedOut ? 'uncertain' : !r.ok ? 'failed' : moved ? 'uncertain' : 'ok';
+    rec = { commit: head, branch, at: Date.now(), started, state, ok: state === 'ok', code: r.code, ms: r.ms, command: cmd, tail: String(r.tail || '').slice(-4000), ...(r.timedOut ? { timedOut: true } : {}), ...(now.dirty.length ? { dirty: now.dirty.length } : {}), ...(moved && !r.timedOut ? { why: treeChange(now, after) } : {}) };
+    // l'esito si scrive comunque: una voce rimasta «in corso» con il pid di questa finestra bloccherebbe le prossime
+    try { S.updateJson(djPath, {}, dj => { dj[env] = rec; return dj; }); } catch (e) {
+      try { const dj = S.readJson(djPath, {}) || {}; dj[env] = rec; S.writeJson(djPath, dj); } catch (e2) { out.appendLine(L('Esito della pubblicazione non registrato: {0}', e2.message)); }
+    }
+  } finally { lock.release(); }
+  await S.logEvent(p.repo, { type: 'deploy', env, commit: head, ok: rec.ok, state: rec.state, ...(rec.state === 'ok' ? (env === 'prod' ? LE('Produzione: comando terminato senza errori sul commit {0}', short) : LE('DEV: comando terminato senza errori sul commit {0}', short)) : rec.state === 'uncertain' ? (env === 'prod' ? LE('Produzione: esito incerto per il commit {0}', short) : LE('DEV: esito incerto per il commit {0}', short)) : (env === 'prod' ? LE('Pubblicazione in produzione non riuscita (commit {0})', short) : LE('Pubblicazione su DEV non riuscita (commit {0})', short))) });
   const B_OUT = L('Mostra l\'uscita');
-  if (r.ok) post({ type: 'toast', text: env === 'prod' ? L('Pubblicato in produzione: {0}', short) : L('Pubblicato su DEV: {0}. Controllalo, poi puoi pubblicarlo in produzione.', short), ms: 9000 });
-  else vscode.window.showWarningMessage(r.timedOut ? L('Pubblicazione {0} fermata dopo un\'ora: il comando non finiva.', env === 'prod' ? L('in produzione') : L('su DEV')) : L('Pubblicazione {0} non riuscita (codice {1}): {2}', env === 'prod' ? L('in produzione') : L('su DEV'), r.code, String(r.tail || '').trim().split(/\r?\n/).slice(-1)[0] || L('nessun messaggio')), B_OUT).then(b => { if (b === B_OUT) out.show(true); });
+  if (rec.state === 'ok') post({ type: 'toast', text: env === 'prod' ? L('Produzione: comando terminato senza errori sul commit {0}. Controlla il sito: Maat Studio non può verificare che giri questa versione.', short) : L('DEV: comando terminato senza errori sul commit {0}. Controlla che DEV vada (Maat Studio non lo può verificare), poi puoi pubblicarlo in produzione.', short), ms: 12000 });
+  else vscode.window.showWarningMessage(rec.state === 'uncertain' ? L('Pubblicazione {0} con esito incerto: {1}. Non la conto come pubblicazione del commit {2}: controlla che cosa c\'è adesso e ripeti da una cartella ferma.', ENV, rec.timedOut ? L('fermata dopo un\'ora, il comando non finiva') : rec.why, short) : L('Pubblicazione {0} non riuscita (codice {1}): {2}', ENV, r.code, String(r.tail || '').trim().split(/\r?\n/).slice(-1)[0] || L('nessun messaggio')), B_OUT).then(b => { if (b === B_OUT) out.show(true); });
   return refresh();
 }
 let refreshSoon = null;
@@ -3185,23 +3320,31 @@ async function reviewComment() {
   const b = await vscode.window.showInformationMessage(n === 1 ? L('Commento aggiunto a «{0}». Invialo all\'agente dal pannello, scheda File.', hit.t.title) : L('Commento aggiunto a «{0}»: {1} da inviare. Inviali all\'agente dal pannello, scheda File.', hit.t.title, n), L('Apri'));
   if (b) openPanel({ project: hit.p.repo, task: hit.t.id, view: 'flow', tab: 'files' });
 }
-// Nessuna conversazione di Claude Code per la task: né l'id (lo si registra all'apertura del terminale) né un trascritto
-// nella cartella delle sessioni del worktree. Solo quando lo si può dire: senza la cartella delle sessioni non si giudica.
+// Nessuna conversazione di Claude Code per la task. I segni, dal più certo: l'id della sessione (registrato quando il
+// terminale si apre: un avvio annullato non lo lascia), session.json (lo scrive l'aggancio d'avvio con il percorso vero
+// del trascritto, anche se Claude Code usa un'altra cartella di configurazione), un trascritto nella cartella delle
+// sessioni del worktree. Se quella cartella non c'è (installazione pulita: Claude Code non è mai partito su questo
+// computer con questa configurazione) non c'è nessun trascritto da cercare: prima si rinunciava a giudicare e la
+// ripresa provava una conversazione inesistente. Limite: una conversazione aperta a mano, senza gli agganci, con una
+// CLAUDE_CONFIG_DIR che VS Code non vede: la task riparte dalla sua richiesta (il lavoro nel worktree resta).
+const startedHook = wt => fs.existsSync(path.join(wt, '.maat', 'studio', 'session.json'));
 function claudeNeverStarted(t) {
   // solo task nate da 0.18.0 (l'id della sessione si scrive al primo avvio riuscito): una task più vecchia senza id
   // non è «mai partita», e ripartire da capo rieseguirebbe la richiesta sul lavoro già fatto
   if (t.sessionId || !t.worktree || !t.sessionTracked) return false;
+  if (startedHook(t.worktree)) return false;
   const root = SE.projectsRoot();
-  if (!fs.existsSync(root)) return false;
+  if (!fs.existsSync(root)) return true;
   const dirs = [path.join(root, SE.encodeCwd(t.worktree)), SE.sessionDir(t.worktree)].filter(Boolean);
   return !dirs.some(d => { try { return fs.readdirSync(d).some(f => f.endsWith('.jsonl')); } catch { return false; } });
 }
-// La sessione di Claude Code della task non c'è più (trascritto cancellato, sessione mai partita): riprenderla
-// fallirebbe nel terminale, dopo. Solo quando lo si può dire: senza la cartella delle sessioni non si giudica.
+// La sessione di Claude Code non c'è più (trascritto cancellato, sessione mai partita): riprenderla fallirebbe nel
+// terminale, dopo. Senza la cartella delle sessioni nessun trascritto è lì; per le task conta anche il trascritto
+// indicato dall'aggancio d'avvio (claudeSessionGone), per le bozze si chiede prima di ripartire.
 function transcriptMissing(cwd, sid) {
   if (!sid || !cwd) return false;
   const root = SE.projectsRoot();
-  if (!fs.existsSync(root)) return false;
+  if (!fs.existsSync(root)) return true;
   const dirs = [path.join(root, SE.encodeCwd(cwd)), SE.sessionDir(cwd)].filter(Boolean);
   return !dirs.some(d => fs.existsSync(path.join(d, `${sid}.jsonl`)));
 }

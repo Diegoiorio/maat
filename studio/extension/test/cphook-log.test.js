@@ -178,3 +178,65 @@ test('Codex: nessun invio annotato (non ha l\'aggancio del messaggio)', async ()
   H.h.noteSent(t);
   assert.match(fs.readFileSync(CPH.logFile(wt), 'utf8'), /"said":true/);
 });
+
+// Rotazione del registro (0.18.3): oltre LOG_MAX cp-hook.jsonl passa a cp-hook.jsonl.old e ricomincia. Prima il lettore
+// ripartiva da 0 nel file nuovo e perdeva le righe del vecchio non ancora lette (un fallimento non detto).
+const pad = (wt, bytes) => { const f = CPH.logFile(wt), line = JSON.stringify({ pad: 'x'.repeat(200) }) + '\n'; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, line.repeat(Math.ceil(bytes / line.length))); };
+const logSize = wt => { try { return fs.statSync(CPH.logFile(wt)).size; } catch { return 0; } };
+test('rotazione del registro: le righe del file vecchio non ancora lette non si perdono', async () => {
+  const { wt, t, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p); // prima lettura
+  pad(wt, CPH.LOG_MAX - 1200);
+  await H.h.promptCheckpoints(p); // letto fin qui
+  // un messaggio scritto a mano, aggancio fallito: righe ancora nel file vecchio
+  message(wt, 'Primo', 'trying', { state: 'failed', error: 'primo guasto' });
+  assert.ok(logSize(wt) < CPH.LOG_MAX);
+  pad(wt, 1500); // il file vecchio supera il limite
+  // un secondo messaggio: la sua prima riga fa ruotare il registro
+  message(wt, 'Secondo', 'trying', { state: 'failed', error: 'secondo guasto' });
+  assert.ok(fs.existsSync(CPH.logFile(wt) + '.old'), 'ruotato');
+  assert.ok(logSize(wt) < 2000);
+  await H.h.promptCheckpoints(p);
+  const w = H.warned().map(m => m.text);
+  assert.ok(w.some(x => /primo guasto/.test(x)), 'il fallimento rimasto nel file vecchio si dice: ' + JSON.stringify(w));
+  assert.ok(w.some(x => /secondo guasto/.test(x)));
+  assert.strictEqual(w.length, 2, 'una volta sola ciascuno');
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 2, 'il giro dopo non li ripete');
+});
+
+test('rotazione con due finestre: un fallimento già detto da una non si ripete nell\'altra', async () => {
+  const { wt, t, p } = await setup();
+  const H1 = host(), H2 = host();
+  await H1.h.promptCheckpoints(p); await H2.h.promptCheckpoints(p);
+  pad(wt, CPH.LOG_MAX - 1200);
+  await H1.h.promptCheckpoints(p); await H2.h.promptCheckpoints(p);
+  message(wt, 'Uno', 'trying', { state: 'failed', error: 'guasto' });
+  await H1.h.promptCheckpoints(p); // la prima finestra lo dice e lo segna { handled }
+  assert.strictEqual(H1.warned().length, 1);
+  pad(wt, 1500);
+  CPH.append(wt, { said: false, at: Date.now() }); // una riga qualunque: il registro ruota
+  assert.ok(fs.existsSync(CPH.logFile(wt) + '.old'));
+  await H2.h.promptCheckpoints(p);
+  assert.strictEqual(H2.warned().length, 0, 'l\'altra finestra trova il segno anche nel file vecchio');
+});
+
+test('esito arrivato dopo il «tempo scaduto»: non si prende la copertura del messaggio del pannello che segue', async () => {
+  const { wt, t, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  // un messaggio a mano il cui aggancio è fermo da più del suo tempo
+  put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: 'Lento' }));
+  const prompt = fs.statSync(pf(wt)).mtimeMs;
+  CPH.append(wt, { id: 'lento', prompt, label: 'Lento', state: 'trying', at: Date.now() - 25000 });
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 1, 'tempo scaduto: detto');
+  // poi un messaggio dal pannello (il suo punto c'è) e, in ritardo, l'esito del messaggio lento
+  await H.h.checkpointBefore(t, 'say', 'Dal pannello');
+  H.h.noteSent(t);
+  CPH.append(wt, { id: 'lento', prompt, label: 'Lento', state: 'created', n: 9, at: Date.now() });
+  message(wt, 'Dal pannello', 'trying', { state: 'failed', error: 'lucchetto' });
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 1, 'il messaggio del pannello resta coperto: nessun falso avviso ' + JSON.stringify(H.warned()));
+});

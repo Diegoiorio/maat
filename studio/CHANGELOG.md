@@ -3,6 +3,59 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.18.3
+
+Consolidation and security only: no new features. After this version Maat Studio is in feature freeze.
+
+### Fixed
+- **Publishing deploys only the code you confirmed.** The commit was read before the confirmation and the command ran
+  on whatever was in the project folder afterwards: a commit, a branch switch or an edit made while the dialog was open
+  was deployed and recorded under the old commit. Now, after you confirm, a lock shared by all VS Code windows is taken
+  (no merge, undo, base update or pull from Maat Studio meanwhile, and no second deploy) and commit, branch, modified
+  files, the command and the DEV record are checked again: if anything changed, nothing runs. Production needs a clean
+  commit that went to DEV from a clean folder with a successful result. If the folder changes while the command runs,
+  the result is **uncertain** and does not count; a window closed halfway leaves **interrupted**; a run stopped after an
+  hour is **uncertain**. If the result cannot be saved, the record is written again directly, and a leftover «running»
+  record of the same window no longer blocks the next deploy. Exit code 0 is reported as «command finished without errors», not as a verified deployment.
+- **Hook scripts never write outside the task folder.** The shell and PowerShell hook scripts wrote predictable
+  temporary files in `.maat/studio/`: a symbolic link there (also one committed in a repository) made them overwrite a
+  file anywhere, and a junction made them create files outside. They now refuse links, junctions (also broken) and
+  directories in place of their files, create temporary files with random names that must not exist, and never read
+  the start note through a link (it would end up in the agent's context). Append-only logs refuse hard links.
+- **Panel approvals reach only the request you saw.** The check «is it still the same request?» used the state of the
+  last refresh: a new request arriving in the meantime (another command) received the «Yes» given to the previous one.
+  Before pressing any key the state is now re-read from disk; the answer must match the current request, in the same
+  terminal, with choices inside its options (multi-select questions are answered in the terminal). «Yes» is always
+  «yes, this time». Tasks, specs, comparisons and the independent reviewer; Claude Code and Codex.
+- **Answers from two windows no longer overwrite each other.** Each send writes its own `answers-<id>.md`, named in the
+  line given to the agent; `answers.md` changes only after a successful delivery. A send that cannot reach the agent
+  (for example from a second window) no longer changes what the agent is about to read.
+- **Clean installs of Claude Code**: with no sessions folder yet, a task that never started starts from scratch instead
+  of resuming a conversation that does not exist, and a session that never began is not resumed. The SessionStart hook
+  record counts as a start also when Claude Code uses another configuration folder.
+- **Restore-point log rotation loses nothing**: the unread end of the rotated log is read before the new one, rotation
+  happens under the log's lock, «already reported» is found in the rotated log too (no duplicate warning in another
+  window), and a hook result arriving after its timeout no longer takes the coverage of the next panel message (which
+  produced a false warning).
+- **«Resume all»** no longer stops at the first session that fails to start; it says which ones did not restart.
+- **«Cancel and delete» always keeps a copy**: when the task folder is already gone, the branch is saved in
+  `refs/maat-backup/` before being deleted (before, `-D` removed it without a copy); an existing copy is never
+  overwritten; the copy is read back before anything is deleted.
+
+### Known limits
+- Deploy commands run in the project folder, which Maat Studio does not isolate: a temporary worktree would miss the
+  untracked files deploy scripts usually need (`.env`, dependencies), and copying them is not acceptable. Untracked
+  files are not checked; a change made outside Maat Studio during a deploy is detected only when it changes commit,
+  branch or tracked files.
+- Link checks happen just before each write: a link swapped in the few milliseconds between check and use (TOCTOU) is
+  not caught. The hook scripts cannot open folders without following links.
+- Between the approval check and the key press a few milliseconds remain.
+
+### Manual checks (real CLIs)
+- A permission prompt answered from the panel while Claude Code asks a second one right after.
+- First start on a machine where Claude Code was never used.
+- Publishing to DEV and production with your own commands, including a commit made while the dialog is open.
+
 ## 0.18.2
 
 From spec to production in one view, and a panel that tells the truth: every question, permission and stuck message

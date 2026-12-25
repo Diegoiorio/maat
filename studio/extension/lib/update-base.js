@@ -27,6 +27,7 @@ const uniq = list => [...new Set((list || []).filter(Boolean))];
 
 function busyText(key, c, title) {
   if (c.error) return L('Non riesco a segnare l\'operazione come in corso ({0}): non procedo.', c.error.message);
+  if (key === 'merge' && A().deployBusyText(c)) return A().deployBusyText(c);
   if (key === 'merge') return L('È in corso un\'unione o un annullamento nel ramo principale: aspetta che finisca, poi riprova.');
   if (c.conflict && c.conflict.startsWith('test-')) return L('Sono in corso i test di «{0}»: aspetta che finiscano, poi riprova.', title);
   return L('«{0}» è occupata (unione, rimozione, aggiornamento o ritorno a un punto): aspetta che finisca, poi riprova.', title);

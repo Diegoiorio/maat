@@ -303,6 +303,12 @@ cartella com'era, dopo aver salvato un punto dello stato attuale: anche il ritor
   `maatStudio.codexPath`), mai in quelle di uno spazio di lavoro.
 - Niente telemetria. In rete: il controllo degli aggiornamenti (Releases di GitHub), Issue e PR di GitHub quando le
   apri, la dettatura che scegli.
+- I suoi file nei progetti (`.maat/`, `maat-studio/` nella cartella git) non si scrivono, cancellano o leggono per
+  l'agente attraverso un collegamento simbolico, una junction o un hardlink: un repository può contenerne. Resta il
+  limite di un collegamento messo nei millisecondi fra il controllo e la scrittura.
+- Una risposta del pannello a una richiesta di permesso parte solo dopo aver riletto la richiesta attuale; «Sì» vale
+  sempre solo per quella volta. La produzione chiede una conferma esplicita e pubblica solo il commit confermato, già
+  pubblicato su DEV; che cosa giri davvero sul server Maat Studio non lo può verificare.
 
 ## Disinstallare
 
@@ -318,4 +324,7 @@ Maat stesso, se l'ha installato «Configura automaticamente»: `claude plugin un
 - La previsione dei file in comune, prima che il piano esista, si basa sulle parole della richiesta.
 - Il pannello mostra i token delle sessioni, non il costo in euro.
 - La giornata si ricostruisce dai cambi di stato registrati mentre il pannello era attivo.
-- Con più finestre di VS Code aperte sugli stessi progetti, ognuna li controlla e manda le sue notifiche.
+- Con più finestre di VS Code aperte sugli stessi progetti, ognuna li controlla e manda le sue notifiche. Unioni,
+  pubblicazioni e ricezioni sono bloccate fra le finestre.
+- La pubblicazione gira nella cartella del progetto, non in una copia isolata: i file non tracciati non si controllano.
+- Le risposte arrivano a Claude in un file per invio (`answers-<id>.md`); `answers.md` è l'ultimo invio arrivato.

@@ -99,3 +99,26 @@ test('cartella maat-studio nella cartella git comune collegata fuori: il registr
   assert.throws(() => S.writeJson(path.join(git, 'maat-studio', 'drafts', 'd1.json'), { id: 'd1' }), unsafe);
   assert.deepStrictEqual(fs.readdirSync(ext), []);
 });
+
+test('registri in coda (cp-hook.jsonl, activity.jsonl): niente righe attraverso un hardlink o un collegamento', () => {
+  const root = tmp(), wt = path.join(root, 'task'), out = path.join(root, 'fuori.txt');
+  fs.mkdirSync(path.join(wt, '.maat', 'studio'), { recursive: true });
+  fs.writeFileSync(out, 'ORIGINALE\n');
+  const log = path.join(wt, '.maat', 'studio', 'cp-hook.jsonl');
+  fs.linkSync(out, log); // un hardlink: stesso contenuto, due nomi (si crea anche su Windows senza privilegi)
+  assert.throws(() => S.appendMeta(log, '{"x":1}\n'), unsafe);
+  assert.strictEqual(fs.readFileSync(out, 'utf8'), 'ORIGINALE\n');
+  // anche l'aggancio del punto di ripristino: la riga non arriva al file esterno
+  const CP = require('../lib/cp-hook');
+  assert.throws(() => CP.append(wt, { id: 'x' }), unsafe);
+  CP.record(wt, { id: 'y', state: 'trying' }); // non lancia mai: l'aggancio non blocca il messaggio
+  assert.strictEqual(fs.readFileSync(out, 'utf8'), 'ORIGINALE\n');
+  fs.unlinkSync(log);
+  S.appendMeta(log, '{"x":1}\n'); S.appendMeta(log, '{"x":2}\n');
+  assert.strictEqual(fs.readFileSync(log, 'utf8'), '{"x":1}\n{"x":2}\n', 'un registro normale cresce');
+  // .maat collegato fuori: rifiutato anche in coda
+  const wt2 = path.join(root, 'task2'), ext = path.join(root, 'esterna'); fs.mkdirSync(wt2); fs.mkdirSync(ext);
+  linkDir(ext, path.join(wt2, '.maat'));
+  assert.throws(() => S.appendMeta(path.join(wt2, '.maat', 'studio', 'cp-hook.jsonl'), 'x\n'), unsafe);
+  assert.deepStrictEqual(fs.readdirSync(ext), []);
+});

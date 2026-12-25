@@ -717,7 +717,8 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   const dset = settings.deploy && typeof settings.deploy === 'object' ? settings.deploy : {};
   const deploy = { dev: typeof dset.dev === 'string' ? dset.dev : '', prod: typeof dset.prod === 'string' ? dset.prod : '' };
   const dj = S.readJson(path.join(await S.home(repo), 'deploy.json'), {}) || {};
-  const pick = d => (d && typeof d === 'object' && typeof d.commit === 'string' ? { commit: d.commit, at: Number(d.at) || 0, ok: !!d.ok, code: d.code == null ? null : d.code, ms: Number(d.ms) || 0, command: String(d.command || ''), tail: String(d.tail || '').slice(-1500), timedOut: !!d.timedOut } : null);
+  // stati: running, interrupted, ok, failed, uncertain (S.deployRecord); solo «ok» fa risultare le task in DEV o in produzione
+  const pick = d => { const r = S.deployRecord(d); if (r) r.tail = r.tail.slice(-1500); return r; };
   const deployed = { dev: pick(dj.dev), prod: pick(dj.prod), hidden: Array.isArray(dj.hidden) ? dj.hidden.map(String) : [] };
   const has = async (c, d) => !!(d && d.ok && c) && (await G.git(mainWt, ['merge-base', '--is-ancestor', c, d.commit], { allowFail: true }).catch(() => ({ code: 1 }))).code === 0;
   for (const t of tasks) {

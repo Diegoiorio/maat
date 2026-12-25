@@ -155,3 +155,25 @@ test('«Annulla e cancella»: copia del lavoro in refs/maat-backup, poi cartella
   assert.strictEqual(A.purgeDir(repo), repo);
   assert.ok(fs.existsSync(path.join(repo, 'a.txt')));
 });
+
+// Copie prima dell'eliminazione (0.18.3): anche quando la cartella della task non c'è più (il ramo, con i suoi commit,
+// si cancellava con -D senza copia), mai sopra una copia che c'è già, e sempre riletta prima di cancellare.
+test('«Annulla e cancella» con la cartella sparita: il ramo si salva in refs/maat-backup prima di -D; una copia vecchia resta', async () => {
+  const { repo } = fixture();
+  const t = await A.createTask(repo, { request: 'Sparita', mode: 'free' });
+  fs.writeFileSync(path.join(t.worktree, 'lavoro.txt'), 'ore di lavoro\n');
+  sh(t.worktree, 'add', '-A'); sh(t.worktree, 'commit', '-q', '-m', 'lavoro');
+  const tip = sh(t.worktree, 'rev-parse', 'HEAD');
+  // una copia di prima con lo stesso nome (per esempio di un'eliminazione precedente): non si tocca
+  sh(repo, 'update-ref', `refs/maat-backup/${t.id}`, sh(repo, 'rev-parse', 'main'));
+  const oldCopy = sh(repo, 'rev-parse', `refs/maat-backup/${t.id}`);
+  fs.rmSync(t.worktree, { recursive: true, force: true }); // cancellata a mano
+  const r = await A.removeTask(repo, t.id, { force: true });
+  assert.ok(r.backup && r.backup.startsWith(`refs/maat-backup/${t.id}`) && r.backup !== `refs/maat-backup/${t.id}`, String(r.backup));
+  assert.strictEqual(sh(repo, 'rev-parse', r.backup), tip, 'la copia è il ramo com\'era');
+  assert.strictEqual(sh(repo, 'rev-parse', `refs/maat-backup/${t.id}`), oldCopy, 'la copia vecchia resta');
+  assert.strictEqual(sh(repo, 'branch', '--list', t.branch), '', 'il ramo è tolto');
+  // si recupera
+  sh(repo, 'branch', 'recuperato', r.backup);
+  assert.strictEqual(sh(repo, 'show', 'recuperato:lavoro.txt'), 'ore di lavoro');
+});

@@ -18,14 +18,18 @@ const LOG_MAX = 256 * 1024; // oltre, il registro passa a cp-hook.jsonl.old e ri
 const logFile = wt => path.join(wt, '.maat', 'studio', 'cp-hook.jsonl');
 // Una riga in fondo al registro. Mai attraverso un collegamento (lib/studio.js, guardMeta). Righe brevi: con O_APPEND
 // la scrittura di una riga non si mescola con quella di un altro processo.
-function append(wt, obj) {
+// La rotazione (cp-hook.jsonl → .old) sotto lo stesso lucchetto di report (lib/timeline-host.js): l'aggancio e il
+// pannello che scrivono insieme non ruotano due volte (la seconda coprirebbe il .old non ancora letto). rotate: false
+// per chi tiene già il lucchetto; occupato: si ruota alla riga dopo, il file supera di poco il limite.
+function append(wt, obj, { rotate = true } = {}) {
   const S = require('./studio');
   const f = logFile(wt);
   S.guardMeta(f);
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  S.guardMeta(f);
-  try { if (fs.statSync(f).size > LOG_MAX) fs.renameSync(f, `${f}.old`); } catch { /* non c'è ancora */ }
-  fs.appendFileSync(f, JSON.stringify(obj) + '\n');
+  let size = 0; try { size = fs.lstatSync(f).size; } catch { /* non c'è ancora */ }
+  if (rotate && size > LOG_MAX) {
+    try { S.withFileLock(`${f}.lock`, () => { try { if (fs.lstatSync(f).size > LOG_MAX) { S.guardMeta(`${f}.old`); fs.renameSync(f, `${f}.old`); } } catch { /* sparito */ } }, { waitMs: 1500 }); } catch { /* occupato */ }
+  }
+  S.appendMeta(f, JSON.stringify(obj) + '\n'); // niente collegamenti né hardlink (lib/studio.js)
 }
 function record(wt, rec) {
   const full = { ...rec, at: Date.now() };

@@ -837,6 +837,11 @@
     "Avvia un sotto-agente": "Starts a sub-agent",
     "{0} agenti delegati al lavoro (da {1} min)": "{0} delegated agents working (for {1} min)",
     "Ragiona o scrive una risposta lunga da {0} min (succede con i compiti grandi): niente da fare, il terminale mostra che lavora": "Thinking or writing a long answer for {0} min (normal on big tasks): nothing to do, the terminal shows it is working",
+    "È in corso una pubblicazione di questo progetto in questa finestra: unione, annullamento e ricezione aspettano che finisca.": "A deployment of this project is running in this window: merge, undo and pull wait for it to finish.",
+    "È in corso una pubblicazione di questo progetto in un'altra finestra di VS Code: unione, annullamento e ricezione aspettano che finisca.": "A deployment of this project is running in another VS Code window: merge, undo and pull wait for it to finish.",
+    "Esito in ritardo dell'aggancio del punto per «{0}»: {1}": "Late outcome of the checkpoint hook for “{0}”: {1}",
+    "Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello: il punto l'ha già salvato il pannello, o hai scelto tu di procedere senza: {1}": "Checkpoint hook failed for “{0}”, but the message came from the panel: the panel already saved the checkpoint, or you chose to proceed without one: {1}",
+    "la copia {0} non si rilegge": "the copy {0} can't be read back",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

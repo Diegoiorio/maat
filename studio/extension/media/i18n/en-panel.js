@@ -1662,6 +1662,16 @@
     "La sessione è chiusa ma ha lasciato {0}: se il lavoro va bene, la task passa a «fatta» e poi ai test e all'unione.": "The session is closed but left {0}: if the work is fine, the task becomes «done», then tests and merge.",
     "Il revisore non scrive niente da {0} min: forse aspetta un permesso nel terminale.": "The reviewer has written nothing for {0} min: it may be waiting for a permission in the terminal.",
     "Il confronto non scrive niente da {0} min: forse aspetta un permesso nel terminale.": "The comparison has written nothing for {0} min: it may be waiting for a permission in the terminal.",
+    "interrotta": "interrupted",
+    "incerta": "uncertain",
+    "L'ultima pubblicazione ha un esito sconosciuto: non la conto. ": "The last deployment has an unknown outcome: I don't count it. ",
+    "interrotta: esito sconosciuto": "interrupted: outcome unknown",
+    "fermata dopo un'ora: esito incerto": "stopped after an hour: outcome uncertain",
+    "esito incerto: la cartella è cambiata mentre girava": "uncertain outcome: the folder changed while it ran",
+    "con {0} file non in un commit": "with {0} files not in a commit",
+    "Comando terminato senza errori": "Command finished without errors",
+    "Il comando è terminato con codice 0 su questo commit, con la cartella rimasta com'era. Maat Studio non può verificare che il server giri davvero questa versione: controllalo.": "The command finished with code 0 on this commit, with the folder unchanged. Maat Studio can't verify that the server really runs this version: check it.",
+    "in corso in un'altra finestra, da {0}": "running in another window, for {0}",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

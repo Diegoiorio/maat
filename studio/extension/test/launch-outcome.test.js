@@ -92,7 +92,10 @@ test('risposte a terminale chiuso, punto non salvato, «Annulla»: domande e sta
     assert.ok(!posted.some(m => m.type === 'toast' && /Risposte inviate/.test(m.text)), 'nessun «inviate»');
     assert.ok(posted.some(m => m.type === 'toast' && /Risposte non inviate/.test(m.text)));
     assert.strictEqual(await answersLogged(), before.events, 'nessun evento di successo nel registro');
-    assert.match(fs.readFileSync(path.join(wt, '.maat', 'studio', 'answers.md'), 'utf8'), /Sì/, 'le risposte sono salvate');
+    const saved = fs.readdirSync(path.join(wt, '.maat', 'studio')).filter(n => /^answers-[\w-]+\.md$/.test(n));
+    assert.strictEqual(saved.length, 1);
+    assert.match(fs.readFileSync(path.join(wt, '.maat', 'studio', saved[0]), 'utf8'), /Sì/, 'le risposte sono salvate (nel file di questo invio)');
+    assert.ok(!fs.existsSync(path.join(wt, '.maat', 'studio', 'answers.md')), 'answers.md, quello che legge l\'agente, non cambia per un invio non arrivato');
     // l'altra finestra ha finito: le stesse risposte partono, la sessione riprende e solo ora lo stato cambia
     l.free();
     await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'task', id: t0.id, answers: { q1: { text: 'Sì' } } } });
@@ -206,4 +209,125 @@ test('risposte sotto lucchetto: con il lucchetto preso da un\'altra finestra si 
   assert.strictEqual(S.markAnswered(statusPath, raw, answersPath), true);
   assert.strictEqual(JSON.parse(fs.readFileSync(statusPath, 'utf8')).state, 'running');
   assert.ok(!fs.existsSync(answersPath + '.lock'), 'lucchetto tolto');
+});
+
+// Installazione pulita (0.18.3): la cartella delle sessioni di Claude Code non c'è ancora. Prima Maat Studio «non
+// giudicava» e riprendeva una conversazione inesistente («No conversation found» nel terminale). Ora: senza la cartella
+// e senza il segno dell'aggancio d'avvio (session.json, che porta il trascritto vero anche con una cartella di
+// configurazione diversa) la conversazione non c'è; con il segno sì.
+test('installazione pulita: senza la cartella delle sessioni una task mai partita riparte da capo, una sessione mai nata non si riprende', async () => {
+  await withExt(async ({ f, repo, answers }) => {
+    fs.rmSync(process.env.MAAT_STUDIO_CLAUDE_PROJECTS, { recursive: true, force: true }); // mai usato Claude Code qui
+    const realCreate = CP.create;
+    let fail = true;
+    CP.create = async (...a) => { if (fail) throw new Error('disco pieno'); return realCreate(...a); };
+    try {
+      answers.push({ match: MATCH, reply: 'Annulla' });
+      await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Listino', mode: 'free' } });
+      fail = false;
+      const t0 = (await M.loadRegistry(repo)).tasks.find(t => t.title === 'Listino');
+      assert.ok(!t0.sessionId && t0.sessionTracked);
+      // 1. mai partita: «Riprendi» la avvia da capo, con la sua sessione
+      await f.send({ type: 'action', action: 'resume', project: repo, id: t0.id });
+      assert.strictEqual(f.terminals.length, 1);
+      const args = f.terminals[0].creationOptions.shellArgs;
+      assert.ok(!args.includes('--continue') && !args.includes('--resume'), `parte da capo: ${args.join(' ')}`);
+      const sid = args[args.indexOf('--session-id') + 1];
+      assert.ok(sid);
+      // 2. il terminale si è aperto ma Claude Code non ha mai scritto la conversazione (si è chiuso subito): la ripresa
+      //    non prova «--resume» su una sessione che non c'è, lo dice e propone una sessione nuova
+      f.terminals[0].dispose();
+      await f.send({ type: 'ready' });
+      answers.push({ match: /non si trova più/, reply: undefined });
+      await f.send({ type: 'action', action: 'resume', project: repo, id: t0.id });
+      assert.strictEqual(f.terminals.length, 1, 'nessun terminale con una ripresa destinata a fallire');
+      assert.ok(f.shown.some(m => /non si trova più/.test(m)), f.shown.join('\n'));
+      // 3. una cartella di configurazione diversa (CLAUDE_CONFIG_DIR solo nel terminale): l'aggancio d'avvio ha scritto il
+      //    trascritto vero, che c'è: la sessione si riprende
+      const wt = (await M.loadRegistry(repo)).tasks.find(t => t.id === t0.id).worktree;
+      const other = path.join(path.dirname(repo), 'altra-config', 'projects', 'x'); fs.mkdirSync(other, { recursive: true });
+      fs.writeFileSync(path.join(other, `${sid}.jsonl`), '{}\n');
+      fs.mkdirSync(path.join(wt, '.maat', 'studio'), { recursive: true });
+      fs.writeFileSync(path.join(wt, '.maat', 'studio', 'session.json'), JSON.stringify({ session_id: sid, transcript_path: path.join(other, `${sid}.jsonl`), source: 'startup' }));
+      await f.send({ type: 'action', action: 'resume', project: repo, id: t0.id });
+      assert.strictEqual(f.terminals.length, 2);
+      const a3 = f.terminals[1].creationOptions.shellArgs;
+      assert.ok(a3.includes('--resume') && a3.includes(sid), a3.join(' '));
+      // 4. una task mai partita ma con il segno d'avvio (una sessione partita da fuori Maat Studio con gli agganci): non
+      //    riparte da capo
+      fail = true;
+      answers.push({ match: MATCH, reply: 'Annulla' });
+      await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Seconda', mode: 'free' } });
+      fail = false;
+      const t1 = (await M.loadRegistry(repo)).tasks.find(t => t.title === 'Seconda');
+      fs.mkdirSync(path.join(t1.worktree, '.maat', 'studio'), { recursive: true });
+      fs.writeFileSync(path.join(t1.worktree, '.maat', 'studio', 'session.json'), JSON.stringify({ session_id: 'y', source: 'startup' }));
+      await f.send({ type: 'ready' });
+      await f.send({ type: 'action', action: 'resume', project: repo, id: t1.id });
+      const a4 = f.terminals[f.terminals.length - 1].creationOptions.shellArgs;
+      assert.ok(!a4.includes('--session-id'), `c'è stata una sessione: si riprende, non si riparte: ${a4.join(' ')}`);
+    } finally { CP.create = realCreate; }
+  });
+});
+
+// Invii di risposte che si incrociano (0.18.3). Prima: un solo answers.md, scritto PRIMA di sapere se la riga arrivava;
+// una seconda finestra (che non può consegnare: l'agente è aperto nella prima) lo sovrascriveva lo stesso, e l'agente
+// leggeva risposte diverse da quelle della riga ricevuta. Ora ogni invio ha il suo file e answers.md cambia solo dopo
+// una consegna riuscita.
+test('risposte: invii che si incrociano non si coprono; un invio non arrivato non cambia ciò che l\'agente legge', async () => {
+  await withExt(async ({ f, repo }) => {
+    await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Doppio', mode: 'free' } });
+    const t = (await M.loadRegistry(repo)).tasks.find(x => x.title === 'Doppio');
+    const studio = path.join(t.worktree, '.maat', 'studio');
+    const statusPath = path.join(t.worktree, '.maat', 'status.json');
+    const ask = () => { S.writeJson(statusPath, { step: 'plan', state: 'waiting', questions: [{ id: 'q1', text: 'A o B?', options: ['A', 'B'] }] }); };
+    ask(); await f.send({ type: 'ready' });
+    const term = f.terminals[0];
+    const lines = () => term.sent.filter(x => /^Ho risposto/.test(x));
+    const fileOf = l => /leggi \.maat\/studio\/(answers-[\w-]+\.md) e continua\.$/.exec(l)[1];
+    // 1. un invio da un'altra finestra che non arriva (la sua scrittura c'è, la consegna no): answers.md non cambia
+    await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'task', id: t.id, answers: { q1: { choice: ['A'] } } } });
+    assert.strictEqual(lines().length, 1);
+    const fa = fileOf(lines()[0]), mdA = fs.readFileSync(path.join(studio, fa), 'utf8');
+    assert.match(mdA, /Scelta: A/);
+    assert.strictEqual(fs.readFileSync(path.join(studio, 'answers.md'), 'utf8'), mdA, 'answers.md: l\'ultimo invio arrivato');
+    S.writeAnswers({ answersPath: path.join(studio, 'answers.md'), statusPath, cwd: t.worktree, md: '# Risposte\n\nScelta: B\n', mark: false, id: 'altra-finestra' });
+    assert.strictEqual(fs.readFileSync(path.join(studio, fa), 'utf8'), mdA, 'il file che l\'agente sta per leggere non cambia');
+    assert.strictEqual(fs.readFileSync(path.join(studio, 'answers.md'), 'utf8'), mdA, 'nemmeno answers.md');
+    // 2. due invii insieme dalla stessa finestra (doppio clic, due moduli): ogni riga nomina il suo file, intatto
+    ask(); await f.send({ type: 'ready' });
+    await Promise.all(['A', 'B'].map(c => f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'task', id: t.id, answers: { q1: { choice: [c] } } } })));
+    const sent = lines().slice(1);
+    assert.ok(sent.length >= 1, 'almeno un invio arrivato');
+    const files = sent.map(fileOf);
+    assert.strictEqual(new Set(files).size, files.length, 'file diversi');
+    const contents = files.map(n => fs.readFileSync(path.join(studio, n), 'utf8'));
+    assert.ok(contents.every(c => /Scelta: (A|B)\n/.test(c)));
+    if (sent.length === 2) assert.notStrictEqual(contents[0], contents[1], 'le due risposte restano distinte');
+    assert.ok(contents.includes(fs.readFileSync(path.join(studio, 'answers.md'), 'utf8')), 'answers.md è uno degli invii arrivati');
+    // 3. i file vecchi non si accumulano oltre il limite
+    for (let i = 0; i < 25; i++) S.writeAnswers({ answersPath: path.join(studio, 'answers.md'), statusPath, cwd: t.worktree, md: `n${i}`, mark: false, id: `vecchio-${String(i).padStart(2, '0')}` });
+    assert.ok(fs.readdirSync(studio).filter(n => /^answers-/.test(n)).length <= 20);
+  });
+});
+
+// «Riprendi tutte» (0.18.3): l'errore di una ripresa non ferma le altre. Prima il giro si interrompeva alla prima che
+// falliva, senza riprendere le successive e senza dire niente.
+test('Riprendi tutte: una ripresa che fallisce non ferma le altre, e si dice quale', async () => {
+  await withExt(async ({ f, repo }) => {
+    for (const r of ['Uno', 'Due', 'Tre']) await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: r, mode: 'free' } });
+    assert.strictEqual(f.terminals.length, 3);
+    for (const x of f.terminals) x.dispose();
+    await f.send({ type: 'ready' });
+    const make = f.vscode.window.createTerminal;
+    f.vscode.window.createTerminal = o => { if (/Due/.test(o.name)) throw new Error('shell non trovata'); return make(o); };
+    try {
+      await f.send({ type: 'action', action: 'resumeAll', project: repo });
+    } finally { f.vscode.window.createTerminal = make; }
+    const reopened = f.terminals.slice(3).map(x => x.creationOptions.name);
+    assert.ok(reopened.some(n => /Uno/.test(n)) && reopened.some(n => /Tre/.test(n)), 'le altre ripartono: ' + reopened.join(' | '));
+    const toast = f.posted.filter(m => m.type === 'toast').pop();
+    assert.match(toast.text, /Riprese 2 sessioni su 3/);
+    assert.match(toast.text, /«Due»/);
+  });
 });

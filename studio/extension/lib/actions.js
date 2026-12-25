@@ -296,8 +296,14 @@ async function mergeTask(repoIn, id, check = null, opts = {}) {
 }
 
 // Esclusioni (tabella in model.js, claimBusy): niente parte senza il suo segnale scritto, e nessuna è rientrante.
+// Il ramo principale tenuto da una pubblicazione (deployRun: chiave «merge», what «deploy …»): lo si dice per quello che è.
+function deployBusyText(c) {
+  if (!(c && c.by && /^deploy\b/.test(String(c.by.what || '')))) return '';
+  return c.here ? L('È in corso una pubblicazione di questo progetto in questa finestra: unione, annullamento e ricezione aspettano che finisca.') : L('È in corso una pubblicazione di questo progetto in un\'altra finestra di VS Code: unione, annullamento e ricezione aspettano che finisca.');
+}
 function busyText(key, c) {
   if (c.error) return L('Non riesco a segnare l\'operazione come in corso ({0}): non procedo.', c.error.message);
+  if (key === 'merge' && deployBusyText(c)) return deployBusyText(c);
   if (c.conflict && c.conflict.startsWith('test-')) return L('Sono in corso i test di «{0}»: aspetta che finiscano, poi riprova.', (c.by && c.by.what) || c.conflict.slice(5));
   if (key === 'merge') return c.here ? L('Un\'unione o un annullamento è già in corso in questa finestra: aspetta che finisca, poi riprova.') : L('Un\'altra finestra di VS Code sta unendo una task o annullando un\'unione in questo progetto: riprova tra poco.');
   return c.here ? L('Questa task è già in fase di unione o rimozione in questa finestra: aspetta che finisca.') : L('Un\'altra finestra di VS Code sta unendo o togliendo questa task: riprova tra poco.');
@@ -503,13 +509,25 @@ async function removeTaskNow(repoIn, id, { force = false } = {}) {
   const registered = async () => { try { return (await G.worktrees(repo)).some(w => path.normalize(w.path).toLowerCase() === path.normalize(t.worktree).toLowerCase()); } catch { return true; } };
   let leftover = null, backup = null;
   // prima di cancellare il lavoro non unito: una copia in git (commit + modifiche non salvate, file nuovi compresi) in
-  // refs/maat-backup/<id>, fuori dai rami. Si recupera con «git branch <nome> refs/maat-backup/<id>».
-  if (force && !t.merged && t.worktree && fs.existsSync(t.worktree) && (await registered())) {
+  // refs/maat-backup/<id>, fuori dai rami. Si recupera con «git branch <nome> refs/maat-backup/<id>». Mai sopra una copia
+  // che c'è già (nome con un suffisso), e riletta prima di cancellare qualcosa. Con la cartella sparita (o non più un
+  // worktree) si salva il ramo: prima -D lo cancellava senza copia. I file ignorati da git (.env…) non entrano nella copia.
+  const keep = async sha => {
+    let ref = `refs/maat-backup/${id}`;
+    if ((await G.git(repo, ['rev-parse', '-q', '--verify', ref], { allowFail: true })).code === 0) ref += `-${Date.now().toString(36)}`;
+    await G.git(repo, ['update-ref', '-m', `Maat Studio: copia di «${t.title}» prima dell'eliminazione`, ref, sha, '']);
+    const back = (await G.git(repo, ['rev-parse', '-q', '--verify', `${ref}^{commit}`], { allowFail: true })).stdout.trim();
+    if (back !== sha) throw new Error(L('la copia {0} non si rilegge', ref));
+    return ref;
+  };
+  if (force && !t.merged) {
     try {
-      const snap = await M.snapshotCommit({ worktree: t.worktree });
-      await G.git(repo, ['update-ref', '-m', `Maat Studio: copia di «${t.title}» prima dell'eliminazione`, `refs/maat-backup/${id}`, snap]);
-      backup = `refs/maat-backup/${id}`;
-    } catch (e) { throw new UserError(L('Non riesco a salvare una copia del lavoro di «{0}» prima di cancellarlo ({1}): non cancello niente.', t.title, e.message.split('\n')[0])); }
+      if (t.worktree && fs.existsSync(t.worktree) && (await registered())) backup = await keep(await M.snapshotCommit({ worktree: t.worktree }));
+      else {
+        const tip = (await G.git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${t.branch}^{commit}`], { allowFail: true })).stdout.trim();
+        if (tip) backup = await keep(tip);
+      }
+    } catch (e) { throw new UserError(L('Non riesco a salvare una copia del lavoro di «{0}» prima di cancellarlo ({1}): non cancello niente.', t.title, String(e.message).split('\n')[0])); }
   }
   if (t.worktree && fs.existsSync(t.worktree) && !(await registered())) {
     await G.git(repo, ['worktree', 'prune'], { allowFail: true });
@@ -620,6 +638,6 @@ async function setWaiting(repoIn, id, waitForId) {
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { restoreTask, forgetTask, UserError, writeStatus, claudeArgs, SPEC_REL, QUESTIONS_NOTE_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, commitPending, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty, taskBase, baseFor, branchExists, localBranches, purgeDir };
+module.exports = { busyText, deployBusyText, restoreTask, forgetTask, UserError, writeStatus, claudeArgs, SPEC_REL, QUESTIONS_NOTE_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, commitPending, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty, taskBase, baseFor, branchExists, localBranches, purgeDir };
 // sotto lucchetto (vedi withMainLock): fuori si vede solo la versione protetta
 Object.assign(module.exports, { revertTask: revertTaskLocked, withMainLock });

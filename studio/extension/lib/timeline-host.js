@@ -61,6 +61,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
   // dopo ha un esito suo e si valuta per conto suo. Un esito fallito, fermato («trying» senza seguito) o mancante
   // (prompt.json senza esito) e non coperto si dice una volta sola anche con più finestre: { handled } sotto lucchetto.
   const SAY_HOOK_MS = 120000;
+  const keep = (set, k) => { set.delete(k); set.add(k); };
   const logs = new Map(); // task → { off, said, pending, hooked, handled, prompt }
   function noteSent(t) {
     if (!live(t) || (t.engine && t.engine !== 'claude')) return; // Codex non ha l'aggancio del messaggio
@@ -74,31 +75,50 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
     st.said.splice(0, i + 1);
     return true;
   }
+  // Righe intere da off; whole: anche l'ultima senza a capo (il file .old non cresce più).
+  function readFrom(f, off, size, whole = false) {
+    const fd = fs.openSync(f, 'r');
+    try {
+      const buf = Buffer.alloc(Math.max(0, size - off));
+      fs.readSync(fd, buf, 0, buf.length, off);
+      const end = whole ? buf.length : buf.lastIndexOf(10); // solo righe intere: l'ultima può essere a metà
+      if (end < 0) return { lines: [], used: 0 };
+      return { lines: buf.subarray(0, end).toString('utf8').split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(x => x && typeof x === 'object'), used: whole ? buf.length : end + 1 };
+    } finally { fs.closeSync(fd); }
+  }
+  // Il registro ruota (lib/cp-hook.js: oltre LOG_MAX passa a .old e ricomincia). Il file che si stava leggendo si
+  // riconosce dall'identità (ino) e dalla dimensione: se è diventato .old, prima si legge il suo resto da off, poi il file
+  // nuovo da 0. Prima si ripartiva da 0 nel nuovo e le righe del vecchio non ancora lette (un fallimento) si perdevano;
+  // e un file nuovo già più lungo di off si leggeva da metà. Limite: due rotazioni fra due letture (oltre 256 KB di
+  // righe) perdono il primo .old.
   function readNew(t, st) {
     const f = CPH.logFile(t.worktree);
     try { S.guardMeta(f); } catch { return []; }
-    let size; try { size = fs.statSync(f).size; } catch { return null; } // null: nessun registro (aggancio di prima)
-    if (size < st.off) st.off = 0; // ricominciato (cp-hook.jsonl.old)
-    if (size === st.off) return [];
-    const fd = fs.openSync(f, 'r');
-    try {
-      const buf = Buffer.alloc(size - st.off);
-      fs.readSync(fd, buf, 0, buf.length, st.off);
-      const end = buf.lastIndexOf(10); // solo righe intere: l'ultima può essere a metà
-      if (end < 0) return [];
-      st.off += end + 1;
-      return buf.subarray(0, end).toString('utf8').split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(x => x && typeof x === 'object');
-    } finally { fs.closeSync(fd); }
+    let s; try { s = fs.statSync(f); } catch { return null; } // null: nessun registro (aggancio di prima)
+    const ino = s.ino || 0, out = [];
+    if (size0(st) && ((st.ino && ino && ino !== st.ino) || s.size < st.off)) {
+      try {
+        S.guardMeta(`${f}.old`);
+        const o = fs.statSync(`${f}.old`);
+        if ((!st.ino || !o.ino || o.ino === st.ino) && o.size > st.off) out.push(...readFrom(`${f}.old`, st.off, o.size, true).lines);
+      } catch { /* niente .old: ricominciato da capo */ }
+      st.off = 0;
+    }
+    st.ino = ino;
+    if (s.size > st.off) { const r = readFrom(f, st.off, s.size); st.off += r.used; out.push(...r.lines); }
+    return out;
   }
+  const size0 = st => st.off > 0;
   async function report(p, t, st, key, why, label) {
     st.handled.add(key);
     const f = CPH.logFile(t.worktree);
     let mine = false;
     try {
       mine = S.withFileLock(`${f}.lock`, () => {
-        let txt = ''; try { txt = fs.readFileSync(f, 'utf8'); } catch { /* vuoto */ }
-        if (txt.includes(`"handled":${JSON.stringify(key)}`)) return false; // un'altra finestra l'ha già detto
-        CPH.append(t.worktree, { handled: key, at: Date.now(), pid: process.pid });
+        // un'altra finestra l'ha già detto: il segno può essere anche nel registro ruotato
+        const seen = g => { try { S.guardMeta(g); return fs.readFileSync(g, 'utf8').includes(`"handled":${JSON.stringify(key)}`); } catch { return false; } };
+        if (seen(f) || seen(`${f}.old`)) return false;
+        CPH.append(t.worktree, { handled: key, at: Date.now(), pid: process.pid }, { rotate: false }); // il lucchetto è già nostro
         return true;
       });
     } catch (e) { out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); return; }
@@ -114,7 +134,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
       if (!live(t)) continue;
       let st = logs.get(t.id);
       const first = !st;
-      if (!st) { st = { off: 0, said: [], pending: new Map(), hooked: [], handled: new Set(), prompt: undefined }; logs.set(t.id, st); }
+      if (!st) { st = { off: 0, ino: 0, said: [], pending: new Map(), hooked: [], handled: new Set(), done: new Set(), prompt: undefined }; logs.set(t.id, st); }
       const lines = readNew(t, st);
       if (lines === null) { logs.delete(t.id); await legacyPrompt(p, t); continue; }
       const now = Date.now();
@@ -125,19 +145,22 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
         if (r.handled) { st.handled.add(String(r.handled)); continue; }
         if (typeof r.id !== 'string') continue;
         if (typeof r.prompt === 'number') st.hooked.push(r.prompt);
+        // un esito che arriva dopo che quel messaggio è già stato chiuso (tempo scaduto, già valutato): non è un evento
+        // nuovo e non prende la copertura di un altro messaggio (prima consumava l'invio del pannello che seguiva)
+        if (st.done.has(r.id)) { if (r.state && r.state !== 'trying') out.appendLine(L('Esito in ritardo dell\'aggancio del punto per «{0}»: {1}', t.title, r.state)); continue; }
         let e = st.pending.get(r.id);
         if (!e) { e = { covered: cover(st, Number(r.at) || 0), at: Number(r.at) || 0, old: stale(r.at), label: '' }; st.pending.set(r.id, e); }
         if (r.label) e.label = String(r.label);
         if (r.state === 'trying') continue;
-        st.pending.delete(r.id);
+        st.pending.delete(r.id); keep(st.done, r.id);
         if (r.state !== 'failed') continue;
-        if (e.covered) { out.appendLine(L('Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello e il suo punto c\'è: {1}', t.title, r.error || '')); continue; }
+        if (e.covered) { out.appendLine(L('Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello: il punto l\'ha già salvato il pannello, o hai scelto tu di procedere senza: {1}', t.title, r.error || '')); continue; }
         if (!e.old && !st.handled.has(r.id)) await report(p, t, st, r.id, String(r.error || ''), e.label);
       }
       // fermato: «trying» senza seguito oltre il tempo dell'aggancio
       for (const [id, e] of [...st.pending]) {
         if (now - e.at <= HOOK_WAIT_MS) continue;
-        st.pending.delete(id);
+        st.pending.delete(id); keep(st.done, id);
         if (!e.covered && !e.old && !st.handled.has(id)) await report(p, t, st, id, L('tempo scaduto'), e.label);
       }
       // nessun esito: prompt.json è cambiato ma l'aggancio non è arrivato a lib/cp-hook.js (programma che non parte)
@@ -152,6 +175,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
         }
       }
       if (st.hooked.length > 50) st.hooked = st.hooked.slice(-50);
+      for (const s of [st.handled, st.done]) while (s.size > 500) s.delete(s.values().next().value); // memoria limitata
     }
   }
 

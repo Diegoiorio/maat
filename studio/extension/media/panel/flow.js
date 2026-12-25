@@ -105,7 +105,7 @@
   }
   function deployNode(p, t, env) {
     const cmd = (p.deploy || {})[env], name = env === 'prod' ? L('Produzione') : 'DEV';
-    const live = p.deploying && p.deploying.env === env;
+    const live = (p.deploying && p.deploying.env === env) || ((p.deployed || {})[env] || {}).state === 'running';
     const isIn = env === 'prod' ? t.inProd : t.inDev;
     if (!cmd) return gnode('todo off', '', name, L('non impostato'), env === 'prod' ? L('Nessun comando per la produzione. Clic per impostarlo: gira nella cartella principale e parte solo dopo un DEV riuscito, con la tua conferma.') : L('Nessun comando per DEV. Clic per impostarlo (per esempio uno script di rilascio): poi le task unite restano qui fino alla produzione.'), { act: 'deploySetup', arg: env });
     if (t.st !== 'merged') return gnode('todo', '', name, '', env === 'prod' ? L('Dopo DEV, solo con il tuo comando e una conferma.') : L('Dopo l\'unione: pubblichi su DEV con un clic, quando vuoi.'));
@@ -114,7 +114,8 @@
     if (env === 'prod' && !t.inDev) return gnode('todo', '', name, L('dopo DEV'), L('Prima va pubblicata e controllata su DEV.'));
     const last = (p.deployed || {})[env];
     const failed = last && !last.ok && t.mergedAt && last.at > t.mergedAt;
-    return gnode(failed ? 'stop' : 'ready', failed ? '✕' : '⇥', name, failed ? L('non riuscita') : L('pronta'), (failed ? L('L\'ultima pubblicazione non è riuscita (codice {0}). ', last.code) : '') + (env === 'prod' ? L('Clic per pubblicare in produzione: ti chiedo conferma prima di partire.') : L('Clic per pubblicare su DEV: ti chiedo conferma prima di partire.')), { act: 'deploy', arg: env });
+    const doubt = failed && (last.state === 'uncertain' || last.state === 'interrupted');
+    return gnode(failed ? 'stop' : 'ready', failed ? (doubt ? '⚠' : '✕') : '⇥', name, failed ? (doubt ? (last.state === 'interrupted' ? L('interrotta') : L('incerta')) : L('non riuscita')) : L('pronta'), (failed ? (doubt ? L('L\'ultima pubblicazione ha un esito sconosciuto: non la conto. ') : L('L\'ultima pubblicazione non è riuscita (codice {0}). ', last.code)) : '') + (env === 'prod' ? L('Clic per pubblicare in produzione: ti chiedo conferma prima di partire.') : L('Clic per pubblicare su DEV: ti chiedo conferma prima di partire.')), { act: 'deploy', arg: env });
   }
   function flowTrack(p, t, doneN) {
     const free = t.mode === 'free', merged = t.st === 'merged';
@@ -142,7 +143,7 @@
   }
   // una task unita che aspetta DEV o la produzione: la sua corsia, con i pulsanti della pubblicazione
   function mergedLane(p, t) {
-    const d = p.deploy || {}, busyD = !!p.deploying;
+    const d = p.deploy || {}, busyD = !!p.deploying || ['dev', 'prod'].some(e => ((p.deployed || {})[e] || {}).state === 'running');
     const btn = !t.inDev && d.dev ? `<button class="btn small primary" data-act="deploy" data-arg="dev" ${busyD ? 'disabled' : ''}${tipAttr(L('Pubblica su DEV'), L('Esegue il comando di DEV nella cartella principale, dopo la tua conferma.'))}>${L('Pubblica su DEV…')}</button>`
       : t.inDev && d.prod ? `<button class="btn small warn" data-act="deploy" data-arg="prod" ${busyD ? 'disabled' : ''}${tipAttr(L('Pubblica in produzione'), L('Solo dopo un DEV riuscito sullo stesso commit; ti chiedo conferma.'))}>${L('Pubblica in produzione…')}</button>`
       : t.inDev && !d.prod ? `<button class="btn small" data-act="deploySetup" data-arg="prod"${tipAttr(L('Imposta la produzione'), L('Il comando per pubblicare in produzione.'))}>${L('Imposta produzione…')}</button>` : '';
@@ -164,7 +165,10 @@
     if (!d.dev && !d.prod && !run) return '';
     const one = (env, name) => {
       const x = dd[env];
-      const st = !d[env] ? `<span class="faint">${L('nessun comando')}</span>` : run && run.env === env ? `<span class="c-blue">${actIcon('run')}${L('in corso da {0}', ago(run.at))}</span>` : !x ? `<span class="faint">${L('mai pubblicato')}</span>` : `<span class="${x.ok ? 'c-green' : 'c-red'}">${x.ok ? '✓' : '✕'} <span class="mono">${esc(x.commit.slice(0, 8))}</span>${x.branch ? ` · ${esc(x.branch)}` : ''} · ${ago(x.at)}${x.ok ? '' : ` · ${x.timedOut ? L('fermata dopo un\'ora') : L('codice {0}', x.code)}`}</span>`;
+      const warn = x && (x.state === 'uncertain' || x.state === 'interrupted');
+      const what = !x ? '' : x.state === 'interrupted' ? L('interrotta: esito sconosciuto') : x.state === 'uncertain' ? (x.timedOut ? L('fermata dopo un\'ora: esito incerto') : L('esito incerto: la cartella è cambiata mentre girava')) : !x.ok ? L('codice {0}', x.code) : x.dirty ? L('con {0} file non in un commit', x.dirty) : '';
+      const tip = x && x.ok ? tipAttr(L('Comando terminato senza errori'), L('Il comando è terminato con codice 0 su questo commit, con la cartella rimasta com\'era. Maat Studio non può verificare che il server giri davvero questa versione: controllalo.')) : '';
+      const st = !d[env] ? `<span class="faint">${L('nessun comando')}</span>` : run && run.env === env ? `<span class="c-blue">${actIcon('run')}${L('in corso da {0}', ago(run.at))}</span>` : x && x.state === 'running' ? `<span class="c-blue">${actIcon('run')}${L('in corso in un\'altra finestra, da {0}', ago(x.at))}</span>` : !x ? `<span class="faint">${L('mai pubblicato')}</span>` : `<span class="${x.ok ? 'c-green' : warn ? 'c-amber' : 'c-red'}"${tip}>${x.ok ? '✓' : warn ? '⚠' : '✕'} <span class="mono">${esc(x.commit.slice(0, 8))}</span>${x.branch ? ` · ${esc(x.branch)}` : ''} · ${ago(x.at)}${what ? ` · ${what}` : ''}</span>`;
       return `<span class="dpart"><b>${name}</b> ${st} <button class="btn small ghost" data-act="deploySetup" data-arg="${env}"${tipAttr(L('Comando'), d[env] ? d[env] : L('Imposta il comando'))}>⚙</button></span>`;
     };
     const tail = run && run.tail ? `<pre class="ttail">${esc(String(run.tail).split(/\r?\n/).slice(-8).join('\n'))}</pre>` : '';

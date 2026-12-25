@@ -60,6 +60,17 @@ function writeMeta(p, data) {
   fs.writeFileSync(tmp, data, { flag: 'wx' });
   try { guardMeta(p); fs.renameSync(tmp, p); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* già tolto */ } throw e; }
 }
+// Una riga in fondo a un registro dei metadati: mai attraverso un collegamento, né su un file che ha altri nomi
+// (hardlink: la riga finirebbe anche nell'altro file, che può stare fuori dal progetto). O_APPEND: righe brevi di
+// processi diversi non si mescolano.
+function appendMeta(p, line) {
+  guardMeta(p);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  guardMeta(p);
+  let st = null; try { st = fs.lstatSync(p); } catch { /* nuovo */ }
+  if (st && (!st.isFile() || st.nlink > 1)) throw new UnsafeMetaPath(path.basename(p));
+  fs.appendFileSync(p, line);
+}
 // Cancella un file o una cartella dei metadati; rmSync non segue i collegamenti che trova dentro.
 function removeMeta(p, { recursive = false } = {}) {
   guardMeta(p);
@@ -127,7 +138,7 @@ const newId = p => `${p}${Date.now().toString(36)}${Math.random().toString(36).s
 // ---------- cronologia (un file per progetto, solo in aggiunta) ----------
 async function logEvent(repo, ev) {
   const line = JSON.stringify({ at: Date.now(), ...ev }) + '\n';
-  fs.appendFileSync(path.join(await home(repo), 'activity.jsonl'), line);
+  appendMeta(path.join(await home(repo), 'activity.jsonl'), line);
 }
 // Solo la coda del file: il registro cresce per sempre (solo in aggiunta) e si legge a ogni aggiornamento del pannello.
 // 400 voci stanno larghe in 1 MB; la prima riga della coda, tagliata a metà, si scarta.
@@ -437,12 +448,41 @@ function answersMarkdown(questions, answers, extra = {}) {
 // le risposte, e il confronto con lo stato letto prima (markAnswered) non si mischia con la scrittura dell'altra.
 // guardMeta: il lucchetto (una cartella) non nasce attraverso un collegamento, come i metadati che protegge
 const answersLock = answersPath => guardMeta(answersPath + '.lock');
-function writeAnswers({ answersPath, statusPath, cwd, md, mark = true }) {
+// Un file per invio (id): answers-<id>.md accanto ad answers.md, scritto una volta e mai riscritto. La riga all'agente
+// nomina quel file: un secondo invio (un'altra finestra, un doppio clic) non cambia le risposte che l'agente sta per
+// leggere, e un invio che non arriva all'agente non tocca niente di ciò che legge. answers.md resta l'ultimo invio
+// ARRIVATO (answersDelivered), per chi lo cerca lì. Si tengono gli ultimi ANSWERS_KEEP file.
+const ANSWERS_KEEP = 20;
+const answersFile = (answersPath, id) => path.join(path.dirname(answersPath), `answers-${String(id).replace(/[^\w-]/g, '')}.md`);
+const ANSWERS_RE = /^answers-[\w-]+\.md$/;
+function pruneAnswers(answersPath) {
+  const dir = path.dirname(answersPath);
+  let list; try { list = fs.readdirSync(dir).filter(n => ANSWERS_RE.test(n)); } catch { return; }
+  const at = n => { try { return fs.lstatSync(path.join(dir, n)).mtimeMs; } catch { return 0; } };
+  for (const n of list.sort((a, b) => at(b) - at(a) || (a < b ? 1 : -1)).slice(ANSWERS_KEEP)) { try { removeMeta(path.join(dir, n)); } catch { /* resta */ } }
+}
+function clearAnswers(answersPath) {
+  removeMeta(answersPath);
+  const dir = path.dirname(answersPath);
+  let list; try { list = fs.readdirSync(dir).filter(n => ANSWERS_RE.test(n)); } catch { return; }
+  for (const n of list) removeMeta(path.join(dir, n));
+}
+function writeAnswers({ answersPath, statusPath, cwd, md, mark = true, id = null }) {
+  const target = id ? answersFile(answersPath, id) : answersPath;
   withFileLock(answersLock(answersPath), () => {
-    writeMeta(answersPath, md); // mai attraverso un collegamento: answers.md verso un file fuori dal progetto non si tocca
+    if (id && fs.existsSync(target)) throw new Error(`answers-${id}.md esiste già`);
+    writeMeta(target, md); // mai attraverso un collegamento: un file di risposte verso un file fuori dal progetto non si tocca
+    if (id) pruneAnswers(answersPath);
     if (mark) markAnsweredNow(statusPath);
   });
-  return path.relative(cwd, answersPath).split(path.sep).join('/');
+  return path.relative(cwd, target).split(path.sep).join('/');
+}
+// La riga con le risposte id è arrivata all'agente: answers.md diventa quelle (copia, sotto lo stesso lucchetto).
+function answersDelivered(answersPath, id) {
+  withFileLock(answersLock(answersPath), () => {
+    let md; try { md = fs.readFileSync(answersFile(answersPath, id), 'utf8'); } catch { return; }
+    writeMeta(answersPath, md);
+  });
 }
 // expect (facoltativo): il testo di status.json letto prima dell'invio. Se nel frattempo l'agente lo ha riscritto
 // (nuove domande, fine del turno), il suo stato vale più del nostro: non si tocca. Restituisce true se ha scritto.
@@ -510,13 +550,34 @@ function isTestArtifact(file) {
 // Una corsa che aveva registrato come artefatti file che non lo sono (versioni precedenti): il sorgente era cambiato.
 const wrongArtifacts = run => Array.isArray(run.artifacts) && run.artifacts.some(f => !isTestArtifact(f));
 
+// Una voce di deploy.json (l'ultima pubblicazione di un ambiente), letta sempre allo stesso modo. state:
+//   running      il comando sta girando (il processo che lo segue è vivo: questa finestra o un'altra)
+//   interrupted  era in corso, ma quel processo non c'è più (finestra chiusa, VS Code caduto): esito sconosciuto
+//   ok           il comando è terminato con codice 0 sul commit registrato, con la cartella rimasta com'era. Non prova
+//                che il server giri quella versione: Maat Studio non lo può controllare
+//   failed       il comando è terminato con un errore
+//   uncertain    terminato, ma non si sa che cosa è arrivato: fermato per tempo, o la cartella è cambiata mentre girava
+// Le voci delle versioni precedenti (senza state): ok o failed come prima, quelle fermate per tempo incerte.
+const DEPLOY_STATES = ['running', 'interrupted', 'ok', 'failed', 'uncertain'];
+const DEPLOY_RUN_MAX_MS = 2 * 60 * 60 * 1000; // il comando si ferma dopo un'ora: oltre due, «in corso» è un resto
+function deployRecord(d) {
+  if (!d || typeof d !== 'object' || typeof d.commit !== 'string') return null;
+  let state = DEPLOY_STATES.includes(d.state) ? d.state : d.ok ? 'ok' : d.timedOut ? 'uncertain' : 'failed';
+  if (state === 'running' && !(Number(d.pid) > 0 && pidAlive(Number(d.pid)) && Date.now() - (Number(d.at) || 0) < DEPLOY_RUN_MAX_MS)) state = 'interrupted';
+  return {
+    commit: d.commit, branch: typeof d.branch === 'string' ? d.branch : '', at: Number(d.at) || 0, state, ok: state === 'ok',
+    code: d.code == null ? null : d.code, ms: Number(d.ms) || 0, command: String(d.command || ''), tail: String(d.tail || ''),
+    timedOut: !!d.timedOut, dirty: Number(d.dirty) || 0, why: typeof d.why === 'string' ? d.why : '', mine: state === 'running' && Number(d.pid) === process.pid,
+  };
+}
+
 module.exports = {
-  isTestArtifact,
+  isTestArtifact, deployRecord,
   withFileLock, updateJson, pidAlive,
   compareRel, compareFile, compareHooksDir, comparePrompt, readCompare,
   home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testState, combinedKey, suiteKey, suitesKey, configOk, testRuns, saveTestRun,
   SUITE_KINDS, DEFAULT_SUITE, testSuites, requiredSuites, suitesState, suiteFromCandidate,
   suiteCandidates: root => testCandidates(root, 3, 600, true).map(suiteFromCandidate),
-  listDrafts, getDraft, saveDraft, deleteDraft, draftWorkDir, draftState, questionsOf, answersMarkdown, writeAnswers, markAnswered, writeJson, readJson, newId,
-  guardMeta, writeMeta, removeMeta, checkMetaDirs, UnsafeMetaPath,
+  listDrafts, getDraft, saveDraft, deleteDraft, draftWorkDir, draftState, questionsOf, answersMarkdown, writeAnswers, answersDelivered, clearAnswers, markAnswered, writeJson, readJson, newId,
+  guardMeta, writeMeta, appendMeta, removeMeta, checkMetaDirs, UnsafeMetaPath,
 };

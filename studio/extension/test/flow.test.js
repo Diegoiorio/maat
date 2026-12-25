@@ -104,7 +104,11 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     assert.match(ans, /Scelta: Sì, per email/);
     assert.match(ans, /Risposta: Hai già usato questo coupon/);
     assert.match(ans, /## Suggerimenti accettati/);
-    assert.deepStrictEqual(dt.sent, [`Ho risposto nel pannello di Maat Studio: leggi .maat/studio/drafts/${saved.id}/answers.md e continua.`]);
+    // la riga nomina il file di questo invio (answers-<id>.md), con le stesse risposte; answers.md è l'ultimo arrivato
+    assert.strictEqual(dt.sent.length, 1);
+    const m1 = new RegExp(`^Ho risposto nel pannello di Maat Studio: leggi \\.maat/studio/drafts/${saved.id}/(answers-[\\w-]+\\.md) e continua\\.$`).exec(dt.sent[0]);
+    assert.ok(m1, dt.sent[0]);
+    assert.strictEqual(fs.readFileSync(path.join(dir, m1[1]), 'utf8'), ans);
     // il testo senza Invio, poi Invio da solo: insieme, Claude Code li prende per un incolla e la riga resta nel campo
     await new Promise(r => setTimeout(r, 30));
     assert.deepStrictEqual(dt.keys.slice(-2), [[dt.sent[0], false], ['\r', false]]);
@@ -131,7 +135,11 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'draft', id: saved.id, answers: { q3: { text: 'Rifiutati' } } } });
     assert.strictEqual(f.terminals.length, 2, 'una sessione ripresa');
     const dt2 = f.terminals[1];
-    assert.deepStrictEqual(dt2.creationOptions.shellArgs.slice(2), ['--resume', sid, `Ho risposto nel pannello di Maat Studio: leggi .maat/studio/drafts/${saved.id}/answers.md e continua.`]);
+    assert.deepStrictEqual(dt2.creationOptions.shellArgs.slice(2, 4), ['--resume', sid]);
+    const m2 = /leggi \.maat\/studio\/drafts\/[^/]+\/(answers-[\w-]+\.md) e continua\.$/.exec(dt2.creationOptions.shellArgs[4]);
+    assert.ok(m2 && m2[1] !== m1[1], 'un file nuovo per il secondo invio: ' + dt2.creationOptions.shellArgs[4]);
+    assert.match(fs.readFileSync(path.join(dir, m2[1]), 'utf8'), /Risposta: Rifiutati/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, m1[1]), 'utf8'), ans, 'il primo invio non cambia');
     assert.match(fs.readFileSync(path.join(dir, 'answers.md'), 'utf8'), /Risposta: Rifiutati/);
 
     // 3c. «Chiedi una modifica» (draftSay): la bozza torna al lavoro solo se la richiesta parte davvero
@@ -180,7 +188,7 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     assert.strictEqual(last(f).projects[0].tasks[0].st, 'you');
     await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'task', id: t.id, answers: { q1: { choice: ['Tabella'] } } } });
     assert.match(fs.readFileSync(path.join(wt, '.maat', 'studio', 'answers.md'), 'utf8'), /Scelta: Tabella/);
-    assert.strictEqual(tt.sent.pop(), 'Ho risposto nel pannello di Maat Studio: leggi .maat/studio/answers.md e continua.');
+    assert.match(tt.sent.pop(), /^Ho risposto nel pannello di Maat Studio: leggi \.maat\/studio\/answers-[\w-]+\.md e continua\.$/);
     await f.send({ type: 'action', action: 'say', project: repo, id: t.id, arg: { text: 'riga uno\nriga due' } });
     assert.strictEqual(tt.sent.pop(), 'riga uno riga due', 'un a capo invierebbe il messaggio a metà');
     // un clic su un'opzione rimette subito la task al lavoro
