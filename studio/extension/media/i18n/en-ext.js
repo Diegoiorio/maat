@@ -603,6 +603,9 @@
     'Risposta non inviata: la sessione non è ripartita.': 'Answer not sent: the session did not restart.',
     'Riprese {0} sessioni': 'Resumed {0} sessions',
     'Aggiornamento del pannello: {0}': 'Panel refresh: {0}',
-  };
+      'la finestrella è stata chiusa': 'the window was closed',
+    'Finestrella chiusa: tengo il testo detto finora': 'Window closed: keeping the text dictated so far',
+    'Finestrella chiusa: nessuna parola': 'Window closed: no words',
+};
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

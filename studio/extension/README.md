@@ -107,9 +107,18 @@ prossima mossa utile (test da rifare, ordine di unione, due task sullo stesso fi
   campo, in coda a quello che c'è. Esc annulla. Mentre ascolta il campo pulsa in rosso, mentre trascrive è azzurro.
   Il microfono si sceglie in Configurazione («🎙 Microfono nei campi», impostazione `maatStudio.dictation`):
   - **Dal vivo** (predefinito se c'è Chrome o Edge): una finestrella «Microfono di Maat» ascolta con il riconoscimento
-    vocale del browser e il testo compare nel campo mentre parli (grigio finché è provvisorio). La finestrella si apre
-    una volta e si riusa; Fine o Invio chiude, Esc rimette il campo com'era. Parla con Maat Studio solo in locale
-    (127.0.0.1, con una chiave casuale) e ha un profilo suo, dove resta il permesso del microfono. Gratuita.
+    vocale del browser e il testo compare nel campo mentre parli, a pezzi di poche parole (grigio finché è
+    provvisorio). La finestrella si apre una volta e si riusa; mentre ascolta resta in primo piano (su Windows), Fine o
+    Invio chiude, Esc rimette il campo com'era, e se la chiudi a metà il campo tiene quello che hai già detto.
+    Gratuita.
+    - **Sul PC o in rete.** Con Chrome 139 o successivo il riconoscimento può girare **sul PC**: l'audio non esce dal
+      computer e funziona senza rete. La prima volta la finestrella propone «Scarica il riconoscimento sul PC» (una
+      volta, circa 200 MB, lo scarica Chrome). Finché non c'è, usa il servizio vocale del browser **in rete** (Google
+      per Chrome, Microsoft per Edge: l'audio va a loro) e lo scrive nella finestrella.
+    - **Lingua.** Proposta dalla lingua del pannello; nella finestrella c'è «Lingua» (Italiano / English), e la scelta
+      resta. Se la rete salta, riprova da sola.
+    - Con Maat Studio parla solo in locale (127.0.0.1, con una chiave casuale) e ha un profilo suo, dove restano il
+      permesso del microfono e la lingua scaricata.
   - **Automatico**: dal vivo se c'è un browser; altrimenti segue il motore in uso. Claude → microfono di Claude, Codex → OpenAI; se non si può, la
     dettatura di Windows (altrove quella di VS Code), e il pannello dice perché.
   - **Claude**: la dettatura di Claude Code, pilotata in una sessione nascosta (modalità *tap*); niente parole dal vivo, Claude Code le mostra solo nel suo terminale. Un aggancio (hook

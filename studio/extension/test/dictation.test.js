@@ -173,6 +173,7 @@ test('Dal vivo: la finestrella si apre una volta, il testo compare nel campo men
   process.env.MAAT_STUDIO_BROWSER = br;
   process.env.MAAT_STUDIO_VOICE_DIR = path.join(root, 'voce');
   process.env.MAAT_STUDIO_LIVE_WAIT_MS = '3000';
+  process.env.MAAT_STUDIO_LIVE_GONE_MS = '200';
   const live = () => f.posted.filter(m => m.type === 'dictLive');
   const states = () => f.posted.filter(m => m.type === 'micState');
   const click = sel => f.send({ type: 'action', action: 'dictate', project: '', arg: { sel, label: 'Titolo', text: '', project: repo } });
@@ -194,10 +195,15 @@ test('Dal vivo: la finestrella si apre una volta, il testo compare nel campo men
     assert.strictEqual(status, 403);
     const html = await new Promise(res => http.get(url, r => { let b = ''; r.on('data', d => { b += d; }); r.on('end', () => res(b)); }));
     assert.match(html, /webkitSpeechRecognition/); assert.match(html, /interimResults = true/);
+    // riconoscimento sul PC quando il browser lo ha (Chrome 139+), lingua scelta nella finestrella, rete che salta
+    assert.match(html, /R\.available\(\{ langs: \[lang\], processLocally: true \}\)/); assert.match(html, /rec\.processLocally = local/);
+    assert.match(html, /R\.install\(/); assert.match(html, /maat-lang/); assert.match(html, /e\.error === 'network' && on && netFails < 5/);
     page = fakePage(url);
     await p1;
     await until(() => page.cmds.some(c => c.cmd === 'start'));
     assert.strictEqual(page.cmds[0].label, 'Titolo');
+    // la lingua proposta è quella del pannello di Maat Studio, non dell'interfaccia di VS Code
+    assert.strictEqual(page.cmds[0].lang, require('../media/i18n').getLang() === 'en' ? 'en-US' : 'it-IT');
     assert.strictEqual(states().pop().state, 'starting');
     await page.post({ state: 'listening' });
     await until(() => states().pop().state === 'listening');
@@ -234,11 +240,22 @@ test('Dal vivo: la finestrella si apre una volta, il testo compare nel campo men
     await page.post({ error: 'il browser non ha il permesso del microfono' });
     await until(() => f.shown.some(m => /Dal vivo non riuscita: il browser non ha il permesso del microfono/.test(m)));
     assert.strictEqual(states().pop().state, null);
+
+    // la finestrella chiusa a metà: il campo tiene il testo definitivo arrivato fin lì, la dettatura finisce
+    await click('[data-f="goal"]');
+    await until(() => page.cmds.filter(c => c.cmd === 'start').length === 4);
+    await page.post({ state: 'listening' });
+    await page.post({ text: 'tengo questo', interim: false });
+    await page.post({ text: 'tengo questo e quest', interim: true });
+    page.close(); page = null;
+    await until(() => live().some(m => m.done && m.text === 'tengo questo'));
+    assert.deepStrictEqual(live().pop(), { type: 'dictLive', sel: '[data-f="goal"]', text: 'tengo questo', interim: false, done: true });
+    await until(() => states().pop().state === null);
     assert.ok(!f.shown.some(s => String(s).startsWith('ERRORE')), f.shown.join('\n'));
   } finally {
     if (page) page.close();
     done();
-    for (const k of ['MAAT_STUDIO_VOICE_DIR', 'MAAT_STUDIO_LIVE_WAIT_MS']) delete process.env[k];
+    for (const k of ['MAAT_STUDIO_VOICE_DIR', 'MAAT_STUDIO_LIVE_WAIT_MS', 'MAAT_STUDIO_LIVE_GONE_MS']) delete process.env[k];
     process.env.MAAT_STUDIO_BROWSER = '';
   }
 });

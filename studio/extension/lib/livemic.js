@@ -39,6 +39,9 @@ const pageText = () => ({
   noPerm: L('il browser non ha il permesso del microfono'), network: L('il riconoscimento vocale del browser non risponde (rete)'), noMic: L('nessun microfono trovato'),
   stopped: L('il riconoscimento si è fermato'), noRecUi: L('Questo browser non ha il riconoscimento vocale: usa Chrome o Edge'), noRec: L('questo browser non ha il riconoscimento vocale'),
   said: L('Detto in «{0}»'), field: L('Testo'),
+  local: L('Sul PC: l\'audio non esce dal computer'), cloud: L('In rete: l\'audio va al servizio vocale del browser (Google per Chrome, Microsoft per Edge)'),
+  dl: L('Scarica il riconoscimento sul PC (una volta, circa 200 MB): privato e senza rete'), downloading: L('Scarico il riconoscimento sul PC…'),
+  dlDone: L('Riconoscimento sul PC pronto'), dlFail: L('Non sono riuscito a scaricarlo: resto in rete'), retry: L('Rete instabile: riprovo…'), lang: L('Lingua'),
 });
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const PAGE = (lang, T = pageText()) => `<!DOCTYPE html><html lang="${I.getLang()}"><head><meta charset="utf-8"><title>${esc(L('Microfono di Maat'))}</title>
@@ -49,8 +52,13 @@ header{display:flex;align-items:center;gap:10px;padding:12px 14px 6px}#dot{width
 #st{font-weight:600}#lab{color:#8a8f98;font-size:12px}#txt{flex:1;margin:6px 14px;padding:10px;border-radius:8px;background:#1f232a;overflow:auto;white-space:pre-wrap}
 #txt i{color:#8a8f98}footer{display:flex;gap:8px;padding:8px 14px 12px}button{flex:1;padding:8px;border-radius:7px;border:1px solid #333;background:#262b33;color:#e6e6e6;font:inherit;cursor:pointer}
 button.p{background:#2a6f77;border-color:#39c5cf}button:disabled{opacity:.4;cursor:default}
+#bar{display:flex;align-items:center;gap:8px;padding:0 14px;color:#8a8f98;font-size:12px}#note{flex:1}
+select{background:#262b33;color:#e6e6e6;border:1px solid #333;border-radius:5px;font:inherit;font-size:12px;padding:2px 4px}
+#dl{flex:none;margin:4px 14px 0;padding:6px;font-size:12px}#dl[hidden]{display:none}
 </style></head><body>
 <header><div id="dot"></div><div><div id="st">${esc(T.ready)}</div><div id="lab">${esc(T.hint)}</div></div></header>
+<div id="bar"><span id="note"></span><label>${esc(T.lang)} <select id="lg"><option value="it-IT">Italiano</option><option value="en-US">English</option></select></label></div>
+<button id="dl" hidden>${esc(T.dl)}</button>
 <div id="txt"></div>
 <footer><button id="fine" class="p" disabled>${esc(T.done)}</button><button id="annulla" disabled>${esc(T.cancel)}</button></footer>
 <script>
@@ -59,7 +67,23 @@ const T = ${JSON.stringify(T).replace(/</g, '\\u003c')};
 const R = window.SpeechRecognition || window.webkitSpeechRecognition;
 const $ = id => document.getElementById(id);
 const send = o => fetch('/t?k=' + K, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(o) }).catch(() => {});
-let rec = null, on = false, finals = '', lang = ${JSON.stringify(lang)}, cancelled = false, restarts = 0;
+let rec = null, on = false, finals = '', lang = ${JSON.stringify(lang)}, cancelled = false, restarts = 0, local = false, netFails = 0;
+// la lingua scelta nella finestrella vince su quella proposta da Maat Studio (resta nel profilo della finestrella)
+const chosen = () => { try { return localStorage.getItem('maat-lang') || ''; } catch { return ''; } };
+// Chrome 139+: il riconoscimento sul PC (processLocally), se la lingua è installata; altrimenti in rete
+async function pickEngine() {
+  local = false; $('dl').hidden = true;
+  if (R && R.available) {
+    try {
+      const a = await R.available({ langs: [lang], processLocally: true });
+      if (a === 'available') local = true;
+      else if (a === 'downloadable' || a === 'downloading') $('dl').hidden = false;
+    } catch { /* browser che non lo sa dire: in rete */ }
+  }
+  $('note').textContent = local ? T.local : T.cloud;
+}
+// cambia motore o lingua mentre ascolta: la sessione nuova riparte, il testo già detto resta
+function swap() { if (!rec || !on) return; const old = rec; old.onend = null; old.onerror = null; old.onresult = null; try { old.abort(); } catch {} mk(); }
 function ui(state, label) {
   $('dot').className = state === 'listening' ? 'on' : '';
   $('st').textContent = { listening: T.listening, idle: T.ready, error: T.error }[state] || state;
@@ -69,6 +93,8 @@ function ui(state, label) {
 function show(interim) { $('txt').innerHTML = ''; $('txt').append(finals); if (interim) { const i = document.createElement('i'); i.textContent = (finals ? ' ' : '') + interim; $('txt').append(i); } }
 function mk() {
   rec = new R(); rec.lang = lang; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+  if ('processLocally' in rec) rec.processLocally = local;
+  if (local && 'quality' in rec) { try { rec.quality = 'dictation'; } catch { /* valore non accettato: resta il predefinito */ } }
   rec.onstart = () => { if (on) { ui('listening'); send({ state: 'listening' }); } };
   rec.onresult = e => {
     let interim = '';
@@ -77,33 +103,53 @@ function mk() {
       if (!t) continue;
       if (r.isFinal) finals += (finals ? ' ' : '') + t; else interim += (interim ? ' ' : '') + t;
     }
-    restarts = 0; show(interim); send({ text: (finals + (interim ? ' ' + interim : '')).trim(), interim: !!interim });
+    restarts = 0; netFails = 0; show(interim); send({ text: (finals + (interim ? ' ' + interim : '')).trim(), interim: !!interim });
   };
   rec.onerror = e => {
     if (e.error === 'no-speech' || e.error === 'aborted') return;
+    // lingua non installata sul PC: si passa alla rete senza fermarsi
+    if (local && (e.error === 'language-not-supported' || e.error === 'service-not-allowed')) { local = false; $('note').textContent = T.cloud; return; }
+    // la rete che salta non chiude la dettatura: onend riprova con un'attesa crescente
+    if (e.error === 'network' && on && netFails < 5) { netFails++; $('lab').textContent = T.retry; return; }
     on = false;
     const why = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? T.noPerm : e.error === 'network' ? T.network : e.error === 'audio-capture' ? T.noMic : e.error;
     ui('error', why); send({ error: why });
   };
   // Chrome chiude la sessione dopo un po' di silenzio: finché ascoltiamo, si riapre da sola
   rec.onend = () => {
-    if (on && restarts++ < 20) { try { rec.start(); return; } catch { /* riprova sotto */ } }
+    if (on && restarts++ < 20) {
+      const wait = netFails ? Math.min(4000, 500 * 2 ** (netFails - 1)) : 0;
+      const again = () => { if (!on) return finish(); mk(); }; // un riconoscitore nuovo: prende anche il motore cambiato (sul PC → in rete)
+      if (wait) setTimeout(again, wait); else again();
+      return;
+    }
     if (on) { on = false; send({ error: T.stopped }); ui('error'); return; }
-    if (!cancelled) send({ text: finals.trim(), done: true });
-    ui('idle', T.hint);
+    finish();
   };
   rec.start();
 }
-function start(m) {
+function finish() { if (!cancelled) send({ text: finals.trim(), done: true }); ui('idle', T.hint); }
+async function start(m) {
   if (!R) { ui('error', T.noRecUi); send({ error: T.noRec }); return; }
-  if (rec) { try { cancelled = true; on = false; rec.abort(); } catch {} }
-  finals = ''; cancelled = false; on = true; restarts = 0; if (m.lang) lang = m.lang; show('');
+  if (rec) { try { cancelled = true; on = false; rec.onend = null; rec.abort(); } catch {} rec = null; }
+  finals = ''; cancelled = false; on = true; restarts = 0; netFails = 0; lang = chosen() || m.lang || lang; $('lg').value = lang; show('');
   ui('listening', T.said.replace('{0}', m.label || T.field));
-  setTimeout(mk, 60);
+  await pickEngine();
+  if (on && !cancelled) mk();
 }
-function stop() { if (!rec || !on) return; on = false; rec.stop(); }
+function stop() { if (!on) return; on = false; if (rec) rec.stop(); else finish(); }
 function cancel() { cancelled = true; on = false; if (rec) rec.abort(); send({ cancelled: true }); ui('idle'); }
 $('fine').onclick = stop; $('annulla').onclick = cancel;
+$('lg').value = chosen() || lang;
+$('lg').onchange = async () => { lang = $('lg').value; try { localStorage.setItem('maat-lang', lang); } catch {} await pickEngine(); swap(); };
+// scaricare il riconoscimento sul PC chiede un clic (il browser lo vuole da un gesto dell'utente)
+$('dl').onclick = async () => {
+  $('dl').disabled = true; $('note').textContent = T.downloading;
+  let ok = false; try { ok = await R.install({ langs: [lang], processLocally: true }); } catch { ok = false; }
+  $('dl').disabled = false;
+  if (ok) { $('dl').hidden = true; local = true; $('note').textContent = T.dlDone + ' · ' + T.local; swap(); } else $('note').textContent = T.dlFail;
+};
+pickEngine();
 addEventListener('keydown', e => { if (e.key === 'Enter') stop(); if (e.key === 'Escape') cancel(); });
 const es = new EventSource('/events?k=' + K);
 es.onmessage = ev => { const m = JSON.parse(ev.data); if (m.cmd === 'start') start(m); else if (m.cmd === 'stop') stop(); else if (m.cmd === 'cancel') cancel(); else if (m.cmd === 'close') window.close(); };
@@ -122,7 +168,11 @@ function createLiveMic({ lang = 'it-IT', onMsg = () => {}, log = () => {} } = {}
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       res.write(': ciao\n\n');
       clients.push(res);
-      req.on('close', () => { clients = clients.filter(c => c !== res); });
+      req.on('close', () => {
+        clients = clients.filter(c => c !== res);
+        // EventSource si ricollega da solo dopo un intoppo: «chiusa» solo se resta senza pagina per un po'
+        if (!clients.length) setTimeout(() => { if (!clients.length) { try { onMsg({ gone: true }); } catch (e) { log('microfono: ' + e.message); } } }, Number(process.env.MAAT_STUDIO_LIVE_GONE_MS) || 2500);
+      });
       return;
     }
     if (req.method === 'POST' && u.pathname === '/t') {

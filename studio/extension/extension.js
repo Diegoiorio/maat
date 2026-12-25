@@ -628,7 +628,7 @@ function voiceState(state, msg) {
   else voiceItem.hide();
   if (msg) post({ type: 'toast', text: msg, ms: 7000 });
 }
-function voiceEnd(msg) { const v = voiceSess; voiceSess = null; if (v && v.timer) clearTimeout(v.timer); voiceState(null, msg); }
+function voiceEnd(msg) { const v = voiceSess; voiceSess = null; if (v && v.timer) clearTimeout(v.timer); if (v && v.id === 'browser') liveTop(false); voiceState(null, msg); }
 
 async function dictate(a) {
   if (voiceSess) {
@@ -720,7 +720,9 @@ async function setDictation(id) {
   return refresh();
 }
 
-function voiceLang() { return String((vscode.env && vscode.env.language) || 'it').slice(0, 2).toLowerCase(); }
+// la lingua della voce: quella del pannello di Maat Studio, non dell'interfaccia di VS Code (spesso inglese anche per chi
+// parla italiano: il riconoscimento sbaglierebbe tutto)
+function voiceLang() { return I.getLang() === 'en' ? 'en' : 'it'; }
 
 // OpenAI: si registra sul PC, poi si manda il file a gpt-transcribe.
 async function openaiDictate(a) {
@@ -771,10 +773,28 @@ function liveMsg(m) {
   if (m.state === 'listening') { if (v.state === 'starting') { v.state = 'listening'; voiceState('listening', L('Parla: il testo compare in «{0}». 🎙 di nuovo, Invio o «Fine» per finire.', v.label)); } return; }
   if (m.error) { post({ type: 'dictLive', sel: v.sel, cancel: true }); return voiceFailed(v.a, 'browser', m.error); }
   if (m.cancelled) { post({ type: 'dictLive', sel: v.sel, cancel: true }); return voiceEnd(L('Dettatura annullata')); }
+  // la finestrella chiusa a metà: resta quello che è già arrivato nel campo
+  if (m.gone) {
+    if (v.state === 'starting') { post({ type: 'dictLive', sel: v.sel, cancel: true }); return voiceFailed(v.a, 'browser', L('la finestrella è stata chiusa')); }
+    post({ type: 'dictLive', sel: v.sel, text: v.last || '', interim: false, done: true });
+    return voiceEnd(v.last ? L('Finestrella chiusa: tengo il testo detto finora') : L('Finestrella chiusa: nessuna parola'));
+  }
   if (typeof m.text === 'string') {
+    if (!m.interim) v.last = m.text;
     post({ type: 'dictLive', sel: v.sel, text: m.text, interim: !!m.interim, done: !!m.done });
     if (m.done) { voiceEnd(m.text ? null : L('Non ho sentito parole: riprova')); if (panel) panel.reveal(undefined, true); }
   }
+}
+// La lingua proposta alla finestrella: quella del pannello di Maat Studio (non dell'interfaccia di VS Code, che spesso è
+// in inglese anche per chi parla italiano). Nella finestrella si cambia, e la scelta resta lì.
+function liveLang() { return voiceLang() === 'en' ? 'en-US' : 'it-IT'; }
+// Windows: la finestrella in primo piano mentre ascolta (coperta da VS Code il browser può fermare il riconoscimento),
+// la prima volta in basso a destra; a dettatura finita torna una finestra normale.
+function liveTop(on, place = false) {
+  if (process.platform !== 'win32' || process.env.MAAT_STUDIO_BROWSER !== undefined) return;
+  V.winHelper(voiceDir()).then(h => h.ask(`${on ? (place ? 'topmove' : 'top') : 'untop'} ${L('Microfono di Maat')}`, 9000))
+    .then(r => { if (!/^OK/.test(String(r))) out.appendLine(`[voce] finestrella in primo piano: ${r}`); })
+    .catch(e => out.appendLine(`[voce] finestrella in primo piano: ${e.message}`));
 }
 async function browserDictate(a) {
   const exe = browserExe();
@@ -784,9 +804,10 @@ async function browserDictate(a) {
   const mine = voiceSess;
   voiceState('starting');
   try {
-    if (!live) live = LM.createLiveMic({ lang: vscode.env && vscode.env.language && vscode.env.language.length > 2 ? vscode.env.language : (voiceLang() === 'en' ? 'en-US' : `${voiceLang()}-${voiceLang().toUpperCase()}`), onMsg: liveMsg, log: l => out.appendLine(l) });
+    if (!live) live = LM.createLiveMic({ lang: liveLang(), onMsg: liveMsg, log: l => out.appendLine(l) });
     await live.listen();
     if (!live.connected()) {
+      mine.opened = true;
       live.open(exe, path.join(voiceDir(), 'finestrella'));
       if (!(await live.waitConnected(Number(process.env.MAAT_STUDIO_LIVE_WAIT_MS) || 20000))) {
         if (voiceSess === mine) return voiceFailed(a, 'browser', L('la finestrella non si è aperta'));
@@ -795,7 +816,8 @@ async function browserDictate(a) {
     }
   } catch (e) { return voiceFailed(a, 'browser', e.message); }
   if (voiceSess !== mine) return;
-  live.send({ cmd: 'start', label });
+  live.send({ cmd: 'start', label, lang: liveLang() });
+  liveTop(true, !!mine.opened);
   // se il browser non dice «ascolto» entro poco, qualcosa non va (permesso, rete)
   mine.timer = setTimeout(() => { if (voiceSess === mine && mine.state === 'starting') voiceFailed(a, 'browser', L('la finestrella non riesce ad ascoltare')); }, Number(process.env.MAAT_STUDIO_LIVE_WAIT_MS) || 15000);
 }

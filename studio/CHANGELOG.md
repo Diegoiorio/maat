@@ -3,6 +3,26 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.18.1
+
+Dictation that writes while you speak, reliably.
+
+### Changed
+- **On-device speech recognition.** The «Live» dictation window uses Chrome's on-device recognition (Chrome 139 or
+  later) when the language is installed: the audio never leaves the computer and works offline. The first time it
+  offers «Download on-device recognition» (once, about 200 MB, downloaded by Chrome); until then it uses the browser's
+  online service and says so (Google for Chrome, Microsoft for Edge).
+- **Language.** Dictation follows the language of the Maat Studio panel, no longer VS Code's interface language (with
+  VS Code in English, Italian speech was recognised as English). The window has a «Language» switch
+  (Italiano / English) that is remembered. OpenAI transcription follows the same language.
+
+### Fixed
+- A network hiccup no longer ends dictation: the window retries with a growing pause, up to five times.
+- On Windows the window stays on top while it listens (a covered window can stop the browser's recognition), the first
+  time in the bottom-right corner; it becomes a normal window again when dictation ends.
+- Closing the window in the middle of dictation keeps the final text already received in the field and ends the
+  session, instead of waiting for a timeout.
+
 ## 0.18.0
 
 A stabilization release before the public beta: no new features. Every change below comes from an audit of

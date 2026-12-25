@@ -778,6 +778,14 @@
     'Git non ha completato l\'unione di «{0}» in {1}: {2}. Controlla lo stato del ramo principale (git status) prima di continuare.': 'Git did not complete the merge of “{0}” into {1}: {2}. Check the main branch\'s state (git status) before continuing.',
     'Git non ha salvato le modifiche di «{0}» nel suo ramo: {1}. Niente è stato unito; sistema e riprova.': 'Git did not save the changes of “{0}” in its branch: {1}. Nothing was merged; fix it and try again.',
     'Non riesco a togliere la cartella della task: {0}. Un programma la sta usando (un terminale, un server, l\'editor)? Chiudilo e riprova.': 'I can\'t remove the task folder: {0}. Is a program using it (a terminal, a server, the editor)? Close it and try again.',
-  };
+      'Sul PC: l\'audio non esce dal computer': 'On this PC: the audio never leaves the computer',
+    'In rete: l\'audio va al servizio vocale del browser (Google per Chrome, Microsoft per Edge)': 'Online: the audio goes to the browser\'s speech service (Google for Chrome, Microsoft for Edge)',
+    'Scarica il riconoscimento sul PC (una volta, circa 200 MB): privato e senza rete': 'Download on-device recognition (once, about 200 MB): private and offline',
+    'Scarico il riconoscimento sul PC…': 'Downloading on-device recognition…',
+    'Riconoscimento sul PC pronto': 'On-device recognition ready',
+    'Non sono riuscito a scaricarlo: resto in rete': 'Could not download it: staying online',
+    'Rete instabile: riprovo…': 'Network unstable: retrying…',
+    'Lingua': 'Language',
+};
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

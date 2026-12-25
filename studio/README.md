@@ -105,7 +105,9 @@ saving a point of the current state, so going back can itself be undone.
   workspace's settings.
 - It never pushes, deletes a task or merges without a confirmation. It does not send telemetry. Network access: the
   update check (GitHub Releases), GitHub Issues and pull requests when you open them, and the dictation you choose
-  (the browser's speech recognition, or OpenAI with your own API key, stored in VS Code's secret storage).
+  (the browser's speech recognition: on this PC with Chrome 139 or later once its language pack is downloaded,
+  otherwise the browser's online service, Google for Chrome and Microsoft for Edge; or OpenAI with your own API key,
+  stored in VS Code's secret storage).
 - It reads the agents' local transcripts (`~/.claude/projects`, `~/.codex/sessions`) without changing them.
 
 ## Known limits
