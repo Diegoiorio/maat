@@ -3,7 +3,10 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
-## 0.18.3
+## 0.18.4
+
+The `studio-v0.18.3` tag exists but was never released: on the CI runner, with no Claude Code sessions folder, the test
+helpers read the machine's real one; they now always use a temporary one. The code is the same as 0.18.3.
 
 Consolidation and security only: no new features. After this version Maat Studio is in feature freeze.
 

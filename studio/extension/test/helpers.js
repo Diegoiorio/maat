@@ -27,6 +27,12 @@ function fakeVscode(repo, answers) {
     fs.writeFileSync(path.join(h, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'maat@maat': [{ scope: 'user', version: '2.1.0' }] } }));
     process.env.MAAT_STUDIO_CLAUDE_HOME = h;
   }
+  // anche la cartella delle sessioni è finta (e c'è, come dopo il primo avvio di Claude Code): senza, i test leggerebbero
+  // ~/.claude/projects della macchina, che sul runner della CI non esiste. Chi prova l'installazione pulita la imposta.
+  if (!process.env.MAAT_STUDIO_CLAUDE_PROJECTS) {
+    process.env.MAAT_STUDIO_CLAUDE_PROJECTS = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-sessioni-')));
+    try { require('../lib/sessions')._reset(); } catch { /* non ancora caricato */ }
+  }
   // la finestrella del microfono non apre il Chrome vero: chi la prova imposta il suo browser finto
   if (process.env.MAAT_STUDIO_BROWSER === undefined) process.env.MAAT_STUDIO_BROWSER = '';
   if (process.env.MAAT_STUDIO_ENTER_MS === undefined) process.env.MAAT_STUDIO_ENTER_MS = '5'; // l'Invio separato dal testo, senza aspettare

@@ -211,7 +211,7 @@ test('risposte sotto lucchetto: con il lucchetto preso da un\'altra finestra si 
   assert.ok(!fs.existsSync(answersPath + '.lock'), 'lucchetto tolto');
 });
 
-// Installazione pulita (0.18.3): la cartella delle sessioni di Claude Code non c'è ancora. Prima Maat Studio «non
+// Installazione pulita (0.18.4): la cartella delle sessioni di Claude Code non c'è ancora. Prima Maat Studio «non
 // giudicava» e riprendeva una conversazione inesistente («No conversation found» nel terminale). Ora: senza la cartella
 // e senza il segno dell'aggancio d'avvio (session.json, che porta il trascritto vero anche con una cartella di
 // configurazione diversa) la conversazione non c'è; con il segno sì.
@@ -270,7 +270,7 @@ test('installazione pulita: senza la cartella delle sessioni una task mai partit
   });
 });
 
-// Invii di risposte che si incrociano (0.18.3). Prima: un solo answers.md, scritto PRIMA di sapere se la riga arrivava;
+// Invii di risposte che si incrociano (0.18.4). Prima: un solo answers.md, scritto PRIMA di sapere se la riga arrivava;
 // una seconda finestra (che non può consegnare: l'agente è aperto nella prima) lo sovrascriveva lo stesso, e l'agente
 // leggeva risposte diverse da quelle della riga ricevuta. Ora ogni invio ha il suo file e answers.md cambia solo dopo
 // una consegna riuscita.
@@ -311,7 +311,7 @@ test('risposte: invii che si incrociano non si coprono; un invio non arrivato no
   });
 });
 
-// «Riprendi tutte» (0.18.3): l'errore di una ripresa non ferma le altre. Prima il giro si interrompeva alla prima che
+// «Riprendi tutte» (0.18.4): l'errore di una ripresa non ferma le altre. Prima il giro si interrompeva alla prima che
 // falliva, senza riprendere le successive e senza dire niente.
 test('Riprendi tutte: una ripresa che fallisce non ferma le altre, e si dice quale', async () => {
   await withExt(async ({ f, repo }) => {

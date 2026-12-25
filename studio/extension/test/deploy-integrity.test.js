@@ -1,6 +1,6 @@
 'use strict';
 require('./lang-it');
-// Integrità della pubblicazione (0.18.3): si pubblica e si registra solo il codice confermato. Dopo la conferma un
+// Integrità della pubblicazione (0.18.4): si pubblica e si registra solo il codice confermato. Dopo la conferma un
 // lucchetto fra le finestre e di nuovo tutti i controlli (commit, ramo, file modificati, comando, stato di DEV); una
 // cartella che cambia mentre il comando gira rende l'esito «incerto»; un'esecuzione interrotta resta «interrotta»; la
 // produzione parte solo da un commit pulito, già pubblicato su DEV pulito e con esito riuscito. Git vero, comando finto.

@@ -1,6 +1,6 @@
 'use strict';
 require('./lang-it');
-// Approvazioni dal pannello (0.18.3): i tasti partono solo per la richiesta che c'è ADESSO nel terminale ed è quella che
+// Approvazioni dal pannello (0.18.4): i tasti partono solo per la richiesta che c'è ADESSO nel terminale ed è quella che
 // vedevi. Prima il confronto si faceva sullo stato in memoria (qualche secondo prima): una richiesta nuova arrivata nel
 // frattempo (un altro comando) riceveva il «Sì» dato alla vecchia. E una scelta fuori dalle opzioni, o una scelta
 // multipla, arrivava al terminale. Agganci veri (sh), terminale e Claude Code finti.

@@ -179,7 +179,7 @@ test('Codex: nessun invio annotato (non ha l\'aggancio del messaggio)', async ()
   assert.match(fs.readFileSync(CPH.logFile(wt), 'utf8'), /"said":true/);
 });
 
-// Rotazione del registro (0.18.3): oltre LOG_MAX cp-hook.jsonl passa a cp-hook.jsonl.old e ricomincia. Prima il lettore
+// Rotazione del registro (0.18.4): oltre LOG_MAX cp-hook.jsonl passa a cp-hook.jsonl.old e ricomincia. Prima il lettore
 // ripartiva da 0 nel file nuovo e perdeva le righe del vecchio non ancora lette (un fallimento non detto).
 const pad = (wt, bytes) => { const f = CPH.logFile(wt), line = JSON.stringify({ pad: 'x'.repeat(200) }) + '\n'; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, line.repeat(Math.ceil(bytes / line.length))); };
 const logSize = wt => { try { return fs.statSync(CPH.logFile(wt)).size; } catch { return 0; } };

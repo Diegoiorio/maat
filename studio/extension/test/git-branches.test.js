@@ -156,7 +156,7 @@ test('«Annulla e cancella»: copia del lavoro in refs/maat-backup, poi cartella
   assert.ok(fs.existsSync(path.join(repo, 'a.txt')));
 });
 
-// Copie prima dell'eliminazione (0.18.3): anche quando la cartella della task non c'è più (il ramo, con i suoi commit,
+// Copie prima dell'eliminazione (0.18.4): anche quando la cartella della task non c'è più (il ramo, con i suoi commit,
 // si cancellava con -D senza copia), mai sopra una copia che c'è già, e sempre riletta prima di cancellare.
 test('«Annulla e cancella» con la cartella sparita: il ramo si salva in refs/maat-backup prima di -D; una copia vecchia resta', async () => {
   const { repo } = fixture();
