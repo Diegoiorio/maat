@@ -3,6 +3,7 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const vm = require('vm');
 
 function fakeVscode(repo, answers) {
   // Una cartella di Claude Code finta, con Maat installato per l'utente: i test non leggono quella vera.
@@ -113,4 +114,17 @@ function fakeVscode(repo, answers) {
 
 // Gli argomenti di avvio di una task senza gli agganci (--settings <file>), che ci sono per ogni task con Claude.
 const taskArgs = a => { let x = a[0] === '--settings' ? a.slice(2) : a; if (x[0] === '--session-id') x = x.slice(2); return x; };
-module.exports = { taskArgs, fakeVscode };
+const PANEL_ROOT = path.join(__dirname, '..');
+// Il pannello in una vm, con gli script che carica extension.js (in italiano): run(espressione) dentro il pannello.
+const any = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : k === 'then' ? undefined : any()), apply: () => any(), construct: () => any(), set: () => true });
+function panelVm() {
+  const listeners = [], posted = [];
+  const ctx = vm.createContext({ document: any(), addEventListener: (k, f) => { if (k === 'message') listeners.push(f); }, requestAnimationFrame: () => 0, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, console, innerWidth: 1280, innerHeight: 800 });
+  ctx.window = vm.runInContext('globalThis', ctx);
+  ctx.acquireVsCodeApi = () => ({ postMessage: m => posted.push(m), getState: () => null, setState() {} });
+  const src = fs.readFileSync(path.join(PANEL_ROOT, 'extension.js'), 'utf8');
+  for (const m of src.matchAll(/<script [^>]*src="\$\{u\('([^']+)'\)\}"><\/script>/g)) vm.runInContext(fs.readFileSync(path.join(PANEL_ROOT, 'media', m[1]), 'utf8'), ctx, { filename: m[1] });
+  vm.runInContext("if (window.MaatI18n) window.MaatI18n.setLang('it')", ctx); // i testi del pannello in italiano, come nel codice
+  return { run: expr => vm.runInContext(expr, ctx), ctx, listeners, posted };
+}
+module.exports = { taskArgs, fakeVscode, panelVm };

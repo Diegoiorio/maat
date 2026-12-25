@@ -3,6 +3,46 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.18.6
+
+Fixes from a second independent audit, each reproduced first with a test that fails on 0.18.5. No new features; still
+in feature freeze.
+
+### Fixed
+- **The panel offers production only when the command would start.** The panel counted a task as «in DEV» also with
+  an old record, a DEV deploy of another commit, a DEV deploy made with modified files or a main folder with
+  uncommitted changes, and offered «Publish to production…», which the command then refused, with no button to deploy
+  DEV again. The rules now live in one place (`lib/deploy.js`) used by both the command and the panel: when production
+  would not start the panel shows why and, when the fix is a new DEV deploy, a «Publish on DEV again…» button. A DEV
+  record from an earlier version is shown as history («earlier record», amber), no longer as «in DEV»; a damaged one
+  as «incomplete record»; a DEV deploy made with uncommitted files as «with uncommitted files», not a plain tick; a
+  production record from an earlier version as «published, earlier record». The panel reads the main folder only when
+  a merged task is on DEV, and without git's optional locks.
+- **Restore points: no more false matches between a panel send and a different message.**
+  - The text fingerprint no longer ignores spaces inside the text: «limit to  10» and «limit to 10», or two different
+    indentations, are different messages. Only Windows line endings and spaces at the edges are ignored.
+  - A missing session id, on either side, no longer counts as a match.
+  - Each hook outcome closes the panel sends before it: a send that never arrived (cleared, or the terminal closed)
+    cannot cover a later message with the same text typed by hand after another turn.
+  - A panel send covers only an outcome within 20 seconds (was two minutes), and only while the task folder still has
+    the content of the panel's restore point (checked only when the hook fails): a message queued while the agent was
+    working, or anything that changed files in between (a tool, failed or not, a background process), gets its own
+    warning and late point, because the panel's point is no longer the state before that turn. A send without its own
+    point (you chose «Continue without a point») covers nothing.
+  - With hooks from versions before 0.18.3 (no log), only a restore point created by the hook within its time counts
+    as the point before the message; a later one, or one created for another reason, already contains the agent's
+    changes.
+
+### Known limits
+- A panel message that sits in the input for more than 20 seconds before you submit it counts as typed by hand: if its
+  hook fails, you get a warning and a late point (the panel's point exists anyway).
+- If Claude Code changed the text of a message before passing it to the hook (other than line endings and edge
+  spaces), a hook failure on a panel message would be warned about: one warning too many, never a hidden failure.
+- Terminals started by a version before 0.18.3 (no hook log) still treat a message within 30 seconds of a panel
+  restore point as the panel's. Restart those terminals.
+- If the hook of a panel message fails and the agent has already changed files by the time Maat Studio notices, you
+  get the warning even though the panel's point exists: one warning too many, never a hidden failure.
+
 ## 0.18.5
 
 Three last fixes from an independent review of 0.18.4. No new features; still in feature freeze.
@@ -12,7 +52,7 @@ Three last fixes from an independent review of 0.18.4. No new features; still in
   were applied (and before 0.18.3 they had no modified-files count, read as «clean»): a DEV deploy of the same commit
   could let production start. Each record now carries the version of the checks (`v: 2`) and always the number of
   modified files; production starts only from a complete DEV record of this version. Older or incomplete records stay
-  in the history (and still mark merged tasks as «in DEV»), the panel says they don't count for production, and
+  in the history (in 0.18.5 they still marked merged tasks as «in DEV»; from 0.18.6 no), the panel says they don't count for production, and
   production asks to deploy that commit to DEV again. **After updating, deploy to DEV once before production.**
 - **Answers to several questions stop if the request changes halfway.** The request was checked only before the
   first key: if the agent's request changed between keys, the remaining keys and the final Enter went to the new one

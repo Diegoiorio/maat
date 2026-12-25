@@ -12,7 +12,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
-const any = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : k === 'then' ? undefined : any()), apply: () => any(), construct: () => any(), set: () => true });
+const { panelVm: panel } = require('./helpers');
 
 // Una zona del pannello che sa solo quello che serve a setHTML: innerHTML crea colonne nuove (una per class="…" fra
 // quelle che scorrono), ognuna con lo scorrimento a zero, come fa il browser.
@@ -28,16 +28,7 @@ function zone() {
   };
   return el;
 }
-function panel() {
-  const listeners = [], posted = [];
-  const ctx = vm.createContext({ document: any(), addEventListener: (k, f) => { if (k === 'message') listeners.push(f); }, requestAnimationFrame: () => 0, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, console, innerWidth: 1280, innerHeight: 800 });
-  ctx.window = vm.runInContext('globalThis', ctx);
-  ctx.acquireVsCodeApi = () => ({ postMessage: m => posted.push(m), getState: () => null, setState() {} });
-  const src = fs.readFileSync(path.join(ROOT, 'extension.js'), 'utf8');
-  for (const m of src.matchAll(/<script [^>]*src="\$\{u\('([^']+)'\)\}"><\/script>/g)) vm.runInContext(fs.readFileSync(path.join(ROOT, 'media', m[1]), 'utf8'), ctx, { filename: m[1] });
-  vm.runInContext("if (window.MaatI18n) window.MaatI18n.setLang('it')", ctx); // i testi del pannello in italiano, come nel codice
-  return { run: expr => vm.runInContext(expr, ctx), ctx, listeners, posted };
-}
+
 
 test('cambiare una scelta nella scheda della specifica non riporta le colonne in cima', () => {
   const P = panel(); const el = zone();

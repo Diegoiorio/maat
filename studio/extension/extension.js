@@ -3026,52 +3026,8 @@ async function deployHide(repo, id) {
   S.updateJson(f, {}, dj => { dj.hidden = [...new Set([...(Array.isArray(dj.hidden) ? dj.hidden : []), id])].slice(-200); return true; });
   return refresh();
 }
-// Lo stato della cartella principale che decide che cosa si pubblica: commit, ramo, file tracciati modificati o in stage
-// (i non tracciati, come .env, no: il comando li usa ma non sono codice del commit) e un'impronta del loro contenuto,
-// per accorgersi anche di una modifica a un file già modificato. dirty null = git non risponde.
-async function deployTree(dir) {
-  const head = (await G.out(dir, ['rev-parse', 'HEAD']).catch(() => '')).trim();
-  const branch = await G.currentBranch(dir).catch(() => null);
-  const st = await G.git(dir, ['status', '--porcelain', '-z', '--untracked-files=no'], { allowFail: true }).catch(() => null);
-  const dirty = st && st.code === 0 ? st.stdout.split('\0').filter(Boolean) : null;
-  const h = crypto.createHash('sha1');
-  for (const line of dirty || []) {
-    h.update(line + '\0');
-    try { h.update(fs.readFileSync(path.join(dir, line.slice(3)))); } catch { h.update('-'); }
-  }
-  return { head, branch, dirty, mark: h.digest('hex') };
-}
-const sameTree = (a, b) => !!(a.head && a.head === b.head && a.branch === b.branch && a.dirty && b.dirty && a.mark === b.mark);
-function treeChange(a, b) {
-  if (a.head !== b.head) return L('il commit è passato da {0} a {1}', a.head.slice(0, 8), (b.head || '?').slice(0, 8));
-  if (a.branch !== b.branch) return L('il ramo è passato da «{0}» a «{1}»', a.branch, b.branch || '?');
-  return L('sono cambiati i file modificati non in un commit');
-}
-// Perché questa pubblicazione non può partire, o '' se può: le stesse regole prima della conferma e dopo, sul disco.
-function deployBlock(env, tree, dj, liveHere = false) {
-  const short = tree.head.slice(0, 8);
-  const cur = S.deployRecord(dj[env]);
-  // «in corso» di questa stessa finestra ma senza un comando che gira qui: un resto (esito non scritto), non blocca
-  if (cur && cur.state === 'running' && (!cur.mine || liveHere)) return L('C\'è già una pubblicazione {0} in corso (commit {1}, {2}): aspetta che finisca.', env === 'prod' ? L('in produzione') : L('su DEV'), cur.commit.slice(0, 8), cur.mine ? L('in questa finestra') : L('in un\'altra finestra'));
-  if (env !== 'prod') return '';
-  if (tree.dirty.length) return L('Nella cartella principale ci sono {0} file tracciati modificati o in stage, non in un commit: la produzione parte solo da un commit pulito, perché il comando pubblicherebbe anche quelli. Fai il commit (o annulla le modifiche), pubblicalo su DEV, poi in produzione.', tree.dirty.length);
-  const dev = S.deployRecord(dj.dev);
-  if (!dev) return L('Prima pubblica su DEV e controlla che vada: la produzione parte solo dopo un DEV riuscito sullo stesso commit.');
-  if (dev.state === 'running') return L('Su DEV c\'è una pubblicazione in corso: aspetta che finisca e controllala, poi la produzione.');
-  if (dev.commit !== tree.head) return L('In DEV c\'è il commit {0}, non {1} (quello di adesso): prima pubblica questo su DEV e controllalo, poi in produzione.', dev.commit.slice(0, 8), short);
-  if (dev.state !== 'ok') return L('L\'ultima pubblicazione su DEV di questo commit {0}: non so che cosa c\'è su DEV. Ripubblicalo su DEV e controllalo, poi la produzione.', deployStateText(dev));
-  // un DEV registrato senza i controlli di adesso (versione precedente) o con la voce incompleta non prova niente
-  if (!dev.checked) return dev.legacy
-    ? L('Questo commit è andato su DEV con una versione precedente di Maat Studio, che non registrava se la cartella era pulita né se è rimasta ferma mentre il comando girava: non so che cosa c\'è su DEV. Ripubblicalo su DEV, poi la produzione.')
-    : L('La registrazione della pubblicazione su DEV è incompleta o danneggiata: non so che cosa c\'è su DEV. Ripubblicalo su DEV, poi la produzione.');
-  if (dev.dirty) return L('Questo commit è andato su DEV con {0} file modificati non in un commit: su DEV c\'è un codice diverso dal commit. Ripubblicalo su DEV da una cartella pulita, poi la produzione.', dev.dirty);
-  return '';
-}
-function deployStateText(r) {
-  return r.state === 'interrupted' ? L('si è interrotta a metà (finestra chiusa o VS Code fermato): esito sconosciuto')
-    : r.state === 'uncertain' ? (r.timedOut ? L('è stata fermata dopo un\'ora: esito incerto') : L('ha un esito incerto: la cartella principale è cambiata mentre il comando girava'))
-    : r.state === 'failed' ? L('non è riuscita (codice {0})', r.code) : r.state === 'running' ? L('è in corso') : L('è riuscita');
-}
+// Le regole della pubblicazione: lib/deploy.js (le stesse del pannello).
+const { deployTree, sameTree, treeChange, deployBlock, treeProblem } = require('./lib/deploy');
 async function deployRun(repo, env) {
   const p = findProject(repo); if (!p) return;
   const cmd = (p.deploy || {})[env];
@@ -3084,8 +3040,7 @@ async function deployRun(repo, env) {
   const stop = msg => { vscode.window.showWarningMessage(msg, { modal: true }); };
   // si pubblica il ramo aperto nella cartella principale (lì si uniscono le task), con il suo ultimo commit
   const shown = await deployTree(dir);
-  if (!shown.head || !shown.branch) return stop(L('La cartella principale non è su un ramo (HEAD staccato): apri il ramo da pubblicare e riprova.'));
-  if (!shown.dirty) return stop(L('Git non risponde nella cartella principale: non so che cosa pubblicherei, quindi non parto.'));
+  if (treeProblem(shown)) return stop(treeProblem(shown));
   const head = shown.head, branch = shown.branch, short = head.slice(0, 8);
   const block = deployBlock(env, shown, S.readJson(djPath, {}) || {}, deployLive.has(p.repo));
   if (block) return stop(block);
@@ -3111,7 +3066,7 @@ async function deployRun(repo, env) {
     const now = await deployTree(dir);
     const s2 = await S.loadSettings(p.repo).catch(() => null);
     const cmd2 = s2 && s2.deploy && typeof s2.deploy[env] === 'string' ? s2.deploy[env].trim() : '';
-    const why = !now.dirty ? L('Git non risponde nella cartella principale: non so che cosa pubblicherei, quindi non parto.')
+    const why = treeProblem(now) ? treeProblem(now)
       : !sameTree(shown, now) ? L('Da quando hai chiesto la pubblicazione la cartella principale è cambiata ({0}): non parto. Riprova per vedere che cosa pubblicherei adesso.', treeChange(shown, now))
       : cmd2 !== cmd ? L('Il comando di pubblicazione è cambiato mentre confermavi: non parto. Riprova per vedere quello nuovo.')
       : deployBlock(env, now, S.readJson(djPath, {}) || {}, deployLive.has(p.repo));

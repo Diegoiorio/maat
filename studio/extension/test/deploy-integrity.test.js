@@ -13,7 +13,7 @@ const Module = require('module');
 const { execFileSync, spawn } = require('child_process');
 const S = require('../lib/studio');
 const G = require('../lib/git');
-const { fakeVscode } = require('./helpers');
+const { fakeVscode, panelVm } = require('./helpers');
 
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const last = f => f.posted.filter(m => m.type === 'model').pop().data;
@@ -272,5 +272,95 @@ test('registri DEV vecchi o incompleti: restano visibili, ma la produzione chied
     x.answers.push(GO_PROD); await x.deploy('prod');
     assert.strictEqual(prodRuns(), 1, x.f.shown.join('\n'));
     assert.strictEqual((await x.dj()).prod.v, 2);
+  } finally { x.close(); }
+});
+
+// Protocollo di risoluzione (audit esterno, sezione 8): pannello e comando con lo stesso criterio. Prima il pannello
+// contava «in DEV» anche un registro vecchio, un DEV di un altro commit o con file modificati, e offriva «Pubblica in
+// produzione…» che il comando poi rifiutava, senza un pulsante per ripubblicare su DEV. Dati veri del modello, pannello
+// vero in una vm, comando vero: in ogni stato il pannello offre la produzione se e solo se il comando parte.
+test('pannello e comando: la produzione si offre solo quando parte; altrimenti «Ripubblica su DEV…» o il motivo', async () => {
+  const x = await setup();
+  try {
+    const A = require('../lib/actions');
+    const t = await A.createTask(x.repo, { request: 'Coupon', mode: 'free' });
+    fs.writeFileSync(path.join(t.worktree, 'c.txt'), 'c\n');
+    await A.mergeTask(x.repo, t.id); await A.removeTask(x.repo, t.id);
+    const f = path.join(await S.home(x.repo), 'deploy.json');
+    const P = panelVm();
+    const view = async () => {
+      await x.f.send({ type: 'ready' });
+      P.ctx.__p = x.proj(); P.ctx.__t = P.ctx.__p.tasks.find(k => k.title === 'Coupon');
+      return { lane: P.run('mergedLane(__p, __t)'), track: P.run('flowTrack(__p, __t, 5)'), bar: P.run('deployBar(__p)'), t: P.ctx.__t };
+    };
+    const prodRuns = () => x.runs().filter(r => r.startsWith('prod')).length;
+    const offersProd = v => /data-act="deploy" data-arg="prod"/.test(v.lane);
+    const offersDev = v => /data-act="deploy" data-arg="dev"/.test(v.lane);
+    // il pannello offre la produzione ⇔ il comando parte
+    const agree = async label => {
+      const v = await view();
+      const n = prodRuns();
+      x.answers.length = 0; x.answers.push(GO_PROD); await x.deploy('prod'); x.answers.length = 0;
+      assert.strictEqual(prodRuns() > n, offersProd(v), `${label}: il pannello ${offersProd(v) ? 'offre' : 'non offre'} la produzione\n${v.lane}\n${x.f.shown.slice(-1)}`);
+      return v;
+    };
+    const devNow = async () => { x.answers.length = 0; x.answers.push(GO_DEV); await x.deploy('dev'); x.answers.length = 0; };
+    const head = () => sh(x.repo, 'rev-parse', 'HEAD');
+
+    // 1. un DEV registrato da una versione precedente: storia, non «in DEV»; si ripubblica su DEV dal pannello
+    S.writeJson(f, { dev: { commit: head(), branch: 'main', at: Date.now() - 3600000, ok: true, code: 0, command: x.cmd } });
+    let v = await agree('DEV vecchio');
+    assert.strictEqual(v.t.inDev, false); assert.strictEqual(v.t.inDevOld, true);
+    assert.ok(offersDev(v) && /Ripubblica su DEV…/.test(v.lane), v.lane);
+    assert.match(v.track, /registrazione precedente/);
+    assert.match(v.bar, /registrata senza i controlli di adesso/, 'lo storico resta visibile e distinto');
+    // 2. DEV di adesso, stesso commit: la produzione si offre e parte
+    await devNow();
+    v = await agree('DEV valido');
+    assert.ok(offersProd(v));
+    // (la voce della produzione tolta dal registro: i passi dopo guardano una task non ancora in produzione)
+    { const dj = S.readJson(f, {}); assert.strictEqual(dj.prod.state, 'ok'); delete dj.prod; S.writeJson(f, dj); }
+    // 3. un commit nuovo nel ramo: in DEV c'è un altro commit
+    x.commit('b.txt');
+    v = await agree('DEV di un altro commit');
+    assert.strictEqual(v.t.inDev, true, 'la task è davvero su DEV');
+    assert.ok(/Ripubblica su DEV…/.test(v.lane), v.lane);
+    assert.match(v.lane, /In DEV c&#39;è il commit|In DEV c'è il commit/);
+    assert.match(v.track, /prima di nuovo DEV/);
+    // 4. DEV ripubblicato, poi un file tracciato modificato nella cartella principale: né produzione né DEV, il motivo
+    await devNow();
+    fs.writeFileSync(path.join(x.repo, 'a.txt'), 'a modificato\n');
+    v = await agree('cartella principale sporca');
+    assert.ok(!offersDev(v), 'serve un commit, non un DEV');
+    assert.match(v.lane, /file tracciati modificati/);
+    // 5. DEV pubblicato con quel file modificato, poi la cartella pulita: su DEV c'è un codice diverso dal commit
+    await devNow();
+    sh(x.repo, 'checkout', '--', 'a.txt');
+    v = await agree('DEV con file modificati');
+    assert.ok(/Ripubblica su DEV…/.test(v.lane), v.lane);
+    assert.match(v.track, /DEV<br><span class="sl">con file non in un commit/, 'non la semplice spunta «pubblicata»');
+    // 5b. registrazione di questa versione ma danneggiata (manca il conto dei file): non «in DEV», detta incompleta
+    S.writeJson(f, { dev: { v: S.DEPLOY_V, commit: head(), branch: 'main', at: Date.now(), state: 'ok', ok: true, command: x.cmd } });
+    v = await agree('DEV danneggiato');
+    assert.strictEqual(v.t.inDev, false); assert.strictEqual(v.t.inDevOld, true);
+    assert.match(v.track, /registrazione incompleta/);
+    assert.ok(/Ripubblica su DEV…/.test(v.lane), v.lane);
+    // 6. esiti non riusciti, interrotti o incerti: mai «pubblicata», mai la spunta verde
+    for (const state of ['failed', 'interrupted', 'uncertain']) {
+      S.writeJson(f, { dev: { v: S.DEPLOY_V, commit: head(), branch: 'main', at: Date.now(), started: Date.now() - 1000, state, ok: false, code: state === 'failed' ? 2 : null, dirty: 0, command: x.cmd } });
+      v = await agree(`DEV ${state}`);
+      assert.strictEqual(v.t.inDev, false, state);
+      assert.doesNotMatch(v.track, /DEV<br><span class="sl">pubblicata/, state);
+      assert.doesNotMatch(v.bar, /c-green/, state);
+      assert.ok(offersDev(v), state);
+    }
+    // 7. di nuovo un DEV valido: la produzione parte
+    await devNow();
+    v = await agree('di nuovo valido');
+    assert.ok(offersProd(v));
+    // 8. una produzione registrata da una versione precedente: si vede, ma distinta da una di adesso
+    { const dj = S.readJson(f, {}); dj.prod = { commit: head(), branch: 'main', at: Date.now(), ok: true, code: 0, command: x.cmd }; S.writeJson(f, dj); }
+    v = await view();
+    assert.match(v.track, /Produzione<br><span class="sl">pubblicata, registrazione precedente/);
   } finally { x.close(); }
 });

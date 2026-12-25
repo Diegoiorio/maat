@@ -33,7 +33,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
       try {
         const r = await CP.create(t.worktree, t.id, { reason, label: oneLine(label) });
         // solo i punti nati dal pannello (avvio, ripresa, messaggio): per un po' l'aggancio del prompt che segue è lo stesso turno
-        if (reason !== 'late' && reason !== 'prompt') lastCp.set(t.id, Date.now());
+        if (reason !== 'late' && reason !== 'prompt') { lastCp.set(t.id, Date.now()); lastTree.set(t.id, r.checkpoint && r.checkpoint.tree); }
         return { ...r, outcome: r.created ? 'created' : 'same' };
       } catch (e) {
         out.appendLine(L('Punto di ripristino non salvato per «{0}»: {1}', t.title, e.message));
@@ -60,28 +60,42 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
   // copre soltanto il primo esito dell'aggancio che lo segue, entro SAY_HOOK_MS; un messaggio scritto a mano subito
   // dopo ha un esito suo e si valuta per conto suo. Un esito fallito, fermato («trying» senza seguito) o mancante
   // (prompt.json senza esito) e non coperto si dice una volta sola anche con più finestre: { handled } sotto lucchetto.
-  const SAY_HOOK_MS = 120000;
+  // Entro il tempo dell'aggancio: un invio più vecchio era in coda, l'agente ha lavorato nel frattempo e il punto del
+  // pannello non è più lo stato prima di questo turno (prima 120 s).
+  const SAY_HOOK_MS = HOOK_WAIT_MS;
   const keep = (set, k) => { set.delete(k); set.add(k); };
   const logs = new Map(); // task → { off, said, pending, hooked, handled, prompt }
-  // text: la riga mandata al terminale. Se ne registra solo l'impronta (lib/cp-hook.js, promptHash), e la sessione se
-  // nota. Non è la prova che il messaggio sia arrivato: lo prova soltanto un esito dell'aggancio con la stessa impronta.
+  const lastTree = new Map(); // task → contenuto del punto del pannello appena salvato, per l'invio che segue (noteSent)
+  // text: la riga mandata al terminale. Se ne registra solo l'impronta (lib/cp-hook.js, promptHash), la sessione se
+  // nota e il contenuto del punto salvato dal pannello prima dell'invio (tree, l'impronta git del contenuto: mai il
+  // testo). Non è la prova che il messaggio sia arrivato: lo prova soltanto un esito dell'aggancio con la stessa impronta.
   function noteSent(t, text) {
     if (!live(t) || (t.engine && t.engine !== 'claude')) return; // Codex non ha l'aggancio del messaggio
-    const sid = CPH.sessionOf(t.sessionId);
-    try { CPH.append(t.worktree, { said: true, at: Date.now(), pid: process.pid, ...(text != null ? { h: CPH.promptHash(text) } : {}), ...(sid ? { sid } : {}) }); } catch (e) { out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); }
+    const sid = CPH.sessionOf(t.sessionId), tree = lastTree.get(t.id);
+    lastTree.delete(t.id); // un punto per un invio: un invio senza il suo punto non copre niente
+    try { CPH.append(t.worktree, { said: true, at: Date.now(), pid: process.pid, ...(tree ? { tree } : {}), ...(text != null ? { h: CPH.promptHash(text) } : {}), ...(sid ? { sid } : {}) }); } catch (e) { out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); }
   }
   // Un esito dell'aggancio è coperto da un invio del pannello solo se è lo STESSO messaggio: stessa impronta del testo,
-  // stessa sessione (se entrambe note), inviato prima e da non più di SAY_HOOK_MS. Prima bastava l'ordine: un invio
-  // rimasto nel campo (mai inviato, o cancellato) copriva il messaggio diverso scritto poi a mano, e il suo fallimento
-  // spariva. Si consuma solo l'invio accoppiato (due messaggi uguali: uno per esito). Senza impronta (registri di prima,
-  // aggancio senza testo) non si copre niente: meglio un avviso in più che un fallimento nascosto.
+  // stessa sessione (note tutte e due: una sessione mancante non prova niente), inviato prima e da non più di
+  // SAY_HOOK_MS. Prima bastava l'ordine: un invio rimasto nel campo (mai inviato, o cancellato) copriva il messaggio
+  // diverso scritto poi a mano, e il suo fallimento spariva. Ogni esito chiude gli invii che lo precedono: quello
+  // accoppiato si consuma (due messaggi uguali: uno per esito), quelli prima o non accoppiati non sono arrivati prima
+  // di questo messaggio e non coprono un turno dopo. Nel dubbio non si copre: meglio un avviso in più che un
+  // fallimento nascosto. Torna il contenuto del punto del pannello ('' se nessun invio corrisponde): vale solo se la
+  // cartella è ancora quella (unchanged), perché un messaggio in coda parte quando l'agente ha già lavorato, e quel
+  // lavoro (strumenti riusciti o no, processi in background) il punto del pannello non lo contiene.
   function cover(st, at, h, sid) {
-    st.said = st.said.filter(s => at - s.at <= SAY_HOOK_MS || s.at > at);
-    if (!h) return false;
-    const i = st.said.findIndex(s => s.at <= at && s.h === h && (!s.sid || !sid || s.sid === sid));
-    if (i < 0) return false;
-    st.said.splice(i, 1);
-    return true;
+    const before = st.said.filter(s => s.at <= at);
+    const i = h && sid ? before.findIndex(s => at - s.at <= SAY_HOOK_MS && s.h === h && s.sid === sid && s.tree) : -1;
+    const tree = i < 0 ? '' : before[i].tree;
+    st.said = st.said.filter(s => s.at > at).concat(before.slice(i < 0 ? before.length : i + 1));
+    return tree;
+  }
+  // Il contenuto della cartella è ancora quello del punto del pannello: solo allora il punto è lo stato prima del turno.
+  // Si calcola solo quando un aggancio coperto fallisce (raro); nel dubbio (git non risponde) no: un avviso in più.
+  async function unchanged(t, tree) {
+    if (!tree) return false;
+    try { return (await G.contentTree(t.worktree)) === tree; } catch { return false; }
   }
   // Righe intere da off; whole: anche l'ultima senza a capo (il file .old non cresce più).
   function readFrom(f, off, size, whole = false) {
@@ -149,7 +163,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
       // la prima lettura (VS Code appena aperto) ripercorre il registro per la sequenza, ma non riavvisa per cose vecchie
       const stale = at => first && now - (at || 0) > PROMPT_FRESH_MS;
       for (const r of lines) {
-        if (r.said) { st.said.push({ at: Number(r.at) || 0, h: typeof r.h === 'string' ? r.h : '', sid: typeof r.sid === 'string' ? r.sid : '' }); continue; }
+        if (r.said) { st.said.push({ at: Number(r.at) || 0, h: typeof r.h === 'string' ? r.h : '', sid: typeof r.sid === 'string' ? r.sid : '', tree: typeof r.tree === 'string' ? r.tree : '' }); continue; }
         if (r.handled) { st.handled.add(String(r.handled)); continue; }
         if (typeof r.id !== 'string') continue;
         if (typeof r.prompt === 'number') st.hooked.push(r.prompt);
@@ -162,14 +176,14 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
         if (r.state === 'trying') continue;
         st.pending.delete(r.id); keep(st.done, r.id);
         if (r.state !== 'failed') continue;
-        if (e.covered) { out.appendLine(L('Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello: il punto l\'ha già salvato il pannello, o hai scelto tu di procedere senza: {1}', t.title, r.error || '')); continue; }
+        if (await unchanged(t, e.covered)) { out.appendLine(L('Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello: il punto l\'ha già salvato il pannello, o hai scelto tu di procedere senza: {1}', t.title, r.error || '')); continue; }
         if (!e.old && !st.handled.has(r.id)) await report(p, t, st, r.id, String(r.error || ''), e.label);
       }
       // fermato: «trying» senza seguito oltre il tempo dell'aggancio
       for (const [id, e] of [...st.pending]) {
         if (now - e.at <= HOOK_WAIT_MS) continue;
         st.pending.delete(id); keep(st.done, id);
-        if (!e.covered && !e.old && !st.handled.has(id)) await report(p, t, st, id, L('tempo scaduto'), e.label);
+        if (!e.old && !st.handled.has(id) && !(await unchanged(t, e.covered))) await report(p, t, st, id, L('tempo scaduto'), e.label);
       }
       // nessun esito: prompt.json è cambiato ma l'aggancio non è arrivato a lib/cp-hook.js (programma che non parte)
       let m = null; try { m = fs.statSync(path.join(t.worktree, '.maat', 'studio', 'prompt.json')).mtimeMs; } catch { /* nessun messaggio */ }
@@ -180,7 +194,8 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
           st.prompt = m;
           const key = `p:${Math.round(m)}`;
           const pj = promptJson(t);
-          if (!cover(st, m, pj.prompt != null ? CPH.promptHash(pj.prompt) : '', CPH.sessionOf(pj.session_id)) && !st.handled.has(key)) await report(p, t, st, key, L('l\'aggancio non ha risposto'), String(pj.prompt || ''));
+          const c = cover(st, m, pj.prompt != null ? CPH.promptHash(pj.prompt) : '', CPH.sessionOf(pj.session_id)); // consuma l'invio comunque
+          if (!st.handled.has(key) && !(await unchanged(t, c))) await report(p, t, st, key, L('l\'aggancio non ha risposto'), String(pj.prompt || ''));
         }
       }
       if (st.hooked.length > 50) st.hooked = st.hooked.slice(-50);
@@ -203,7 +218,9 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
     // messaggio appena scritto e l'aggancio non ha ancora detto niente (sta partendo): si aspetta, non è un fallimento
     if (!mine && Date.now() - st.mtimeMs < HOOK_WAIT_MS) return;
     // nessun esito dell'aggancio (versione di prima): il suo punto c'è se è nato con il messaggio
-    if (!hook) { const cp0 = (await CP.list(t.worktree, t.id).catch(() => []))[0]; if (cp0 && cp0.at >= st.mtimeMs - 2000) { promptSeen.set(t.id, st.mtimeMs); return; } }
+    // Solo un punto dell'aggancio («prompt») nato entro il suo tempo: uno nato dopo, o per altro motivo, contiene già le
+    // modifiche dell'agente e non prova lo stato di prima.
+    if (!hook) { const cp0 = (await CP.list(t.worktree, t.id).catch(() => []))[0]; if (cp0 && cp0.reason === 'prompt' && cp0.at >= st.mtimeMs - 2000 && cp0.at <= st.mtimeMs + HOOK_WAIT_MS) { promptSeen.set(t.id, st.mtimeMs); return; } }
     promptSeen.set(t.id, st.mtimeMs);
     let label = ''; try { label = String(JSON.parse(fs.readFileSync(f, 'utf8')).prompt || ''); } catch { /* formato diverso: senza etichetta */ }
     const why = mine ? (hook.state === 'failed' ? hook.error || '' : L('tempo scaduto')) : L('l\'aggancio non ha risposto');

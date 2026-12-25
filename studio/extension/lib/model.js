@@ -721,10 +721,22 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   const pick = d => { const r = S.deployRecord(d); if (r) r.tail = r.tail.slice(-1500); return r; };
   const deployed = { dev: pick(dj.dev), prod: pick(dj.prod), hidden: Array.isArray(dj.hidden) ? dj.hidden.map(String) : [] };
   const has = async (c, d) => !!(d && d.ok && c) && (await G.git(mainWt, ['merge-base', '--is-ancestor', c, d.commit], { allowFail: true }).catch(() => ({ code: 1 }))).code === 0;
+  // «in DEV» solo con una registrazione di adesso (S.deployRecord checked); una di una versione precedente è storia
+  // (inDevOld): si vede, ma non porta alla produzione, come per il comando (lib/deploy.js prodCheck)
+  const devNow = deployed.dev && deployed.dev.checked ? deployed.dev : null, devOld = deployed.dev && !deployed.dev.checked ? deployed.dev : null;
   for (const t of tasks) {
     if (t.st !== 'merged' || !t.mergeCommit || Date.now() - (t.mergedAt || 0) > 14 * 86400000) continue;
-    t.inDev = await has(t.mergeCommit, deployed.dev);
+    t.inDev = await has(t.mergeCommit, devNow);
+    t.inDevOld = !t.inDev && await has(t.mergeCommit, devOld);
     t.inProd = await has(t.mergeCommit, deployed.prod);
+  }
+  // La produzione adesso: le stesse regole del comando, sulla cartella principale (senza l'impronta dei file). Il
+  // pannello offre «Pubblica in produzione…» solo se partirebbe; altrimenti il motivo e, se serve, «Ripubblica su DEV…».
+  if (deploy.prod && tasks.some(t => t.inDev)) { // solo quando il pannello lo mostra: una task unita su DEV
+    const D = require('./deploy');
+    const tree = await D.deployTree(mainWt, { mark: false }).catch(() => null);
+    const c = !tree ? { why: D.treeProblem({ head: '-', branch: '-', dirty: null }), fix: '' } : D.treeProblem(tree) ? { why: D.treeProblem(tree), fix: '' } : D.prodCheck(tree, dj);
+    deployed.prodBlock = c.why; deployed.prodFix = c.fix;
   }
   if (sync) { const ab = await G.aheadOfBase(mainWt, base).catch(() => null); if (ab) { sync.baseAhead = ab.ahead; sync.chosenBase = !!(await G.chosenBase(repo).catch(() => null));
     // il ramo scelto per il progetto non c'è più (cancellato, rinominato): prima si ripiegava su main in silenzio

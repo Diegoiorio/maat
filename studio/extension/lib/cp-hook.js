@@ -33,7 +33,9 @@ function append(wt, obj, { rotate = true } = {}) {
 }
 // L'impronta di un messaggio (0.18.5): 16 caratteri di sha256 del testo con gli spazi normalizzati. Serve solo ad
 // accoppiare un invio del pannello con il messaggio che Claude Code ha davvero ricevuto; il testo non va nel registro.
-const promptHash = text => crypto.createHash('sha256').update(String(text == null ? '' : text).replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 16);
+// L'impronta del testo: solo gli a capo di Windows e gli spazi ai bordi non contano. Gli spazi interni e i rientri sì:
+// «a  10» e «a 10» sono due messaggi (prima diventavano uno, e un invio copriva il messaggio diverso).
+const promptHash = text => crypto.createHash('sha256').update(String(text == null ? '' : text).replace(/\r\n?/g, '\n').trim()).digest('hex').slice(0, 16);
 const sessionOf = s => /^[\w-]{8,80}$/.test(String(s || '')) ? String(s) : '';
 function record(wt, rec) {
   const full = { ...rec, at: Date.now() };
