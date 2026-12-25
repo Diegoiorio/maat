@@ -61,7 +61,7 @@ prossima mossa utile (test da rifare, ordine di unione, due task sullo stesso fi
   chiedo». Su ogni domanda puoi scegliere, scrivere o lasciare «decidi tu». Puoi anche accettare i suggerimenti di Claude
   e scegliere le idee. Si invia con **Invia a Claude** o Ctrl+Invio.
 - **Ogni task ha:**
-  - un suo ramo, un suo worktree e un terminale con Claude e `/maat:change`;
+  - un suo ramo, un suo worktree e un terminale con Claude Code (con `/maat:change` se la task è in Maat Assurance);
   - la percentuale di completamento, la fase e il punto del piano su cui lavora adesso. La barra dice da dove viene il
     numero: **piena** se è osservato (voci del piano spuntate, valore scritto da Maat, task fatta), **tratteggiata e
     con «≈»** se è stimato dalla fase. In Claude Code nativo senza piano non c'è percentuale: c'è l'ultima attività;
@@ -246,6 +246,38 @@ In sola lettura: le trascrizioni di Claude Code in `~/.claude/projects/` (o in `
 dal vivo.
 
 Maat Studio non fa push e non cancella niente senza una conferma.
+
+## Punti di ripristino
+
+Prima di ogni turno dell'agente (avvio, ripresa, messaggio, risposte, commenti di revisione) Maat Studio salva un
+**punto** della cartella della task: i file tracciati e quelli nuovi, non quelli ignorati. **Torna qui** rimette la
+cartella com'era, dopo aver salvato un punto dello stato attuale: anche il ritorno si annulla.
+
+- **Garantito**: un punto prima di ogni turno avviato da Maat Studio. Se non si riesce a salvarlo scegli «Riprova»,
+  «Continua senza punto» o «Annulla», e niente parte finché non scegli.
+- **Messaggi scritti nel terminale di Claude Code**: il punto lo salva un aggancio `UserPromptSubmit` prima che Claude
+  li legga. Se l'aggancio non ci riesce, Maat Studio salva un punto appena se ne accorge e lo segna «dopo l'inizio del
+  turno»: può già contenere modifiche dell'agente. La cronologia lo dice.
+- **Non coperto**: i messaggi scritti nel terminale di Codex (Codex non ha un aggancio simile), gli agenti non avviati
+  da Maat Studio, i file ignorati (`node_modules`, build, `.env` se ignorato), il contenuto dei repository annidati e
+  tutto ciò che sta fuori dalla cartella della task (database, altre cartelle, commit già inviati).
+
+## Sicurezza
+
+- Maat Studio esegue `git`, il comando dei test scelto e l'agente nei tuoi repository, con i permessi del tuo utente.
+  In modalità con restrizioni (spazio di lavoro non attendibile) non si attiva.
+- I programmi da avviare si scelgono solo nelle impostazioni della macchina (`maatStudio.claudePath`,
+  `maatStudio.codexPath`), mai in quelle di uno spazio di lavoro.
+- Niente telemetria. In rete: il controllo degli aggiornamenti (Releases di GitHub), Issue e PR di GitHub quando le
+  apri, la dettatura che scegli.
+
+## Disinstallare
+
+Si disinstalla dal pannello delle estensioni di VS Code; codice e rami restano come sono. Restano, da togliere a mano
+se vuoi: le cartelle delle task accanto ai progetti (worktree: `git worktree remove`) e i loro rami; `maat-studio/`
+nella cartella git di ogni repository e i punti di ripristino (riferimenti git sotto `refs/maat-studio/`); `.maat/`
+nelle cartelle delle task; il profilo della finestrella del microfono nella cartella temporanea (`maat-studio-voce`);
+Maat stesso, se l'ha installato «Configura automaticamente»: `claude plugin uninstall maat@maat --scope user`.
 
 ## Limiti
 

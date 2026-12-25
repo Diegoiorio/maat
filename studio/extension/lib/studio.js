@@ -10,7 +10,12 @@ const QN = require('./questions');
 const I = require('../media/i18n');
 const { L } = I;
 
-async function home(repo) { const d = path.join(await G.commonDir(repo), 'maat-studio'); fs.mkdirSync(d, { recursive: true }); return d; }
+const homes = new Set(); // cartelle già create da questa finestra: niente mkdir a ogni lettura
+async function home(repo) {
+  const d = path.join(await G.commonDir(repo), 'maat-studio');
+  if (!homes.has(d) || !fs.existsSync(d)) { fs.mkdirSync(d, { recursive: true }); homes.add(d); }
+  return d;
+}
 
 function writeJson(p, obj) {
   fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -76,10 +81,22 @@ async function logEvent(repo, ev) {
   const line = JSON.stringify({ at: Date.now(), ...ev }) + '\n';
   fs.appendFileSync(path.join(await home(repo), 'activity.jsonl'), line);
 }
+// Solo la coda del file: il registro cresce per sempre (solo in aggiunta) e si legge a ogni aggiornamento del pannello.
+// 400 voci stanno larghe in 1 MB; la prima riga della coda, tagliata a metà, si scarta.
+const EVENTS_TAIL = 1024 * 1024;
 async function readEvents(repo, limit = 400) {
-  let t = '';
-  try { t = fs.readFileSync(path.join(await home(repo), 'activity.jsonl'), 'utf8'); } catch { return []; }
+  let t = '', cut = false;
+  try {
+    const f = path.join(await home(repo), 'activity.jsonl');
+    const size = fs.statSync(f).size;
+    if (size <= EVENTS_TAIL) t = fs.readFileSync(f, 'utf8');
+    else {
+      const fd = fs.openSync(f, 'r');
+      try { const b = Buffer.alloc(EVENTS_TAIL); const n = fs.readSync(fd, b, 0, EVENTS_TAIL, size - EVENTS_TAIL); t = b.subarray(0, n).toString('utf8'); cut = true; } finally { fs.closeSync(fd); }
+    }
+  } catch { return []; }
   const lines = t.split('\n').filter(Boolean);
+  if (cut) lines.shift();
   const out = [];
   // una voce con msg (chiave + argomenti) si legge nella lingua di adesso; le voci vecchie hanno solo text e restano com'erano
   for (const l of lines.slice(-limit)) { try { const e = JSON.parse(l); if (e && I.isMsg(e.msg)) { const t = I.renderMsg(e.msg); if (t) e.text = t; } out.push(e); } catch { /* riga rotta: ignorata */ } }
@@ -293,21 +310,26 @@ function suiteFromCandidate(c) {
 // ---------- bozze di specifica ----------
 // Metadati e testo in <comune>/maat-studio/drafts/<id>.json; la cartella di lavoro di Claude in <principale>/.maat/studio/drafts/<id>/.
 async function draftsDir(repo) { const d = path.join(await home(repo), 'drafts'); fs.mkdirSync(d, { recursive: true }); return d; }
-function draftWorkDir(mainWt, id) { return path.join(mainWt, '.maat', 'studio', 'drafts', id); }
+// L'id di una bozza finisce nei percorsi (e in una cancellazione ricorsiva): solo lettere, cifre, _ e -. Un id come
+// «../..» porterebbe fuori dalla cartella delle bozze.
+const DRAFT_ID = /^[\w-]{1,80}$/;
+function draftId(id) { if (!DRAFT_ID.test(String(id || ''))) throw new Error(`invalid draft id: ${String(id).slice(0, 40)}`); return String(id); }
+function draftWorkDir(mainWt, id) { return path.join(mainWt, '.maat', 'studio', 'drafts', draftId(id)); }
 
 async function listDrafts(repo) {
   const dir = await draftsDir(repo);
   return fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => readJson(path.join(dir, f), null)).filter(Boolean).sort((a, b) => b.updated - a.updated);
 }
-async function getDraft(repo, id) { return readJson(path.join(await draftsDir(repo), `${id}.json`), null); }
+async function getDraft(repo, id) { if (!DRAFT_ID.test(String(id || ''))) return null; return readJson(path.join(await draftsDir(repo), `${id}.json`), null); }
 async function saveDraft(repo, d) {
   const now = Date.now();
-  const draft = { kind: 'guided', fields: {}, free: '', depth: 'medium', ...d, id: d.id || newId('d'), updated: now };
+  const draft = { kind: 'guided', fields: {}, free: '', depth: 'medium', ...d, id: d.id ? draftId(d.id) : newId('d'), updated: now };
   if (!draft.created) draft.created = now;
   writeJson(path.join(await draftsDir(repo), `${draft.id}.json`), draft);
   return draft;
 }
 async function deleteDraft(repo, id, mainWt) {
+  draftId(id);
   try { fs.unlinkSync(path.join(await draftsDir(repo), `${id}.json`)); } catch { /* già tolta */ }
   if (mainWt) fs.rmSync(draftWorkDir(mainWt, id), { recursive: true, force: true });
 }
@@ -357,15 +379,24 @@ function answersMarkdown(questions, answers, extra = {}) {
 }
 
 // Scrive le risposte, segna lo stato «running» (Claude riprende) e restituisce il percorso relativo a cwd, con le barre /.
-function writeAnswers({ answersPath, statusPath, cwd, md }) {
+// mark: false scrive solo il file delle risposte; lo stato (domande tolte, «Claude legge le tue risposte») lo cambia
+// markAnswered, quando la riga è davvero arrivata all'agente. Un invio annullato lascia le domande dov'erano.
+function writeAnswers({ answersPath, statusPath, cwd, md, mark = true }) {
   fs.mkdirSync(path.dirname(answersPath), { recursive: true });
   fs.writeFileSync(answersPath, md);
-  const st = readJson(statusPath, null);
-  if (st) {
-    const { questions, question, options, ...rest } = st; void questions; void question; void options;
-    writeJson(statusPath, { ...rest, state: 'running', note: L('Claude legge le tue risposte'), answered: Date.now() });
-  }
+  if (mark) markAnswered(statusPath);
   return path.relative(cwd, answersPath).split(path.sep).join('/');
+}
+// expect (facoltativo): il testo di status.json letto prima dell'invio. Se nel frattempo l'agente lo ha riscritto
+// (nuove domande, fine del turno), il suo stato vale più del nostro: non si tocca. Restituisce true se ha scritto.
+function markAnswered(statusPath, expect) {
+  let raw; try { raw = fs.readFileSync(statusPath, 'utf8'); } catch { return false; }
+  if (expect !== undefined && raw !== expect) return false;
+  let st; try { st = JSON.parse(raw); } catch { return false; }
+  if (!st || typeof st !== 'object') return false;
+  const { questions, question, options, ...rest } = st; void questions; void question; void options;
+  writeJson(statusPath, { ...rest, state: 'running', note: L('Claude legge le tue risposte'), answered: Date.now() });
+  return true;
 }
 
 // ---------- confronto fra proposte ----------
@@ -421,5 +452,5 @@ module.exports = {
   home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testState, combinedKey, suiteKey, suitesKey, configOk, testRuns, saveTestRun,
   SUITE_KINDS, DEFAULT_SUITE, testSuites, requiredSuites, suitesState, suiteFromCandidate,
   suiteCandidates: root => testCandidates(root, 3, 600, true).map(suiteFromCandidate),
-  listDrafts, getDraft, saveDraft, deleteDraft, draftWorkDir, draftState, questionsOf, answersMarkdown, writeAnswers, writeJson, readJson, newId,
+  listDrafts, getDraft, saveDraft, deleteDraft, draftWorkDir, draftState, questionsOf, answersMarkdown, writeAnswers, markAnswered, writeJson, readJson, newId,
 };

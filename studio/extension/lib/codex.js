@@ -298,7 +298,8 @@ function read(cwd, opts = {}) {
     const s = findSession(cwd, opts);
     if (!s || !s.file) return null;
     let st = cache.get(s.file);
-    if (!st) { st = emptyState(s.file); cache.set(s.file, st); }
+    if (!st) { st = emptyState(s.file); if (cache.size >= 200) cache.delete(cache.keys().next().value); } else cache.delete(s.file);
+    cache.set(s.file, st); // al più 200 sessioni in memoria, le meno usate di recente escono
     update(st, cwd);
     if (!st.lastAt) return null;
     const u = st.usage || {};

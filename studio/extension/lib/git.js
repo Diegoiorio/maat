@@ -25,9 +25,18 @@ async function isRepo(dir) {
   return r.code === 0 ? r.stdout.trim() : null;
 }
 
+// La cartella git comune non cambia per una cartella di lavoro: la si chiede a git una volta ogni 30 s per cartella
+// (prima: un processo git a ogni lettura di stato, cioè decine per task a ogni aggiornamento del pannello).
+// Gli errori non si ricordano: una cartella che diventa un repository si vede subito.
+const commonMemo = new Map();
+const COMMON_TTL = 30000;
 async function commonDir(repo) {
-  const d = await out(repo, ['rev-parse', '--git-common-dir']);
-  return path.resolve(repo, d);
+  const k = path.resolve(repo), hit = commonMemo.get(k);
+  if (hit && Date.now() - hit.at < COMMON_TTL) return hit.v;
+  const v = path.resolve(repo, await out(repo, ['rev-parse', '--git-common-dir']));
+  if (commonMemo.size > 500) commonMemo.clear();
+  commonMemo.set(k, { v, at: Date.now() });
+  return v;
 }
 
 async function currentBranch(repo) {
@@ -126,6 +135,22 @@ async function tempCommit(repo, tree, parents) {
 // L'impronta del contenuto della cartella di lavoro: l'albero git di tutti i file come sono ora, compresi quelli nuovi
 // non ancora in git (rispettando .gitignore) e senza .maat/ (lo stato che Maat scrive mentre lavora). Due cartelle con
 // gli stessi file danno la stessa impronta; un file cambiato la cambia. Usa una copia dell'indice: quello vero non si tocca.
+// «git add -A» che non si ferma per una cartella che git non può indicizzare: un repository annidato senza commit
+// (git init in una sottocartella, uno scaffolder) fa uscire git add con «fatal: adding files failed» e niente aggiunto,
+// e così ogni punto di ripristino, istantanea o commit della task falliva. Con --ignore-errors git aggiunge tutto il
+// resto ed esce con 1: si accetta solo se gli errori sono quelli di file non indicizzabili. Restituisce le cartelle
+// rimaste fuori (per dirlo), [] se nessuna.
+const UNINDEXABLE = /^error: (?:'(.+)' does not have a commit checked out|unable to index file '(.+)')$/;
+async function addAll(wt, pathspec = [], env) {
+  const r = await git(wt, ['add', '-A', '--ignore-errors', ...(pathspec.length ? ['--', ...pathspec] : [])], { env, allowFail: true });
+  if (r.code === 0) return [];
+  const lines = String(r.stderr || '').split('\n').map(s => s.trim()).filter(s => s && !/^warning:/i.test(s) && !/^hint:/i.test(s));
+  const skipped = new Set();
+  for (const l of lines) { const m = UNINDEXABLE.exec(l); if (!m) { const e = new Error(`git add: ${String(r.stderr || '').trim()}`); e.code = r.code; throw e; } skipped.add((m[1] || m[2]).replace(/\/$/, '')); }
+  if (r.code !== 1) { const e = new Error(`git add: ${String(r.stderr || '').trim()}`); e.code = r.code; throw e; }
+  return [...skipped];
+}
+
 async function contentTree(wt) {
   const fs = require('fs'), os = require('os'), crypto = require('crypto');
   const idx = path.resolve(wt, await out(wt, ['rev-parse', '--git-path', 'index']));
@@ -138,7 +163,7 @@ async function contentTree(wt) {
       const st = fs.statSync(idx); fs.utimesSync(tmp, st.atime, st.mtime);
     } catch { /* repository senza indice: si parte da vuoto */ }
     const env = { GIT_INDEX_FILE: tmp };
-    await git(wt, ['add', '-A', '--', '.', ':(exclude).maat'], { env });
+    await addAll(wt, ['.', ':(exclude).maat'], env);
     await git(wt, ['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--', '.maat'], { env });
     return await out(wt, ['write-tree'], { env });
   } finally { try { fs.unlinkSync(tmp); } catch { /* già tolto */ } }
@@ -219,4 +244,4 @@ async function behindCount(worktree, base) {
   return r.code === 0 ? Number(r.stdout.trim()) || 0 : 0;
 }
 
-module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, treeChanges, revParse, lineStats, commits, trackedFiles, syncState, behindCount };
+module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, addAll, treeChanges, revParse, lineStats, commits, trackedFiles, syncState, behindCount };

@@ -19,15 +19,15 @@
       return `<div class="lane ${t.id === selTask ? 'sel' : ''}" data-task="${esc(t.id)}">
         <div></div>
         <div class="card" data-task="${esc(t.id)}" style="--tc:${tcolor(t)}">
-          <div class="t"><span class="dot s-${t.st}"></span>${tchip(t)}<span class="grow">${esc(t.title)}</span><span class="pct"${progTip(t)}>${pctT(t)}</span></div>
+          <div class="t"><span class="dot s-${ds(t)}" role="img" aria-label="${esc(L(STLABEL[ds(t)] || ''))}"></span>${tchip(t)}<span class="grow">${esc(t.title)}</span><span class="pct"${progTip(t)}>${pctT(t)}</span></div>
           ${pbarT(t, 'sm card-bar')}
           <div class="meta"><span class="mono"${tipAttr(L('Ramo e worktree'), L('La task lavora qui, separata dalle altre.'), t.worktree || L('Il worktree si crea quando la task parte'))}>${ICON.branch} ${esc(t.branch)}</span>${t.delicate ? `<span class="tag delicate"${tipAttr(L('Modifica delicata'), L('Tocca {0}: il piano si ferma sempre per la tua approvazione.', t.delicate))}>${esc(t.delicate)}</span>` : ''}${t.mode === 'free' ? `<span class="tag"${tipAttr('Claude Code', L('Claude Code nativo, senza il piano di Maat: la revisione la lanci tu quando vuoi.'))}>Claude Code</span>` : ''}${t.hasSpec ? `<span class="tag spec"${tipAttr(L('Da una specifica'), L('La task è partita da una specifica completa, in .maat/studio/spec.md.'))}>${L('specifica')}</span>` : ''}${tests}</div>
           <div class="state" style="color:var(--${t.idleMin ? 'red' : col})">${t.idleMin ? L('⚠ Nessuna attività da {0} min', t.idleMin) : esc(t.now && t.st === 'run' ? t.now : t.state)}${t.live && t.st === 'run' && !t.idleMin ? ` <span class="faint small">· ${agoS(t.live.lastAt)}</span>` : ''}</div>
           <div class="meta"><span${tipAttr(L('Da quanto è aperta'), new Date(t.created).toLocaleString())}>${ICON.clock} ${ago(t.created)}</span><span>${nFiles(t.files.filter(f => !f.planned).length)}${t.adds || t.dels ? ` · <span class="c-green">+${t.adds}</span> <span class="c-red">−${t.dels}</span>` : ''}</span></div>
         </div>
-        <div class="track"><div class="fill" style="width:${Math.min(doneN, 4) * 20}%"></div>
+        ${t.mode === 'free' ? '' : `<div class="track"><div class="fill" style="width:${Math.min(doneN, 4) * 20}%"></div>
           ${t.phase.map((x, i) => `<div class="node ${x}"${tipAttr(`${L(PHASES[i])}${x === 'done' ? ': ' + L('fatto') : x === 'todo' ? '' : ': ' + L(SHORT[x] || '')}${t.phaseTimes && t.phaseTimes[i] ? ` · ${dur(t.phaseTimes[i])}` : ''}`, x === 'run' ? (t.now || L('Clic sulla task per vedere cosa sta facendo Claude.')) : x === 'you' ? L('C\'è una risposta da dare. È nel pannello a destra.') : x === 'stop' ? L('Il motivo e cosa fare sono nel pannello a destra.') : x === 'block' ? L('Aspetta un\'altra task. Parte da sola.') : L(PHASE_HELP[i]))}><div class="c">${STICON[x]}</div><div class="lbl">${L(PHASES[i])}${SHORT[x] ? `<br><span class="sl">${L(SHORT[x])}</span>` : ''}</div></div>`).join('')}
-        </div>
+        </div>`}
         <div class="acts">${acts}</div>
       </div>`;
     }).join('');

@@ -12,6 +12,7 @@ const { L } = require('../media/i18n');
 // Un punto salvato da un messaggio del pannello nasce poco prima che il turno compaia nel trascritto: fino a PRE prima
 // dell'inizio di un turno, il punto è di quel turno. Quello dell'aggancio del prompt nasce dopo, al giro successivo.
 const PRE = 10000;
+const TURN_START = new Set(['start', 'resume', 'say', 'prompt']);
 const MAX_CHANGES = 200;
 
 const edited = x => (x.files || []).some(f => f.kind === 'edit');
@@ -39,8 +40,13 @@ function steps(turns, cps, { events = [], engine = 'claude', live = true, max = 
     else if (!x.at) why = 'partial';
     else {
       const until = next && next.at ? next.at - PRE : Infinity;
+      // il «prima» di un turno: un punto salvato prima che il turno cominci. Quelli nati con l'inizio del turno (avvio,
+      // ripresa, messaggio, aggancio del prompt) possono comparire fino a PRE dopo l'ora del turno nel trascritto; gli
+      // altri (salvato a mano, preso in ritardo dal pannello, prima di un aggiornamento) solo se salvati prima: presi a
+      // turno iniziato hanno già le modifiche dell'agente, e tornarci non darebbe il codice di prima.
+      const latest = c => (TURN_START.has(c.reason) ? Math.min(until, x.at + PRE) : Math.min(until, x.at + 1));
       let best = null;
-      for (const c of pts) if (c.at < until && (!best || c.at >= best.at)) best = c;
+      for (const c of pts) if (c.at < latest(c) && (!best || c.at >= best.at)) best = c;
       if (best) {
         const o = owner(best);
         if (o < i) {

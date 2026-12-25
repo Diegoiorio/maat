@@ -189,6 +189,10 @@ function summarize(data, { now = Date.now() } = {}) {
 // Da chiamare a ogni aggiornamento del modello di un progetto: salva solo se è cambiato qualcosa.
 async function track(repo, p, { now = Date.now() } = {}) {
   const f = await usageFile(repo);
+  // prima senza lucchetto: se non cambia niente (il caso di quasi tutti gli aggiornamenti) non si aspetta nessuno.
+  // Il lucchetto aspetta in modo sincrono: preso a ogni giro bloccava la finestra quando un'altra lo teneva.
+  const peek = S.readJson(f, { sessions: {} });
+  if (!absorb(JSON.parse(JSON.stringify(peek)), sessionsOf(p), now)) return summarize(peek, { now });
   // sotto lucchetto: due finestre che aggiornano insieme non si cancellano le sessioni a vicenda
   let data;
   try { data = S.updateJson(f, { sessions: {} }, d => absorb(d, sessionsOf(p), now)); }

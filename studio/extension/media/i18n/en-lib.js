@@ -772,6 +772,12 @@
     'Questa correzione contiene il codice di «{0}», che è stata eliminata senza essere unita: unendola porterei anche quel codice. Scartala, o uniscila a mano con git.': 'This fix contains the code of «{0}», which was deleted without being merged: merging it would bring that code in too. Discard it, or merge it by hand with git.',
     'Prima va unita «{0}»: questa correzione parte dal suo codice.': '«{0}» must be merged first: this fix starts from its code.',
     '«{0}» è stata unita e poi annullata: questa correzione corregge il suo codice, che in main non c\'è più. Scartala, o uniscila a mano con git.': '«{0}» was merged and then reverted: this fix corrects its code, which is no longer in main. Discard it, or merge it by hand with git.',
+    'indirizzo non di GitHub: {0}': 'not a GitHub address: {0}',
+    'Non toccati (oggi ignorati, o cartelle come i repository annidati): {0}.': 'Not touched (ignored today, or folders such as nested repositories): {0}.',
+    'Git non ha completato l\'unione di «{0}» in {1}: {2}. Il ramo principale è rimasto com\'era.': 'Git did not complete the merge of “{0}” into {1}: {2}. The main branch is unchanged.',
+    'Git non ha completato l\'unione di «{0}» in {1}: {2}. Controlla lo stato del ramo principale (git status) prima di continuare.': 'Git did not complete the merge of “{0}” into {1}: {2}. Check the main branch\'s state (git status) before continuing.',
+    'Git non ha salvato le modifiche di «{0}» nel suo ramo: {1}. Niente è stato unito; sistema e riprova.': 'Git did not save the changes of “{0}” in its branch: {1}. Nothing was merged; fix it and try again.',
+    'Non riesco a togliere la cartella della task: {0}. Un programma la sta usando (un terminale, un server, l\'editor)? Chiudilo e riprova.': 'I can\'t remove the task folder: {0}. Is a program using it (a terminal, a server, the editor)? Close it and try again.',
   };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -2,7 +2,7 @@
   "name": "maat-studio",
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
-  "version": "0.17.2",
+  "version": "0.18.0",
   "publisher": "diegoiorio",
   "license": "MIT",
   "preview": true,
@@ -20,6 +20,13 @@
     "Other"
   ],
   "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Maat Studio starts coding agents and runs git and test commands in the repository."
+    },
+    "virtualWorkspaces": false
+  },
   "activationEvents": [
     "onStartupFinished"
   ],
@@ -301,6 +308,7 @@
         "maatStudio.claudePath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "%config.claudePath.description%"
         },
         "maatStudio.dictation": {
@@ -334,6 +342,7 @@
         "maatStudio.codexPath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "%config.codexPath.description%"
         },
         "maatStudio.updates": {

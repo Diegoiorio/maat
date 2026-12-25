@@ -82,6 +82,52 @@ glossary, shortcuts and common problems, with search.
 when a new version is out; *Maat Studio: Check for updates* checks right away, and the `maatStudio.updates` setting
 turns the check off.
 
+## Restore points: what they guarantee
+
+Before every turn of an agent (start, resume, message, answers, review comments) Maat Studio saves a **restore point**
+of the task's folder: tracked and untracked files, not the ignored ones. **Go back** puts the folder as it was, after
+saving a point of the current state, so going back can itself be undone.
+
+- **Guaranteed**: a point before each turn Maat Studio starts. If it cannot be saved you choose «Retry», «Continue
+  without a point» or «Cancel»; nothing starts until you choose.
+- **Messages typed in the Claude Code terminal** get their point from a `UserPromptSubmit` hook before Claude reads
+  them. If the hook fails, Maat Studio saves a point as soon as it notices and marks it «after the start of the turn»:
+  it may already contain some of the agent's changes. The history says so.
+- **Not covered**: messages typed in a Codex terminal (Codex has no such hook), agents not started by Maat Studio,
+  ignored files (`node_modules`, build output, `.env` if ignored), the content of nested repositories, and anything
+  outside the task's folder (databases, other folders, pushed commits).
+
+## Security and privacy
+
+- Maat Studio runs `git`, the test command you chose and the agent (`claude` or `codex`) in your repositories, with
+  your user's permissions. It does not run in Restricted Mode: trust the workspace first.
+- The programs it starts are chosen by machine settings (`maatStudio.claudePath`, `maatStudio.codexPath`), never by a
+  workspace's settings.
+- It never pushes, deletes a task or merges without a confirmation. It does not send telemetry. Network access: the
+  update check (GitHub Releases), GitHub Issues and pull requests when you open them, and the dictation you choose
+  (the browser's speech recognition, or OpenAI with your own API key, stored in VS Code's secret storage).
+- It reads the agents' local transcripts (`~/.claude/projects`, `~/.codex/sessions`) without changing them.
+
+## Known limits
+
+- One window at a time per project is the tested case; with several windows each one checks and notifies.
+- The panel shows tokens, not money.
+- Codex support is beta (see above for the restore-point limit).
+- The day view is rebuilt from status changes seen while the panel was running.
+
+## Uninstall
+
+Uninstall the extension from VS Code's Extensions view. Your code and branches stay as they are. What remains, to
+delete by hand if you want:
+
+- task folders next to each project (`<project>-<task>`, git worktrees: remove them with `git worktree remove`, or
+  from Maat Studio before uninstalling) and their branches;
+- `maat-studio/` inside each repository's git folder (task list, drafts, history) and the restore points, kept as git
+  refs under `refs/maat-studio/` (list them with `git for-each-ref refs/maat-studio/`);
+- `.maat/` inside task folders (excluded from git through `info/exclude`);
+- the dictation window's browser profile in the temporary folder (`maat-studio-voce`);
+- Maat itself, if «Set up automatically» installed it: `claude plugin uninstall maat@maat --scope user`.
+
 ## Requirements
 
 - VS Code 1.85 or later, Git 2.38 or later.

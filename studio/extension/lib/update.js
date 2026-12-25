@@ -30,8 +30,12 @@ function pickUpdate(releases, current) {
 }
 
 // GET con i rinvii di GitHub (i pacchetti stanno su un altro dominio); file:// per i test.
+// Solo https e solo i domini di GitHub (anche dopo un rinvio): il pacchetto si installa come estensione.
+const HOSTS = /^(?:github\.com|api\.github\.com|objects\.githubusercontent\.com|[a-z0-9-]+\.githubusercontent\.com)$/i;
+function allowed(url) { try { const u = new URL(url); return u.protocol === 'https:' && HOSTS.test(u.hostname); } catch { return false; } }
 function get(url, hops = 5) {
   if (url.startsWith('file:')) return Promise.resolve(fs.readFileSync(fileURLToPath(url)));
+  if (!allowed(url)) return Promise.reject(new Error(L('indirizzo non di GitHub: {0}', String(url).slice(0, 80))));
   return new Promise((resolve, reject) => {
     const req = https.get(url, { headers: { 'User-Agent': 'maat-studio', Accept: 'application/vnd.github+json, application/octet-stream' }, timeout: 20000 }, res => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops > 0) { res.resume(); return resolve(get(new URL(res.headers.location, url).toString(), hops - 1)); }
@@ -54,4 +58,4 @@ async function download(url, dest) {
   return dest;
 }
 
-module.exports = { RELEASES_URL, cmpVer, pickUpdate, latest, download };
+module.exports = { RELEASES_URL, cmpVer, pickUpdate, latest, download, allowed };

@@ -3,6 +3,52 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.18.0
+
+A stabilization release before the public beta: no new features. Every change below comes from an audit of
+reliability, security, performance and accessibility, and each has a regression test.
+
+### Fixed
+- **Outcomes are reported as they are.** Starting a task, a second proposal, «Resume all», answers, messages and
+  review comments no longer say «sent» or «started» when the agent did not start or the message was not delivered:
+  the toast says what happened and what to do. Answers that cannot be delivered stay in the form and are not marked
+  as answered.
+- **First start cancelled.** If the very first start of a Claude task is cancelled (or the terminal cannot open), no
+  phantom session is recorded: «Resume» starts the task afresh instead of resuming a session that never existed.
+- **Restore points.** The `UserPromptSubmit` hook records its outcome; if the point before a prompt could not be saved,
+  Maat Studio saves one as soon as it notices, marks it «after the start of the turn: may already contain agent
+  changes», writes it in the history and warns you. Empty nested repositories no longer make a point fail; going back
+  never deletes a folder that took the place of a file; pruning old points never removes the one being restored.
+  The agent mark of a point is written atomically.
+- **Merges.** If a commit hook rejects the commit or the merge fails, the merge is aborted and the main branch is left
+  as it was, with git's own reason in the message.
+- **Removing a task** whose folder was deleted by hand, or that git can only half remove, completes and says what was
+  left on disk.
+- **Damaged task list.** A `tasks.json` that cannot be read is kept as a copy (`tasks.json.rovinato-…`) before anything
+  is rewritten, and the panel says so.
+
+### Security
+- Settings that choose which program runs (`maatStudio.claudePath`, `maatStudio.codexPath`) are machine settings: a
+  workspace cannot set them. Maat Studio does not run in Restricted Mode (untrusted workspaces) or virtual workspaces.
+- A `.cmd` wrapper on Windows (npm, pnpm, yarn) is started through node with its script, without cmd.exe; any other
+  `.cmd` goes through cmd.exe with every argument quoted and escaped. Free text can no longer add commands.
+- Hook scripts live in the extension's own storage, with versioned names, written atomically; links in the panel only
+  open files inside the task; branch names for push are checked; update downloads go to a private temporary folder
+  and only from GitHub hosts; draft ids are checked before they become paths.
+
+### Performance
+- The panel checks for changes every 3 seconds while the window has focus and every 10 seconds when it does not,
+  without overlapping refreshes; an error in a background refresh is logged instead of stopping updates.
+- History files are read from their last megabyte only; git common folders, session and Codex caches are bounded.
+
+### Accessibility
+- Icon-only buttons have a spoken name; tooltips also appear on keyboard focus; toasts are announced and stay longer
+  when the text is long; status dots have a text label.
+- In Claude Code native mode the Maat phase track and «Path» are hidden, since they do not apply.
+
+### Tests
+- New `launch-outcome` and `hardening` suites (17 tests); each was checked against the previous code, where it fails.
+
 ## 0.17.2
 
 A reliability release from a full audit: no new features.

@@ -84,7 +84,8 @@ async function create(wt, taskId, opts = {}) {
   return serial(taskId, () => withLock(wt, taskId, () => createHeld(wt, taskId, opts)));
 }
 // Il salvataggio vero, con il lucchetto già preso.
-async function createHeld(wt, taskId, { reason = 'manual', label = '', force = false } = {}) {
+// keep: il numero di un punto da non togliere nella potatura (il punto a cui si sta tornando).
+async function createHeld(wt, taskId, { reason = 'manual', label = '', force = false, keep = null } = {}) {
   const tree = await G.contentTree(wt);
   const cps = await list(wt, taskId);
   if (!force && cps[0] && cps[0].tree === tree) return { created: false, checkpoint: cps[0] };
@@ -99,7 +100,7 @@ async function createHeld(wt, taskId, { reason = 'manual', label = '', force = f
     if (i >= 5) throw new Error(`git update-ref: ${r.stderr.trim()}`);
   }
   const all = await list(wt, taskId);
-  for (const old of all.slice(MAX)) await G.git(wt, ['update-ref', '-d', old.ref, old.commit], { allowFail: true });
+  for (const old of all.slice(MAX)) if (old.n !== keep) await G.git(wt, ['update-ref', '-d', old.ref, old.commit], { allowFail: true });
   return { created: true, checkpoint: all.find(c => c.n === n) || { n, commit, tree, at, reason, label: oneLine(label) } };
 }
 
@@ -136,6 +137,9 @@ async function applyTree(wt, from, to) {
   const skipped = [];
   for (const c of changes.filter(x => x.status === 'D')) {
     const p = path.join(wt, c.file);
+    // al posto del file c'è una cartella (un repository annidato, che nei punti è solo un riferimento): non si cancella
+    let st = null; try { st = fs.lstatSync(p); } catch { /* già tolto */ }
+    if (st && st.isDirectory()) { skipped.push(c.file); continue; }
     try { fs.unlinkSync(p); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     for (let d = path.dirname(p); d.length > wt.length && path.relative(wt, d) && !path.relative(wt, d).startsWith('..'); d = path.dirname(d)) {
       try { fs.rmdirSync(d); } catch { break; } // non vuota: lì c'è altro (anche file ignorati), si lascia
@@ -198,7 +202,7 @@ async function markAgent(wt, taskId, open, { turn = false } = {}) {
   if (!validId(taskId) || !wt) return;
   try {
     const dir = await agentDir(wt), f = path.join(dir, `${taskId}.${process.pid}.json`);
-    if (open) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, JSON.stringify({ pid: process.pid, at: Date.now(), ...(turn ? { turn: true } : {}) })); }
+    if (open) { fs.mkdirSync(dir, { recursive: true }); const tmp = `${f}.tmp`; fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, at: Date.now(), ...(turn ? { turn: true } : {}) })); fs.renameSync(tmp, f); }
     else { try { fs.unlinkSync(f); } catch { /* già tolto */ } }
   } catch { /* senza segno: il ritorno a un punto si basa sul resto */ }
 }
@@ -227,7 +231,7 @@ async function restore(repo, taskId, n) {
       if (mid) throw userError(L('Nel worktree c\'è un\'operazione di git a metà ({0}): finiscila o annullala, poi riprova.', mid));
       await working(); // nel frattempo l'agente può essere ripartito
       const when = new Date(target.at).toLocaleString();
-      const before = (await createHeld(wt, taskId, { reason: 'before-restore', force: true, label: L('Prima del ritorno al punto delle {0}', when) })).checkpoint;
+      const before = (await createHeld(wt, taskId, { reason: 'before-restore', force: true, keep: target.n, label: L('Prima del ritorno al punto delle {0}', when) })).checkpoint;
       let r;
       try { r = await applyTree(wt, before.tree, target.tree); } catch (e) {
         let back = false;

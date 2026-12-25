@@ -10,6 +10,9 @@
     tip.style.left = Math.max(10, x) + 'px'; tip.style.top = Math.max(6, y) + 'px';
   }
   document.addEventListener('mouseover', e => { const el = e.target.closest('[data-tip]'); if (el) showTip(el); else tip.classList.remove('on'); });
+  // anche con la tastiera: il suggerimento spesso è l'unica spiegazione di un pulsante o di uno stato
+  document.addEventListener('focusin', e => { const el = e.target && e.target.closest && e.target.closest('[data-tip]'); let kb = true; try { kb = !!el && el.matches(':focus-visible'); } catch { /* senza :focus-visible */ } if (el && kb) showTip(el); else tip.classList.remove('on'); });
+  document.addEventListener('focusout', () => tip.classList.remove('on'));
   window.addEventListener('resize', () => requestAnimationFrame(drawLinks));
 
   // Le scritte di stato già in inglese (dal plugin Maat, che scrive nella lingua della richiesta, o calcolate quando la
@@ -55,5 +58,6 @@
     else if (m.type === 'micState') { mic = { sel: m.sel, state: m.state }; markMicState(); }
     else if (m.type === 'dictLive') dictLive(m);
     else if (m.type === 'setupStep') { if (m.step === 'error') { setupError = m.text; setupRunning = ''; } else { setupLive[(m.engine || '') + ':' + m.step] = { state: m.state, text: m.text }; if (m.step === 'maat' && m.state === 'ok') setupRunning = ''; } if (view === 'welcome') { document.getElementById('main').__force = true; render(); } }
+    else if (m.type === 'answersNotSent') { clearTimeout(sending[m.key]); delete sending[m.key]; rerenderMain(); } // il testo resta nel modulo
     else if (m.type === 'answersSent') { if (view === 'focus') focusDone++; delete forms[m.key]; clearTimeout(sending[m.key]); delete sending[m.key]; persist(); rerenderMain(); }
   });

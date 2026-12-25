@@ -44,4 +44,26 @@ function spawn(exe, args, options) {
   return cp.spawn(p.file, p.args, p.options);
 }
 
-module.exports = { execFile, spawn, plan, cmdArgs, escapeArg, escapeCommand, isBatch };
+// Un terminale di VS Code con un .cmd come programma: node-pty lo fa partire da cmd.exe con la riga costruita con le
+// regole dei .exe (\" per le virgolette), che cmd non conosce. Un testo libero con «"» e «&» (la richiesta di una task,
+// il corpo di una issue) aggiungerebbe comandi, e %VAR% si espanderebbe. Per i .cmd di npm (codex.cmd) si avvia
+// direttamente node con lo script che il .cmd richiama: nessun cmd.exe in mezzo.
+// Restituisce { exe, args } da usare al posto di (cmdPath, args), o null se il .cmd non è uno di npm, pnpm o yarn riconoscibile.
+// findNode(): node.exe nel PATH, se il .cmd non ne ha uno accanto.
+function terminalPlan(cmdPath, args, { read = f => require('fs').readFileSync(f, 'utf8'), exists = f => require('fs').existsSync(f), findNode = () => null } = {}) {
+  let text; try { text = read(cmdPath); } catch { return null; }
+  // npm: "%dp0%\…\x.js"; pnpm e yarn: "%~dp0\…\x.cjs"
+  const m = /"%(?:dp0%|~dp0)\\?([^"%]+\.(?:js|cjs|mjs))"/i.exec(text);
+  if (!m) return null;
+  const dir = require('path').win32.dirname(cmdPath);
+  const script = require('path').win32.join(dir, m[1]);
+  if (!exists(script)) return null;
+  const near = require('path').win32.join(dir, 'node.exe');
+  const node = exists(near) ? near : findNode();
+  return node ? { exe: node, args: [script, ...(args || [])] } : null;
+}
+// I caratteri che cmd.exe interpreta anche fra virgolette (o che chiudono le virgolette): un argomento con questi non
+// può passare in sicurezza da un .cmd avviato da un terminale.
+const unsafeForCmd = a => /["%!^&|<>\r\n]/.test(String(a));
+
+module.exports = { execFile, spawn, plan, cmdArgs, escapeArg, escapeCommand, isBatch, terminalPlan, unsafeForCmd };

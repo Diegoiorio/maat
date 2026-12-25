@@ -129,14 +129,17 @@ test('estensione: l\'errore mostra i pulsanti, anche nel pannello; un clic esegu
     const fx = f.posted.filter(m => m.type === 'fixable');
     assert.ok(fx.length && fx[fx.length - 1].actions[0].id === 'refresh', 'anche nel pannello, con lo stesso pulsante');
 
-    // il clic sul pulsante esegue l'azione: terminale chiuso → «Mostra il terminale» → la domanda per riprenderla
+    // il clic sul pulsante esegue l'azione: terminale chiuso e messaggio non arrivato (la sessione di Claude Code non c'è
+    // più: una cartella delle sessioni vuota) → «Mostra il terminale» → la domanda per riprenderla
     await f.send({ type: 'action', action: 'createTask', project: p, arg: { request: 'Esporta gli ordini', mode: 'free', start: 'go' } });
     const t = lastModel().projects[0].tasks[0];
     assert.ok(t, 'task creata');
     f.terminals[f.terminals.length - 1].dispose();
-    answers.push('Mostra il terminale');
+    const prevProjects = process.env.MAAT_STUDIO_CLAUDE_PROJECTS;
+    process.env.MAAT_STUDIO_CLAUDE_PROJECTS = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ms-sessioni-'));
+    answers.push({ match: /Il terminale di Claude è chiuso/, reply: 'Mostra il terminale' });
     const b2 = f.buttons.length;
-    await f.send({ type: 'action', action: 'answer', project: p, id: t.id, arg: 'sì' });
+    try { await f.send({ type: 'action', action: 'askResolve', project: p, id: t.id }); } finally { if (prevProjects === undefined) delete process.env.MAAT_STUDIO_CLAUDE_PROJECTS; else process.env.MAAT_STUDIO_CLAUDE_PROJECTS = prevProjects; }
     assert.deepStrictEqual((f.buttons.slice(b2).find(b => /Il terminale di Claude è chiuso/.test(b.msg)) || {}).items, ['Mostra il terminale']);
     for (let i = 0; i < 40 && !f.shown.some(m => /Il terminale di «Esporta gli ordini» è chiuso/.test(m)); i++) await sleep(25);
     assert.ok(f.shown.some(m => /Il terminale di «Esporta gli ordini» è chiuso/.test(m)), `il pulsante ha aperto il terminale della task: ${f.shown.join('\n')}`);

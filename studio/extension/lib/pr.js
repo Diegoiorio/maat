@@ -151,7 +151,7 @@ async function openPullRequest(repo, t, o = {}, deps = {}) {
   try {
     const cwd = t.worktree || repo;
     if (o.commitDirty && t.worktree) {
-      await G.git(t.worktree, ['add', '-A']);
+      await G.addAll(t.worktree);
       await G.git(t.worktree, ['commit', '-m', t.title, ...(t.request ? ['-m', `Richiesta: ${t.request}`] : []), ...(t.issue && t.issue.number ? ['-m', `Refs #${t.issue.number}`] : [])]);
     }
     d.log(L('Invio il ramo {0} a {1}', t.branch, gh.remote));

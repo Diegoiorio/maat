@@ -179,7 +179,8 @@ function read(cwd, { sessionId = null, file: known = null } = {}) {
   const file = known && fs.existsSync(known) ? known : latestFile(sessionDir(cwd), sessionId);
   if (!file) return null;
   let st = cache.get(file);
-  if (!st) { st = emptyState(file); cache.set(file, st); }
+  if (!st) { st = emptyState(file); if (cache.size >= 200) cache.delete(cache.keys().next().value); } else cache.delete(file);
+  cache.set(file, st); // in fondo: il più usato di recente (al più 200 trascritti in memoria)
   update(st, cwd);
   if (!st.lastAt) return null;
   const window = /\[1m\]|-1m\b/.test(st.model || '') ? 1000000 : 200000;

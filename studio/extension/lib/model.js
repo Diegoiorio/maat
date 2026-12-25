@@ -19,10 +19,25 @@ async function registryPath(repo) { return path.join(await G.commonDir(repo), 'm
 // cambiato lei. Al salvataggio, sotto un lucchetto breve, si rilegge il file e si fonde a tre vie (come l'avevo letto,
 // come l'ho cambiato, come è adesso): campi cambiati da me → i miei; gli altri → quelli del file; task aggiunte da altri
 // restano; quelle tolte da me o da altri spariscono.
+// Un registro illeggibile (rovinato da fuori: un programma di sincronizzazione, una modifica a mano, il disco) vale come
+// vuoto, ma prima se ne salva una copia accanto (tasks.json.rovinato-<ora>), una volta per contenuto: il salvataggio
+// dopo lo riscriverebbe e le task (con i loro worktree) sparirebbero senza traccia. takeDamaged() dà le copie nuove,
+// per avvisare.
+const damaged = [];
 function readRegistryFile(p) {
-  try { const j = JSON.parse(fs.readFileSync(p, 'utf8')); return Array.isArray(j.tasks) ? j : { tasks: [] }; }
-  catch { return { tasks: [] }; }
+  let text;
+  try { text = fs.readFileSync(p, 'utf8'); } catch { return { tasks: [] }; } // non c'è ancora
+  try { const j = JSON.parse(text); if (j && Array.isArray(j.tasks)) return j; } catch { /* sotto */ }
+  if (text.trim()) {
+    try {
+      const h = require('crypto').createHash('sha1').update(text).digest('hex').slice(0, 10);
+      const copy = `${p}.rovinato-${h}`;
+      if (!fs.existsSync(copy)) { fs.writeFileSync(copy, text); damaged.push(copy); }
+    } catch { /* senza copia: resta l'avviso nel registro dell'estensione */ }
+  }
+  return { tasks: [] };
 }
+function takeDamaged() { return damaged.splice(0); }
 const snapshot = reg => new Map(reg.tasks.map(t => [t.id, JSON.stringify(t)]));
 function remember(reg) { Object.defineProperty(reg, '_base', { value: snapshot(reg), enumerable: false, writable: true, configurable: true }); return reg; }
 
@@ -198,7 +213,7 @@ function stateText(t) {
   if (t.st === 'block') return L('Aspetta che sia unita «{0}»', t.waitingForTitle);
   if (t.st === 'done') return L('Fatta · pronta da unire');
   if (t.st === 'stop' && !t.alive && !(s.state === 'stopped')) return L('Sessione di Claude chiusa');
-  if (s.note) return s.note;
+  if (s.note) return L(s.note); // le note scritte in italiano (agganci, pannello) nella lingua di adesso; le altre restano
   return { run: L('Claude sta lavorando'), you: L('Aspetta la tua risposta'), stop: L('Ferma') }[t.st] || '';
 }
 
@@ -283,7 +298,7 @@ async function snapshotCommit(t) {
   const run = (args) => new Promise((res, rej) => require('child_process').execFile('git', args, { cwd: t.worktree, env, windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, (e, so, se) => e ? rej(new Error(se || e.message)) : res(so.trim())));
   try {
     await run(['read-tree', 'HEAD']);
-    await run(['add', '-A']);
+    await G.addAll(t.worktree, [], { GIT_INDEX_FILE: idx }); // un repository annidato vuoto non ferma l'istantanea
     const tree = await run(['write-tree']);
     const headTree = await run(['rev-parse', 'HEAD^{tree}']);
     if (tree === headTree) return run(['rev-parse', 'HEAD']);
@@ -438,7 +453,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     if (wt) { try { spec = require('./questions').stripNote(fs.readFileSync(path.join(r.worktree, '.maat', 'studio', 'spec.md'), 'utf8')); } catch { /* richiesta breve */ } }
     const s = status || {};
     const t = {
-      id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, mode: r.mode, depth: r.depth || null,
+      id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, sessionTracked: !!r.sessionTracked, mode: r.mode, depth: r.depth || null,
       hasSpec: !!r.hasSpec, altOf: r.altOf || null, pair: !!r.pair, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, issue: r.issue || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
       base, status, record, alive: alive.has(r.id), waitingFor, files, filesKey, commits, spec,
       behind: wt && !r.merged ? await G.behindCount(r.worktree, base).catch(() => 0) : 0, // «Aggiorna dal main» (lib/update-base.js)
@@ -602,6 +617,6 @@ function predictOverlap(request, tasks) {
 }
 
 module.exports = {
-  STEPS, loadRegistry, saveRegistry, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder, skipWaiting,
+  STEPS, loadRegistry, saveRegistry, takeDamaged, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder, skipWaiting,
   simulate, snapshotCommit, collectProject, taskTestState, suitesNow, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, doneAt, outOfPlan,
 };

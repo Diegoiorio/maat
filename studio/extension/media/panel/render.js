@@ -110,6 +110,6 @@
     if (modal && typeof MutationObserver === 'function') new MutationObserver(() => { if (!modal.innerHTML) { if (!focusWant) focusWant = focusOutside; keepFocus(null, false, false); } }).observe(modal, { childList: true });
   } catch { /* senza DOM vero (test) */ }
   function autoGrow(el) { if (el.tagName !== 'TEXTAREA' || el.classList.contains('big-ta')) return; el.style.height = 'auto'; el.style.height = Math.min(600, el.scrollHeight + 2) + 'px'; }
-  function toast(text, ms) { const t = document.getElementById('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), ms || 2600); }
+  function toast(text, ms) { const t = document.getElementById('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), ms || Math.min(9000, Math.max(2600, String(text).length * 70))); } // il tempo di leggerlo
   const rerenderMain = () => { document.getElementById('main').__force = true; render(); };
 

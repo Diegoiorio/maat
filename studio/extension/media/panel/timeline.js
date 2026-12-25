@@ -6,7 +6,7 @@
   const tlAsked = {};  // task → ora dell'ultima richiesta
   let tlFilter = 'all';
   const TL_FILTERS = [['all', 'Tutto'], ['files', 'File'], ['cmds', 'Comandi'], ['tests', 'Test'], ['points', 'Punti di ripristino']];
-  const TL_REASON = { start: 'all\'avvio', resume: 'alla ripresa', say: 'prima di un tuo messaggio', prompt: 'prima di un tuo messaggio', 'before-restore': 'prima di un ritorno a un punto', manual: 'salvato a mano' };
+  const TL_REASON = { start: 'all\'avvio', resume: 'alla ripresa', say: 'prima di un tuo messaggio', prompt: 'prima di un tuo messaggio', late: 'dopo l\'inizio del turno: può già contenere modifiche dell\'agente', 'before-restore': 'prima di un ritorno a un punto', manual: 'salvato a mano' };
   const TL_EVENT = { tests: '⚗', merged: ICON.merge, reverted: '↶', created: '+', started: '▶', restored: '⟲' };
 
   (function tlStyle() {

@@ -129,6 +129,20 @@
     if (a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && el.__h !== undefined && !el.__force) { pending.add(el.id); return; }
     el.__force = false;
     el.innerHTML = html; el.__h = html;
+    nameIconButtons(el);
+  }
+  // Un pulsante con solo un simbolo (✎ ⇄ × ↻…) non ha un nome per chi usa un lettore di schermo: prende il titolo del suo
+  // suggerimento. Quelli con un testo o un aria-label restano come sono.
+  function nameIconButtons(el) {
+    if (!el.querySelectorAll) return;
+    for (const b of el.querySelectorAll('button[data-tip]:not([aria-label])')) {
+      if (/\p{L}/u.test(b.textContent || '')) continue;
+      const m = /<b>([\s\S]*?)<\/b>/.exec(b.dataset.tip || '');
+      if (!m) continue;
+      const d = document.createElement('div'); d.innerHTML = m[1];
+      const name = (d.textContent || '').trim();
+      if (name) b.setAttribute('aria-label', name);
+    }
   }
   document.addEventListener('focusout', () => setTimeout(() => { if (pending.size) { pending.clear(); render(); } }, 60));
 

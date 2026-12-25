@@ -1452,6 +1452,7 @@
     'La riga con i commenti è arrivata al terminale dell\'agente. Maat Studio non può sapere se l\'ha già letta.': 'The line with the comments reached the agent\'s terminal. Maat Studio cannot know whether the agent has read it yet.',
     'consegnato al terminale {0}': 'delivered to the terminal {0}',
     'in consegna…': 'being delivered…',
+    'dopo l\'inizio del turno: può già contenere modifiche dell\'agente': 'after the turn started: may already contain the agent\'s changes',
   };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -31,7 +31,8 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
     for (;;) {
       try {
         const r = await CP.create(t.worktree, t.id, { reason, label: oneLine(label) });
-        lastCp.set(t.id, Date.now());
+        // solo i punti nati dal pannello (avvio, ripresa, messaggio): per un po' l'aggancio del prompt che segue è lo stesso turno
+        if (reason !== 'late' && reason !== 'prompt') lastCp.set(t.id, Date.now());
         return { ...r, outcome: r.created ? 'created' : 'same' };
       } catch (e) {
         out.appendLine(L('Punto di ripristino non salvato per «{0}»: {1}', t.title, e.message));
@@ -47,22 +48,35 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
     }
   }
 
-  // I turni scritti direttamente nel terminale: l'aggancio UserPromptSubmit di Claude Code scrive .maat/studio/prompt.json.
+  // I turni scritti direttamente nel terminale: l'aggancio UserPromptSubmit di Claude Code scrive .maat/studio/prompt.json
+  // e salva il punto prima che Claude legga il messaggio (lib/cp-hook.js), con l'esito in .maat/studio/cp-hook.json.
+  // Qui si legge quell'esito. Un punto preso da qui è sempre DOPO l'inizio del turno: si salva come «late» (la cronologia
+  // lo dice e la moviola non lo usa come punto di prima), e il turno si segna senza punto di prima.
+  const HOOK_WAIT_MS = 20000; // l'aggancio ha 15 s: «trying» più vecchio di così vuol dire fermato
   async function promptCheckpoints(p) {
     for (const t of p.tasks || []) {
       if (!live(t)) continue;
       const f = path.join(t.worktree, '.maat', 'studio', 'prompt.json');
       let st; try { st = fs.statSync(f); } catch { continue; }
       const was = promptSeen.get(t.id);
+      if (was === st.mtimeMs || (was === undefined && Date.now() - st.mtimeMs > PROMPT_FRESH_MS)) { promptSeen.set(t.id, st.mtimeMs); continue; }
+      if (Date.now() - (lastCp.get(t.id) || 0) < AFTER_SAY_MS()) { promptSeen.set(t.id, st.mtimeMs); continue; } // messaggio dal pannello: ha già il suo punto
+      let hook = null; try { hook = JSON.parse(fs.readFileSync(path.join(t.worktree, '.maat', 'studio', 'cp-hook.json'), 'utf8')); } catch { /* aggancio di una versione di prima, o nessuno */ }
+      const mine = hook && Math.abs((hook.prompt || 0) - st.mtimeMs) < 1;
+      if (mine && (hook.state === 'created' || hook.state === 'same')) { promptSeen.set(t.id, st.mtimeMs); continue; }
+      // l'aggancio sta ancora salvando: si guarda al giro dopo
+      if (mine && hook.state === 'trying' && Date.now() - (hook.at || 0) < HOOK_WAIT_MS) continue;
+      // messaggio appena scritto e l'aggancio non ha ancora detto niente (sta partendo): si aspetta, non è un fallimento
+      if (!mine && Date.now() - st.mtimeMs < HOOK_WAIT_MS) continue;
+      // nessun esito dell'aggancio (versione di prima): il suo punto c'è se è nato con il messaggio
+      if (!hook) { const cp0 = (await CP.list(t.worktree, t.id).catch(() => []))[0]; if (cp0 && cp0.at >= st.mtimeMs - 2000) { promptSeen.set(t.id, st.mtimeMs); continue; } }
       promptSeen.set(t.id, st.mtimeMs);
-      if (was === st.mtimeMs || (was === undefined && Date.now() - st.mtimeMs > PROMPT_FRESH_MS)) continue;
-      if (Date.now() - (lastCp.get(t.id) || 0) < AFTER_SAY_MS()) continue;
-      // salvato già dall'aggancio stesso, prima che Claude leggesse il messaggio (lib/cp-hook.js): un punto preso ora
-      // avrebbe i file già cambiati dall'agente
-      const cp0 = (await CP.list(t.worktree, t.id).catch(() => []))[0];
-      if (cp0 && cp0.at >= st.mtimeMs - 2000) continue;
       let label = ''; try { label = String(JSON.parse(fs.readFileSync(f, 'utf8')).prompt || ''); } catch { /* formato diverso: senza etichetta */ }
-      await checkpointBefore(t, 'prompt', label, { ask: false });
+      const why = mine ? (hook.state === 'failed' ? hook.error || '' : L('tempo scaduto')) : L('l\'aggancio non ha risposto');
+      out.appendLine(L('Nessun punto di ripristino prima del messaggio a «{0}»: {1}', t.title, why));
+      await S.logEvent(p.repo, { type: 'checkpoint', task: t.id, title: t.title, ...LE('Nessun punto prima del messaggio: {0}. Ne salvo uno ora, già dopo l\'inizio del turno.', why) }).catch(() => {});
+      post({ type: 'toast', text: L('«{0}»: il punto di ripristino prima del tuo messaggio non si è salvato ({1}). Quello di adesso può contenere già modifiche dell\'agente.', t.title, why), ms: 9000 });
+      await checkpointBefore(t, 'late', label, { ask: false });
     }
   }
 
@@ -81,9 +95,11 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
   async function openFile(t, file) {
     if (!t.worktree || typeof file !== 'string' || !file) return;
     const abs = path.resolve(t.worktree, file);
-    const r = path.relative(t.worktree, abs);
-    if (!r || r.startsWith('..') || path.isAbsolute(r)) return;
+    // dentro il worktree anche dopo i collegamenti simbolici: un link dell'agente verso ~/.ssh non si apre
+    const inside = (root, p) => { const r = path.relative(root, p); return !!r && r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r); };
+    if (!inside(t.worktree, abs)) return;
     if (!fs.existsSync(abs)) { post({ type: 'toast', text: L('{0} non c\'è più nella cartella della task.', file) }); return; }
+    try { if (!inside(fs.realpathSync(t.worktree), fs.realpathSync(abs))) { post({ type: 'toast', text: L('{0} porta fuori dalla cartella della task: non lo apro.', file) }); return; } } catch { return; }
     await vscode.window.showTextDocument(vscode.Uri.file(abs), { preview: true });
   }
 
@@ -138,7 +154,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
       return x;
     });
     lastCp.set(t.id, Date.now());
-    const skipped = r.skipped.length ? ' ' + L('Non toccati perché oggi ignorati: {0}.', r.skipped.slice(0, 5).join(', ')) : '';
+    const skipped = r.skipped.length ? ' ' + L('Non toccati (oggi ignorati, o cartelle come i repository annidati): {0}.', r.skipped.slice(0, 5).join(', ')) : '';
     post({ type: 'toast', text: L('File riportati al punto delle {0}. Per annullare torna al punto «Prima del ritorno».', when(cp.at)) + skipped, ms: 8000 });
     return postTimeline(p, findTask(p.repo, t.id).t || t);
   }

@@ -97,7 +97,7 @@ async function updateFromBase(repoIn, id, { working = null, commitDirty = false 
       return (await G.contentTree(wt).catch(() => null)) === tree0;
     };
     if (dirty) {
-      await G.git(wt, ['add', '-A']);
+      await G.addAll(wt);
       const c = await G.git(wt, ['commit', '-q', '-m', L('Lavoro in corso di «{0}», salvato prima dell\'aggiornamento da {1}', r.title, base)], { allowFail: true });
       if (c.code !== 0) {
         const same = await undo();
