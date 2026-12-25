@@ -189,11 +189,12 @@ test('specifica come due tentativi: scelta dei motori, argomenti per l\'estensio
   P.run("selDraft = 'd1'; view = 'draft'");
   assert.match(P.run('draftView(projects()[0], draft("d1"))'), /data-attempts="2"/);
   P.click({ attempts: '2' });
-  assert.match(P.run('draftView(projects()[0], draft("d1"))'), /Crea i due tentativi e avvia →/);
+  assert.match(P.run('draftView(projects()[0], draft("d1"))'), /Avvia i due tentativi/);
   P.click({ act: 'draftToTask', id: 'd1' });
   const dt = P.sent().filter(m => m.action === 'draftToTask').pop();
   assert.deepStrictEqual([dt.arg.id, dt.arg.attempts, Array.from(dt.arg.engines).join()], ['d1', 2, 'claude,codex']);
-  // un tentativo solo: nessun argomento in più
+  // un tentativo solo: nessun argomento in più (prima l'estensione dice che l'avvio di prima è finito: il pulsante torna)
+  P.run("clickedNow.clear()");
   P.click({ attempts: '1' });
   P.click({ act: 'draftToTask', id: 'd1' });
   const one = P.sent().filter(m => m.action === 'draftToTask').pop();

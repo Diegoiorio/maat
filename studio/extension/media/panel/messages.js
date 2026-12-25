@@ -48,9 +48,13 @@
       render();
     } else if (m.type === 'predict') { hits = m.hits || []; if (studio && view === 'studio') refreshStudioSide(); }
     else if (m.type === 'files') { files[m.project] = m.files; }
-    else if (m.type === 'draftSaved') { if (studio && (studio.tmp === m.tmp || studio.id === m.id)) { studio.id = m.id; persist(); } }
+    else if (m.type === 'draftSaved') { if (studio && (studio.tmp === m.tmp || studio.id === m.id)) { studio.id = m.id;
+      // la bozza nuova, appena salvata, diventa la voce scelta nella barra laterale (prima restava evidenziato il progetto)
+      if (view === 'studio' && selDraft !== m.id) { selDraft = m.id; side(); }
+      persist(); } }
     else if (m.type === 'newSpec') newStudio();
     else if (m.type === 'toast') toast(m.text, m.ms);
+    else if (m.type === 'inflight') { if (data) data.inflight = m.keys || []; clickedNow.clear(); markBusyAll(); }
     else if (m.type === 'chime') chime();
     else if (m.type === 'celebrate') celebrate(m);
     else if (m.type === 'dictated') dictated(m);

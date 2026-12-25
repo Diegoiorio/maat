@@ -74,6 +74,13 @@ test('suitesState: esito per suite e complessivo; una rossa ⇒ non verde; «a r
   v = S.suitesState(su, [run('Unit', true, 'vecchio'), run('Lint', true)], 'a');
   assert.strictEqual(v.state, 'stale', 'impronta per suite: una scaduta ⇒ da rifare');
   assert.deepStrictEqual(v.suites.map(x => x.state), ['stale', 'fresh', 'none']);
+  // una rossa su questo codice e un'altra mai eseguita (o scaduta): rossa adesso, non «mai eseguiti»
+  v = S.suitesState(su, [run('Lint', false, 'a', 7)], 'a');
+  assert.strictEqual(v.state, 'fresh', 'una suite rossa aggiornata decide anche se Unit non è stata eseguita');
+  assert.strictEqual(v.last.ok, false);
+  assert.deepStrictEqual(v.suites.map(x => x.state), ['none', 'fresh', 'none']);
+  v = S.suitesState(su, [run('Unit', true, 'vecchio'), run('Lint', false)], 'a');
+  assert.ok(v.state === 'fresh' && v.last.ok === false, 'rossa aggiornata più una scaduta: rossa');
   v = S.suitesState(su, [run('Unit', true, 'vecchio'), run('Lint', true)], null, true);
   assert.strictEqual(v.state, 'fresh', 'task unita: vale l\'esito salvato');
   // compatibilità: corse senza suite, una suite sola dal testCommand

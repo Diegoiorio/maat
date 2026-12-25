@@ -149,7 +149,9 @@ function compose(list, { title = '', base = '' } = {}) {
 let msgSeq = 0;
 function writeMessage(worktree, md, now = Date.now()) {
   const dir = path.join(worktree, '.maat', 'studio', 'reviews');
+  S.guardMeta(path.join(dir, 'x.md'));
   fs.mkdirSync(dir, { recursive: true });
+  S.guardMeta(path.join(dir, 'x.md'));
   const stamp = new Date(now).toISOString().replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace(/Z$/, '');
   for (let i = 0; i < 50; i++) {
     msgSeq = (msgSeq + 1) % 1679616;

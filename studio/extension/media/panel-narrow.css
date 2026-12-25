@@ -85,7 +85,7 @@ main { container-type: inline-size; container-name: mview; }
   .app, .app.nodetail { grid-template-columns: 196px minmax(0, 1fr); }
   .detail { position: fixed; inset: 0 0 0 196px; z-index: 20; border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(0, 0, 0, .25); animation: ux-in .14s ease-out; }
   .dback { display: flex; }
-  .phases-head, .lane { grid-template-columns: 0 minmax(170px, 1.3fr) repeat(5, minmax(30px, 1fr)) 86px; }
+  .phases-head, .lane { grid-template-columns: 0 minmax(170px, 1.3fr) repeat(6, minmax(30px, 1fr)) 86px; }
   .phases-head > :first-child, .lane > :first-child { overflow: hidden; }
   .cmpv { overflow-x: auto; }
   .cgrid { min-width: 380px; }
@@ -188,7 +188,7 @@ a.tlink { color: color-mix(in srgb, var(--blue) 80%, var(--text)); }
 
 /* Flusso: le colonne seguono la larghezza della vista, non della finestra (il dettaglio aperto la restringe) */
 @container mview (max-width: 900px) {
-  .phases-head, .lane { grid-template-columns: 0 minmax(200px, 2.2fr) repeat(5, minmax(34px, 1fr)) 96px; }
+  .phases-head, .lane { grid-template-columns: 0 minmax(200px, 2.2fr) repeat(6, minmax(34px, 1fr)) 96px; }
   .phases-head > :first-child, .lane > :first-child { overflow: hidden; }
   .phases-head div { font-size: 9.5px; letter-spacing: 0; }
   .phases-head .qi, .phases-head .phl { display: none; }

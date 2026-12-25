@@ -81,9 +81,17 @@ test('giro completo dell\'estensione con un VS Code finto', async () => {
     assert.strictEqual(model.projects[0].tasks[0].st, 'done');
     assert.strictEqual(model.projects[0].sim[t.id].kind, 'ok');
 
+    // cartella principale con modifiche in stage: l'unione si rifiuta e propone il Controllo del codice sorgente
+    fs.writeFileSync(path.join(repo, 'nota.txt'), 'mia\n'); sh(repo, 'add', 'nota.txt');
+    answers.push('Controllo del codice sorgente');
+    await f.send({ type: 'action', action: 'merge', project: repo, id: t.id });
+    assert.ok(f.executed.some(x => x[0] === 'workbench.view.scm'), JSON.stringify(f.executed));
+    assert.ok(!fs.existsSync(path.join(repo, 'export.ts')), 'non unita');
+    sh(repo, 'reset', '-q', 'nota.txt'); fs.rmSync(path.join(repo, 'nota.txt'));
     answers.push('Unisci', 'Togli worktree e ramo');
     await f.send({ type: 'action', action: 'merge', project: repo, id: t.id });
     assert.ok(fs.existsSync(path.join(repo, 'export.ts')), 'il file è arrivato in main');
+    for (let i = 0; i < 100 && fs.existsSync(wt); i++) await new Promise(r => setTimeout(r, 100)); // la rimozione parte dall'avviso, che l'unione non aspetta
     assert.ok(!fs.existsSync(wt), 'worktree tolto');
     assert.strictEqual(term.exitStatus.code, 0, 'terminale chiuso');
     assert.ok(!f.shown.some(s => String(s).startsWith('ERRORE')), f.shown.join('\n'));

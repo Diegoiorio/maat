@@ -11,7 +11,8 @@ const { L } = require('../media/i18n');
 
 // Un punto salvato da un messaggio del pannello nasce poco prima che il turno compaia nel trascritto: fino a PRE prima
 // dell'inizio di un turno, il punto è di quel turno. Quello dell'aggancio del prompt nasce dopo, al giro successivo.
-const PRE = 10000;
+const PRE = 10000; // (esportato per compatibilità; l'abbinamento usa le soglie qui sotto)
+const BEFORE_MS = 60000, AFTER_MS = 20000, SLACK = 1000;
 const TURN_START = new Set(['start', 'resume', 'say', 'prompt']);
 const MAX_CHANGES = 200;
 
@@ -28,40 +29,63 @@ function steps(turns, cps, { events = [], engine = 'claude', live = true, max = 
   // il punto «prima del ritorno» è lo stato lasciato da un ritorno, non l'inizio di un turno
   const pts = all.filter(c => c.reason !== 'before-restore');
   const tests = (Array.isArray(events) ? events : []).filter(e => e && e.type === 'tests' && e.at).sort((a, b) => a.at - b.at);
-  // il turno a cui appartiene un punto: l'ultimo cominciato (meno PRE) prima del punto; -1 se è prima di tutti
-  const owner = c => { let o = -1; for (let j = 0; j < T.length; j++) if (T[j].at && T[j].at - PRE <= c.at) o = j; return o; };
+  // A quale turno appartiene ogni punto (abbinamento in sequenza, non a finestre fisse: due turni a 6 s l'uno dall'altro
+  // tengono ognuno il suo punto).
+  // - nati PRIMA del turno dal pannello (avvio, ripresa, messaggio): il primo turno che comincia da lì in poi, entro
+  //   BEFORE_MS (Claude può metterci qualche secondo a partire); il codice è quello di prima del turno;
+  // - nati DOPO l'ora del turno dall'aggancio del prompt (prima che Claude legga il messaggio): l'ultimo turno
+  //   cominciato fino a quel momento, entro AFTER_MS;
+  // - gli altri (a mano, «late», prima di un aggiornamento) e quelli di prima senza turno vicino: il turno durante il
+  //   quale sono stati salvati. Per quel turno non sono mai un «prima» (possono avere già le sue modifiche); per il
+  //   turno dopo sì, ma incerto se salvati prima che il turno finisse.
+  const at = j => T[j] && T[j].at;
+  const during = c => { let o = -1; for (let j = 0; j < T.length; j++) if (at(j) && at(j) <= c.at) o = j; return o; };
+  const ownerOf = new Map();
+  for (const c of pts) {
+    let o = null, doubt = false;
+    if (c.reason === 'prompt') {
+      for (let j = 0; j < T.length; j++) if (at(j) && at(j) <= c.at + SLACK && c.at - at(j) <= AFTER_MS) o = j;
+      if (o !== null && T[o + 1] && at(o + 1) && Math.abs(at(o + 1) - c.at) <= SLACK) doubt = true;
+    } else if (TURN_START.has(c.reason)) {
+      for (let j = T.length - 1; j >= 0; j--) if (at(j) && at(j) >= c.at - SLACK && at(j) - c.at <= BEFORE_MS) o = j;
+      if (o !== null && o > 0 && at(o - 1) && Math.abs(c.at - at(o - 1)) <= SLACK) doubt = true;
+    }
+    if (o !== null) ownerOf.set(c, { o, start: true, doubt });
+    else { const d = during(c), y = T[d]; ownerOf.set(c, { o: d, start: false, doubt: !!(y && (!y.end || c.at < y.end)) }); }
+  }
   // un turno sporca il punto se cambia file; per Codex anche un comando può farlo (e lì i punti mancano più spesso)
   const dirty = y => edited(y) || (engine === 'codex' && (y.cmds || []).length > 0);
+  const clean = (a, b) => { for (let j = Math.max(0, a); j < b; j++) if (dirty(T[j])) return false; return true; };
   const out = [];
   for (let i = 0; i < T.length; i++) {
     const x = T[i], next = T[i + 1];
-    let point = null, why = null, shared = false;
+    let point = null, why = null, shared = false, doubt = false;
     if (!live) why = 'gone';
     else if (!x.at) why = 'partial';
     else {
-      const until = next && next.at ? next.at - PRE : Infinity;
-      // il «prima» di un turno: un punto salvato prima che il turno cominci. Quelli nati con l'inizio del turno (avvio,
-      // ripresa, messaggio, aggancio del prompt) possono comparire fino a PRE dopo l'ora del turno nel trascritto; gli
-      // altri (salvato a mano, preso in ritardo dal pannello, prima di un aggiornamento) solo se salvati prima: presi a
-      // turno iniziato hanno già le modifiche dell'agente, e tornarci non darebbe il codice di prima.
-      const latest = c => (TURN_START.has(c.reason) ? Math.min(until, x.at + PRE) : Math.min(until, x.at + 1));
       let best = null;
-      for (const c of pts) if (c.at < latest(c) && (!best || c.at >= best.at)) best = c;
-      if (best) {
-        const o = owner(best);
-        if (o < i) {
-          // un punto di prima: vale solo se i turni nel mezzo (dal suo in poi) non hanno cambiato niente
-          for (let j = Math.max(0, o); j < i; j++) if (dirty(T[j])) { best = null; break; }
-          if (best) shared = true;
+      const take = c => { if (!best || c.at >= best.at) best = c; };
+      // 1. un punto nato con l'inizio di questo turno
+      for (const c of pts) { const w = ownerOf.get(c); if (w.start && w.o === i) take(c); }
+      // 2. uno salvato durante il turno prima (a turno finito è il codice di prima di questo), mai dopo l'inizio di questo
+      if (!best) for (const c of pts) { const w = ownerOf.get(c); if (!w.start && w.o === i - 1 && c.at < x.at) take(c); }
+      // 3. un punto più vecchio: vale solo se i turni nel mezzo non hanno cambiato niente
+      if (!best) {
+        for (const c of pts) {
+          const w = ownerOf.get(c);
+          if (c.at >= x.at || w.o >= i) continue;
+          const from = w.start ? w.o : w.o + 1; // da un punto «durante» il turno o, quel turno ha già i suoi cambi (o no)
+          if ((w.start || w.o < i - 1) && clean(from, i)) take(c);
         }
+        if (best) shared = true;
       }
-      if (best) point = { n: best.n, at: best.at, commit: best.commit, tree: best.tree, reason: best.reason || '', label: best.label || '' };
+      if (best) { doubt = ownerOf.get(best).doubt; point = { n: best.n, at: best.at, commit: best.commit, tree: best.tree, reason: best.reason || '', label: best.label || '' }; }
       else if (all.length >= max && x.at < all[0].at) why = 'old';
       else why = engine === 'codex' ? 'codex' : 'none';
     }
     const from = x.at || 0, to = next && next.at ? next.at : Infinity;
     const inTurn = tests.filter(e => e.at >= from && e.at < to);
-    out.push({ i, at: x.at || null, point, why, note: why ? whyText(why, max) : '', shared, after: null, tests: inTurn.length ? (inTurn[inTurn.length - 1].ok ? 'ok' : 'fail') : null, edits: (x.files || []).filter(f => f.kind === 'edit').length, errors: x.errors || 0 });
+    out.push({ i, at: x.at || null, point, why, note: why ? whyText(why, max) : doubt ? whyText('doubt', max) : '', shared, uncertain: doubt, after: null, tests: inTurn.length ? (inTurn[inTurn.length - 1].ok ? 'ok' : 'fail') : null, edits: (x.files || []).filter(f => f.kind === 'edit').length, errors: x.errors || 0 });
   }
   for (let i = 0; i < out.length; i++) out[i].after = i === out.length - 1 ? (live ? 'now' : null) : out[i + 1].point;
   return out;
@@ -75,6 +99,7 @@ function whyText(why, max = 30) {
     case 'old': return L('Il punto di questo turno non c\'è più: se ne tengono al massimo {0} per task.', max);
     case 'codex': return L('Turno scritto nel terminale di Codex: prima di questi turni non si salva un punto di ripristino.');
     case 'none': return L('Nessun punto di ripristino salvato prima di questo turno (forse VS Code era chiuso).');
+    case 'doubt': return L('Punto abbinato a questo turno per l\'orario, ma non è sicuro: potrebbe contenere già una parte delle modifiche del turno prima.');
     default: return '';
   }
 }

@@ -1,8 +1,8 @@
 // Pannello di Maat Studio — la sessione di Claude dal suo trascritto (diario, chip) e l'avanzamento di una task (barre).
 'use strict';
   // ---------- la sessione di Claude, dal suo trascritto ----------
-  const FEED_ICON = { edit: '✎', read: '◔', run: '▸', search: '⌕', plan: '☰', agent: '↗', web: '◍', skill: '✦', tool: '·', say: '❝', you: '↪' };
-  const FEED_COL = { edit: 'blue', run: 'violet', plan: 'green', agent: 'violet', say: 'text', you: 'amber' };
+  const FEED_ICON = { edit: '✎', read: '◔', run: '▸', search: '⌕', plan: '☰', agent: '↗', web: '◍', skill: '✦', tool: '·', say: '❝', you: '↪', note: 'ⓘ' };
+  const FEED_COL = { edit: 'blue', run: 'violet', plan: 'green', agent: 'violet', say: 'text', you: 'amber', note: 'green' };
   const fmtTok = n => n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)} k` : String(n || 0);
   const modelName = m => { const x = /claude-([a-z]+)-(\d+)(?:-(\d+))?/.exec(m || ''); return x ? `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] && x[3].length < 3 ? '.' + x[3] : ''}` : (m || ''); };
   const agoS = ms => { if (!ms) return ''; const s = Math.round((Date.now() - ms) / 1000); return s < 50 ? L('{0} s fa', Math.max(1, s)) : ago(ms); };
@@ -14,7 +14,7 @@
   function liveChips(LV, idleMin) {
     const ctxCol = LV.contextPct >= 85 ? 'red' : LV.contextPct >= 65 ? 'amber' : 'blue';
     return `<div class="lchips">
-      ${idleMin ? `<span class="lchip warn"${tipAttr(L('Sessione ferma?'), L('Nessuna attività di Claude da {0} minuti, ma lo stato dice che lavora. Guarda il terminale: può aspettare un permesso o essersi bloccato.', idleMin))}>⚠ ${L('ferma da {0} min', idleMin)}</span>` : `<span class="lchip"${tipAttr(L('Ultima attività'), new Date(LV.lastAt).toLocaleTimeString(loc()))}><span class="pulse ${Date.now() - LV.lastAt < 90000 ? 'on' : ''}"></span>${agoS(LV.lastAt)}</span>`}
+      ${idleMin ? `<span class="lchip warn"${tipAttr(L('Sessione ferma?'), byEngine(CUR(), L('Nessuna attività di Claude da {0} minuti, ma lo stato dice che lavora. Guarda il terminale: può aspettare un permesso o essersi bloccato.', idleMin)))}>⚠ ${L('ferma da {0} min', idleMin)}</span>` : `<span class="lchip"${tipAttr(L('Ultima attività'), new Date(LV.lastAt).toLocaleTimeString(loc()))}><span class="pulse ${Date.now() - LV.lastAt < 90000 ? 'on' : ''}"></span>${agoS(LV.lastAt)}</span>`}
       ${LV.model ? `<span class="lchip"${tipAttr(L('Modello'), LV.model)}>${esc(modelName(LV.model))}</span>` : ''}
       <span class="lchip"${tipAttr(L('Contesto'), L('{0} token nella conversazione. Oltre l\'80% Claude Code compatta la conversazione e può perdere dettagli: per task lunghe meglio spezzarle.', fmtTok(LV.context)))}>${L('contesto')} <span class="cbar"><i class="b-${ctxCol}" style="width:${LV.contextPct}%"></i></span> ${LV.contextPct}%</span>
       <span class="lchip"${tipAttr(L('Token della sessione'), L('Letti dalla cache {0} · scritti in cache {1} · in ingresso {2} · generati {3}. Agenti delegati compresi.', fmtTok(LV.tokens.cacheRead), fmtTok(LV.tokens.cacheWrite), fmtTok(LV.tokens.input), fmtTok(LV.tokens.output)))}>${L('{0} token', fmtTok(LV.tokens.total))}</span>
@@ -42,10 +42,10 @@
   }
   function liveTab(p, t) {
     const LV = t.live;
-    if (!LV) return `<div class="muted">${L('Nessuna sessione di Claude trovata per questa task. Compare quando Claude parte nel suo worktree.')}</div>`;
-    const todos = LV.todos && LV.todos.length ? `<div class="sec"><h2 class="hx">${L('Il piano di Claude · {0} di {1}', LV.todos.filter(x => x.done).length, LV.todos.length)}</h2><ul class="todo">${LV.todos.map(x => `<li class="${x.done ? 'on' : ''} ${x.now ? 'now' : ''}"><span class="cbx">${x.done ? '✓' : x.now ? '▸' : ''}</span>${esc(x.text)}</li>`).join('')}</ul></div>` : '';
+    if (!LV) return `<div class="muted">${byEngine(t, L('Nessuna sessione di Claude trovata per questa task. Compare quando Claude parte nel suo worktree.'))}</div>`;
+    const todos = LV.todos && LV.todos.length ? `<div class="sec"><h2 class="hx">${byEngine(t, L('Il piano di Claude · {0} di {1}', LV.todos.filter(x => x.done).length, LV.todos.length))}</h2><ul class="todo">${LV.todos.map(x => `<li class="${x.done ? 'on' : ''} ${x.now ? 'now' : ''}"><span class="cbx">${x.done ? '✓' : x.now ? '▸' : ''}</span>${esc(x.text)}</li>`).join('')}</ul></div>` : '';
     const edited = LV.edited.length ? `<div class="sec"><h2 class="hx">${L('File toccati in questa sessione · {0}', LV.edited.length)}</h2><div class="chips">${LV.edited.map(f => `<button class="chip btnchip mono" data-act="openFile" data-id="${esc(t.id)}" data-arg="${esc(f)}">${esc(f)}</button>`).join('')}</div></div>` : '';
-    return `${liveChips(LV, t.idleMin)}${LV.lastSay ? `<div class="lastsay"><span class="faint small">${L('Claude ha scritto')}</span><div class="md small-md">${MD.render(LV.lastSay)}</div></div>` : ''}${todos}
+    return `${liveChips(LV, t.idleMin)}${LV.lastSay ? `<div class="lastsay"><span class="faint small">${byEngine(t, L('Claude ha scritto'))}</span><div class="md small-md">${MD.render(LV.lastSay)}</div></div>` : ''}${todos}
       <div class="sec"><h2 class="hx">${L('Diario dal vivo')}${LV.partial ? ` <span class="faint small">· ${L('sessione lunga: solo la parte recente')}</span>` : ''}</h2>${feedList(LV, t.id, 40, LV.lastSay)}</div>${edited}
       <div class="faint small" style="margin-top:10px">${L('Letto dal trascritto locale di Claude Code, sessione {0}. Niente esce dal computer.', `<span class="mono">${esc(LV.id.slice(0, 8))}</span>`)}</div>`;
   }

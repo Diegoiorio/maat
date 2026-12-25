@@ -9,6 +9,7 @@ const S = require('./studio');
 const CP = require('./checkpoints');
 const TL = require('./timeline');
 const RP = require('./replay');
+const CPH = require('./cp-hook');
 const { L, LE } = require('../media/i18n');
 
 const AFTER_SAY_MS = () => Number(process.env.MAAT_STUDIO_CP_QUIET_MS || 30000); // un messaggio dal pannello ha già il suo punto: l'aggancio del prompt subito dopo non ne fa un altro
@@ -53,31 +54,130 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
   // Qui si legge quell'esito. Un punto preso da qui è sempre DOPO l'inizio del turno: si salva come «late» (la cronologia
   // lo dice e la moviola non lo usa come punto di prima), e il turno si segna senza punto di prima.
   const HOOK_WAIT_MS = 20000; // l'aggancio ha 15 s: «trying» più vecchio di così vuol dire fermato
+  // Correlazione messaggio ↔ esito dell'aggancio, senza finestre di tempo per i doppioni. Il registro cp-hook.jsonl
+  // (lib/cp-hook.js) ha una riga per evento, in ordine, e non si sovrascrive: due messaggi fra due controlli restano
+  // due. Un invio del pannello ({ said }, scritto solo quando la riga è arrivata al terminale: il suo punto c'è già)
+  // copre soltanto il primo esito dell'aggancio che lo segue, entro SAY_HOOK_MS; un messaggio scritto a mano subito
+  // dopo ha un esito suo e si valuta per conto suo. Un esito fallito, fermato («trying» senza seguito) o mancante
+  // (prompt.json senza esito) e non coperto si dice una volta sola anche con più finestre: { handled } sotto lucchetto.
+  const SAY_HOOK_MS = 120000;
+  const logs = new Map(); // task → { off, said, pending, hooked, handled, prompt }
+  function noteSent(t) {
+    if (!live(t) || (t.engine && t.engine !== 'claude')) return; // Codex non ha l'aggancio del messaggio
+    try { CPH.append(t.worktree, { said: true, at: Date.now(), pid: process.pid }); } catch (e) { out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); }
+  }
+  // il primo invio del pannello ancora libero prima di «at» (e non più vecchio di SAY_HOOK_MS) copre questo esito
+  function cover(st, at) {
+    st.said = st.said.filter(s => at - s <= SAY_HOOK_MS);
+    const i = st.said.findIndex(s => s <= at);
+    if (i < 0) return false;
+    st.said.splice(0, i + 1);
+    return true;
+  }
+  function readNew(t, st) {
+    const f = CPH.logFile(t.worktree);
+    try { S.guardMeta(f); } catch { return []; }
+    let size; try { size = fs.statSync(f).size; } catch { return null; } // null: nessun registro (aggancio di prima)
+    if (size < st.off) st.off = 0; // ricominciato (cp-hook.jsonl.old)
+    if (size === st.off) return [];
+    const fd = fs.openSync(f, 'r');
+    try {
+      const buf = Buffer.alloc(size - st.off);
+      fs.readSync(fd, buf, 0, buf.length, st.off);
+      const end = buf.lastIndexOf(10); // solo righe intere: l'ultima può essere a metà
+      if (end < 0) return [];
+      st.off += end + 1;
+      return buf.subarray(0, end).toString('utf8').split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(x => x && typeof x === 'object');
+    } finally { fs.closeSync(fd); }
+  }
+  async function report(p, t, st, key, why, label) {
+    st.handled.add(key);
+    const f = CPH.logFile(t.worktree);
+    let mine = false;
+    try {
+      mine = S.withFileLock(`${f}.lock`, () => {
+        let txt = ''; try { txt = fs.readFileSync(f, 'utf8'); } catch { /* vuoto */ }
+        if (txt.includes(`"handled":${JSON.stringify(key)}`)) return false; // un'altra finestra l'ha già detto
+        CPH.append(t.worktree, { handled: key, at: Date.now(), pid: process.pid });
+        return true;
+      });
+    } catch (e) { out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); return; }
+    if (!mine) return;
+    out.appendLine(L('Nessun punto di ripristino prima del messaggio a «{0}»: {1}', t.title, why));
+    await S.logEvent(p.repo, { type: 'checkpoint', task: t.id, title: t.title, ...LE('Nessun punto prima del messaggio: {0}. Ne salvo uno ora, già dopo l\'inizio del turno.', why) }).catch(() => {});
+    post({ type: 'toast', text: L('«{0}»: il punto di ripristino prima del tuo messaggio non si è salvato ({1}). Quello di adesso può contenere già modifiche dell\'agente.', t.title, why), ms: 9000 });
+    await checkpointBefore(t, 'late', label, { ask: false });
+  }
+  const promptLabel = t => { try { return String(JSON.parse(fs.readFileSync(path.join(t.worktree, '.maat', 'studio', 'prompt.json'), 'utf8')).prompt || ''); } catch { return ''; } };
   async function promptCheckpoints(p) {
     for (const t of p.tasks || []) {
       if (!live(t)) continue;
-      const f = path.join(t.worktree, '.maat', 'studio', 'prompt.json');
-      let st; try { st = fs.statSync(f); } catch { continue; }
-      const was = promptSeen.get(t.id);
-      if (was === st.mtimeMs || (was === undefined && Date.now() - st.mtimeMs > PROMPT_FRESH_MS)) { promptSeen.set(t.id, st.mtimeMs); continue; }
-      if (Date.now() - (lastCp.get(t.id) || 0) < AFTER_SAY_MS()) { promptSeen.set(t.id, st.mtimeMs); continue; } // messaggio dal pannello: ha già il suo punto
-      let hook = null; try { hook = JSON.parse(fs.readFileSync(path.join(t.worktree, '.maat', 'studio', 'cp-hook.json'), 'utf8')); } catch { /* aggancio di una versione di prima, o nessuno */ }
-      const mine = hook && Math.abs((hook.prompt || 0) - st.mtimeMs) < 1;
-      if (mine && (hook.state === 'created' || hook.state === 'same')) { promptSeen.set(t.id, st.mtimeMs); continue; }
-      // l'aggancio sta ancora salvando: si guarda al giro dopo
-      if (mine && hook.state === 'trying' && Date.now() - (hook.at || 0) < HOOK_WAIT_MS) continue;
-      // messaggio appena scritto e l'aggancio non ha ancora detto niente (sta partendo): si aspetta, non è un fallimento
-      if (!mine && Date.now() - st.mtimeMs < HOOK_WAIT_MS) continue;
-      // nessun esito dell'aggancio (versione di prima): il suo punto c'è se è nato con il messaggio
-      if (!hook) { const cp0 = (await CP.list(t.worktree, t.id).catch(() => []))[0]; if (cp0 && cp0.at >= st.mtimeMs - 2000) { promptSeen.set(t.id, st.mtimeMs); continue; } }
-      promptSeen.set(t.id, st.mtimeMs);
-      let label = ''; try { label = String(JSON.parse(fs.readFileSync(f, 'utf8')).prompt || ''); } catch { /* formato diverso: senza etichetta */ }
-      const why = mine ? (hook.state === 'failed' ? hook.error || '' : L('tempo scaduto')) : L('l\'aggancio non ha risposto');
-      out.appendLine(L('Nessun punto di ripristino prima del messaggio a «{0}»: {1}', t.title, why));
-      await S.logEvent(p.repo, { type: 'checkpoint', task: t.id, title: t.title, ...LE('Nessun punto prima del messaggio: {0}. Ne salvo uno ora, già dopo l\'inizio del turno.', why) }).catch(() => {});
-      post({ type: 'toast', text: L('«{0}»: il punto di ripristino prima del tuo messaggio non si è salvato ({1}). Quello di adesso può contenere già modifiche dell\'agente.', t.title, why), ms: 9000 });
-      await checkpointBefore(t, 'late', label, { ask: false });
+      let st = logs.get(t.id);
+      const first = !st;
+      if (!st) { st = { off: 0, said: [], pending: new Map(), hooked: [], handled: new Set(), prompt: undefined }; logs.set(t.id, st); }
+      const lines = readNew(t, st);
+      if (lines === null) { logs.delete(t.id); await legacyPrompt(p, t); continue; }
+      const now = Date.now();
+      // la prima lettura (VS Code appena aperto) ripercorre il registro per la sequenza, ma non riavvisa per cose vecchie
+      const stale = at => first && now - (at || 0) > PROMPT_FRESH_MS;
+      for (const r of lines) {
+        if (r.said) { st.said.push(Number(r.at) || 0); continue; }
+        if (r.handled) { st.handled.add(String(r.handled)); continue; }
+        if (typeof r.id !== 'string') continue;
+        if (typeof r.prompt === 'number') st.hooked.push(r.prompt);
+        let e = st.pending.get(r.id);
+        if (!e) { e = { covered: cover(st, Number(r.at) || 0), at: Number(r.at) || 0, old: stale(r.at), label: '' }; st.pending.set(r.id, e); }
+        if (r.label) e.label = String(r.label);
+        if (r.state === 'trying') continue;
+        st.pending.delete(r.id);
+        if (r.state !== 'failed') continue;
+        if (e.covered) { out.appendLine(L('Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello e il suo punto c\'è: {1}', t.title, r.error || '')); continue; }
+        if (!e.old && !st.handled.has(r.id)) await report(p, t, st, r.id, String(r.error || ''), e.label);
+      }
+      // fermato: «trying» senza seguito oltre il tempo dell'aggancio
+      for (const [id, e] of [...st.pending]) {
+        if (now - e.at <= HOOK_WAIT_MS) continue;
+        st.pending.delete(id);
+        if (!e.covered && !e.old && !st.handled.has(id)) await report(p, t, st, id, L('tempo scaduto'), e.label);
+      }
+      // nessun esito: prompt.json è cambiato ma l'aggancio non è arrivato a lib/cp-hook.js (programma che non parte)
+      let m = null; try { m = fs.statSync(path.join(t.worktree, '.maat', 'studio', 'prompt.json')).mtimeMs; } catch { /* nessun messaggio */ }
+      if (m !== null && m !== st.prompt) {
+        if (st.prompt === undefined && now - m > PROMPT_FRESH_MS) st.prompt = m; // di prima
+        else if (st.hooked.some(x => Math.abs(x - m) < 1)) st.prompt = m; // l'aggancio ne ha dato notizia
+        else if (now - m > HOOK_WAIT_MS) {
+          st.prompt = m;
+          const key = `p:${Math.round(m)}`;
+          if (!cover(st, m) && !st.handled.has(key)) await report(p, t, st, key, L('l\'aggancio non ha risposto'), promptLabel(t));
+        }
+      }
+      if (st.hooked.length > 50) st.hooked = st.hooked.slice(-50);
     }
+  }
+
+  // Agganci di una versione di prima (nessun registro cp-hook.jsonl): l'esito è solo in cp-hook.json, l'ultimo.
+  async function legacyPrompt(p, t) {
+    const f = path.join(t.worktree, '.maat', 'studio', 'prompt.json');
+    let st; try { st = fs.statSync(f); } catch { return; }
+    const was = promptSeen.get(t.id);
+    if (was === st.mtimeMs || (was === undefined && Date.now() - st.mtimeMs > PROMPT_FRESH_MS)) { promptSeen.set(t.id, st.mtimeMs); return; }
+    if (Date.now() - (lastCp.get(t.id) || 0) < AFTER_SAY_MS()) { promptSeen.set(t.id, st.mtimeMs); return; } // messaggio dal pannello: ha già il suo punto
+    let hook = null; try { hook = JSON.parse(fs.readFileSync(path.join(t.worktree, '.maat', 'studio', 'cp-hook.json'), 'utf8')); } catch { /* aggancio di una versione di prima, o nessuno */ }
+    const mine = hook && Math.abs((hook.prompt || 0) - st.mtimeMs) < 1;
+    if (mine && (hook.state === 'created' || hook.state === 'same')) { promptSeen.set(t.id, st.mtimeMs); return; }
+    // l'aggancio sta ancora salvando: si guarda al giro dopo
+    if (mine && hook.state === 'trying' && Date.now() - (hook.at || 0) < HOOK_WAIT_MS) return;
+    // messaggio appena scritto e l'aggancio non ha ancora detto niente (sta partendo): si aspetta, non è un fallimento
+    if (!mine && Date.now() - st.mtimeMs < HOOK_WAIT_MS) return;
+    // nessun esito dell'aggancio (versione di prima): il suo punto c'è se è nato con il messaggio
+    if (!hook) { const cp0 = (await CP.list(t.worktree, t.id).catch(() => []))[0]; if (cp0 && cp0.at >= st.mtimeMs - 2000) { promptSeen.set(t.id, st.mtimeMs); return; } }
+    promptSeen.set(t.id, st.mtimeMs);
+    let label = ''; try { label = String(JSON.parse(fs.readFileSync(f, 'utf8')).prompt || ''); } catch { /* formato diverso: senza etichetta */ }
+    const why = mine ? (hook.state === 'failed' ? hook.error || '' : L('tempo scaduto')) : L('l\'aggancio non ha risposto');
+    out.appendLine(L('Nessun punto di ripristino prima del messaggio a «{0}»: {1}', t.title, why));
+    await S.logEvent(p.repo, { type: 'checkpoint', task: t.id, title: t.title, ...LE('Nessun punto prima del messaggio: {0}. Ne salvo uno ora, già dopo l\'inizio del turno.', why) }).catch(() => {});
+    post({ type: 'toast', text: L('«{0}»: il punto di ripristino prima del tuo messaggio non si è salvato ({1}). Quello di adesso può contenere già modifiche dell\'agente.', t.title, why), ms: 9000 });
+    await checkpointBefore(t, 'late', label, { ask: false });
   }
 
   // I dati della scheda Cronologia: i turni dal trascritto e i punti di ripristino con i file diversi da adesso.
@@ -159,7 +259,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
     return postTimeline(p, findTask(p.repo, t.id).t || t);
   }
 
-  return { checkpointBefore, promptCheckpoints, postTimeline, openFile, save, compare, restore };
+  return { checkpointBefore, promptCheckpoints, noteSent, postTimeline, openFile, save, compare, restore };
 }
 
 module.exports = { create };

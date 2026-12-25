@@ -12,7 +12,6 @@ class UserError extends Error {}
 
 function writeStatus(worktree, obj) {
   const dir = path.join(worktree, '.maat');
-  fs.mkdirSync(dir, { recursive: true });
   // file temporaneo e rename: il pannello (anche di un'altra finestra) e gli agganci lo leggono mentre si scrive
   S.writeJson(path.join(dir, 'status.json'), { ...obj, updated: new Date().toISOString() });
 }
@@ -53,8 +52,7 @@ function initialStatus(mode, depth) {
 const SPEC_REL = '.maat/studio/spec.md';
 function writeSpec(wt, spec) {
   const p = path.join(wt, ...SPEC_REL.split('/'));
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, spec.endsWith('\n') ? spec : spec + '\n');
+  S.writeMeta(p, spec.endsWith('\n') ? spec : spec + '\n');
 }
 
 // Senza specifica (/maat:change <richiesta>) la nota sulle domande non sta nella riga di comando: la legge l'aggancio
@@ -62,8 +60,7 @@ function writeSpec(wt, spec) {
 const QUESTIONS_NOTE_REL = '.maat/studio/questions-note.md';
 function writeQuestionsNote(wt) {
   const p = path.join(wt, ...QUESTIONS_NOTE_REL.split('/'));
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, QN.NOTE);
+  S.writeMeta(p, QN.NOTE);
 }
 
 async function addWorktree(repo, task, startPoint) {
@@ -98,7 +95,7 @@ const ENGINE_IDS = ['claude', 'codex'];
 // Correzioni (lib/fix.js): fromCommit parte da quel commit (il codice unito della prova insieme); mergeAfter:
 // [{ id, title }] le task di cui la correzione contiene il codice: si unisce solo dopo di loro (mergeCheck), così non
 // porta in main il loro codice prima del tempo.
-async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null, engine = null, pair = false, fromCommit = null, mergeAfter = null }) {
+async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null, engine = null, pair = false, fromCommit = null, mergeAfter = null, base = null }) {
   if (!request || !request.trim()) throw new UserError(L('Scrivi cosa deve cambiare'));
   const repo = await mainWorktree(repoIn);
   await M.ensureExcluded(repo);
@@ -116,12 +113,20 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
   if (issue && Number.isInteger(issue.number)) task.issue = { number: issue.number, url: String(issue.url || '') }; // Issue di GitHub d'origine
   const after = (Array.isArray(mergeAfter) ? mergeAfter : []).filter(x => x && x.id).map(x => ({ id: String(x.id), title: String(x.title || '') }));
   if (after.length) task.mergeAfter = after;
+  // il ramo da cui parte, ed è quello in cui si unirà (salvo un'altra scelta all'unione): scelto dall'utente, altrimenti
+  // il ramo principale del progetto
+  if (base != null) {
+    if (!(await branchExists(repo, base))) throw new UserError(L('Il ramo «{0}» non esiste in questo repository.', String(base)));
+    task.base = String(base);
+  }
   if (!waitForId) {
-    let start = await G.mainBranch(repo);
+    let start = task.base || await G.mainBranch(repo);
+    if (!task.base && !fromTaskId && !fromCommit) task.base = start;
     if (fromTaskId) {
       const from = reg.tasks.find(t => t.id === fromTaskId);
       if (!from) throw new UserError(L('La task di partenza non esiste più'));
       start = from.branch; task.startedFrom = fromTaskId;
+      if (!task.base) task.base = await taskBase(repo, reg, from);
     } else if (fromCommit) {
       const ok = await G.git(repo, ['cat-file', '-e', `${fromCommit}^{commit}`], { allowFail: true });
       if (ok.code !== 0) throw new UserError(L('Il commit di partenza {0} non c\'è più.', String(fromCommit).slice(0, 10)));
@@ -147,7 +152,8 @@ async function createAlternative(repoIn, id, { engine = null } = {}) {
   const root = o.altOf || o.id;
   const n = reg.tasks.filter(t => t.id === root || t.altOf === root).length + 1;
   const base = o.title.replace(/ · proposta \d+$/, '');
-  return createTask(repo, { request: o.request, mode: o.mode, title: `${base} · proposta ${n}`, spec: o.hasSpec, depth: o.depth, altOf: root, engine });
+  const rootTask = reg.tasks.find(t => t.id === root) || o;
+  return createTask(repo, { request: o.request, mode: o.mode, title: `${base} · proposta ${n}`, spec: o.hasSpec, depth: o.depth, altOf: root, engine, base: rootTask.base && await branchExists(repo, rootTask.base) ? rootTask.base : null });
 }
 
 // Due tentativi a confronto: la stessa richiesta in due task create insieme, ognuna con il suo motore (engines[0] e
@@ -173,7 +179,7 @@ async function startReady(repoIn) {
       // Il ramo si sceglie ora: nel frattempo un'altra task può aver preso lo stesso nome.
       const ex = await G.git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${t.branch}`], { allowFail: true });
       if (ex.code === 0) t.branch = await uniqueBranch(repo, M.slug(t.title), new Set(reg.tasks.filter(x => x !== t && !x.merged).map(x => x.branch)));
-      t.worktree = await addWorktree(repo, t, await G.mainBranch(repo));
+      t.worktree = await addWorktree(repo, t, t.base && await branchExists(repo, t.base) ? t.base : await G.mainBranch(repo));
     } catch (e) {
       t.startError = e.message; // la task resta in attesa con il motivo; le altre partono lo stesso
       continue;
@@ -211,16 +217,33 @@ async function isDirty(dir, { untracked = true } = {}) {
 }
 
 // Controlli prima dell'unione, senza cambiare nulla. Restituisce un elenco di problemi (vuoto = si può unire).
-async function mergeCheck(repoIn, id) {
+// Dove si unisce: into (scelto all'unione) o il ramo da cui la task è partita. Tre casi (where):
+// - 'here': il ramo è quello aperto nella cartella principale → si unisce lì; le tue modifiche non salvate restano, purché
+//   non tocchino gli stessi file della task e nulla sia nell'area di stage (git lo garantisce; lo si controlla prima);
+// - 'aside': il ramo non è aperto in nessuna cartella → si unisce in una cartella temporanea e si sposta il ramo solo se
+//   nel frattempo nessuno l'ha mosso: la cartella principale non si tocca;
+// - aperto in un'altra cartella (un altro worktree) → non si unisce da qui, lo si dice.
+async function mergeCheck(repoIn, id, { into = null } = {}) {
   const repo = await mainWorktree(repoIn);
   const reg = await M.loadRegistry(repo);
   const t = reg.tasks.find(x => x.id === id);
   if (!t) return { problems: [L('La task non esiste più')] };
-  const base = await G.mainBranch(repo);
+  const base = into || await taskBase(repo, reg, t);
   const problems = [];
-  const cur = await G.currentBranch(repo);
-  if (cur !== base) problems.push(L('La cartella principale è sul ramo «{0}», non su «{1}».', cur || L('nessuno'), base));
-  if (await isDirty(repo, { untracked: false })) problems.push(L('La cartella principale ha modifiche non salvate in un commit.'));
+  let where = 'here', mainDirty = [], scm = 0; // scm: un problema della cartella principale, che si risolve dal Controllo del codice sorgente
+  if (!(await branchExists(repo, base))) problems.push(L('Il ramo «{0}» non esiste in questo repository.', base));
+  else {
+    const wts = await G.worktrees(repo);
+    const open = wts.find(w => w.branch === base);
+    if (!open) where = 'aside';
+    else if (path.normalize(open.path).toLowerCase() !== path.normalize(repo).toLowerCase()) problems.push(L('Il ramo «{0}» è aperto in un\'altra cartella ({1}): unisci da lì, oppure scegli un altro ramo.', base, open.path));
+    else {
+      if ((await G.git(repo, ['diff', '--cached', '--quiet'], { allowFail: true })).code !== 0) scm = problems.push(L('Nella cartella principale ci sono modifiche nell\'area di stage (git add): salvale in un commit o toglile dallo stage, poi riprova.'));
+      // -z: nomi così come sono (accenti, spazi), e l'uscita grezza (le righe iniziano con uno spazio, da non perdere)
+      const parts = (await G.git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])).stdout.split('\0');
+      for (let i = 0; i < parts.length; i++) { const e = parts[i]; if (!e || e.length < 4) continue; mainDirty.push(e.slice(3)); if (e[0] === 'R' || e[0] === 'C') i++; }
+    }
+  }
   if (t.waitingFor && reg.tasks.some(x => x.id === t.waitingFor && !x.merged)) problems.push(L('Prima va unita la task che questa aspetta.'));
   // una correzione che contiene il codice di altre task (lib/fix.js) si unisce dopo di loro: prima porterebbe in main
   // anche il loro codice
@@ -236,16 +259,40 @@ async function mergeCheck(repoIn, id) {
     const snap = await M.snapshotCommit({ worktree: t.worktree });
     const sim = await G.simulateMerge(repo, base, snap);
     if (!sim.clean) { conflicts = sim.conflicts; problems.push(L('Conflitto in {0}.', sim.conflicts.join(', '))); }
+    // le tue modifiche non salvate nella cartella principale non devono toccare i file che l'unione cambia
+    if (!problems.length && mainDirty.length) {
+      const touched = new Set((await G.git(repo, ['diff', '--name-only', '-z', `${base}...${snap}`])).stdout.split('\0').filter(Boolean));
+      const clash = mainDirty.filter(f => touched.has(f));
+      if (clash.length) scm = problems.push(L('Nella cartella principale hai modifiche non salvate negli stessi file che la task cambia: {0}. Salvale in un commit o mettile da parte, poi riprova.', clash.slice(0, 6).join(', ') + (clash.length > 6 ? '…' : '')));
+    }
   }
   const dirty = t.worktree ? await isDirty(t.worktree) : false;
-  return { problems, conflicts, dirty, base, task: t, repo };
+  return { problems, conflicts, dirty, base, where, mainDirty: mainDirty.length, scm: !!scm, task: t, repo };
+}
+async function baseFor(repoIn, t) { const repo = await mainWorktree(repoIn); return taskBase(repo, await M.loadRegistry(repo), t); }
+// I rami locali (senza quelli delle task, maat/*), con quello aperto nella cartella principale e quello del progetto in testa
+async function localBranches(repoIn) {
+  const repo = await mainWorktree(repoIn);
+  const all = (await G.out(repo, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads'])).split(/\r?\n/).filter(b => b && !b.startsWith('maat/'));
+  return { all, current: await G.currentBranch(repo), project: await G.mainBranch(repo) };
+}
+async function branchExists(repo, b) {
+  if (!b || typeof b !== 'string' || b.startsWith('-') || !/^[\w./-]+$/.test(b)) return false;
+  return (await G.git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true })).code === 0;
+}
+// Il ramo in cui una task si unisce, se non si sceglie altro: quello da cui è partita (base, dalla 0.18.2); per le task
+// nate dal ramo di un'altra, quello della task d'origine; altrimenti il ramo principale del progetto.
+async function taskBase(repo, reg, t, seen = new Set()) {
+  if (t.base && await branchExists(repo, t.base)) return t.base;
+  if (t.startedFrom && !seen.has(t.id)) { seen.add(t.id); const f = reg.tasks.find(x => x.id === t.startedFrom); if (f) return taskBase(repo, reg, f, seen); }
+  return G.mainBranch(repo);
 }
 
 // Unisce la task nel ramo principale. Salva prima in un commit le modifiche della task, se ce ne sono.
 // check (facoltativo): riverifica finale chiamata sotto i lucchetti, subito prima di unire; se restituisce un testo non si
 // unisce niente e si lancia un UserError con stale = true.
-async function mergeTask(repoIn, id, check = null) {
-  return withMainLock(repoIn, id, ({ merge }) => merge(id, check));
+async function mergeTask(repoIn, id, check = null, opts = {}) {
+  return withMainLock(repoIn, id, ({ merge }) => merge(id, check, opts));
 }
 
 // Esclusioni (tabella in model.js, claimBusy): niente parte senza il suo segnale scritto, e nessuna è rientrante.
@@ -265,12 +312,12 @@ async function holdBusy(repo, key, what) {
 async function withMainLock(repoIn, what, fn) {
   const repo = await mainWorktree(repoIn);
   const main = await holdBusy(repo, 'merge', what);
-  const merge = async (id, check = null) => {
+  const merge = async (id, check = null, opts = {}) => {
     const t = await holdBusy(repo, `task-${id}`, id);
     try {
       const why = check ? await check() : null;
       if (why) { const e = new UserError(why); e.stale = true; throw e; }
-      return await mergeTaskNow(repoIn, id);
+      return await mergeTaskNow(repoIn, id, opts);
     } finally { t.release(); }
   };
   try { return await fn({ merge }); } finally { main.release(); }
@@ -282,10 +329,26 @@ async function mergeIdentity(repo, commit) {
   const m = new RegExp(`^${TASK_TRAILER}: (\\S+)\\s*$`, 'm').exec(msg);
   return { subject: msg.split('\n')[0].trim(), taskId: m ? m[1] : null };
 }
-async function mergeTaskNow(repoIn, id) {
-  const c = await mergeCheck(repoIn, id);
+async function mergeTaskNow(repoIn, id, { into = null } = {}) {
+  const c = await mergeCheck(repoIn, id, { into });
   if (c.problems.length) throw new UserError(c.problems.join(' '));
-  const { task: t, repo, base } = c;
+  const { task: t, repo: mainRepo, base } = c;
+  // ramo non aperto in nessuna cartella: si unisce in una cartella temporanea staccata, poi il ramo si sposta solo se è
+  // ancora dov'era (update-ref con il valore atteso). La cartella principale non si tocca.
+  let repo = mainRepo, tmp = null;
+  if (c.where === 'aside') {
+    tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'maat-unione-'));
+    fs.rmdirSync(tmp); // git worktree add vuole creare la cartella lui
+    await G.git(mainRepo, ['worktree', 'add', '--detach', '-q', tmp, `refs/heads/${base}`]);
+    repo = tmp;
+  }
+  try {
+    return await mergeIn(c, repo, mainRepo, base, t, id, tmp);
+  } finally {
+    if (tmp) { await G.git(mainRepo, ['worktree', 'remove', '--force', tmp], { allowFail: true }); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* resta in .git, non disturba */ } await G.git(mainRepo, ['worktree', 'prune'], { allowFail: true }); }
+  }
+}
+async function mergeIn(c, repo, mainRepo, base, t, id, tmp) {
   const refs = t.issue ? ['-m', `Refs #${t.issue.number}`] : []; // collega l'Issue di GitHub senza chiuderla
   // il motivo detto da git o dall'aggancio (stderr prima), senza le righe di servizio di git
   const lastLine = r => {
@@ -316,16 +379,22 @@ async function mergeTaskNow(repoIn, id) {
       ? L('Git non ha completato l\'unione di «{0}» in {1}: {2}. Il ramo principale è rimasto com\'era.', t.title, base, lastLine(mr))
       : L('Git non ha completato l\'unione di «{0}» in {1}: {2}. Controlla lo stato del ramo principale (git status) prima di continuare.', t.title, base, lastLine(mr)));
   }
+  const commit = await G.revParse(repo, 'HEAD');
+  if (tmp && commit !== before) {
+    // il ramo si sposta sul risultato solo se nessuno l'ha mosso nel frattempo
+    const ur = await G.git(mainRepo, ['update-ref', '-m', `Maat: ${t.title}`, `refs/heads/${base}`, commit, before], { allowFail: true });
+    if (ur.code !== 0) throw new UserError(L('Il ramo «{0}» è cambiato mentre univo «{1}»: non ho spostato niente. Riprova.', base, t.title));
+  }
+  repo = mainRepo;
   const reg = await M.loadRegistry(repo);
   const r = reg.tasks.find(x => x.id === id);
-  const commit = await G.revParse(repo, 'HEAD');
   const parents = commit === before ? [] : (await G.git(repo, ['rev-list', '--parents', '-n', '1', commit])).stdout.trim().split(/\s+/).slice(1);
   let own = parents.length === 2 && parents[0] === before && parents[1] === tip;
   let mc = own ? commit : null, mb = before;
   if (!own && commit === before) {
     // nessun commit nuovo: la task è già contenuta. Se è perché un'unione precedente di questa stessa cima non era stata
     // annotata (registro bloccato), la si ritrova nella storia: secondo genitore = cima esatta della task.
-    const lines = (await G.git(repo, ['rev-list', '--merges', '--parents', '-n', '200', 'HEAD'])).stdout.trim().split('\n');
+    const lines = (await G.git(repo, ['rev-list', '--merges', '--parents', '-n', '200', `refs/heads/${base}`])).stdout.trim().split('\n');
     // Solo se è davvero sua (una task nata dal ramo di un'altra, senza modifiche proprie, ha la stessa cima ma l'unione
     // non è sua): la riga «Maat-Task: id» del messaggio con l'id di questa task. Le unioni scritte prima di quella riga
     // si riconoscono dal titolo solo se nessun'altra task ha lo stesso titolo e nessuna le registra già.
@@ -413,6 +482,12 @@ async function revertTaskLocked(repoIn, id) {
 
 // Toglie worktree e ramo di una task. Si rifiuta se ci sono modifiche non unite, a meno di force.
 // Mai mentre la stessa task si unisce o girano i suoi test (chiave task-<id>).
+// Toglie una cartella che non è più un worktree (resti di una rimozione). null se non c'è più; il percorso se resta
+// (un programma la tiene aperta: di solito il terminale, che si chiude un attimo dopo).
+function purgeDir(dir) {
+  try { if (fs.existsSync(path.join(dir, '.git'))) return dir; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 }); } catch { /* occupata */ }
+  return fs.existsSync(dir) ? dir : null;
+}
 async function removeTask(repoIn, id, opts) {
   const c = await holdBusy(await mainWorktree(repoIn), `task-${id}`, id);
   try { return await removeTaskNow(repoIn, id, opts); } finally { c.release(); }
@@ -426,19 +501,30 @@ async function removeTaskNow(repoIn, id, { force = false } = {}) {
   // aperta: git toglie .git e una parte dei file, poi si ferma) lascia una cartella che non è più un repository: git
   // status lì girerebbe sul repository che la contiene, o fallirebbe, e la task non si toglierebbe più.
   const registered = async () => { try { return (await G.worktrees(repo)).some(w => path.normalize(w.path).toLowerCase() === path.normalize(t.worktree).toLowerCase()); } catch { return true; } };
-  let leftover = null;
+  let leftover = null, backup = null;
+  // prima di cancellare il lavoro non unito: una copia in git (commit + modifiche non salvate, file nuovi compresi) in
+  // refs/maat-backup/<id>, fuori dai rami. Si recupera con «git branch <nome> refs/maat-backup/<id>».
+  if (force && !t.merged && t.worktree && fs.existsSync(t.worktree) && (await registered())) {
+    try {
+      const snap = await M.snapshotCommit({ worktree: t.worktree });
+      await G.git(repo, ['update-ref', '-m', `Maat Studio: copia di «${t.title}» prima dell'eliminazione`, `refs/maat-backup/${id}`, snap]);
+      backup = `refs/maat-backup/${id}`;
+    } catch (e) { throw new UserError(L('Non riesco a salvare una copia del lavoro di «{0}» prima di cancellarlo ({1}): non cancello niente.', t.title, e.message.split('\n')[0])); }
+  }
   if (t.worktree && fs.existsSync(t.worktree) && !(await registered())) {
     await G.git(repo, ['worktree', 'prune'], { allowFail: true });
     leftover = t.worktree; // non si cancella da qui: dentro può esserci lavoro; lo si dice
   } else if (t.worktree && fs.existsSync(t.worktree)) {
     if (!force && await isDirty(t.worktree)) throw new UserError(L('Il worktree ha modifiche non unite. Uniscile o conferma l\'eliminazione forzata.'));
-    try { fs.unlinkSync(path.join(t.worktree, '.maat', 'status.json')); } catch { /* assente */ }
+    try { S.removeMeta(path.join(t.worktree, '.maat', 'status.json')); } catch { /* assente, o .maat è un collegamento: non si segue */ }
     const rm = await G.git(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), t.worktree], { allowFail: true });
     if (rm.code !== 0) {
       if (await registered()) throw new UserError(L('Non riesco a togliere la cartella della task: {0}. Un programma la sta usando (un terminale, un server, l\'editor)? Chiudilo e riprova.', String(rm.stderr || '').trim().split('\n').pop()));
       await G.git(repo, ['worktree', 'prune'], { allowFail: true });
       if (fs.existsSync(t.worktree)) leftover = t.worktree;
     }
+    // con la copia salvata, i resti della cartella (git a volte non riesce a cancellare tutto su Windows) si tolgono qui
+    if (leftover && backup) leftover = purgeDir(leftover);
   } else if (t.worktree) {
     // cartella già sparita (tolta a mano, rimozione a metà): git la ricorda ancora e il ramo risulterebbe «in uso»
     await G.git(repo, ['worktree', 'prune'], { allowFail: true });
@@ -459,8 +545,46 @@ async function removeTaskNow(repoIn, id, { force = false } = {}) {
   }
   for (const x of reg.tasks) if (x.waitingFor === id) x.waitingFor = null;
   await M.saveRegistry(repo, reg);
-  await S.logEvent(repo, { type: 'removed', task: id, title: t.title, ...(t.merged ? LE('Worktree e ramo tolti') : LE('Eliminata')) });
-  return { leftover };
+  await S.logEvent(repo, { type: 'removed', task: id, title: t.title, ...(t.merged ? LE('Worktree e ramo tolti') : backup ? LE('Annullata e cancellata: copia del lavoro in {0}', backup) : LE('Eliminata')) });
+  return { leftover, backup };
+}
+
+// Task la cui cartella è stata cancellata a mano (lib/model.js, lost). Prima sparivano in silenzio o restavano con un
+// «Riprendi» che falliva. Due uscite: ricreare la cartella dal ramo (i commit ci sono; le modifiche non salvate in un
+// commit erano nella cartella), oppure toglierla dalla lista lasciando il ramo in git.
+async function restoreTask(repoIn, id) {
+  const repo = await mainWorktree(repoIn);
+  const c = await holdBusy(repo, `task-${id}`, id);
+  try {
+    const reg = await M.loadRegistry(repo);
+    const t = reg.tasks.find(x => x.id === id);
+    if (!t || !t.worktree) throw new UserError(L('La task non esiste più'));
+    if (fs.existsSync(t.worktree) && fs.readdirSync(t.worktree).length) throw new UserError(L('La cartella {0} c\'è già e non è vuota: non la sovrascrivo.', t.worktree));
+    if (!(await branchExists(repo, t.branch))) throw new UserError(L('Il ramo {0} non c\'è più: la cartella non si può ricreare. Togli la task dalla lista.', t.branch));
+    await G.git(repo, ['worktree', 'prune'], { allowFail: true });
+    await G.git(repo, ['worktree', 'add', t.worktree, t.branch]);
+    await S.logEvent(repo, { type: 'restored', task: id, title: t.title, ...LE('Cartella ricreata dal ramo {0}', t.branch) });
+    return { worktree: t.worktree, branch: t.branch };
+  } finally { c.release(); }
+}
+async function forgetTask(repoIn, id) {
+  const repo = await mainWorktree(repoIn);
+  const c = await holdBusy(repo, `task-${id}`, id);
+  try {
+    const reg = await M.loadRegistry(repo);
+    const t = reg.tasks.find(x => x.id === id);
+    if (!t) throw new UserError(L('La task non esiste più'));
+    if (t.worktree && fs.existsSync(t.worktree)) throw new UserError(L('La cartella della task c\'è ancora: per toglierla usa «Annulla e cancella».'));
+    await G.git(repo, ['worktree', 'prune'], { allowFail: true });
+    await require('./checkpoints').removeAll(repo, id).catch(() => {});
+    await require('./second-review').dropRefs(repo, id).catch(() => {});
+    reg.tasks = reg.tasks.filter(x => x.id !== id);
+    for (const x of reg.tasks) if (x.waitingFor === id) x.waitingFor = null;
+    await M.saveRegistry(repo, reg);
+    const kept = t.branch && (await branchExists(repo, t.branch));
+    await S.logEvent(repo, { type: 'removed', task: id, title: t.title, ...(kept ? LE('Tolta dalla lista: il ramo {0} resta in git', t.branch) : LE('Tolta dalla lista')) });
+    return { branch: kept ? t.branch : null };
+  } finally { c.release(); }
 }
 
 // Il motore (claude/codex) con cui una task è partita: si riprende sempre con quello.
@@ -496,6 +620,6 @@ async function setWaiting(repoIn, id, waitForId) {
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { UserError, writeStatus, claudeArgs, SPEC_REL, QUESTIONS_NOTE_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, commitPending, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty };
+module.exports = { restoreTask, forgetTask, UserError, writeStatus, claudeArgs, SPEC_REL, QUESTIONS_NOTE_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, commitPending, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty, taskBase, baseFor, branchExists, localBranches, purgeDir };
 // sotto lucchetto (vedi withMainLock): fuori si vede solo la versione protetta
 Object.assign(module.exports, { revertTask: revertTaskLocked, withMainLock });

@@ -163,10 +163,10 @@ h3.sect { margin: 22px 0 10px; font-size: 13px; color: var(--muted); text-transf
 .tl li.ev .grow .muted { color: var(--muted); }
 
 /* vista Flusso */
-.phases-head { display: grid; grid-template-columns: 140px 270px repeat(5, minmax(62px, 1fr)) 118px; align-items: end; padding: 8px 0 6px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; position: sticky; top: -10px; background: var(--bg); z-index: 3; }
+.phases-head { display: grid; grid-template-columns: 140px 270px repeat(6, minmax(62px, 1fr)) 118px; align-items: end; padding: 8px 0 6px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; position: sticky; top: -10px; background: var(--bg); z-index: 3; }
 .phases-head div { text-align: center; line-height: 1.25; padding: 0 2px; }
 .lanes { position: relative; }
-.lane { display: grid; grid-template-columns: 140px 270px repeat(5, minmax(62px, 1fr)) 118px; align-items: center; min-height: 112px; border-radius: var(--radius); margin-bottom: 10px; position: relative; }
+.lane { display: grid; grid-template-columns: 140px 270px repeat(6, minmax(62px, 1fr)) 118px; align-items: center; min-height: 112px; border-radius: var(--radius); margin-bottom: 10px; position: relative; }
 .lane .card { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 11px 13px; cursor: pointer; transition: border-color .15s; position: relative; z-index: 2; }
 .lane .card:hover { border-color: var(--line-hi); }
 .lane.sel .card { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue) inset; }
@@ -178,9 +178,9 @@ h3.sect { margin: 22px 0 10px; font-size: 13px; color: var(--muted); text-transf
 .tag.delicate { border-color: rgba(248,81,73,.5); color: var(--red); }
 .tag.spec { border-color: rgba(176,131,240,.55); color: var(--violet); }
 .tag.ok { border-color: rgba(63,185,80,.55); color: var(--green); } .tag.ko { border-color: rgba(248,81,73,.55); color: var(--red); }
-.track { grid-column: 3 / 8; display: grid; grid-template-columns: repeat(5, 1fr); position: relative; height: 100%; align-items: center; }
-.track::before { content: ""; position: absolute; left: 10%; right: 10%; top: 50%; height: 2px; background: var(--line); }
-.track .fill { position: absolute; left: 10%; top: 50%; height: 2px; background: var(--green); }
+.track { grid-column: 3 / 9; display: grid; grid-template-columns: repeat(6, 1fr); position: relative; height: 100%; align-items: center; }
+.track::before { content: ""; position: absolute; left: 8.33%; right: 8.33%; top: 50%; height: 2px; background: var(--line); }
+.track .fill { position: absolute; left: 8.33%; top: 50%; height: 2px; background: var(--green); }
 .node { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .node .c { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--bg); border: 2px solid var(--line); color: var(--faint); font-size: 14px; font-weight: 700; }
 .node .lbl { font-size: 11px; color: var(--faint); text-align: center; max-width: 120px; line-height: 1.25; min-height: 28px; }
@@ -619,12 +619,12 @@ a.tlink:hover { text-decoration: underline; }
 @media (max-width: 1400px) {
   .app { grid-template-columns: 220px 1fr 350px; }
   .app.nodetail { grid-template-columns: 220px 1fr 0; }
-  .phases-head, .lane { grid-template-columns: 96px 240px repeat(5, minmax(48px, 1fr)) 104px; }
+  .phases-head, .lane { grid-template-columns: 96px 240px repeat(6, minmax(40px, 1fr)) 104px; }
 }
 @media (max-width: 1220px) {
   .app { grid-template-columns: 196px 1fr 320px; }
   .app.nodetail { grid-template-columns: 196px 1fr 0; }
-  .phases-head, .lane { grid-template-columns: 64px 210px repeat(5, minmax(36px, 1fr)) 92px; }
+  .phases-head, .lane { grid-template-columns: 64px 210px repeat(6, minmax(30px, 1fr)) 92px; }
   .phases-head div { font-size: 9.5px; letter-spacing: 0; }
   .node .lbl { display: none; }
   .node .c { width: 26px; height: 26px; font-size: 12px; }

@@ -164,7 +164,7 @@ test('CSS: body senza il padding di VS Code, pulsanti piccoli da 24 px, Flusso c
   // il dettaglio aperto a 1280 px lascia ~700 px alla vista: le colonne si stringono e le azioni restano dentro
   const cq = narrow.slice(narrow.indexOf('@container mview (max-width: 900px)'));
   assert.ok(cq.length > 40, 'manca il container query del Flusso');
-  assert.match(cq, /\.phases-head, \.lane \{ grid-template-columns: 0 minmax\(200px, 2\.2fr\) repeat\(5, minmax\(34px, 1fr\)\) 96px; \}/);
+  assert.match(cq, /\.phases-head, \.lane \{ grid-template-columns: 0 minmax\(200px, 2\.2fr\) repeat\(6, minmax\(34px, 1fr\)\) 96px; \}/);
   assert.match(cq, /\.phases-head \.phs \{ display: inline; \}/);
   assert.match(narrow, /#main:focus, #detail:focus, #side:focus \{ outline: none; \}/);
 });

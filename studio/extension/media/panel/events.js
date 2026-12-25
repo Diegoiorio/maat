@@ -63,7 +63,7 @@
     };
     const open = formGaps(item, fm);
     if (!open.length) return go();
-    confirmModal(open.length === 1 ? open[0] : L('{0} risposte mancano', open.length), `${open.length > 1 ? open.map(x => '· ' + x).join('\n') + '\n\n' : ''}${L('Per quello che manca Claude sceglie la strada che consiglia. Vuoi inviare lo stesso?')}`, L('Invia lo stesso'), go);
+    confirmModal(open.length === 1 ? open[0] : L('{0} risposte mancano', open.length), `${open.length > 1 ? open.map(x => '· ' + x).join('\n') + '\n\n' : ''}${byEngine(item, L('Per quello che manca Claude sceglie la strada che consiglia. Vuoi inviare lo stesso?'))}`, L('Invia lo stesso'), go);
   }
   const sending = {};
   // Cosa resta senza risposta: domande e, nelle specifiche, la scelta della strada.
@@ -91,7 +91,7 @@
     { const ff = T.closest('[data-focus]'); if (ff && !ff.dataset.focus) return openFocus(); } // con un valore è il campo della specifica (più sotto)
     const fs = T.closest('[data-focus-step]'); if (fs) { focusI += Number(fs.dataset.focusStep); return rerenderDetailOrMain(); }
     const fg = T.closest('[data-focus-go]'); if (fg) { focusI = Number(fg.dataset.focusGo); return rerenderDetailOrMain(); }
-    if (T.closest('[data-focus-open]')) { const it = inboxItems()[focusI]; if (it) { selProject = it.p.repo; if (it.task) { selTask = it.task; view = 'flow'; if (it.kind === 'choose') dtab = 'compare'; } else if (it.draft) { selDraft = it.draft; view = 'draft'; } else view = 'overview'; return render(); } }
+    if (T.closest('[data-focus-open]')) { const it = inboxItems()[focusI]; if (it) { selProject = it.p.repo; if (it.task) { openTask(it.task, { tab: it.kind === 'choose' ? 'compare' : undefined }); } else if (it.draft) { selDraft = it.draft; view = 'draft'; } else view = 'overview'; return render(); } }
     const nav = T.closest('[data-nav]'); if (nav) { selProject = '*'; view = nav.dataset.nav; return render(); }
     const gv = T.closest('[data-goview]'); if (gv) { view = gv.dataset.goview; return render(); }
     const tb = T.closest('#tabs button'); if (tb) { view = tb.dataset.v; if (view !== 'studio') studio = null; return render(); }
@@ -158,6 +158,7 @@
     if (T.closest('[data-palette]')) return openPalette();
     const cp = T.closest('[data-copy]'); if (cp) return send('action', { action: 'copy', project: selProject, arg: { text: cp.dataset.copy } });
     if (T.closest('[data-resume-all]')) return send('action', { action: 'resumeAll', project: '' });
+    const dm = T.closest('[data-dmode]'); if (dm) { if (selDraft) { dmode[selDraft] = dm.dataset.dmode; rerenderMain(); } return; }
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }
     if (selDraft && view === 'draft' && (T.closest('[data-attempts]') || T.closest('[data-aeng]'))) { attemptsClick(T, dattempts[selDraft] = dattempts[selDraft] || {}); return rerenderMain(); }
     const sy = T.closest('[data-say-send]'); if (sy) return saySend(sy.dataset.saySend);
@@ -167,7 +168,7 @@
     const ir = T.closest('.irow, .nrow, .nextmove');
     if (ir && (T.closest('[data-open]') || !T.closest('button'))) {
       selProject = ir.dataset.project;
-      if (ir.dataset.goTask) { selTask = ir.dataset.goTask; view = 'flow'; const t = task(selTask); dtab = t && t.st === 'you' ? 'questions' : t && t.altState === 'choose' && t.st === 'done' ? 'compare' : 'summary'; }
+      if (ir.dataset.goTask) { const t = task(ir.dataset.goTask); openTask(ir.dataset.goTask, { tab: t && t.st === 'you' ? 'questions' : t && t.altState === 'choose' && t.st === 'done' ? 'compare' : 'summary' }); }
       else if (ir.dataset.goDraft) { selDraft = ir.dataset.goDraft; view = 'draft'; }
       else view = 'overview';
       return render();
@@ -175,7 +176,7 @@
     const a = T.closest('[data-act]');
     if (a) {
       const action = a.dataset.act, id = a.dataset.id, arg = a.dataset.arg;
-      if (action === 'select') { selTask = id; const pp = projOfTask(id); if (pp) selProject = pp.repo; if (a.dataset.tab) dtab = a.dataset.tab; if (a.dataset.view) view = a.dataset.view; else if (!['flow', 'merge', 'prev', 'overview', 'board'].includes(view)) view = 'flow'; document.getElementById('detail').__force = true; return render(); }
+      if (action === 'select') { if (a.dataset.view && TASK_FROM.includes(a.dataset.view)) { if (view !== 'task') view = a.dataset.view; openTask(id, { tab: a.dataset.tab || 'summary' }); return render(); } if (a.dataset.view) { selTask = id; const pp = projOfTask(id); if (pp) selProject = pp.repo; if (a.dataset.tab) dtab = a.dataset.tab; view = a.dataset.view; } else openTask(id, { tab: a.dataset.tab || 'summary' }); return render(); }
       if (action === 'setup') { const en = a.dataset.engine || (data.setup || {}).engine || 'claude'; setupRunning = en; setupLive = {}; setupError = ''; act('setup', null, { engine: en }, proj() ? proj().repo : (projects()[0] || {}).repo || ''); document.getElementById('main').__force = true; return render(); }
       if (action === 'envRecheck') { act('envRecheck', null, { engine: a.dataset.engine || '' }, ''); return; }
       if (action === 'setDictation') { act('setDictation', null, { id }, ''); return; }
@@ -188,8 +189,14 @@
       if (action === 'closeStudio') { const id0 = studio && studio.id; studio = null; if (id0) { selDraft = id0; view = 'draft'; } else view = 'specs'; return render(); }
       if (action === 'studioGo') return studioGo();
       if (action === 'editDraft') { const d = draft(id); if (d) editDraft(d); return; }
-      if (action === 'draftMore') { const p = projOfDraft(id); return promptModal(L('Cosa cambiare nella specifica?'), L('Claude la riscrive tenendo conto di quello che scrivi.'), L('Invia a Claude'), v => act('draftSay', null, { id, text: `Rivedi la specifica (${'spec.md'}) così: ${v}` }, p.repo)); }
-      if (action === 'draftToTask') return act('draftToTask', null, { id, depth: ddepth[id] || 'minimal', mode: defMode(), ...attemptsArg(dattempts[id]) }, projOfDraft(id).repo);
+      if (action === 'askPick') { const [qi, oi] = String(a.dataset.arg || '').split(':').map(Number); (askSel[id] || (askSel[id] = []))[qi] = oi; return render(); }
+      if (action === 'taskReply') { const tk = task(id); return promptModal(byEngine(tk, L('Rispondi a Claude')), L('Arriva nel suo terminale, come se lo scrivessi lì.'), byEngine(tk, L('Invia a Claude')), v => act('answer', id, v, tk ? projOfTask(id).repo : undefined)); }
+      // dai riquadri delle bozze (core.js forDraft): «Riprova» porta già il testo; la risposta a una richiesta nel terminale
+      if (action === 'draftReply' && a.dataset.arg) { const p = projOfDraft(id); return act('draftReply', null, { id, text: a.dataset.arg }, p.repo); }
+      if (action === 'draftAskAnswer') { const p = projOfDraft(id); return act('draftAskAnswer', null, { id, arg: a.dataset.arg || '' }, p.repo); }
+      if (action === 'draftReply') { const p = projOfDraft(id); return promptModal(byEngine(draft(id), L('Rispondi a Claude')), L('Arriva nel suo terminale, come se lo scrivessi lì.'), byEngine(draft(id), L('Invia a Claude')), v => act('draftReply', null, { id, text: v }, p.repo)); }
+      if (action === 'draftMore') { const p = projOfDraft(id); return promptModal(L('Cosa cambiare nella specifica?'), byEngine(draft(id), L('Claude la riscrive tenendo conto di quello che scrivi.')), byEngine(draft(id), L('Invia a Claude')), v => act('draftSay', null, { id, text: `Rivedi la specifica (${'spec.md'}) così: ${v}` }, p.repo)); }
+      if (action === 'draftToTask') return act('draftToTask', null, { id, depth: ddepth[id] || 'minimal', mode: dmode[id] || defMode(), ...attemptsArg(dattempts[id]) }, projOfDraft(id).repo);
       if (['draftResume', 'draftTerminal', 'draftOpenSpec', 'draftDelete'].includes(action)) return act(action, null, { id }, projOfDraft(id).repo);
       if (action === 'openGh') return act('openGh', null, { url: a.dataset.url }, '');
       if (action === 'ghLinks') { const kind = a.dataset.kind === 'draft' ? 'draft' : 'task', pp = kind === 'draft' ? projOfDraft(id) : projOfTask(id); return act('ghLinks', null, { kind, id }, pp && pp.repo); }
@@ -201,8 +208,9 @@
     const dc = T.closest('[data-draft]');
     if (dc) { const pp = projOfDraft(dc.dataset.draft); if (pp) selProject = pp.repo; selDraft = dc.dataset.draft; const d = draft(selDraft); if (d && d.st === 'draft') return editDraft(d); view = 'draft'; return render(); }
     const pc = T.closest('[data-nav-to]'); if (pc) { selProject = pc.dataset.project; view = pc.dataset.navTo; selTask = null; return render(); }
+    if (T.closest('[data-task-back]')) { view = TASK_FROM.includes(taskFrom) ? taskFrom : 'flow'; document.getElementById('main').__force = true; return render(); }
     const tk = T.closest('[data-task]');
-    if (tk) { const pp = projOfTask(tk.dataset.task); if (pp) selProject = pp.repo; selTask = tk.dataset.task; if (!['flow', 'merge', 'prev', 'overview', 'board'].includes(view)) view = 'flow'; const t = task(selTask); if (t && t.st === 'you' && dtab === 'summary') dtab = 'summary'; document.getElementById('detail').__force = true; return render(); }
+    if (tk) { if (view === 'task' && tk.dataset.task === selTask && T.closest('#main')) return; openTask(tk.dataset.task, { tab: selTask === tk.dataset.task ? undefined : 'summary' }); return render(); }
     // il progetto (non una sua task) porta alla vista del progetto, senza task aperta
     const pr = T.closest('[data-project]'); if (pr) { selProject = pr.dataset.project; view = 'overview'; selTask = null; document.getElementById('main').__force = true; return render(); }
   });

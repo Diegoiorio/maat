@@ -16,8 +16,9 @@ const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { re
 test('tempo scaduto: si ferma tutto l\'albero dei processi e la corsa finisce subito', { skip: !POSIX, timeout: 60000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-rc-'));
   const pidFile = path.join(dir, 'pid');
-  // un processo nipote che vive 30 s e tiene aperta l'uscita: sh resta il suo padre perché dopo c'è un altro comando
-  const cmd = `node -e "require('fs').writeFileSync('pid', String(process.pid)); setTimeout(() => {}, 30000)"; echo dopo`;
+  // un processo nipote che vive 30 s e tiene aperta l'uscita: sh resta il suo padre perché dopo c'è un altro comando.
+  // sleep e non node: sotto carico node impiegava più del tempo concesso a partire e il pid non c'era ancora
+  const cmd = `sleep 30 & echo $! > pid; wait $!; echo dopo`;
   const t0 = Date.now();
   const r = await S.runCommand(dir, cmd, { timeoutMs: 1500 });
   const ms = Date.now() - t0;

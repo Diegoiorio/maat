@@ -90,8 +90,7 @@
     if (at) rpWant[id] = at; else delete rpWant[id];
     delete rpMiss[id];
     if (project) selProject = project;
-    selTask = id; dtab = 'timeline';
-    if (!['flow', 'merge', 'prev', 'overview'].includes(view)) view = 'flow';
+    openTask(id, { tab: 'timeline', project });
     document.getElementById('main').__force = true;
     rpRedraw();
   }
@@ -245,7 +244,7 @@
     }
     const open = t.st !== 'merged' && t.worktree;
     const acts = s.point && open ? `<div class="rp-acts">${s.after ? `<button class="btn small" data-rpx="diff" data-id="${esc(t.id)}"${tipAttr(L('Prima ↔ dopo il turno'), L('I file cambiati in questo turno, nella vista confronto: dal punto di questo turno a quello del turno dopo.'))}>⇄ ${L('Prima ↔ dopo')}</button>` : ''}<button class="btn small" data-rpx="now" data-id="${esc(t.id)}"${tipAttr(L('Prima del turno ↔ adesso'), L('Tutto quello che è cambiato da prima di questo turno a oggi.'))}>⇥ ${L('↔ adesso')}</button><button class="btn small" data-act="cpRestore" data-id="${esc(t.id)}" data-arg="${s.point.n}"${tipAttr(L('Torna a questo punto'), L('Riporta i file della task come erano prima di questo turno, dopo una conferma. Prima salva un punto dello stato attuale, così puoi tornare indietro. Ramo e commit non cambiano.'))}>⟲ ${L('Torna a questo punto')}</button></div>` : '';
-    const why = s.point ? '' : `<div class="rp-why">⚠ ${esc(s.note || L('Nessun punto di ripristino per questo turno.'))}</div>`;
+    const why = s.point ? (s.uncertain && s.note ? `<div class="rp-why">⚠ ${esc(s.note)}</div>` : '') : `<div class="rp-why">⚠ ${esc(s.note || L('Nessun punto di ripristino per questo turno.'))}</div>`;
     const card = `<div class="rp-card" aria-live="polite"><div class="rp-meta">${meta}</div><div class="rp-req"><span class="c-amber">↪</span>${x.prompt ? esc(x.prompt) : `<span class="faint">${L('Inizio della sessione non letto')}</span>`}</div>${x.say ? `<div class="rp-say">❝ ${esc(rpClip(x.say, 300))}</div>` : ''}${why}${files}${acts}</div>`;
     const miss = rpMiss[t.id] ? `<div class="rp-miss">${L('Il turno cercato ({0}) non è fra quelli della cronologia: è in una sessione precedente o più vecchio degli ultimi turni letti.', esc(rpDay(rpMiss[t.id])))} <button class="btn small" data-rpx="miss" data-id="${esc(t.id)}">${L('Ho capito')}</button></div>` : '';
     const legend = `<div class="rp-legend"><span><i style="background:var(--blue)"></i>${L('file cambiati (altezza)')}</span><span><i style="background:var(--green)"></i>${L('test verdi')}</span><span><i style="background:var(--red)"></i>${L('test rossi')}</span><span><i style="background:var(--amber)"></i>${L('errori')}</span><span><i style="background:repeating-linear-gradient(135deg,var(--faint) 0 2px,transparent 2px 4px)"></i>${L('senza punto di ripristino')}</span></div>`;

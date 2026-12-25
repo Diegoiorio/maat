@@ -6,6 +6,7 @@ const G = require('./git');
 const S = require('./studio');
 const SS = require('./sessions');
 const CX = require('./codex');
+const FX = require('./fix');
 const { L } = require('../media/i18n');
 const L_ = L; // dove una variabile locale si chiama L (la sessione dal vivo)
 
@@ -171,8 +172,11 @@ async function ensureExcluded(repo) {
 // ---------- stato scritto da /maat:change ----------
 function readStatus(worktree) {
   try {
-    const j = JSON.parse(fs.readFileSync(path.join(worktree, '.maat', 'status.json'), 'utf8'));
-    return j && typeof j === 'object' ? j : null;
+    const f = path.join(worktree, '.maat', 'status.json');
+    const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (!j || typeof j !== 'object') return null;
+    try { Object.defineProperty(j, 'mtime', { value: fs.statSync(f).mtimeMs, enumerable: false }); } catch { /* senza ora */ }
+    return j;
   } catch { return null; }
 }
 
@@ -212,9 +216,11 @@ function stateText(t) {
   if (t.st === 'block' && t.startError) return L('Non è partita: {0}', t.startError);
   if (t.st === 'block') return L('Aspetta che sia unita «{0}»', t.waitingForTitle);
   if (t.st === 'done') return L('Fatta · pronta da unire');
-  if (t.st === 'stop' && !t.alive && !(s.state === 'stopped')) return L('Sessione di Claude chiusa');
+  if (t.aliveElsewhere && (t.st === 'run' || t.st === 'you')) return t.st === 'you' ? L('Aspetta la tua risposta in un\'altra finestra di VS Code') : L('Al lavoro in un\'altra finestra di VS Code');
+  const eng = x => (t.engine === 'codex' ? String(x).replace(/\bClaude\b(?! Code)/g, 'Codex') : x); // il nome del motore della task
+  if (t.st === 'stop' && !t.alive && !(s.state === 'stopped')) return eng(L('Sessione di Claude chiusa'));
   if (s.note) return L(s.note); // le note scritte in italiano (agganci, pannello) nella lingua di adesso; le altre restano
-  return { run: L('Claude sta lavorando'), you: L('Aspetta la tua risposta'), stop: L('Ferma') }[t.st] || '';
+  return { run: eng(L('Claude sta lavorando')), you: L('Aspetta la tua risposta'), stop: L('Ferma') }[t.st] || '';
 }
 
 // ---------- la sessione di Claude dal suo trascritto ----------
@@ -224,16 +230,35 @@ function codexLive(wt) { try { return CX.read(wt, { store: CX.taskStore(wt) }); 
 // Scritti dagli agganci di Claude Code nella cartella della task (fuori da git): la sessione all'avvio (con il percorso
 // del trascritto) e l'ultima attività (ora e strumento). Non dipendono dal formato interno del trascritto.
 function hookInfo(wt) {
-  if (!wt) return { session: null, activity: null };
+  if (!wt) return { session: null, activity: null, ask: null, askDone: null };
   const rd = f => { try { return JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', f), 'utf8')); } catch { return null; } };
-  return { session: rd('session.json'), activity: rd('activity.json') };
+  // ask.json: l'evento Notification di Claude Code (una richiesta nel terminale); l'ora è quella del file.
+  // ask-done.json: l'ora in cui hai risposto dal pannello, così il riquadro sparisce subito.
+  let ask = null;
+  try { const f = path.join(wt, '.maat', 'studio', 'ask.json'), j = JSON.parse(fs.readFileSync(f, 'utf8')); ask = { at: fs.statSync(f).mtimeMs, message: String(j.message || '').slice(0, 300), type: String(j.notification_type || '').slice(0, 40) }; } catch { /* nessuna richiesta */ }
+  const done = rd('ask-done.json');
+  return { session: rd('session.json'), activity: rd('activity.json'), ask, askDone: done && Number(done.at) || null };
 }
 
 const IDLE_MS = 6 * 60 * 1000;
+// agenti delegati (lavorano a lungo senza scrivere nel trascritto principale) e ragionamenti lunghi (l'ultima riga è un
+// esito: tocca al modello, che scrive solo a blocco finito): soglie più larghe prima del rosso
+const AGENT_IDLE_MS = 45 * 60 * 1000, THINK_IDLE_MS = 30 * 60 * 1000;
+const NOTSENT_MS = 20000, ENDED_MS = 4000, STALE_NOTE_MS = 30000, RUN_IDLE_MS = 20 * 60 * 1000, DOING_MS = 20000, ASK_HINT_MS = 20000, ASK_SENT_MS = 15000;
 // Cosa sta facendo adesso (se Claude non l'ha scritto nello stato) e se la sessione sembra ferma.
 function liveExtras(t) {
   const L = t.live, act = t.activity;
   t.idleMin = 0;
+  // modalità nativa (Claude Code o Codex): «tocca a te» l'ha scritto l'ultimo fine turno, ma il trascritto dice che
+  // l'agente ha ripreso da solo (ha ricevuto l'avviso di fine di un comando in background, o hai scritto direttamente
+  // nel terminale, dove non c'è un aggancio che lo segna), oppure ha chiuso il turno solo per aspettare un comando in
+  // background. Allora lavora: niente giallo, niente notifica «aspetta te».
+  const stAt0 = (t.status && t.status.mtime) || 0;
+  if (t.st === 'you' && t.alive && t.mode === 'free' && L && L.format !== 'unknown') {
+    const resumed = !L.endTurn && L.lastAt && stAt0 && L.lastAt > stAt0 + 2000;
+    const bgOnly = L.endTurn && Array.isArray(L.bg) && L.bg.length > 0;
+    if (resumed || bgOnly) { t.st = 'run'; t.phase = (t.phase || []).map(x => (x === 'you' ? 'run' : x)); t.resumedLive = true; }
+  }
   // l'ultima attività: la più recente fra trascritto e aggancio (se il trascritto non si legge, basta l'aggancio)
   const lastAt = Math.max((L && L.lastAt) || 0, (act && act.at) || 0) || null;
   t.lastAt = lastAt;
@@ -241,11 +266,132 @@ function liveExtras(t) {
     const lastAct = [...L.feed].reverse().find(x => x.kind !== 'say' && x.kind !== 'you');
     // il trascritto vale solo se il formato si capisce e non è più vecchio dell'ultimo aggancio
     const fresh = L.format !== 'unknown' && !(act && act.at > (L.lastAt || 0));
-    if (!t.now && t.st === 'run' && lastAct && fresh) t.now = `${lastAct.verb}${lastAct.text ? ' ' + lastAct.text : ''}`;
+    // la frase dello stato è vecchia (l'agente non l'ha aggiornata, per esempio «Aspetto la risposta…» dopo che hai
+    // risposto) e il trascritto dice che lavora: si mostra quello che fa davvero
+    const stAt = (t.status && t.status.mtime) || 0;
+    const stale = t.now && t.st === 'run' && lastAct && fresh && stAt && L.lastAt - stAt > STALE_NOTE_MS;
+    if ((!t.now || stale) && t.st === 'run' && lastAct && fresh) t.now = `${lastAct.verb}${lastAct.text ? ' ' + lastAct.text : ''}`;
     if (!t.todo.length && L.todos && L.todos.length) t.todo = L.todos.map(x => ({ text: x.text, done: x.done }));
   }
   if (!t.now && t.st === 'run' && act && act.tool && Date.now() - act.at < IDLE_MS) t.now = L_('Sta usando {0}', act.tool);
-  if (t.st === 'run' && t.alive && lastAt && Date.now() - lastAt > IDLE_MS) t.idleMin = Math.round((Date.now() - lastAt) / 60000);
+  // un comando partito e non ancora finito (i test, una build): Claude lavora, anche se il trascritto tace. Si dice da
+  // quanto, e non si segnala «ferma» finché non passa un limite più largo
+  // un agente delegato lavora con i suoi strumenti (che aggiornano l'attività): resta «in corso» finché non consegna
+  const agentOpen = !!(L && (L.openAgents > 0 || (L.running && L.running.kind === 'agent')));
+  const run = L && L.running && L.running.at && (agentOpen || !(act && act.at > L.running.at + 1000)) ? L.running : null;
+  if (run && t.st === 'run') {
+    const min = Math.floor((Date.now() - run.at) / 60000), what = `${run.verb}${run.text ? ' ' + run.text : ''}`;
+    t.now = agentOpen && L.openAgents > 1 ? L_('{0} agenti delegati al lavoro (da {1} min)', L.openAgents, min) : min >= 1 ? L_('{0} — in corso da {1} min', what, min) : what;
+    t.running = { at: run.at };
+  }
+  // cosa sta facendo, per l'icona animata del pannello (media/panel/core.js actIcon): lo strumento in corso, l'ultimo
+  // usato da poco, altrimenti «ragiona»; «wait» quando tocca a te
+  const recent = L && Array.isArray(L.feed) ? [...L.feed].reverse().find(x => x.kind !== 'say' && x.kind !== 'you') : null;
+  t.doing = t.st !== 'run' || !t.alive ? null : run ? (run.kind || 'run') : recent && recent.at && Date.now() - recent.at < DOING_MS ? recent.kind : 'think';
+  // tocca al modello (l'ultima riga è un esito o un tuo messaggio) e non c'è uno strumento aperto: ragiona, scrive una
+  // risposta o un file lungo, compatta la conversazione. Il trascritto tace finché il blocco non è finito: si dice in
+  // ambra da quanto, e il rosso arriva solo dopo THINK_IDLE_MS
+  const thinking = !run && !!(L && L.modelTurn);
+  const limit = agentOpen && run ? AGENT_IDLE_MS : run ? RUN_IDLE_MS : thinking ? THINK_IDLE_MS : IDLE_MS;
+  t.thinkMin = 0;
+  if (t.st === 'run' && t.alive && lastAt) {
+    const idle = Date.now() - lastAt;
+    if (idle > limit) t.idleMin = Math.round(idle / 60000);
+    else if (thinking && idle > IDLE_MS) { t.thinkMin = Math.round(idle / 60000); t.now = L_('Ragiona o scrive una risposta lunga da {0} min (succede con i compiti grandi): niente da fare, il terminale mostra che lavora', t.thinkMin); t.doing = 'think'; }
+  }
+  // Claude fermo per un motivo che si sa dire (il pannello mostra il motivo e il pulsante per uscirne, non il caricamento):
+  // - notSent: le risposte sono partite dal pannello (status.answered) ma dopo Claude non ha scritto niente → riga ferma;
+  // - waitsYou: il turno è finito (trascritto: end_turn) senza che lo stato dica «aspetto te» → ha scritto nel terminale.
+  const answered = Number((t.status || {}).answered) || 0, now = Date.now();
+  // turno finito ma con comandi o agenti in background ancora in corso (la suite completa, un revisore): Claude non
+  // aspetta te, aspetta loro, e riparte da solo quando finiscono. Lo si dice, senza «tocca a te» né «ferma?».
+  const bg = L && Array.isArray(L.bg) ? L.bg : [];
+  t.bgWait = t.st === 'run' && t.alive && L && L.endTurn && bg.length ? bg : null;
+  if (t.bgWait) {
+    const first = bg[0], min = first.at ? Math.floor((Date.now() - first.at) / 60000) : 0;
+    t.now = bg.length > 1 ? L_('Aspetta {0} comandi in background; riparte da solo quando finiscono', bg.length) : min >= 1 ? L_('Aspetta un comando in background: {0} (da {1} min); riparte da solo quando finisce', first.text, min) : L_('Aspetta un comando in background: {0}; riparte da solo quando finisce', first.text);
+    t.idleMin = 0; t.doing = first.kind || 'run';
+  }
+  t.notSent = !!(t.st === 'run' && t.alive && answered && (lastAt || 0) < answered && now - answered > NOTSENT_MS);
+  t.waitsYou = t.st === 'run' && t.alive && !t.notSent && !t.bgWait && L && L.endTurn && L.lastAt && now - L.lastAt > ENDED_MS && (!answered || L.lastAt >= answered) && !(act && act.at > L.lastAt) ? String(L.lastSay || '') : null;
+  t.ask = askOf(t, run, lastAt, now);
+  // fermo e in attesa per un motivo preciso: hai detto «No» o premuto Esc (interrupted), errore dell'API o limite d'uso;
+  // oppure l'aggancio Notification «idle_prompt» (Claude aspetta da un minuto) senza un altro motivo già detto
+  const h = t.askHook;
+  t.halt = t.st === 'run' && t.alive && !t.ask && L && L.halt && L.halt.at && (!answered || L.halt.at >= answered) && !(act && act.at > L.halt.at + 1000) ? L.halt
+    : t.st === 'run' && t.alive && !t.ask && !t.notSent && !t.bgWait && (t.waitsYou === null || t.waitsYou === undefined) && h && h.type === 'idle_prompt' && h.at >= (lastAt || 0) - 1000 && (!answered || h.at >= answered) ? { kind: 'idle', at: h.at, text: String(h.message || '') }
+    : null;
+  if (t.halt) { t.idleMin = 0; t.now = t.halt.kind === 'interrupted' ? L_('Interrotto: aspetta che tu gli dica come continuare') : t.halt.kind === 'limit' ? L_('Fermo: limite d\'uso raggiunto') : t.halt.kind === 'error' ? L_('Fermo per un errore: {0}', t.halt.text) : L_('Aspetta un tuo messaggio'); }
+  if (t.ask) t.now = t.ask.kind === 'question' ? L_('Ti fa una domanda: rispondi qui nel pannello') : t.ask.kind === 'plan' ? L_('Aspetta il tuo via sul piano') : L_('Aspetta il tuo permesso: {0}', `${t.ask.verb || ''} ${t.ask.text || ''}`.trim());
+  if (t.notSent || (t.waitsYou !== null && t.waitsYou !== undefined) || (t.st === 'you' && t.alive) || t.ask || t.halt) t.doing = 'wait';
+  // un comando aperto da un po' senza segnale di richiesta: potrebbe essere un permesso chiesto da una sessione partita
+  // prima dell'aggancio Notification. Il pannello lo dice e porta al terminale, senza premere tasti al buio.
+  t.askMaybe = !t.ask && !!run && t.st === 'run' && t.alive && now - run.at > ASK_HINT_MS;
+}
+// Le stesse letture delle task per una bozza al lavoro (il primo passo del flusso): permesso o domanda nel terminale,
+// fermo per Esc o un errore, comando o agente in background, ragionamento lungo, soglie larghe per i comandi lunghi.
+// Gli agganci delle bozze scrivono nella loro cartella di lavoro (extension.js launchDraft).
+function draftExtras(d, dir) {
+  d.view = d.st;
+  if (d.st !== 'run' || !d.alive || !d.live) return;
+  const h = hookInfo(dir);
+  const x = { st: 'run', alive: true, mode: 'draft', engine: d.engine || 'claude', todo: [], phase: [], status: d.status || {}, live: d.live, activity: h.activity, askHook: h.ask, askDone: h.askDone, now: null };
+  liveExtras(x);
+  for (const k of ['idleMin', 'thinkMin', 'now', 'doing', 'running', 'ask', 'halt', 'bgWait', 'notSent', 'waitsYou', 'askMaybe']) d[k] = x[k];
+  d.view = viewOf(x);
+}
+// La sessione di confronto delle proposte, letta come una bozza: dal trascritto che il suo aggancio SessionStart ha
+// indicato (mai «l'ultima sessione della cartella principale», dove ci sono anche le tue) e dalle sue richieste.
+function compareLiveOf(mainWt, root) {
+  let dir; try { dir = S.compareHooksDir(mainWt, root); } catch { return null; }
+  const h = hookInfo(dir), s = h.session || {};
+  const sid = /^[\w-]{8,80}$/.test(String(s.session_id || '')) ? s.session_id : null;
+  if (!sid) return null;
+  const d = { id: 'c', st: 'run', alive: true, engine: 'claude', status: {}, live: safeLive(mainWt, sid, s.transcript_path) };
+  draftExtras(d, dir);
+  return { view: d.view, ask: d.ask || null, halt: d.halt || null, idleMin: d.idleMin || 0, now: d.now || '' };
+}
+// Uno stato di visualizzazione unico, lo stesso per pannello, albero laterale, barra di stato e badge: oltre a st, dice
+// se una task «al lavoro» in realtà aspetta te (domanda, permesso, fermo, messaggio non arrivato, turno finito), se è
+// ferma da troppo (idle), se aspetta un comando in background (bg), se ragiona a lungo (think), se lavora in un'altra
+// finestra (elsewhere).
+function viewOf(t) {
+  if (t.st !== 'run') return t.st;
+  if (t.aliveElsewhere && !t.alive) return 'elsewhere';
+  if (t.ask || t.halt || t.notSent || (t.waitsYou !== null && t.waitsYou !== undefined) || t.notStarted) return 'wait';
+  if (t.idleMin) return 'idle';
+  if (t.bgWait) return 'bg';
+  if (t.thinkMin) return 'think';
+  return 'run';
+}
+// Claude Code aspetta una tua scelta nel terminale:
+// - question: lo strumento in corso è AskUserQuestion (domande a scelta), sempre in attesa finché non rispondi;
+// - plan: ExitPlanMode, il piano da approvare;
+// - perm: l'aggancio Notification è arrivato dopo l'inizio dello strumento in corso (un permesso, «Do you want to proceed?»).
+// Sparisce quando lo strumento ha un esito, quando c'è attività più recente o quando hai risposto dal pannello.
+function askOf(t, run, lastAt, now) {
+  if (!run || t.st === 'done' || !t.alive) return null;
+  const done = Number(t.askDone) || 0;
+  // risposto dal pannello: il riquadro sparisce per ASK_SENT_MS; se poi la richiesta è ancora lì, torna con l'avviso
+  // che i tasti non sono arrivati (retry) e il pulsante per il terminale
+  const seen = at => done >= at ? (now - done < ASK_SENT_MS ? null : { retry: true }) : {};
+  let o = null;
+  if (run.tool === 'AskUserQuestion' && Array.isArray(run.questions) && run.questions.length) o = { kind: 'question', at: run.at, questions: run.questions };
+  else if (run.tool === 'ExitPlanMode') o = { kind: 'plan', at: run.at, plan: run.plan || '' };
+  else if (t.engine === 'codex') {
+    // Codex scrive la richiesta di permesso elevato nella chiamata stessa (sandbox_permissions require_escalated): aspetta
+    // la tua approvazione, salvo che la politica sia «never» (nessuna domanda)
+    const pol = String((t.live && t.live.approval) || '');
+    if (run.escalated && pol !== 'never' && now - run.at > 3000) o = { kind: 'perm', at: run.at, message: run.justification || '', verb: run.verb, text: run.text, cmd: run.cmd || '', tool: run.tool || '' };
+  } else {
+    const h = t.askHook;
+    if (h && h.at && h.at >= run.at - 1000 && h.at >= (lastAt || 0) - 1000 && h.type !== 'idle_prompt' && h.type !== 'auth_success')
+      // chiesto da un agente delegato: lo strumento in corso è la delega, la richiesta vera è nel messaggio dell'aggancio
+      o = run.kind === 'agent' ? { kind: 'perm', at: h.at, message: h.message, verb: '', text: String(h.message || ''), cmd: '', tool: '' } : { kind: 'perm', at: h.at, message: h.message, verb: run.verb, text: run.text, cmd: run.cmd || '', tool: run.tool || '' };
+  }
+  if (!o) return null;
+  const s = seen(o.at);
+  return s ? { ...o, ...s } : null;
 }
 
 // ---------- file in comune ----------
@@ -307,9 +453,14 @@ async function snapshotCommit(t) {
 }
 
 async function simulate(repo, base, ordered) {
-  let cur = await G.revParse(repo, base);
+  // un punto di arrivo per ramo: le task che si uniscono nello stesso ramo si simulano in fila
+  const heads = new Map();
   const results = {};
   for (const t of ordered) {
+    const b = t.base || base;
+    if (!heads.has(b)) heads.set(b, await G.revParse(repo, b).catch(() => null));
+    let cur = heads.get(b);
+    if (!cur) { results[t.id] = { kind: 'err', text: L('Il ramo «{0}» non esiste più', b) }; continue; }
     if (t.st === 'block') { results[t.id] = { kind: 'wait', text: L('Partirà dopo «{0}»', t.waitingForTitle) }; continue; }
     if (!t.files.some(f => !f.planned)) { results[t.id] = { kind: 'none', text: L('Ancora nessuna modifica') }; continue; }
     try {
@@ -317,6 +468,7 @@ async function simulate(repo, base, ordered) {
       const sim = await G.simulateMerge(repo, cur, snap);
       if (sim.clean) {
         cur = await G.tempCommit(repo, sim.tree, [cur, snap]);
+        heads.set(b, cur);
         results[t.id] = { kind: 'ok', text: t.st === 'done' ? L('Unione pulita') : L('Per ora unione pulita') };
       } else {
         results[t.id] = { kind: 'ko', text: L('Conflitto'), files: sim.conflicts };
@@ -420,25 +572,39 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   const settings = await S.loadSettings(repo);
   const suites = S.testSuites(settings, S.detectTestCommand(mainWt));
   const prevTask = id => prev && prev.tasks ? prev.tasks.find(x => x.id === id) : null;
-  const tasks = [];
+  const tasks = [], lost = [];
+  // il ramo di ogni task: quello da cui è partita (r.base), o quello della task d'origine, o il ramo principale
+  const locals = new Set((await G.out(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).catch(() => '')).split(/\r?\n/).filter(Boolean));
+  const baseOf = (r, seen = new Set()) => {
+    if (r.base && locals.has(r.base)) return r.base;
+    if (r.startedFrom && !seen.has(r.id)) { seen.add(r.id); const f = reg.tasks.find(x => x.id === r.startedFrom); if (f) return baseOf(f, seen); }
+    return base;
+  };
   for (const r of reg.tasks) {
+    const tbase = r.merged && r.mergedInto ? r.mergedInto : baseOf(r);
     const wt = r.worktree && byPath.get(path.normalize(r.worktree).toLowerCase());
     const status = wt ? readStatus(r.worktree) : null;
     // Task della 0.1 senza elenco: valgono come già presenti i registri tracciati da git nel ramo principale.
-    const skip = wt ? (r.preRecords || (await G.out(r.worktree, ['ls-tree', '--name-only', base, '.maat/']).catch(() => '')).split(/\r?\n/).map(x => x.replace(/^\.maat\//, '')).filter(Boolean)) : [];
-    const record = wt && r.created ? findRecord(r.worktree, r.created, skip) : null;
+    const skip = wt ? (r.preRecords || (await G.out(r.worktree, ['ls-tree', '--name-only', tbase, '.maat/']).catch(() => '')).split(/\r?\n/).map(x => x.replace(/^\.maat\//, '')).filter(Boolean)) : [];
+    // riaperta dopo «Fatta» (extension.js backToWork): conta solo un registro scritto dopo
+    const record = wt && r.created ? findRecord(r.worktree, Math.max(r.created, Number((status || {}).reopened) || 0), skip) : null;
     const waitingFor = r.waitingFor && (r.startError || reg.tasks.find(x => x.id === r.waitingFor && !x.merged)) ? r.waitingFor : null;
-    if (!wt && !r.merged && !waitingFor) continue; // worktree rimosso a mano: la task sparisce
-    const d = derivePhases({ status, record, alive: alive.has(r.id), waitingFor, merged: r.merged });
+    // cartella cancellata a mano (git l'ha già potata, o la elenca ancora ma non c'è): non una task «viva» con un
+    // «Riprendi» che fallirebbe, ma una voce con le sue uscite (pannello: lostBox)
+    if (!r.merged && !waitingFor && (!wt || !fs.existsSync(r.worktree))) { lost.push({ id: r.id, title: r.title || r.id, branch: r.branch, worktree: r.worktree, hasBranch: !!(r.branch && locals.has(r.branch)) }); continue; }
+    // l'agente lavora in un'altra finestra di VS Code (il suo segno, di un processo vivo): non è «chiusa», e «Riprendi»
+    // da qui aprirebbe una seconda sessione sulla stessa cartella
+    const elsewhere = !!(wt && !r.merged && !alive.has(r.id) && await require('./checkpoints').agentElsewhere(r.worktree, r.id));
+    const d = derivePhases({ status, record, alive: alive.has(r.id) || elsewhere, waitingFor, merged: r.merged });
     let files = [];
     if (wt) {
-      try { files = (await G.changedFiles(r.worktree, base)).map(f => ({ ...f, planned: false })); } catch { files = []; }
+      try { files = (await G.changedFiles(r.worktree, tbase)).map(f => ({ ...f, planned: false })); } catch { files = []; }
     }
     const pt = prevTask(r.id);
     let stats = null, commits = [];
     if (wt && (deep || !pt || pt.filesKey !== files.map(f => f.status + f.file).join('|'))) {
-      try { stats = await G.lineStats(r.worktree, base, files.filter(f => f.uncommitted && f.status === 'A').map(f => f.file)); } catch { stats = null; }
-      try { commits = await G.commits(r.worktree, base); } catch { commits = []; }
+      try { stats = await G.lineStats(r.worktree, tbase, files.filter(f => f.uncommitted && f.status === 'A').map(f => f.file)); } catch { stats = null; }
+      try { commits = await G.commits(r.worktree, tbase); } catch { commits = []; }
     } else if (pt) {
       stats = new Map(pt.files.filter(f => !f.planned).map(f => [f.file, { add: f.add, del: f.del }]));
       commits = pt.commits || [];
@@ -455,8 +621,8 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     const t = {
       id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, sessionTracked: !!r.sessionTracked, mode: r.mode, depth: r.depth || null,
       hasSpec: !!r.hasSpec, altOf: r.altOf || null, pair: !!r.pair, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, issue: r.issue || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
-      base, status, record, alive: alive.has(r.id), waitingFor, files, filesKey, commits, spec,
-      behind: wt && !r.merged ? await G.behindCount(r.worktree, base).catch(() => 0) : 0, // «Aggiorna dal main» (lib/update-base.js)
+      base: tbase, status, record, alive: alive.has(r.id), aliveElsewhere: elsewhere, waitingFor, files, filesKey, commits, spec,
+      behind: wt && !r.merged ? await G.behindCount(r.worktree, tbase).catch(() => 0) : 0, // «Aggiorna dal main» (lib/update-base.js)
       lastUpdate: r.lastUpdate || null,
       preview: s.preview || r.preview || null, delicate: s.delicate || null,
       now: typeof s.now === 'string' ? s.now : null,
@@ -465,7 +631,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       summary: typeof s.summary === 'string' ? s.summary : null,
       questions: S.questionsOf(status),
       testRuns: await S.testRuns(repo, r.id),
-      ...(() => { const h = wt && !r.merged ? hookInfo(r.worktree) : { session: null, activity: null }; return { activity: h.activity, sessionId: r.sessionId || (wt && !r.merged && h.session && /^[\w-]{8,80}$/.test(String(h.session.session_id || '')) ? h.session.session_id : null), live: wt && !r.merged ? safeLive(r.worktree, r.sessionId || null, h.session && h.session.transcript_path) : null }; })(),
+      ...(() => { const h = wt && !r.merged ? hookInfo(r.worktree) : { session: null, activity: null }; return { activity: h.activity, askHook: h.ask || null, askDone: h.askDone || null, sessionId: r.sessionId || (wt && !r.merged && h.session && /^[\w-]{8,80}$/.test(String(h.session.session_id || '')) ? h.session.session_id : null), live: wt && !r.merged ? safeLive(r.worktree, r.sessionId || null, h.session && h.session.transcript_path) : null }; })(),
       ...(() => { if (r.engine !== 'codex' || !wt || r.merged) return {}; const lv = codexLive(r.worktree); return { live: lv, sessionId: lv && lv.id ? lv.id : null }; })(),
       ...d,
     };
@@ -473,6 +639,8 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     const frozen = !!r.merged || !wt;
     const sv = await taskTestState(r.worktree, suites, t.testRuns, frozen);
     t.testState = sv.state; t.lastTest = sv.last; t.suites = sv.suites;
+    // i nomi dei test falliti, per dirli nel riquadro della task (non solo «rossi»)
+    if (t.lastTest && !t.lastTest.ok && !t.lastTest.failedNames) t.lastTest = { ...t.lastTest, failedNames: FX.failedTestNames(t.lastTest.tail) };
     liveExtras(t);
     t.recordText = null;
     if (record) { try { t.recordText = fs.readFileSync(record, 'utf8').slice(0, 30000); } catch { /* sparito */ } }
@@ -483,8 +651,13 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     t.state = stateText(t);
     t.percent = percent(t);
     t.progress = progressOf(t);
+    t.view = viewOf(t);
     t.events = events.filter(e => e.task === r.id).slice(-60);
     t.phaseTimes = phaseTimes(t.events);
+    // il giro «test rossi → correzione nella stessa task → test» (extension.js fixInTask): quante volte è tornata al codice
+    t.fixRounds = t.events.filter(e => e.type === 'fix').length;
+    // test finali saltati per scelta (pulsante «Salta i test»): il Flusso prende la via diretta verso l'unione
+    t.testSkip = !!(wt && !r.merged && fs.existsSync(path.join(r.worktree, '.maat', 'studio', 'skip-tests.json')));
     t.doneAt = doneAt(t);
     t.outOfPlan = outOfPlan(files, s.files);
     t.adds = files.reduce((n, f) => n + (f.add || 0), 0);
@@ -505,10 +678,12 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       note: typeof s.note === 'string' ? s.note : null,
       events: events.filter(e => e.draft === dr.id).slice(-40),
       // Solo con l'id: nella cartella principale ci sono anche le sessioni dell'utente.
-      live: dr.sessionId && ds.st !== 'task' ? safeLive(mainWt, dr.sessionId)
+      // (il motore prima dell'id: anche le bozze di Codex hanno un sessionId, che non è un trascritto di Claude)
+      live: dr.engine !== 'codex' && dr.sessionId && ds.st !== 'task' ? safeLive(mainWt, dr.sessionId)
         // Codex: la sessione della cartella principale che nomina il brief della bozza
         : dr.engine === 'codex' && ds.st !== 'task' ? (() => { try { return CX.read(mainWt, { contains: `drafts/${dr.id}/brief.md`, store: path.join(S.draftWorkDir(mainWt, dr.id), 'codex-session.json') }); } catch { return null; } })() : null,
     });
+    draftExtras(drafts[drafts.length - 1], ds.dir);
   }
   // Proposte della stessa richiesta: ognuna conosce le altre (anche quelle unite).
   const compares = new Map();
@@ -517,6 +692,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     if (!compares.has(root)) compares.set(root, tasks.some(x => x !== t && (x.altOf || x.id) === root) ? S.readCompare(mainWt, root) : null);
     t.compare = compares.get(root);
     t.comparing = alive.has('c:' + root);
+    t.compareLive = t.comparing ? compareLiveOf(mainWt, root) : null;
     const sib = tasks.filter(x => x !== t && (x.altOf || x.id) === root);
     t.alts = sib.map(x => x.id);
     const won = sib.find(x => x.st === 'merged');
@@ -533,13 +709,30 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   const sim = simulateMerges ? await simulate(repo, base, ordered) : {};
   // il comando «principale» (il primo che decide), per chi controlla solo se i test ci sono
   const testCommand = (S.requiredSuites(suites)[0] || suites.find(x => x.enabled) || {}).command || null;
-  const combined = await combinedOf(repo, base, ordered, S.requiredSuites(suites));
+  const combined = await combinedOf(repo, base, ordered.filter(t => (t.base || base) === base), S.requiredSuites(suites)); // la prova insieme: le task che vanno nel ramo principale
   const sync = await G.syncState(mainWt).catch(() => null);
+  // Pubblicazione dopo l'unione: i comandi scelti dall'utente per DEV e produzione (impostazioni del progetto) e
+  // l'ultima pubblicazione di ciascuno (deploy.json: commit, ora, esito). Una task unita è «in DEV» se il suo commit
+  // d'unione è nella storia del commit pubblicato.
+  const dset = settings.deploy && typeof settings.deploy === 'object' ? settings.deploy : {};
+  const deploy = { dev: typeof dset.dev === 'string' ? dset.dev : '', prod: typeof dset.prod === 'string' ? dset.prod : '' };
+  const dj = S.readJson(path.join(await S.home(repo), 'deploy.json'), {}) || {};
+  const pick = d => (d && typeof d === 'object' && typeof d.commit === 'string' ? { commit: d.commit, at: Number(d.at) || 0, ok: !!d.ok, code: d.code == null ? null : d.code, ms: Number(d.ms) || 0, command: String(d.command || ''), tail: String(d.tail || '').slice(-1500), timedOut: !!d.timedOut } : null);
+  const deployed = { dev: pick(dj.dev), prod: pick(dj.prod), hidden: Array.isArray(dj.hidden) ? dj.hidden.map(String) : [] };
+  const has = async (c, d) => !!(d && d.ok && c) && (await G.git(mainWt, ['merge-base', '--is-ancestor', c, d.commit], { allowFail: true }).catch(() => ({ code: 1 }))).code === 0;
+  for (const t of tasks) {
+    if (t.st !== 'merged' || !t.mergeCommit || Date.now() - (t.mergedAt || 0) > 14 * 86400000) continue;
+    t.inDev = await has(t.mergeCommit, deployed.dev);
+    t.inProd = await has(t.mergeCommit, deployed.prod);
+  }
+  if (sync) { const ab = await G.aheadOfBase(mainWt, base).catch(() => null); if (ab) { sync.baseAhead = ab.ahead; sync.chosenBase = !!(await G.chosenBase(repo).catch(() => null));
+    // il ramo scelto per il progetto non c'è più (cancellato, rinominato): prima si ripiegava su main in silenzio
+    const want = String(settings.baseBranch || '').trim(); if (want && !sync.chosenBase) sync.baseMissing = want; } }
   if (sync && sync.remote) sync.github = !!(await require('./issues').remoteRepo(mainWt, sync.remote).catch(() => null)); // pulsante «Issue»
   return {
-    repo, name: path.basename(repo), base, tasks, drafts, links, order: ordered.map(t => t.id), sim,
+    repo, name: path.basename(repo), base, tasks, lost, drafts, links, order: ordered.map(t => t.id), sim,
     percent: projectPercent(tasks), events: events.slice(-120), testCommand, testCommandAuto: !settings.testCommand && !(Array.isArray(settings.testSuites) && settings.testSuites.length), testSuites: suites,
-    rules: typeof settings.rules === 'string' ? settings.rules : '', sync, combined,
+    rules: typeof settings.rules === 'string' ? settings.rules : '', sync, combined, deploy, deployed,
     // regole proposte dai file del progetto (lib/rules-detect.js), solo finché il progetto non ne ha
     rulesSuggested: typeof settings.rules === 'string' && settings.rules ? '' : require('./rules-detect').suggestCached(mainWt).join('\n'),
   };
@@ -617,6 +810,7 @@ function predictOverlap(request, tasks) {
 }
 
 module.exports = {
+  viewOf, _liveExtras: liveExtras, _draftExtras: draftExtras,
   STEPS, loadRegistry, saveRegistry, takeDamaged, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder, skipWaiting,
   simulate, snapshotCommit, collectProject, taskTestState, suitesNow, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, doneAt, outOfPlan,
 };

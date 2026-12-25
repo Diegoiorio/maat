@@ -202,8 +202,8 @@ async function markAgent(wt, taskId, open, { turn = false } = {}) {
   if (!validId(taskId) || !wt) return;
   try {
     const dir = await agentDir(wt), f = path.join(dir, `${taskId}.${process.pid}.json`);
-    if (open) { fs.mkdirSync(dir, { recursive: true }); const tmp = `${f}.tmp`; fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, at: Date.now(), ...(turn ? { turn: true } : {}) })); fs.renameSync(tmp, f); }
-    else { try { fs.unlinkSync(f); } catch { /* già tolto */ } }
+    if (open) S.writeMeta(f, JSON.stringify({ pid: process.pid, at: Date.now(), ...(turn ? { turn: true } : {}) }));
+    else S.removeMeta(f);
   } catch { /* senza segno: il ritorno a un punto si basa sul resto */ }
 }
 
@@ -256,4 +256,6 @@ function agentWorking(t, termAlive) {
   return termAlive && t.st === 'run' && !t.idleMin ? L('«{0}» sta lavorando adesso: aspetta che finisca il turno (o fermalo), poi riprova.', t.title) : null;
 }
 
-module.exports = { MAX, NS, list, create, listWithChanges, restore, removeAll, agentWorking, sessionWorking, markAgent, parseBody, midway };
+// L'agente della task è aperto in un'altra finestra di VS Code (un segno di un altro processo, ancora vivo).
+async function agentElsewhere(wt, taskId) { return (await agentMarks(wt, taskId).catch(() => [])).some(j => j.pid !== process.pid); }
+module.exports = { MAX, NS, list, create, listWithChanges, restore, removeAll, agentWorking, sessionWorking, markAgent, parseBody, midway, agentElsewhere };

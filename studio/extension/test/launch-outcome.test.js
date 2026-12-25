@@ -188,3 +188,22 @@ test('primo avvio annullato: nessuna sessione fantasma, nessun «Avviata», «Ri
     } finally { CP.create = realCreate; }
   });
 });
+
+test('risposte sotto lucchetto: con il lucchetto preso da un\'altra finestra si aspetta; poi si scrive e il lucchetto sparisce', () => {
+  const os = require('os');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-ans-')));
+  const answersPath = path.join(dir, 'answers.md'), statusPath = path.join(dir, 'status.json');
+  fs.writeFileSync(statusPath, JSON.stringify({ step: 'q', state: 'waiting', questions: [{ id: 'a' }] }));
+  // un lucchetto vivo di un altro processo (scade per età dopo 15 s): l'attesa massima è 4 s, poi un errore chiaro
+  fs.mkdirSync(answersPath + '.lock'); fs.writeFileSync(path.join(answersPath + '.lock', 'owner.json'), JSON.stringify({ pid: process.pid, token: 'altra', at: Date.now() }));
+  const t0 = Date.now();
+  assert.throws(() => S.writeAnswers({ answersPath, statusPath, cwd: dir, md: 'x' }));
+  assert.ok(Date.now() - t0 >= 3500, 'ha aspettato');
+  assert.ok(!fs.existsSync(answersPath), 'niente scritto senza lucchetto');
+  fs.rmSync(answersPath + '.lock', { recursive: true });
+  const raw = fs.readFileSync(statusPath, 'utf8');
+  S.writeAnswers({ answersPath, statusPath, cwd: dir, md: '# r', mark: false });
+  assert.strictEqual(S.markAnswered(statusPath, raw, answersPath), true);
+  assert.strictEqual(JSON.parse(fs.readFileSync(statusPath, 'utf8')).state, 'running');
+  assert.ok(!fs.existsSync(answersPath + '.lock'), 'lucchetto tolto');
+});

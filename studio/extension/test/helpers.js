@@ -7,6 +7,20 @@ const os = require('os');
 function fakeVscode(repo, answers) {
   // Una cartella di Claude Code finta, con Maat installato per l'utente: i test non leggono quella vera.
   // Chi vuole provare l'assenza di Maat imposta MAAT_STUDIO_CLAUDE_HOME prima di chiamare fakeVscode.
+  // Claude Code vero, partito con «--session-id X», scrive il trascritto X.jsonl: il finto fa lo stesso (vuoto), così
+  // «Riprendi» trova la conversazione come nella realtà (extension.js claudeSessionGone).
+  const startedSession = o => {
+    try {
+      const a = (o && o.shellArgs) || [], i = a.indexOf('--session-id');
+      if (i < 0 || !o.cwd) return;
+      const SE = require('../lib/sessions'), root = SE.projectsRoot();
+      if (!root || !require('fs').existsSync(root)) return;
+      const d = require('path').join(root, SE.encodeCwd(String(o.cwd.fsPath || o.cwd)));
+      require('fs').mkdirSync(d, { recursive: true });
+      const f = require('path').join(d, `${a[i + 1]}.jsonl`);
+      if (!require('fs').existsSync(f)) require('fs').writeFileSync(f, '');
+    } catch { /* solo per i test */ }
+  };
   if (!process.env.MAAT_STUDIO_CLAUDE_HOME) {
     const h = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-claude-')));
     fs.mkdirSync(path.join(h, 'plugins'));
@@ -15,6 +29,7 @@ function fakeVscode(repo, answers) {
   }
   // la finestrella del microfono non apre il Chrome vero: chi la prova imposta il suo browser finto
   if (process.env.MAAT_STUDIO_BROWSER === undefined) process.env.MAAT_STUDIO_BROWSER = '';
+  if (process.env.MAAT_STUDIO_ENTER_MS === undefined) process.env.MAAT_STUDIO_ENTER_MS = '5'; // l'Invio separato dal testo, senza aspettare
   const posted = [], terminals = [], executed = [], shown = [], buttons = [];
   let onMsg = null;
   const ev = () => { const fns = []; const f = fn => { fns.push(fn); return { dispose() {} }; }; f.fire = x => fns.forEach(g => g(x)); return f; };
@@ -55,7 +70,7 @@ function fakeVscode(repo, answers) {
       createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
       createTextEditorDecorationType: o => ({ options: o, dispose() {} }),
       registerTreeDataProvider: () => ({ dispose() {} }),
-      createTerminal: o => { const t = { creationOptions: o, exitStatus: undefined, sent: [], show() {}, sendText(x) { this.sent.push(x); }, dispose() { this.exitStatus = { code: 0 }; closeEv.fire(this); } }; terminals.push(t); return t; },
+      createTerminal: o => { startedSession(o); const t = { creationOptions: o, exitStatus: undefined, sent: [], keys: [], show() {}, sendText(x, run) { const prev = this.keys[this.keys.length - 1]; this.keys.push([x, run]); if (x !== '\r' || !prev || prev[0] === ' ') this.sent.push(x); }, /* l'Invio di sayLine (dopo un testo) non conta: sent resta l'elenco delle righe; quello del microfono (dopo lo Spazio) sì */ dispose() { this.exitStatus = { code: 0 }; closeEv.fire(this); } }; terminals.push(t); return t; },
       createWebviewPanel: () => ({
         webview: { cspSource: 'vscode-resource:', asWebviewUri: u => u.fsPath, postMessage: m => { posted.push(m); return Promise.resolve(true); }, onDidReceiveMessage: fn => { onMsg = fn; return { dispose() {} }; }, html: '' },
         onDidDispose: () => ({ dispose() {} }), reveal() {},

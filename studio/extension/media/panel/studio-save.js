@@ -9,7 +9,7 @@
     if (!p || !studio) return;
     // Si salva la specifica di adesso, anche se nel frattempo l'editor si chiude; una nuova ancora vuota non diventa bozza.
     const st = studio;
-    const go = () => { if (!st.id && !Q.fullText(st).trim()) return; send('saveDraft', { project: p.repo, tmp: st.tmp, draft: { id: st.id || undefined, kind: st.kind, fields: st.fields, free: st.free, depth: st.depth } }); };
+    const go = () => { if (!st.id && !Q.fullText(st).trim()) return; send('saveDraft', { project: p.repo, tmp: st.tmp, draft: { id: st.id || undefined, kind: st.kind, fields: st.fields, free: st.free, depth: st.depth }, refresh: !st.id }); }; // al primo salvataggio la bozza entra nella barra laterale
     if (immediate) go(); else saveTimer = setTimeout(go, 700);
     clearTimeout(predictTimer);
     predictTimer = setTimeout(() => send('predict', { project: p.repo, request: Q.fullText(studio) }), 400);

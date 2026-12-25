@@ -15,8 +15,11 @@
           continue;
         }
         if (t.st === 'you') out.push({ p, kind: 'question', pri: 0, title: t.title, text: t.questions.length ? `${plural(t.questions.length, L('domanda'), L('domande'))}: ${t.questions[0].text}` : L('Aspetta una tua risposta nel terminale'), task: t.id, btn: L('Rispondi'), color: 'amber' });
+        // «al lavoro» solo in apparenza: aspetta te (un permesso, una domanda nel terminale, fermo per Esc o un errore, il
+        // messaggio rimasto nel terminale, il turno finito con una domanda scritta lì)
+        else if (t.view === 'wait') out.push({ p, kind: 'question', pri: 0, title: t.title, text: byEngine(t, t.ask ? (t.now || L('Aspetta il tuo permesso')) : t.halt ? (t.now || L('Fermo: aspetta che tu gli dica come continuare')) : t.notSent ? L('Il tuo messaggio non è arrivato: è rimasto nel terminale') : t.notStarted ? L('Non è ancora partito: nel terminale chiede qualcosa') : L('Ha finito il turno e aspetta una tua risposta')), task: t.id, btn: L('Rispondi'), color: 'amber' });
         else if (t.idleMin) out.push({ p, kind: 'idle', pri: 1, title: t.title, text: L('Nessuna attività da {0} min: forse aspetta un permesso nel terminale', t.idleMin), task: t.id, btn: L('Terminale'), act: 'terminal', color: 'red' });
-        else if (t.st === 'stop') out.push({ p, kind: 'stop', pri: 2, title: t.title, text: t.alive ? L('Claude si è fermato: leggi il motivo nel terminale ({0})', t.state) : L('Sessione chiusa: il lavoro resta, «Riprendi» riparte da dove era'), task: t.id, btn: t.alive ? L('Vedi') : L('Riprendi'), act: t.alive ? 'terminal' : 'resume', color: 'red' });
+        else if (t.st === 'stop') out.push({ p, kind: 'stop', pri: 2, title: t.title, text: t.alive ? byEngine(t, L('Claude si è fermato: leggi il motivo nel terminale ({0})', t.state)) : L('Sessione chiusa: il lavoro resta, «Riprendi» riparte da dove era'), task: t.id, btn: t.alive ? L('Vedi') : L('Riprendi'), act: t.alive ? 'terminal' : 'resume', color: 'red' });
         else if (t.st === 'done') out.push({ p, kind: 'merge', pri: 1, title: t.title, text: L('Pronta da unire · {0}', (p.sim[t.id] || {}).text || L('simulazione in corso')), task: t.id, btn: L('Unisci…'), act: 'merge', color: 'green' });
         // pronta ma partita da un codice vecchio: aggiornarla dal ramo principale prima di unirla (lib/update-base.js)
         if (t.st === 'done' && t.behind > 0 && t.worktree) out.push({ p, kind: 'behind', pri: 1.2, title: t.title, text: L('{0}: aggiornala prima di unirla', behindText(t.base, t.behind)), task: t.id, btn: L('Aggiorna da {0}', t.base), act: 'updateBase', color: 'amber' });
@@ -32,9 +35,11 @@
       }
       for (const e of (p.env || []).filter(x => x.level === 'error')) out.push({ p, kind: 'env', pri: -1, title: L('{0} in {1}', e.short || e.title, p.name), text: `${e.title}. ${e.text}`, btn: L('Sistema'), color: 'red' });
       for (const d of p.drafts || []) {
-        if (d.st === 'you') out.push({ p, kind: 'dquestion', pri: 0, title: dtitle(d), text: d.ideas.length && !d.questions.length ? L('{0} da scegliere', plural(d.ideas.length, L('idea'), L('idee'))) : L('{0} sulla specifica', plural(d.questions.length, L('domanda'), L('domande'))), draft: d.id, btn: L('Rispondi'), color: 'amber' });
+        if (d.st === 'run' && d.view === 'wait') out.push({ p, kind: 'dwait', pri: 0, title: dtitle(d), text: byEngine(d, d.ask ? (d.now || L('Aspetta il tuo permesso')) : d.halt ? (d.now || L('Fermo: aspetta che tu gli dica come continuare')) : d.notSent ? L('Il tuo messaggio non è arrivato: è rimasto nel terminale') : L('Ha finito il turno e aspetta una tua risposta')), draft: d.id, btn: L('Rispondi'), color: 'amber' });
+        else if (d.st === 'run' && d.view === 'idle') out.push({ p, kind: 'didle', pri: 1, title: dtitle(d), text: L('Nessuna attività da {0} min: forse aspetta un permesso nel terminale', d.idleMin), draft: d.id, btn: L('Vedi'), color: 'red' });
+        else if (d.st === 'you') out.push({ p, kind: 'dquestion', pri: 0, title: dtitle(d), text: d.ideas.length && !d.questions.length ? L('{0} da scegliere', plural(d.ideas.length, L('idea'), L('idee'))) : L('{0} sulla specifica', plural(d.questions.length, L('domanda'), L('domande'))), draft: d.id, btn: L('Rispondi'), color: 'amber' });
         else if (d.st === 'ready') out.push({ p, kind: 'dready', pri: 1, title: dtitle(d), text: L('Specifica pronta: rileggila e falla diventare una task'), draft: d.id, btn: L('Apri'), color: 'green' });
-        else if (d.st === 'stop') out.push({ p, kind: 'dstop', pri: 2, title: dtitle(d), text: L('La sessione di Claude si è chiusa'), draft: d.id, btn: L('Riprendi'), color: 'red' });
+        else if (d.st === 'stop') out.push({ p, kind: 'dstop', pri: 2, title: dtitle(d), text: byEngine(d, L('La sessione di Claude si è chiusa')), draft: d.id, btn: L('Riprendi'), color: 'red' });
       }
     }
     // Un solo ordine per tutte le viste, uguale ai gruppi di «Da fare per te»: ambiente, domande, pronte, problemi.
@@ -48,23 +53,23 @@
     const x = it.task ? task(it.task) : draft(it.draft);
     if (!x) return null;
     if (it.kind === 'idle' && x.idleMin) return Date.now() - x.idleMin * 60000; // come «ferma da N min»
-    const want = { question: 'waiting', dquestion: 'waiting', merge: 'done', dready: 'done', stop: 'stopped' }[it.kind];
+    const want = { question: 'waiting', dquestion: 'waiting', dwait: 'waiting', merge: 'done', dready: 'done', stop: 'stopped' }[it.kind];
     const ev = [...(x.events || [])].reverse().find(e => e.type === 'status' && (e.state === want || (want === 'done' && e.step === 'done')));
     return ev ? ev.at : x.updated || x.created || null;
   }
   // open: task non ancora unite e bozze nel raggio della vista; con zero, la prossima mossa è la prima specifica
   function nextMove(items, open) {
     const it = items[0];
-    if (!it && open === 0) return `<div class="nextmove k-green start-nm"><div class="nmk">${L('Prossima mossa')}</div><div class="nmt">${L('Scrivi la prima specifica')}</div><div class="muted small">${L('Descrivi cosa vuoi: Claude la trasforma in una task con il suo worktree, e qui la segui fino all\'unione.')}</div><button class="btn small primary" data-act="newSpec">+ ${L('Nuova specifica')}</button></div>`;
-    if (!it) return `<div class="nextmove calm-nm"><div class="nmk">${L('Prossima mossa')}</div><div class="nmt">${L('Niente da fare per te')}</div><div class="muted small">${L('Claude lavora da solo: quando servi, arriva una notifica.')}</div></div>`;
-    const why = { behind: L('Il ramo principale è andato avanti: meglio provarla sul codice di adesso'), question: L('Claude è fermo finché non rispondi'), dquestion: L('La specifica non va avanti senza le tue risposte'), merge: L('È pronta: unirla libera la strada alle altre'), dready: L('Rileggila e falla diventare una task'), stop: L('La sessione è ferma'), idle: L('Forse aspetta un permesso nel terminale'), tests: L('I test sono rossi'), dstop: L('La sessione è ferma'), env: L('Senza Maat le task non avanzano di fase'), conflict: L('Meglio saperlo prima di unire: l\'ordine giusto riduce i conflitti') }[it.kind] || '';
+    if (!it && open === 0) return `<div class="nextmove k-green start-nm"><div class="nmk">${L('Prossima mossa')}</div><div class="nmt">${L('Scrivi la prima specifica')}</div><div class="muted small">${byEngine(CUR(), L('Descrivi cosa vuoi: Claude la trasforma in una task con il suo worktree, e qui la segui fino all\'unione.'))}</div><button class="btn small primary" data-act="newSpec">+ ${L('Nuova specifica')}</button></div>`;
+    if (!it) return `<div class="nextmove calm-nm"><div class="nmk">${L('Prossima mossa')}</div><div class="nmt">${L('Niente da fare per te')}</div><div class="muted small">${byEngine(CUR(), L('Claude lavora da solo: quando servi, arriva una notifica.'))}</div></div>`;
+    const why = { behind: L('Il ramo principale è andato avanti: meglio provarla sul codice di adesso'), question: byEngine(CUR(), L('Claude è fermo finché non rispondi')), dquestion: L('La specifica non va avanti senza le tue risposte'), dwait: L('La specifica non va avanti senza le tue risposte'), didle: L('Forse aspetta un permesso nel terminale'), merge: L('È pronta: unirla libera la strada alle altre'), dready: L('Rileggila e falla diventare una task'), stop: L('La sessione è ferma'), idle: L('Forse aspetta un permesso nel terminale'), tests: L('I test sono rossi'), dstop: L('La sessione è ferma'), env: L('Senza Maat le task non avanzano di fase'), conflict: L('Meglio saperlo prima di unire: l\'ordine giusto riduce i conflitti') }[it.kind] || '';
     return `<div class="nextmove k-${it.color}" data-go-task="${esc(it.task || '')}" data-go-draft="${esc(it.draft || '')}" data-project="${esc(it.p.repo)}">
       <div class="nmk">${L('Prossima mossa')}${items.length > 1 ? ` <span class="faint">· ${L('poi altre {0}', items.length - 1)} · <a class="tlink" data-focus>${L('una alla volta')}</a></span>` : ''}</div>
       <div class="nmt ell">${esc(it.title)}</div>
       <div class="small muted">${esc(why)}${it.since ? ` · ${L('da {0}', dur(Date.now() - it.since))}` : ''}</div>
       <button class="btn small ${it.color === 'amber' ? 'warn' : it.color === 'green' ? 'primary' : ''}" ${it.act ? `data-act="${it.act}" data-id="${esc(it.task)}"${it.view ? ` data-view="${it.view}"` : ''}` : `data-open="1"`}>${esc(it.btn)} →</button></div>`;
   }
-  const KIND_LABEL = { behind: 'Da aggiornare', conflict: 'Conflitto', env: 'Ambiente', idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dready: 'Specifica', dstop: 'Specifica', choose: 'Da scegliere', superseded: 'Da scartare' };
+  const KIND_LABEL = { behind: 'Da aggiornare', conflict: 'Conflitto', env: 'Ambiente', idle: 'Ferma?', question: 'Domanda', stop: 'Ferma', merge: 'Da unire', tests: 'Test', dquestion: 'Specifica', dwait: 'Specifica', didle: 'Specifica', dready: 'Specifica', dstop: 'Specifica', choose: 'Da scegliere', superseded: 'Da scartare' };
   function inboxRow(it, showProject) {
     return `<div class="irow" data-go-task="${esc(it.task || '')}" data-go-draft="${esc(it.draft || '')}" data-project="${esc(it.p.repo)}">
       <span class="ikind k-${it.color}">${L(KIND_LABEL[it.kind])}</span>

@@ -67,7 +67,7 @@ mark.cvm{background:color-mix(in srgb,var(--amber) 32%,transparent);color:var(--
     if (h.kind === 'turn' && h.task) return rpJump(h.project, h.task, h.at);
     if (h.project) selProject = h.project;
     if (h.draft) { selDraft = h.draft; view = 'draft'; }
-    else if (h.task) { selTask = h.task; dtab = 'spec'; if (!['flow', 'merge', 'prev', 'overview'].includes(view)) view = 'flow'; }
+    else if (h.task) openTask(h.task, { tab: 'spec' });
     document.getElementById('main').__force = true;
     const d = document.getElementById('detail'); if (d) d.__force = true;
     render();

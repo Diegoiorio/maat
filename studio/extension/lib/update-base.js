@@ -72,7 +72,7 @@ async function updateFromBase(repoIn, id, { working = null, commitDirty = false 
   if (working) throw userError(working);
   return withLocks(repo, id, r.title, async () => {
     const wt = r.worktree;
-    const base = await G.mainBranch(repo);
+    const base = await A().baseFor(repo, r); // il ramo da cui la task è partita (e in cui si unirà)
     const cur = await G.currentBranch(wt);
     if (cur !== r.branch) throw userError(L('La cartella di «{0}» è sul ramo «{1}», non sul suo ramo «{2}»: non aggiorno niente.', r.title, cur || L('nessuno'), r.branch));
     const mid = await CP.midway(wt);

@@ -65,7 +65,7 @@ test('test automatici quando una task è fatta; Unisci tutte in ordine, saltando
 
     // Unisci tutte senza prova insieme: è una deroga esplicita (pulsante a parte, poi la conferma con l'avviso), poi
     // «Togli worktree e rami»
-    answers.push({ match: /^Unire 2 task/, reply: 'Unisci senza prova insieme…' }, { match: /^Unire 2 task/, reply: 'Unisci tutte' }, { match: /^Unite in /, reply: 'Togli worktree e rami' });
+    answers.push({ match: /^Unire 2 task/, reply: 'Unisci senza prova insieme…' }, { match: /^Unire 2 task/, reply: 'Unisci tutte' }, { match: /^Unite: /, reply: 'Togli worktree e rami' });
     await f.send({ type: 'action', action: 'mergeAll', project: repo });
     const asks = f.buttons.filter(b => /^Unire 2 task/.test(b.msg)).map(b => b.items);
     assert.deepStrictEqual(asks, [['Prova insieme, poi unisci', 'Unisci senza prova insieme…'], ['Unisci tutte']], f.shown.join('\n'));
@@ -77,8 +77,10 @@ test('test automatici quando una task è fatta; Unisci tutte in ordine, saltando
     assert.ok(!/Rotta/.test(log), 'la task con i test rossi non si unisce');
     assert.ok(fs.existsSync(path.join(repo, 'csv.js')) && fs.existsSync(path.join(repo, 'coupon.js')));
     assert.ok(f.shown.some(s => /Unire 2 task in main/.test(s)), f.shown.join('\n'));
-    await refresh();
-    const left = tasks().map(t => `${t.title}:${t.st}:${t.worktree ? 'wt' : '-'}`);
+    assert.ok(f.shown.some(s => /^Unite: .*«Esporta CSV» → main/.test(s)), 'l\'avviso dice dove si è unita ogni task');
+    // «Togli worktree e rami» parte dall'avviso, che l'unione non aspetta più (il pulsante si libera subito)
+    let left = [];
+    for (let i = 0; i < 100; i++) { await refresh(); left = tasks().map(t => `${t.title}:${t.st}:${t.worktree ? 'wt' : '-'}`); if (!left.some(x => /merged:wt/.test(x))) break; await new Promise(r => setTimeout(r, 100)); }
     assert.deepStrictEqual(left.sort(), ['Coupon:merged:-', 'Esporta CSV:merged:-', 'Rotta:done:wt'].sort(), 'le unite perdono worktree e ramo ma restano annullabili, la rossa resta');
   } finally {
     for (const s of subs) { try { s.dispose(); } catch { /* finto */ } }

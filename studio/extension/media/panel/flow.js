@@ -3,36 +3,172 @@
   // ---------- Flusso ----------
   function flowView(p) {
     const act = active(p), merged = p.tasks.filter(t => t.st === 'merged');
-    if (!act.length) return emptyProject(p) + mergedList(merged);
-    const head = `<div class="phases-head"><div></div><div style="text-align:left;padding-left:4px">${L('Task')}</div>${PHASES.map((ph, i) => `<div${tipAttr(L(ph), L(PHASE_HELP[i]))}><span class="phl">${L(ph)}</span><span class="phs">${[L('Piano'), L('Codice'), L('Revis.'), L('Prova'), L('Fatta')][i]}</span> <span class="qi">?</span></div>`).join('')}<div></div></div>`;
+    const after = afterMerge(p, merged);
+    if (!act.length && !after.length) return emptyProject(p) + mergedList(merged);
+    const hd = (name, short, help) => `<div${tipAttr(name, help)}><span class="phl">${name}</span><span class="phs">${short}</span> <span class="qi">?</span></div>`;
+    const head = `<div class="phases-head"><div></div><div style="text-align:left;padding-left:4px">${L('Task')}</div><div class="ghead">${PHASES.map((ph, i) => hd(L(ph), [L('Piano'), L('Codice'), L('Revis.'), L('Prova'), L('Fatta')][i], L(PHASE_HELP[i]))).join('')}${hd(L('Test'), L('Test'), L('I test finali, da soli quando la task è fatta. Si possono saltare: allora la task va diretta all\'unione (l\'arco «senza test»). Se sono rossi, la correzione torna al codice della stessa task (l\'arco ↺, con il numero di giri).'))}${hd(L('Unione'), L('Unione'), L('Le modifiche della task entrano nel ramo indicato sotto il pallino: quello da cui la task è partita, salvo che all\'unione tu ne scelga un altro. Una task nata dal ramo di un\'altra si unisce dopo di lei.'))}${hd('DEV', 'DEV', L('Pubblicazione nell\'ambiente di prova, con il comando che scegli tu per il progetto (clic sul pallino per impostarlo). Parte solo quando premi il pulsante.'))}${hd(L('Produzione'), 'PROD', L('Pubblicazione in produzione: solo dopo un DEV riuscito sullo stesso commit, e solo con il tuo comando esplicito e una conferma.'))}</div><div></div></div>`;
     const lanes = act.map(t => {
       const doneN = t.phase.filter(x => x === 'done').length;
       const col = STCOLOR[ds(t)];
       const tests = lastTests(t);
       const acts = {
-        you: `<button class="btn small warn" data-act="select" data-id="${esc(t.id)}" data-tab="questions"${tipAttr(L('Rispondi'), L('Apre le domande nel pannello a destra.'))}>${L('Rispondi')}</button><button class="btn small" data-act="terminal" data-id="${esc(t.id)}"${tipAttr(L('Terminale'), L('Apre il terminale di VS Code dove lavora Claude per questa task.'))}>${L('Terminale')}</button>`,
-        run: `<button class="btn small" data-act="terminal" data-id="${esc(t.id)}"${tipAttr(L('Terminale'), L('Apre il terminale di VS Code dove lavora Claude per questa task.'))}>${L('Terminale')}</button>${t.sessionId ? `<button class="btn small" data-act="openChat" data-id="${esc(t.id)}"${tipAttr(L('Chat'), L('Continua la stessa conversazione nella chat di Claude Code: lì puoi dettare con il microfono e correggere il testo prima di inviarlo.'))}>${ICON.chat} ${L('Chat')}</button>` : ''}<button class="btn small" data-act="diff" data-id="${esc(t.id)}"${tipAttr(L('Differenze'), L('Le modifiche rispetto al ramo principale, file per file, nella vista confronto di VS Code.'))}>${L('Differenze')}</button>`,
-        done: t.altState === 'choose' ? `<button class="btn small primary" data-act="keepAlt" data-id="${esc(t.id)}"${tipAttr(L('Scegli e unisci'), L('Una di {0} proposte per la stessa richiesta: la unisce dopo la conferma e poi ti chiede se scartare le altre.', t.alts.length + 1))}>${L('Scegli…')}</button>` : `<button class="btn small primary" data-act="merge" data-id="${esc(t.id)}"${tipAttr(L('Unisci'), L('Controlla e simula l\'unione; se è pulita ti chiede conferma e unisce.'))}>${L('Unisci…')}</button>${t.record ? `<button class="btn small" data-act="select" data-id="${esc(t.id)}" data-tab="summary"${tipAttr(L('Registro'), L('Il registro di una pagina scritto da Maat, nel pannello a destra.'))}>${L('Registro')}</button>` : ''}`,
+        you: `<button class="btn small warn" data-act="select" data-id="${esc(t.id)}" data-tab="questions"${tipAttr(L('Rispondi'), L('Apre le domande nel pannello a destra.'))}>${L('Rispondi')}</button><button class="btn small" data-act="terminal" data-id="${esc(t.id)}"${tipAttr(L('Terminale'), byEngine(t, L('Apre il terminale di VS Code dove lavora Claude per questa task.')))}>${L('Terminale')}</button>`,
+        run: `<button class="btn small" data-act="terminal" data-id="${esc(t.id)}"${tipAttr(L('Terminale'), byEngine(t, L('Apre il terminale di VS Code dove lavora Claude per questa task.')))}>${L('Terminale')}</button>${t.sessionId ? `<button class="btn small" data-act="openChat" data-id="${esc(t.id)}"${tipAttr(L('Chat'), L('Continua la stessa conversazione nella chat di Claude Code: lì puoi dettare con il microfono e correggere il testo prima di inviarlo.'))}>${ICON.chat} ${L('Chat')}</button>` : ''}<button class="btn small" data-act="diff" data-id="${esc(t.id)}"${tipAttr(L('Differenze'), L('Le modifiche rispetto al ramo principale, file per file, nella vista confronto di VS Code.'))}>${L('Differenze')}</button>`,
+        done: t.altState === 'choose' ? `<button class="btn small primary" data-act="keepAlt" data-id="${esc(t.id)}"${tipAttr(L('Scegli e unisci'), L('Una di {0} proposte per la stessa richiesta: la unisce dopo la conferma e poi ti chiede se scartare le altre.', t.alts.length + 1))}>${L('Scegli…')}</button>` : `<button class="btn small primary" data-act="merge" data-id="${esc(t.id)}"${tipAttr(L('Unisci in «{0}»', mergeTarget(p, t).base), L('Controlla e simula l\'unione; se è pulita ti chiede conferma e unisce.'))}>${L('Unisci in «{0}»…', esc(mergeTarget(p, t).base))}</button>${['none', 'stale'].includes(testStep(p, t)) ? `<button class="btn small ghost" data-act="skipTests" data-id="${esc(t.id)}"${tipAttr(L('Salta i test'), L('Niente test finali per questa task: va diretta all\'unione (l\'arco «senza test» nel Flusso). Puoi rifarli quando vuoi con un clic sul pallino Test.'))}>↷ ${L('Salta i test')}</button>` : ''}${t.record ? `<button class="btn small" data-act="select" data-id="${esc(t.id)}" data-tab="summary"${tipAttr(L('Registro'), L('Il registro di una pagina scritto da Maat, nel pannello a destra.'))}>${L('Registro')}</button>` : ''}`,
         block: `<button class="btn small" data-act="select" data-id="${esc(t.id)}"${tipAttr(L('Perché?'), L('Mostra quale task aspetta.'))}>${L('Perché?')}</button>`,
-        stop: t.alive ? `<button class="btn small" data-act="terminal" data-id="${esc(t.id)}"${tipAttr(L('Vedi'), L('Apre il terminale con il motivo.'))}>${L('Vedi')}</button>` : `<button class="btn small" data-act="resume" data-id="${esc(t.id)}"${tipAttr(L('Riprendi'), L('Riapre Claude in questo worktree e continua la conversazione di prima.'))}>${L('Riprendi')}</button>`,
+        stop: t.alive ? `<button class="btn small" data-act="terminal" data-id="${esc(t.id)}"${tipAttr(L('Vedi'), L('Apre il terminale con il motivo.'))}>${L('Vedi')}</button>` : `<button class="btn small" data-act="resume" data-id="${esc(t.id)}"${tipAttr(L('Riprendi'), byEngine(t, L('Riapre Claude in questo worktree e continua la conversazione di prima.')))}>${L('Riprendi')}</button>`,
       }[t.st] || '';
-      return `<div class="lane ${t.id === selTask ? 'sel' : ''}" data-task="${esc(t.id)}">
+      return (`<div class="lane ${t.id === selTask ? 'sel' : ''}" data-task="${esc(t.id)}">
         <div></div>
         <div class="card" data-task="${esc(t.id)}" style="--tc:${tcolor(t)}">
           <div class="t"><span class="dot s-${ds(t)}" role="img" aria-label="${esc(L(STLABEL[ds(t)] || ''))}"></span>${tchip(t)}<span class="grow">${esc(t.title)}</span><span class="pct"${progTip(t)}>${pctT(t)}</span></div>
           ${pbarT(t, 'sm card-bar')}
           <div class="meta"><span class="mono"${tipAttr(L('Ramo e worktree'), L('La task lavora qui, separata dalle altre.'), t.worktree || L('Il worktree si crea quando la task parte'))}>${ICON.branch} ${esc(t.branch)}</span>${t.delicate ? `<span class="tag delicate"${tipAttr(L('Modifica delicata'), L('Tocca {0}: il piano si ferma sempre per la tua approvazione.', t.delicate))}>${esc(t.delicate)}</span>` : ''}${t.mode === 'free' ? `<span class="tag"${tipAttr('Claude Code', L('Claude Code nativo, senza il piano di Maat: la revisione la lanci tu quando vuoi.'))}>Claude Code</span>` : ''}${t.hasSpec ? `<span class="tag spec"${tipAttr(L('Da una specifica'), L('La task è partita da una specifica completa, in .maat/studio/spec.md.'))}>${L('specifica')}</span>` : ''}${tests}</div>
-          <div class="state" style="color:var(--${t.idleMin ? 'red' : col})">${t.idleMin ? L('⚠ Nessuna attività da {0} min', t.idleMin) : esc(t.now && t.st === 'run' ? t.now : t.state)}${t.live && t.st === 'run' && !t.idleMin ? ` <span class="faint small">· ${agoS(t.live.lastAt)}</span>` : ''}</div>
+          <div class="state" style="color:var(--${t.idleMin ? 'red' : t.thinkMin ? 'amber' : col})">${t.idleMin ? L('⚠ Nessuna attività da {0} min', t.idleMin) : (t.doing ? actIcon(t.doing) : '') + esc(t.now && t.st === 'run' ? t.now : t.state)}${t.live && t.st === 'run' && !t.idleMin ? ` <span class="faint small">· ${agoS(t.live.lastAt)}</span>` : ''}</div>
+          ${t.notStarted ? startBox(t, 'task') : t.st === 'run' && t.ask ? askBox(t, true) : t.st === 'run' && t.halt ? haltBox(t, true) : t.live && t.st === 'run' && !t.idleMin ? actTicker(t.live) : ''}
+          ${testRunBox(p, t, true)}
           <div class="meta"><span${tipAttr(L('Da quanto è aperta'), new Date(t.created).toLocaleString())}>${ICON.clock} ${ago(t.created)}</span><span>${nFiles(t.files.filter(f => !f.planned).length)}${t.adds || t.dels ? ` · <span class="c-green">+${t.adds}</span> <span class="c-red">−${t.dels}</span>` : ''}</span></div>
         </div>
-        ${t.mode === 'free' ? '' : `<div class="track"><div class="fill" style="width:${Math.min(doneN, 4) * 20}%"></div>
-          ${t.phase.map((x, i) => `<div class="node ${x}"${tipAttr(`${L(PHASES[i])}${x === 'done' ? ': ' + L('fatto') : x === 'todo' ? '' : ': ' + L(SHORT[x] || '')}${t.phaseTimes && t.phaseTimes[i] ? ` · ${dur(t.phaseTimes[i])}` : ''}`, x === 'run' ? (t.now || L('Clic sulla task per vedere cosa sta facendo Claude.')) : x === 'you' ? L('C\'è una risposta da dare. È nel pannello a destra.') : x === 'stop' ? L('Il motivo e cosa fare sono nel pannello a destra.') : x === 'block' ? L('Aspetta un\'altra task. Parte da sola.') : L(PHASE_HELP[i]))}><div class="c">${STICON[x]}</div><div class="lbl">${L(PHASES[i])}${SHORT[x] ? `<br><span class="sl">${L(SHORT[x])}</span>` : ''}</div></div>`).join('')}
-        </div>`}
+        ${flowTrack(p, t, doneN)}
         <div class="acts">${acts}</div>
-      </div>`;
+      </div>`);
     }).join('');
-    const legend = `<div class="legend"><span><span class="dot s-run"></span> ${L('Claude sta lavorando')}</span><span><span class="dot s-you"></span> ${L('Aspetta te')}</span><span><span class="dot s-block"></span> ${L('In attesa di un\'altra task')}</span><span><span class="dot s-done"></span> ${L('Fatta')}</span><span><span class="dot s-stop"></span> ${L('Ferma')}</span><span><i></i> ${L('File in comune')}</span><span><i class="dep"></i> ${L('Deve aspettare')}</span></div>`;
-    return head + `<div class="lanes" id="lanes"><svg class="links" id="links"></svg>${lanes}</div>` + legend + mergedList(merged);
+    const legend = `<div class="legend"><span><span class="dot s-run"></span> ${byEngine(CUR(), L('Claude sta lavorando'))}</span><span><span class="dot s-you"></span> ${L('Aspetta te')}</span><span><span class="dot s-block"></span> ${L('In attesa di un\'altra task')}</span><span><span class="dot s-done"></span> ${L('Fatta')}</span><span><span class="dot s-stop"></span> ${L('Ferma')}</span><span><i></i> ${L('File in comune')}</span><span><i class="dep"></i> ${L('Deve aspettare')}</span></div>`;
+    const afterLanes = after.map(t => mergedLane(p, t)).join('');
+    return head + deployBar(p) + `<div class="lanes" id="lanes"><svg class="links" id="links"></svg>${lanes}${afterLanes}</div>` + legend + mergedList(merged.filter(t => !after.includes(t)));
+  }
+  // Il pallino «Unione», dopo «Fatta»: dove finisce la task (il suo ramo base, di solito il ramo principale del progetto) e
+  // dopo quali altre (una task nata dal ramo di un'altra, o che deve aspettarla). Verde quando è pronta da unire.
+  function mergeTarget(p, t) {
+    const base = t.base || p.base || 'main';
+    const after = (t.mergeAfterPending || []).filter(s => s.state === 'open').map(s => s.title);
+    const from = t.startedFrom ? p.tasks.find(x => x.id === t.startedFrom) : null;
+    if (from && from.st !== 'merged' && !after.includes(from.title)) after.unshift(from.title);
+    return { base, after };
+  }
+  function mergeNode(p, t, doneN) {
+    const { base, after } = mergeTarget(p, t);
+    const ready = t.st === 'done' && t.altState !== 'choose';
+    const cls = ready ? (after.length ? 'block' : 'ready') : 'todo';
+    const sl = `${L('in «{0}»', esc(base))}${after.length ? `<br>${L('dopo «{0}»', esc(after.join('», «')))}` : ''}`;
+    const tip = after.length ? L('Le modifiche entrano in «{0}», ma solo dopo che è unita {1}: questa task è nata dal suo ramo, e unita prima porterebbe con sé anche le sue modifiche.', base, `«${after.join('», «')}»`) : ready ? L('Pronta: «Unisci in «{0}»…» controlla, simula e chiede conferma prima di unire.', base) : L('Quando la task è fatta, le sue modifiche entreranno in «{0}».', base);
+    return `<div class="node merge ${cls}"${tipAttr(L('Unione'), tip)}><div class="c">${ready && !after.length ? '⇥' : ''}</div><div class="lbl">${L('Unione')}<br><span class="sl mono">${sl}</span></div></div>`;
+  }
+  // ---------- Il grafo del Flusso ----------
+  // Nove pallini in fila: Piano, Codice, Revisione, Prova, Fatta (le fasi di Maat), poi Test finali, Unione, DEV,
+  // Produzione. Due archi sopra la fila: «senza test» (da Fatta direttamente all'Unione, quando i test si saltano) e il
+  // giro di correzione (da Test di nuovo a Codice, con il numero di giri). I pallini dopo «Fatta» si premono.
+  const G9 = 9, gx = i => ((i + 0.5) * 100 / G9).toFixed(2) + '%';
+  // le task unite restano nel Flusso finché non sono in produzione, se il progetto ha un comando per DEV (e non le hai
+  // nascoste); dopo 14 giorni si guardano solo fra le unite
+  function afterMerge(p, merged) {
+    const d = p.deploy || {}, hid = (p.deployed && p.deployed.hidden) || [];
+    if (!d.dev && !d.prod) return [];
+    return merged.filter(t => t.mergedAt && Date.now() - t.mergedAt < 14 * 86400000 && !t.inProd && !t.reverted && !hid.includes(t.id));
+  }
+  function gnode(cls, icon, name, sl, tip, act) {
+    const a = act ? ` data-act="${act.act}"${act.id ? ` data-id="${esc(act.id)}"` : ''}${act.arg ? ` data-arg="${esc(act.arg)}"` : ''} role="button" tabindex="0"` : '';
+    return `<div class="node ${cls}${act ? ' clk' : ''}"${a}${tipAttr(name, tip)}><div class="c">${icon || '&#8203;'}</div><div class="lbl">${name}${sl ? `<br><span class="sl">${sl}</span>` : ''}</div></div>`;
+  }
+  function phaseNode(t, x, i) {
+    return gnode(x, STICON[x], L(PHASES[i]), SHORT[x] ? L(SHORT[x]) : '', (x === 'run' ? (t.now || byEngine(t, L('Clic sulla task per vedere cosa sta facendo Claude.'))) : x === 'you' ? L('C\'è una risposta da dare. È nel pannello a destra.') : x === 'stop' ? L('Il motivo e cosa fare sono nel pannello a destra.') : x === 'block' ? L('Aspetta un\'altra task. Parte da sola.') : L(PHASE_HELP[i])) + (t.phaseTimes && t.phaseTimes[i] ? ` · ${dur(t.phaseTimes[i])}` : ''));
+  }
+  // Claude Code nativo: niente fasi di Maat, un solo pallino «Lavoro» al posto del codice
+  function workNode(t) {
+    const x = t.st === 'merged' || t.st === 'done' ? 'done' : ({ run: 'run', you: 'you', stop: 'stop', block: 'block' })[t.st] || 'todo';
+    return gnode(x, STICON[x], L('Lavoro'), SHORT[x] ? L(SHORT[x]) : x === 'done' ? L('fatto') : '', L('Claude Code nativo, senza le fasi di Maat: il lavoro è un passo solo. È fatto quando l\'agente finisce il turno senza domande.'));
+  }
+  // lo stato dei test finali di una task: run, ok, ko, stale, none, skip, todo (la task non è ancora fatta), off (nessun comando)
+  function testStep(p, t) {
+    if ((p.running || []).includes(t.id)) return 'run';
+    const tv = testVerdict(p, t).k;
+    if (t.st === 'merged') return tv === 'ok' ? 'ok' : tv === 'ko' ? 'ko' : 'skip';
+    if (t.testSkip) return 'skip';
+    if (!tv) return 'off';
+    if (t.st !== 'done') return tv === 'ko' ? 'ko' : 'todo';
+    return tv;
+  }
+  function testNode(p, t, k) {
+    const r = t.lastTest, live = t.st !== 'merged';
+    const run = { act: 'runTests', id: t.id }, skip = { act: 'skipTests', id: t.id };
+    const cnt = r && typeof r.passed === 'number' ? `${r.passed}${r.failed ? `/${r.passed + r.failed}` : ''}` : '';
+    switch (k) {
+      case 'run': return gnode('run', '●', L('Test'), L('in corso'), L('I test finali stanno girando: l\'esito arriva qui da solo, con una notifica. Non serve fare niente.'));
+      case 'ok': return gnode('done', '✓', L('Test'), cnt ? L('verdi · {0}', cnt) : L('verdi'), L('Test verdi su questo codice. Clic per rifarli.'), live ? run : null);
+      case 'ko': return gnode('stop', '✕', L('Test'), r && r.failed ? L('{0} falliti', r.failed) : L('rossi'), live ? byEngine(t, L('Test rossi. Nel pannello a destra: «Chiedi a Claude di correggere» (torna al codice della stessa task, il giro ↺) oppure unisci comunque. Clic per rifarli.')) : L('Era unita con i test rossi.'), live ? run : null);
+      case 'stale': return gnode('you', '↻', L('Test'), L('da rifare'), L('Il codice è cambiato dopo l\'ultima esecuzione. Clic per rifarli adesso.'), run);
+      case 'none': return gnode('you', '○', L('Test'), L('da fare'), L('I test finali non sono ancora stati eseguiti su questo codice. Clic per eseguirli; per andare diretto all\'unione c\'è «Salta i test» accanto alla task.'), run);
+      case 'skip': return gnode('skip', '↷', L('Test'), L('saltati'), live ? L('Hai scelto di saltare i test finali: la task va diretta all\'unione (l\'arco «senza test»). Clic per eseguirli comunque.') : L('Unita senza test finali verdi.'), live ? run : null);
+      case 'off': return gnode('skip', '–', L('Test'), L('nessun comando'), L('Il progetto non ha un comando dei test: questo passo si salta. Impostalo nella scheda del progetto per avere i test finali qui.'));
+      default: return gnode('todo', '', L('Test'), '', L('Quando la task è fatta, i test finali partono da soli. Clic per saltarli: la task andrà diretta all\'unione (lo puoi ripensare con un altro clic).'), live && t.worktree ? skip : null);
+    }
+  }
+  function deployNode(p, t, env) {
+    const cmd = (p.deploy || {})[env], name = env === 'prod' ? L('Produzione') : 'DEV';
+    const live = p.deploying && p.deploying.env === env;
+    const isIn = env === 'prod' ? t.inProd : t.inDev;
+    if (!cmd) return gnode('todo off', '', name, L('non impostato'), env === 'prod' ? L('Nessun comando per la produzione. Clic per impostarlo: gira nella cartella principale e parte solo dopo un DEV riuscito, con la tua conferma.') : L('Nessun comando per DEV. Clic per impostarlo (per esempio uno script di rilascio): poi le task unite restano qui fino alla produzione.'), { act: 'deploySetup', arg: env });
+    if (t.st !== 'merged') return gnode('todo', '', name, '', env === 'prod' ? L('Dopo DEV, solo con il tuo comando e una conferma.') : L('Dopo l\'unione: pubblichi su DEV con un clic, quando vuoi.'));
+    if (isIn) return gnode('done', '✓', name, L('pubblicata'), L('Il commit pubblicato contiene questa task.'));
+    if (live) return gnode('run', '●', name, L('in corso'), L('La pubblicazione sta girando: l\'uscita è nella barra in alto.'));
+    if (env === 'prod' && !t.inDev) return gnode('todo', '', name, L('dopo DEV'), L('Prima va pubblicata e controllata su DEV.'));
+    const last = (p.deployed || {})[env];
+    const failed = last && !last.ok && t.mergedAt && last.at > t.mergedAt;
+    return gnode(failed ? 'stop' : 'ready', failed ? '✕' : '⇥', name, failed ? L('non riuscita') : L('pronta'), (failed ? L('L\'ultima pubblicazione non è riuscita (codice {0}). ', last.code) : '') + (env === 'prod' ? L('Clic per pubblicare in produzione: ti chiedo conferma prima di partire.') : L('Clic per pubblicare su DEV: ti chiedo conferma prima di partire.')), { act: 'deploy', arg: env });
+  }
+  function flowTrack(p, t, doneN) {
+    const free = t.mode === 'free', merged = t.st === 'merged';
+    const k = testStep(p, t);
+    const phases = free ? ['<div></div>', workNode(t), '<div></div>', '<div></div>', '<div></div>'].join('') : t.phase.map((x, i) => phaseNode(t, merged ? 'done' : x, i)).join('');
+    const md = merged ? gnode('done', '✓', L('Unione'), L('in «{0}»', esc(t.mergedInto || t.base || p.base)), L('Unita in «{0}» {1}.', t.mergedInto || t.base || p.base, ago(t.mergedAt))) : mergeNode(p, t, doneN);
+    // fin dove arriva la linea verde: fasi fatte, poi test, unione, DEV, produzione
+    const fatta = merged || t.st === 'done' || (free && t.st === 'done');
+    let reach = free ? (fatta ? 4 : t.st === 'merged' ? 4 : 1) : Math.min(doneN, 5) - 1;
+    if (fatta) reach = 4;
+    if (fatta && (k === 'ok' || (k === 'skip' && merged))) reach = 5;
+    if (merged) reach = 6;
+    if (merged && t.inDev) reach = 7;
+    if (merged && t.inProd) reach = 8;
+    const start = free ? 1 : 0;
+    const fill = reach > start ? `<div class="fill" style="left:${gx(start)};width:${((reach - start) * 100 / G9).toFixed(2)}%"></div>` : '';
+    // archi: «senza test» (Fatta → Unione) quando i test si saltano o non ci sono; il giro di correzione (Test → Codice)
+    const bypass = k === 'skip' || k === 'off';
+    const loops = t.fixRounds || 0;
+    const svg = `<svg class="garcs" viewBox="0 0 900 100" preserveAspectRatio="none" aria-hidden="true">
+      <path class="arc bypass${bypass ? ' on' : ''}" d="M450,36 C480,14 620,14 650,36" vector-effect="non-scaling-stroke"/>
+      <path class="arc loop${loops ? ' on' : ''}" d="M550,34 C530,0 170,0 150,34" vector-effect="non-scaling-stroke"/></svg>`;
+    const tags = `${bypass ? `<span class="gtag bypass on" style="left:${gx(5)}"${tipAttr(L('Senza test'), L('La via diretta dall\'ultima fase all\'unione, quando i test finali si saltano.'))}>${L('senza test')}</span>` : ''}${loops ? `<span class="gtag loop on" style="left:${gx(3)}"${tipAttr(L('Giri di correzione'), L('Test rossi → correzione nella stessa task → di nuovo i test: {0}.', plural(loops, L('giro'), L('giri'))))}>↺ ×${loops}</span>` : ''}`;
+    return `<div class="track g${free ? ' free' : ''}">${svg}${tags}${fill}${phases}${testNode(p, t, k)}${md}${deployNode(p, t, 'dev')}${deployNode(p, t, 'prod')}</div>`;
+  }
+  // una task unita che aspetta DEV o la produzione: la sua corsia, con i pulsanti della pubblicazione
+  function mergedLane(p, t) {
+    const d = p.deploy || {}, busyD = !!p.deploying;
+    const btn = !t.inDev && d.dev ? `<button class="btn small primary" data-act="deploy" data-arg="dev" ${busyD ? 'disabled' : ''}${tipAttr(L('Pubblica su DEV'), L('Esegue il comando di DEV nella cartella principale, dopo la tua conferma.'))}>${L('Pubblica su DEV…')}</button>`
+      : t.inDev && d.prod ? `<button class="btn small warn" data-act="deploy" data-arg="prod" ${busyD ? 'disabled' : ''}${tipAttr(L('Pubblica in produzione'), L('Solo dopo un DEV riuscito sullo stesso commit; ti chiedo conferma.'))}>${L('Pubblica in produzione…')}</button>`
+      : t.inDev && !d.prod ? `<button class="btn small" data-act="deploySetup" data-arg="prod"${tipAttr(L('Imposta la produzione'), L('Il comando per pubblicare in produzione.'))}>${L('Imposta produzione…')}</button>` : '';
+    const state = t.inDev ? L('Unita e su DEV: controllala, poi pubblicala in produzione.') : L('Unita in «{0}»: pronta per DEV.', t.mergedInto || t.base || p.base);
+    return `<div class="lane after" data-task="${esc(t.id)}">
+        <div></div>
+        <div class="card" data-task="${esc(t.id)}" style="--tc:${tcolor(t)}">
+          <div class="t"><span class="dot s-merged" role="img" aria-label="${esc(L('Unita'))}"></span><span class="grow">${esc(t.title)}</span></div>
+          <div class="meta"><span class="mono">${ICON.branch} ${esc(t.mergedInto || t.base || p.base)}</span><span>${ago(t.mergedAt)}</span></div>
+          <div class="state" style="color:var(--green)">${esc(state)}</div>
+        </div>
+        ${flowTrack(p, t, 5)}
+        <div class="acts">${btn}<button class="btn small ghost" data-act="deployHide" data-id="${esc(t.id)}"${tipAttr(L('Togli dal Flusso'), L('Non la mostro più qui (resta fra le unite). Non cambia niente in git né nelle pubblicazioni.'))}>${L('Nascondi')}</button></div>
+      </div>`;
+  }
+  // la barra delle pubblicazioni: l'ultima su DEV e in produzione, e l'uscita dal vivo mentre una gira
+  function deployBar(p) {
+    const d = p.deploy || {}, dd = p.deployed || {}, run = p.deploying;
+    if (!d.dev && !d.prod && !run) return '';
+    const one = (env, name) => {
+      const x = dd[env];
+      const st = !d[env] ? `<span class="faint">${L('nessun comando')}</span>` : run && run.env === env ? `<span class="c-blue">${actIcon('run')}${L('in corso da {0}', ago(run.at))}</span>` : !x ? `<span class="faint">${L('mai pubblicato')}</span>` : `<span class="${x.ok ? 'c-green' : 'c-red'}">${x.ok ? '✓' : '✕'} <span class="mono">${esc(x.commit.slice(0, 8))}</span>${x.branch ? ` · ${esc(x.branch)}` : ''} · ${ago(x.at)}${x.ok ? '' : ` · ${x.timedOut ? L('fermata dopo un\'ora') : L('codice {0}', x.code)}`}</span>`;
+      return `<span class="dpart"><b>${name}</b> ${st} <button class="btn small ghost" data-act="deploySetup" data-arg="${env}"${tipAttr(L('Comando'), d[env] ? d[env] : L('Imposta il comando'))}>⚙</button></span>`;
+    };
+    const tail = run && run.tail ? `<pre class="ttail">${esc(String(run.tail).split(/\r?\n/).slice(-8).join('\n'))}</pre>` : '';
+    return `<div class="deploybar small">${one('dev', 'DEV')}${one('prod', L('Produzione'))}${tail}</div>`;
   }
   // Prova insieme: le pronte unite in una cartella temporanea e i test lì; l'esito vale per questo codice.
   function togetherBox(p) {
@@ -53,7 +189,7 @@
     if (r && req.length > 1 && t.testState === 'none') { const miss = req.filter(x => x.state !== 'fresh').map(x => x.name); return `<span class="tag warn"${tipAttr(L('Test incompleti'), L('Suite non ancora eseguite su questo codice: {0}.', miss.join(', ')))}>${ICON.test} ${L('{0}/{1} suite', req.length - miss.length, req.length)}</span>`; }
     if (r && t.testState === 'stale') return `<span class="tag warn"${tipAttr(L('Test da rifare'), L('Il codice è cambiato dopo l\'ultima esecuzione ({0}, {1}): quell\'esito non vale più.', r.ok ? L('verdi') : L('rossi'), ago(r.at)))}>${ICON.test} ${L('da rifare')}</span>`;
     if (r) return `<span class="tag ${r.ok ? 'ok' : 'ko'}"${tipAttr(r.ok ? L('Test verdi') : L('Test rossi'), `${r.command} · ${ago(r.at)} · ${Math.round(r.ms / 1000)} s${r.passed != null ? ` · ${plural(r.passed, L('passato'), L('passati'))}` : ''}${r.failed ? ` · ${plural(r.failed, L('fallito'), L('falliti'))}` : ''}`)}>${ICON.test} ${r.ok ? L('verdi') : L('rossi')}</span>`;
-    if (t.tests && (t.tests.passed != null || t.tests.failed != null)) return `<span class="tag ${t.tests.failed ? 'ko' : 'ok'}"${tipAttr(L('Test riportati da Claude'), `${L('{0} passati, {1} falliti', t.tests.passed ?? '?', t.tests.failed ?? 0)}${t.tests.note ? ` · ${t.tests.note}` : ''}`)}>${ICON.test} ${t.tests.passed ?? '?'}/${(t.tests.passed || 0) + (t.tests.failed || 0)}</span>`;
+    if (t.tests && (t.tests.passed != null || t.tests.failed != null)) return `<span class="tag ${t.tests.failed ? 'ko' : 'ok'}"${tipAttr(byEngine(t, L('Test riportati da Claude')), `${L('{0} passati, {1} falliti', t.tests.passed ?? '?', t.tests.failed ?? 0)}${t.tests.note ? ` · ${t.tests.note}` : ''}`)}>${ICON.test} ${t.tests.passed ?? '?'}/${(t.tests.passed || 0) + (t.tests.failed || 0)}</span>`;
     return '';
   }
   function mergedList(merged) {
@@ -106,9 +242,9 @@
       const cls = { ok: 'ok', ko: 'ko', wait: 'wait', none: '', err: 'ko' }[s.kind];
       const icon = { ok: '✓', ko: '⚠', wait: '❙❙', none: '●', err: '✕' }[s.kind];
       const mt = mergeTests(p, t);
-      return `<li><b>${esc(t.title)}</b> <span class="muted small">· ${esc(L(STLABEL[ds(t)]))} · ${t.percent}%</span>${mt.html}<div class="res ${cls}">${icon} ${esc(s.text)}${s.files ? `: <span class="mono">${s.files.map(esc).join(', ')}</span>` : ''}${rivals.length ? `<div class="small" style="margin-top:3px">${L('con {0}, che va unita prima. Dopo quell\'unione, Claude può portare dentro le modifiche e risolvere.', rivals.map(o => `<a class="tlink" data-task="${esc(o.id)}">«${esc(o.title)}»</a>`).join(', '))}</div>` : ''}</div>
+      return `<li><b>${esc(t.title)}</b> <span class="muted small">· ${esc(L(STLABEL[ds(t)]))} · ${pctT(t)}</span>${testRunBox(p, t, true) || mt.html}<div class="res ${cls}">${icon} ${esc(s.text)}${s.files ? `: <span class="mono">${s.files.map(esc).join(', ')}</span>` : ''}${rivals.length ? `<div class="small" style="margin-top:3px">${byEngine(t, L('con {0}, che va unita prima. Dopo quell\'unione, Claude può portare dentro le modifiche e risolvere.', rivals.map(o => `<a class="tlink" data-task="${esc(o.id)}">«${esc(o.title)}»</a>`).join(', ')))}</div>` : ''}</div>
         ${t.st === 'done' && s.kind === 'ok' ? mergeBtn(t, mt) : ''}
-        ${s.kind === 'ko' ? `<button class="btn small" style="margin-top:7px" data-act="askResolve" data-id="${esc(t.id)}"${tipAttr(L('Chiedi a Claude'), L('Scrive nel terminale della task di portare dentro il ramo principale, risolvere i conflitti e rifare i test.'))}>${L('Chiedi a Claude di risolvere')}</button>` : ''}</li>`;
+        ${s.kind === 'ko' ? `<button class="btn small" style="margin-top:7px" data-act="askResolve" data-id="${esc(t.id)}"${tipAttr(byEngine(t, L('Chiedi a Claude')), L('Scrive nel terminale della task di portare dentro il ramo principale, risolvere i conflitti e rifare i test.'))}>${byEngine(t, L('Chiedi a Claude di risolvere'))}</button>` : ''}</li>`;
     }).join('') : `<li style="list-style:none;padding-left:10px;color:var(--muted)">${L('Nessuna task da unire.')}</li>`;
     // «Unisci tutte le pronte» salta quelle con i test rossi su questo codice (extension.js mergeAll): il numero è lo stesso
     // e salta le correttive che aspettano una task d'origine non unita prima nella stessa sequenza (model.skipWaiting)

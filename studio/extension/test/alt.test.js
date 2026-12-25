@@ -99,7 +99,24 @@ test('proposte: fuori dall\'ordine e dai file in comune; Tieni questa unisce e s
     const ct = f.terminals.find(t => t.creationOptions.name === 'Maat · confronto · Coupon');
     assert.ok(ct, 'terminale del confronto');
     assert.strictEqual(path.resolve(ct.creationOptions.cwd), path.resolve(repo));
-    const arg = ct.creationOptions.shellArgs[0];
+    const arg = ct.creationOptions.shellArgs[ct.creationOptions.shellArgs.length - 1];
+    // gli agganci delle richieste nel terminale, in una cartella del confronto (non nella cartella principale)
+    assert.strictEqual(ct.creationOptions.shellArgs[0], '--settings');
+    const hdir = S.compareHooksDir(repo, one.id);
+    assert.strictEqual(ct.creationOptions.env.MAAT_STUDIO_WT, hdir);
+    // la sessione chiede il permesso di scrivere il verdetto: il pannello lo vede e risponde al terminale del confronto
+    const tr = path.join(hdir, 'trascritto.jsonl');
+    fs.mkdirSync(path.join(hdir, '.maat', 'studio'), { recursive: true });
+    fs.writeFileSync(tr, JSON.stringify({ type: 'assistant', timestamp: new Date(Date.now() - 20000).toISOString(), message: { id: 'm1', content: [{ type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: S.compareFile(repo, one.id), content: 'x' } }], stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 } } }) + '\n');
+    fs.writeFileSync(path.join(hdir, '.maat', 'studio', 'session.json'), JSON.stringify({ session_id: 'confronto-1234', transcript_path: tr }));
+    fs.writeFileSync(path.join(hdir, '.maat', 'studio', 'ask.json'), JSON.stringify({ message: 'Claude needs your permission to use Write', notification_type: 'permission_prompt' }));
+    await refresh();
+    const cl = P().tasks.find(t => t.id === two.id).compareLive;
+    assert.ok(cl && cl.ask && cl.ask.kind === 'perm', `la richiesta del confronto: ${JSON.stringify(cl)}`);
+    const k0 = ct.keys.length;
+    await f.send({ type: 'action', action: 'compareAskAnswer', project: repo, id: two.id, arg: 'yes@' + cl.ask.at });
+    assert.deepStrictEqual(ct.keys.slice(k0), [['1', false]], '«Sì» al terminale del confronto');
+    fs.rmSync(path.join(hdir, '.maat', 'studio', 'ask.json'));
     assert.ok(arg.includes(`P1 = ramo ${one.branch}`) && arg.includes(`P2 = ramo ${two.branch}`) && arg.includes(S.compareRel(one.id)) && /Non modificare/.test(arg), arg);
     fs.writeFileSync(S.compareFile(repo, one.id), '**Consiglio:** P2\nPiù semplice.\n\n## P1\n- ok\n');
     await refresh();

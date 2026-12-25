@@ -17,7 +17,7 @@
           if (!chose.has(r)) { chose.add(r); out.push({ kind: 'choose', task: t.id, repo: p.repo }); }
           continue;
         }
-        if (t.st === 'you') out.push({ kind: 'question', task: t.id, repo: p.repo });
+        if (t.st === 'you' || t.view === 'wait') out.push({ kind: 'question', task: t.id, repo: p.repo });
         else if (t.idleMin) out.push({ kind: 'idle', task: t.id, repo: p.repo });
         else if (t.st === 'stop') out.push({ kind: 'stop', task: t.id, repo: p.repo });
         else if (t.st === 'done') out.push({ kind: 'merge', task: t.id, repo: p.repo });
@@ -27,7 +27,8 @@
       }
       for (const e of (p.env || []).filter(x => x.level === 'error')) out.push({ kind: 'env', env: e.title, repo: p.repo });
       for (const d of p.drafts || []) {
-        if (d.st === 'you') out.push({ kind: 'dquestion', draft: d.id, repo: p.repo });
+        // al lavoro solo in apparenza (lib/model.js draftExtras): aspetta te nel terminale
+        if (d.st === 'you' || d.view === 'wait') out.push({ kind: 'dquestion', draft: d.id, repo: p.repo });
         else if (d.st === 'ready') out.push({ kind: 'dready', draft: d.id, repo: p.repo });
         else if (d.st === 'stop') out.push({ kind: 'dstop', draft: d.id, repo: p.repo });
       }

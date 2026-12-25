@@ -17,12 +17,60 @@ async function home(repo) {
   return d;
 }
 
-function writeJson(p, obj) {
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  const tmp = `${p}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2));
-  fs.renameSync(tmp, p);
+// ---------- metadati di Maat al riparo dai collegamenti ----------
+// .maat/ (in ogni worktree) e maat-studio/ (nella cartella git comune) sono di Maat Studio. Non si scrive né si cancella
+// mai attraverso un collegamento simbolico o una junction: un repository può contenerne (anche committati) e porterebbe
+// la scrittura, o la cancellazione, fuori dal progetto. Dal segno .maat (o maat-studio) in giù ogni cartella che esiste
+// deve essere una cartella vera e il file, se c'è, un file vero (lstat: su Windows anche le junction risultano
+// collegamenti). Il percorso del progetto sopra il segno può contenere collegamenti: è una scelta dell'utente.
+// Limite: fra il controllo e l'uso resta una finestra minima (TOCTOU); per chiuderla servirebbe aprire le cartelle senza
+// seguire i collegamenti (openat/O_NOFOLLOW), che Node non offre. Per questo il controllo si ripete dopo mkdir e prima
+// del rename, e il file temporaneo nasce con «wx» (mai attraverso un collegamento già presente).
+class UnsafeMetaPath extends Error {
+  constructor(rel) { super(L('Maat Studio non scrive in {0}: è un collegamento simbolico (o una junction) che potrebbe portare fuori dal progetto. Toglilo e riprova.', rel)); this.code = 'EUNSAFEMETA'; this.rel = rel; }
 }
+function metaBase(r) {
+  const s = path.sep;
+  const i = r.indexOf(`${s}.maat${s}`);
+  if (i >= 0) return r.slice(0, i);
+  if (r.endsWith(`${s}.maat`)) return r.slice(0, -6);
+  const j = r.lastIndexOf(`${s}maat-studio${s}`);
+  if (j >= 0) return r.slice(0, j);
+  if (r.endsWith(`${s}maat-studio`)) return r.slice(0, -12);
+  return null;
+}
+// Lancia UnsafeMetaPath se fra il segno e p c'è un collegamento; restituisce il percorso assoluto.
+function guardMeta(p) {
+  const r = path.resolve(p), base = metaBase(r);
+  if (base === null) return r;
+  let cur = base;
+  for (const part of path.relative(base, r).split(path.sep)) {
+    cur = path.join(cur, part);
+    let st; try { st = fs.lstatSync(cur); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') break; throw e; }
+    if (st.isSymbolicLink()) throw new UnsafeMetaPath(path.relative(base, cur).split(path.sep).join('/'));
+  }
+  return r;
+}
+// Scrittura atomica di un file dei metadati: temporaneo nuovo («wx») nella stessa cartella, poi rename.
+function writeMeta(p, data) {
+  guardMeta(p);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  guardMeta(p);
+  const tmp = `${p}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  fs.writeFileSync(tmp, data, { flag: 'wx' });
+  try { guardMeta(p); fs.renameSync(tmp, p); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* già tolto */ } throw e; }
+}
+// Cancella un file o una cartella dei metadati; rmSync non segue i collegamenti che trova dentro.
+function removeMeta(p, { recursive = false } = {}) {
+  guardMeta(p);
+  fs.rmSync(p, { recursive, force: true });
+}
+// Prima di avviare un agente nel worktree: gli agganci (prompt.json, cp-hook.json, status.json) scrivono in .maat/.
+function checkMetaDirs(wt) {
+  for (const rel of ['.maat/status.json', '.maat/studio/prompt.json', '.maat/studio/cp-hook.json', '.maat/studio/answers.md']) guardMeta(path.join(wt, ...rel.split('/')));
+}
+
+function writeJson(p, obj) { writeMeta(p, JSON.stringify(obj, null, 2)); }
 function readJson(p, dflt) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return dflt; } }
 
 // ---------- lucchetti fra finestre di VS Code ----------
@@ -179,13 +227,14 @@ function stopTree(child) {
 }
 
 // Esegue il comando di test (scritto dall'utente o riconosciuto) nella cartella. Tiene la coda dell'uscita.
-function runCommand(dir, command, { timeoutMs = 20 * 60 * 1000, onData } = {}) {
+function runCommand(dir, command, { timeoutMs = 20 * 60 * 1000, onData, env: extra = {} } = {}) {
   return new Promise(resolve => {
     const started = Date.now();
     let tail = '';
     const keep = s => { tail = (tail + s).slice(-12000); if (onData) { try { onData(s); } catch { /* chi ascolta non ferma i test */ } } };
     let child;
-    try { child = spawn(command, { cwd: dir, shell: true, windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, CI: '1', FORCE_COLOR: '0' } }); }
+    try { child = spawn(command, { cwd: dir, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], // niente tastiera: un comando che chiede qualcosa riceve «fine input» invece di aspettare 20 minuti
+       detached: process.platform !== 'win32', env: { ...process.env, CI: '1', FORCE_COLOR: '0', ...extra } }); }
     catch (e) { resolve({ code: -1, ok: false, ms: 0, tail: e.message, command }); return; }
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; keep('\n[Maat Studio] ' + L('tempo scaduto: test fermati') + '\n'); stopTree(child); }, timeoutMs);
@@ -281,7 +330,10 @@ function suitesState(suites, runs, current, frozen = false, equiv = null) {
     return { name: s.name, command: s.command || null, kind: s.kind || null, onDemand: !!s.onDemand, enabled: s.enabled !== false, state, why, last };
   });
   const req = requiredSuites(list), done = req.filter(x => x.last);
-  const state = !done.length ? 'none' : req.every(x => x.state === 'fresh') ? 'fresh' : req.some(x => x.state === 'stale') ? 'stale' : 'none';
+  // una suite richiesta rossa su questo codice basta: la task è rossa adesso, anche se un'altra suite non è stata
+  // eseguita o è scaduta (prima: «mai eseguiti» nel pannello e «Test rossi» nella posta)
+  const red = req.some(x => x.state === 'fresh' && x.last && !x.last.ok);
+  const state = !done.length ? 'none' : red || req.every(x => x.state === 'fresh') ? 'fresh' : req.some(x => x.state === 'stale') ? 'stale' : 'none';
   let last = null;
   if (req.length === 1 && done.length) last = done[0].last;
   else if (done.length) {
@@ -331,7 +383,7 @@ async function saveDraft(repo, d) {
 async function deleteDraft(repo, id, mainWt) {
   draftId(id);
   try { fs.unlinkSync(path.join(await draftsDir(repo), `${id}.json`)); } catch { /* già tolta */ }
-  if (mainWt) fs.rmSync(draftWorkDir(mainWt, id), { recursive: true, force: true });
+  if (mainWt) removeMeta(draftWorkDir(mainWt, id), { recursive: true });
 }
 
 // Lo stato di una bozza vista dal pannello.
@@ -381,15 +433,25 @@ function answersMarkdown(questions, answers, extra = {}) {
 // Scrive le risposte, segna lo stato «running» (Claude riprende) e restituisce il percorso relativo a cwd, con le barre /.
 // mark: false scrive solo il file delle risposte; lo stato (domande tolte, «Claude legge le tue risposte») lo cambia
 // markAnswered, quando la riga è davvero arrivata all'agente. Un invio annullato lascia le domande dov'erano.
+// Sotto lucchetto (answersLock, accanto ad answers.md e fuori da git): due finestre che rispondono insieme non mescolano
+// le risposte, e il confronto con lo stato letto prima (markAnswered) non si mischia con la scrittura dell'altra.
+// guardMeta: il lucchetto (una cartella) non nasce attraverso un collegamento, come i metadati che protegge
+const answersLock = answersPath => guardMeta(answersPath + '.lock');
 function writeAnswers({ answersPath, statusPath, cwd, md, mark = true }) {
-  fs.mkdirSync(path.dirname(answersPath), { recursive: true });
-  fs.writeFileSync(answersPath, md);
-  if (mark) markAnswered(statusPath);
+  withFileLock(answersLock(answersPath), () => {
+    writeMeta(answersPath, md); // mai attraverso un collegamento: answers.md verso un file fuori dal progetto non si tocca
+    if (mark) markAnsweredNow(statusPath);
+  });
   return path.relative(cwd, answersPath).split(path.sep).join('/');
 }
 // expect (facoltativo): il testo di status.json letto prima dell'invio. Se nel frattempo l'agente lo ha riscritto
 // (nuove domande, fine del turno), il suo stato vale più del nostro: non si tocca. Restituisce true se ha scritto.
-function markAnswered(statusPath, expect) {
+// answersPath (facoltativo): per il lucchetto, lo stesso di writeAnswers.
+function markAnswered(statusPath, expect, answersPath) {
+  if (!answersPath) return markAnsweredNow(statusPath, expect);
+  return withFileLock(answersLock(answersPath), () => markAnsweredNow(statusPath, expect));
+}
+function markAnsweredNow(statusPath, expect) {
   let raw; try { raw = fs.readFileSync(statusPath, 'utf8'); } catch { return false; }
   if (expect !== undefined && raw !== expect) return false;
   let st; try { st = JSON.parse(raw); } catch { return false; }
@@ -403,6 +465,9 @@ function markAnswered(statusPath, expect) {
 // Il verdetto di Claude sta nella cartella principale, fuori da git (.maat/studio/ è escluso).
 function compareRel(root) { return `.maat/studio/compare/${root}.md`; }
 function compareFile(mainWt, root) { return path.join(mainWt, ...compareRel(root).split('/')); }
+// Dove scrivono gli agganci della sessione di confronto (richieste nel terminale, attività, la sessione con il percorso
+// del trascritto): una cartella sua, perché la sessione gira nella cartella principale insieme alle tue.
+function compareHooksDir(mainWt, root) { return path.join(mainWt, '.maat', 'studio', 'compare', `${draftId(root)}.agganci`); }
 // Il comando per la sessione di confronto: sola lettura, verdetto in un file, prima riga «Consiglio: Pn».
 function comparePrompt({ title, base, items, rel }) {
   const list = items.map(x => `P${x.n} = ramo ${x.branch} (worktree ${x.worktree})`).join('; ');
@@ -448,9 +513,10 @@ const wrongArtifacts = run => Array.isArray(run.artifacts) && run.artifacts.some
 module.exports = {
   isTestArtifact,
   withFileLock, updateJson, pidAlive,
-  compareRel, compareFile, comparePrompt, readCompare,
+  compareRel, compareFile, compareHooksDir, comparePrompt, readCompare,
   home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testState, combinedKey, suiteKey, suitesKey, configOk, testRuns, saveTestRun,
   SUITE_KINDS, DEFAULT_SUITE, testSuites, requiredSuites, suitesState, suiteFromCandidate,
   suiteCandidates: root => testCandidates(root, 3, 600, true).map(suiteFromCandidate),
   listDrafts, getDraft, saveDraft, deleteDraft, draftWorkDir, draftState, questionsOf, answersMarkdown, writeAnswers, markAnswered, writeJson, readJson, newId,
+  guardMeta, writeMeta, removeMeta, checkMetaDirs, UnsafeMetaPath,
 };

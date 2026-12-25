@@ -45,9 +45,9 @@
       if (t.altState) return { ok: false, why: L('È una delle proposte per la stessa richiesta: prima confrontale e scegli quale tenere.') };
       return { ok: true, act: 'merge' };
     }
-    if (to === 'done') return { ok: false, why: L('Una task diventa pronta da sola, quando Claude finisce e i controlli passano: non serve spostarla.') };
+    if (to === 'done') return { ok: false, why: byEngine(t, L('Una task diventa pronta da sola, quando Claude finisce e i controlli passano: non serve spostarla.')) };
     const col = BCOLS.find(c => c[0] === to);
-    return { ok: false, why: L('Lo stato lo decide il lavoro di Claude: la task non si sposta a mano in «{0}».', col ? L(col[1]) : to) };
+    return { ok: false, why: byEngine(t, L('Lo stato lo decide il lavoro di Claude: la task non si sposta a mano in «{0}».', col ? L(col[1]) : to)) };
   }
   // Il colore della scheda: quello impostato sulla task, se valido, altrimenti il colore stabile della task (taskcolor.js),
   // lo stesso della mappa, dell'editor e del terminale; lo stato resta nel pallino.

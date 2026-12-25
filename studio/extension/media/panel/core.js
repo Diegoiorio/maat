@@ -20,7 +20,7 @@
   const STLABEL = { run: 'Claude sta lavorando', you: 'Aspetta te', done: 'Fatta', block: 'In attesa di un\'altra task', stop: 'Ferma', merged: 'Unita', choose: 'Proposta da scegliere', superseded: 'Superata, da scartare' };
   const STCOLOR = { run: 'blue', you: 'amber', done: 'green', block: 'violet', stop: 'red', merged: 'green', choose: 'cyan', superseded: 'muted' };
   // Stato da mostrare: le proposte fatte sono «da scegliere», non «fatte»; le sessioni senza attività sono ferme.
-  const ds = t => t.altState === 'superseded' ? 'superseded' : t.altState === 'choose' && t.st === 'done' ? 'choose' : t.idleMin && t.st === 'run' ? 'stop' : t.st;
+  const ds = t => t.altState === 'superseded' ? 'superseded' : t.altState === 'choose' && t.st === 'done' ? 'choose' : t.idleMin && t.st === 'run' ? 'stop' : t.view === 'wait' ? 'you' : t.st;
   const STICON = { done: '✓', run: '●', you: '!', stop: '✕', block: '❙❙', todo: '', merged: '✓' };
   const DSTATE = { draft: ['Bozza', 'faint'], run: ['Claude ci lavora', 'blue'], you: ['Domande per te', 'amber'], stop: ['Ferma', 'red'], ready: ['Specifica pronta', 'green'], task: ['Diventata task', 'green'] };
   const DEPTH = {
@@ -59,6 +59,7 @@
   const forms = saved.forms || {};             // risposte in corso, per «task:<id>» o «draft:<id>»
   const files = {};                            // file tracciati per progetto, per il campo «Dove»
   let hits = [];
+  const dmode = {};                            // Claude Code o Maat Assurance per «Passo successivo», per bozza
   const ddepth = {};                           // profondità scelta per «Fanne una task», per bozza
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -82,15 +83,134 @@
     const at = `${taskId ? ` data-id="${esc(taskId)}"` : ''} data-project="${esc(repo)}"`;
     return `<span class="fbtns"><button class="btn ghost small ibtn" data-act="reveal"${at} aria-label="${esc(revealLabel())}"${tipAttr(revealLabel(), taskId ? L('La cartella di lavoro della task, nel gestore di file del sistema.') : L('La cartella del progetto, nel gestore di file del sistema.'), dir)}>${ICON.folder}</button><button class="btn ghost small ibtn" data-act="copyPath"${at} aria-label="${esc(L('Copia il percorso'))}"${tipAttr(L('Copia il percorso'), '', dir)}>${ICON.copy}</button></span>`;
   }
+  // Cosa sta facendo l'agente, in un'icona: solo contorni, colorata, animata secondo l'azione (lib/model.js t.doing;
+  // per le specifiche doingOf sul trascritto). Con «riduci movimento» del sistema restano ferme (panel-ux.css).
+  const ACT_ICONS = {
+    think: ['Sta ragionando', '<path d="M6 3.2a2.3 2.3 0 0 0-3.6 2 2.2 2.2 0 0 0-.4 3.6 2.3 2.3 0 0 0 3 2.8A2 2 0 0 0 8 12.8V3.6a2 2 0 0 0-2-.4z"/><path d="M10 3.2a2.3 2.3 0 0 1 3.6 2 2.2 2.2 0 0 1 .4 3.6 2.3 2.3 0 0 1-3 2.8A2 2 0 0 1 8 12.8"/><path class="ai-spark" d="M5 7h1.5M9.5 9H11"/>'],
+    edit: ['Sta scrivendo', '<path class="ai-pen" d="M10.5 2.5l3 3-7 7H3.5v-3z"/><path class="ai-line" d="M2 14.5h12"/>'],
+    read: ['Sta leggendo', '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle class="ai-pupil" cx="8" cy="8" r="1.8"/>'],
+    run: ['Sta eseguendo un comando', '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4 6l2 2-2 2"/><path class="ai-cursor" d="M8 10.5h3.5"/>'],
+    search: ['Sta cercando', '<g class="ai-lens"><circle cx="7" cy="7" r="4"/><path d="M10 10l4 4"/></g>'],
+    web: ['Sta cercando sul web', '<circle cx="8" cy="8" r="6"/><ellipse class="ai-merid" cx="8" cy="8" rx="2.6" ry="6"/><path d="M2 8h12"/>'],
+    agent: ['Ha delegato a un agente', '<circle class="ai-hop" cx="5" cy="5" r="2"/><circle class="ai-hop2" cx="11" cy="5" r="2"/><path d="M1.5 13a3.5 3.5 0 0 1 7 0M7.5 13a3.5 3.5 0 0 1 7 0"/>'],
+    plan: ['Sta pianificando', '<path d="M6 4h8M6 8h8M6 12h5"/><path class="ai-tick" d="M1.8 4l1 1 1.6-1.8M1.8 8l1 1 1.6-1.8"/>'],
+    skill: ['Al lavoro', '<g class="ai-gear"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></g>'],
+    wait: ['Aspetta te', '<g class="ai-glass"><path d="M4 1.5h8M4 14.5h8"/><path d="M5 1.5c0 3.5 6 3.5 6 6.5s-6 3-6 6.5M11 1.5c0 3.5-6 3.5-6 6.5s6 3 6 6.5"/></g>'],
+  };
+  ACT_ICONS.tool = ACT_ICONS.skill;
+  function actIcon(kind, big = false) {
+    const k = ACT_ICONS[kind] ? kind : 'think', [label, body] = ACT_ICONS[k];
+    return `<svg class="ai ai-${k}${big ? ' ai-big' : ''}" viewBox="0 0 16 16" role="img" aria-label="${esc(L(label))}"><title>${esc(L(label))}</title>${body}</svg>`;
+  }
+  // per le specifiche (nessun t.doing dal modello): dallo stato del trascritto
+  function doingOf(live) {
+    if (!live) return 'think';
+    if (live.running) return live.running.kind || 'run';
+    const last = (live.feed || []).slice().reverse().find(x => x.kind !== 'say' && x.kind !== 'you');
+    return last && last.at && Date.now() - last.at < 20000 ? last.kind : 'think';
+  }
+  // Le ultime azioni del motore (Claude o Codex: stesso diario), una frase per riga: in alto quella in corso, in grassetto,
+  // sotto le due precedenti più tenui. Una voce nuova (meno di 3,5 s) entra con una dissolvenza; i ridisegni ogni 3 s non la
+  // rianimano perché dopo quella finestra la classe sparisce.
+  function actTicker(live, n = 3) {
+    const feed = ((live && live.feed) || []).filter(x => x.kind !== 'you' && (x.text || x.verb));
+    if (!feed.length) return '';
+    const rows = feed.slice(-n).reverse(), run = live.running;
+    return `<div class="ticker" aria-live="polite">${rows.map((x, i) => {
+      const k = x.kind === 'say' ? 'think' : x.kind, txt = x.kind === 'say' ? x.text.replace(/\s+/g, ' ').slice(0, 110) + (x.text.length > 110 ? '…' : '') : `${x.verb} ${x.text || ''}`.trim();
+      const now = i === 0 && run && run.at <= (x.at || 0) + 1000 ? ` <span class="faint">· ${L('in corso')}</span>` : x.at ? ` <span class="faint">· ${agoS(x.at)}</span>` : '';
+      return `<div class="tk tk-${i}${x.at && Date.now() - x.at < 3500 ? ' tk-new' : ''}">${actIcon(k)}<span class="tkt">${esc(txt)}</span>${now}</div>`;
+    }).join('')}</div>`;
+  }
+  // La richiesta che Claude Code fa nel terminale (lib/model.js askOf), con i pulsanti che premono i tasti al posto tuo.
+  // compact: nella scheda del Flusso, solo la domanda e i pulsanti principali.
+  const askSel = {};
+  // Claude (o Codex) è fermo e aspetta te per un motivo preciso (lib/model.js t.halt): hai detto «No» o premuto Esc, un
+  // errore dell'API, il limite d'uso, oppure aspetta da un minuto senza aver detto altro. Niente rotella: il motivo e
+  // come ripartire. compact: per la scheda del Flusso.
+  // I testi scritti per Claude Code, con una task di Codex: il nome giusto e la domanda che fa Codex nel terminale
+  // il motore delle task nuove (Configurazione), per i testi che non riguardano una task o una bozza già nata
+  const CUR = () => ({ engine: (data && data.setup && data.setup.engine) || 'claude' });
+  function byEngine(t, html) {
+    if (!t || t.engine !== 'codex' || !html) return html;
+    // la domanda del terminale prima; poi «Claude» → «Codex» fuori da «…» (titoli e parole tue restano come sono)
+    return String(html).replace(/«Do you want to (?:proceed\?|…\?)»/g, '«Would you like to run…?»').split(/(«[^»]*»)/).map((p, i) => (i % 2 ? p : p.replace(/\bClaude(?! Code)\b/g, 'Codex'))).join('');
+  }
+  // draft: lo stesso riquadro per una bozza di specifica (true o 'draft') o per il revisore di una task ('review'), con le
+  // azioni che vanno al suo terminale
+  const forDraft = (html, draft) => !draft ? html
+    : draft === 'compare' ? html.replace(/data-act="(?:terminal|answer|taskReply)"/g, 'data-act="compare"').replace(/data-act="askAnswer"/g, 'data-act="compareAskAnswer"')
+    : draft === 'review' ? html.replace(/data-act="terminal"/g, 'data-act="reviewTerminal"').replace(/data-act="askAnswer"/g, 'data-act="reviewAskAnswer"').replace(/data-act="(?:answer|taskReply)"/g, 'data-act="reviewTerminal"')
+    : html.replace(/data-act="terminal"/g, 'data-act="draftTerminal"').replace(/data-act="askAnswer"/g, 'data-act="draftAskAnswer"').replace(/data-act="(?:answer|taskReply)"/g, 'data-act="draftReply"');
+  function haltBox(t, compact = false, draft = false) {
+    const h = t && t.halt;
+    if (!h) return '';
+    const id = esc(t.id), who = t.engine === 'codex' ? 'Codex' : 'Claude';
+    const red = h.kind === 'error' || h.kind === 'limit';
+    const title = h.kind === 'interrupted' ? L('{0} si è fermato: hai risposto «No» o premuto Esc', who)
+      : h.kind === 'limit' ? L('{0} si è fermato: limite d\'uso raggiunto', who)
+      : h.kind === 'error' ? L('{0} si è fermato per un errore', who)
+      : L('{0} aspetta un tuo messaggio', who);
+    const why = h.kind === 'interrupted' ? L('Non fa niente finché non gli scrivi come continuare: per esempio cosa fare al posto del comando che hai rifiutato.')
+      : h.kind === 'limit' ? L('Il limite si azzera all\'ora scritta nel messaggio. Dopo, «Riprova» gli chiede di continuare da dove era.')
+      : h.kind === 'error' ? L('Di solito è un problema passeggero del servizio o della rete: «Riprova» gli chiede di continuare da dove era.')
+      : L('Ha finito quello che stava facendo e non ha scritto una domanda nel pannello: guarda il terminale o scrivigli cosa fare.');
+    const retry = L('Continua da dove ti eri fermato.');
+    const btns = `<div class="btnrow" style="margin-top:${compact ? 4 : 8}px">${red ? `<button class="btn small primary" data-act="answer" data-id="${id}" data-arg="${esc(retry)}">${L('Riprova')}</button>` : ''}<button class="btn small${red ? '' : ' primary'}" data-act="taskReply" data-id="${id}">${L('Scrivi a {0}', who)}</button><button class="btn small" data-act="terminal" data-id="${id}">${L('Mostra il terminale')}</button></div>`;
+    return forDraft(`<div class="info askbox" style="border-color:${red ? 'rgba(248,81,73,.7)' : 'rgba(210,153,34,.8)'}"><b>${actIcon('wait', true)}${title}</b>${h.text ? `<div class="askcmd mono small">${esc(h.text)}</div>` : ''}${compact ? '' : `<div class="muted small" style="margin-top:4px">${why}</div>`}${btns}</div>`, draft);
+  }
+  function askBox(t, compact = false, draft = false) {
+    const a = t.ask; if (!a) return '';
+    const id = esc(t.id), term = `<button class="btn small" data-act="terminal" data-id="${id}">${L('Mostra il terminale')}</button>`;
+    const retry = a.retry ? `<div class="small c-red" style="margin-top:4px">${L('La risposta mandata dal pannello non è arrivata: rispondi nel terminale (frecce e Invio).')}</div>` : '';
+    const at = esc(String(a.at || ''));
+    const btn = (arg, label, cls = '') => `<button class="btn small ${cls}" data-act="askAnswer" data-id="${id}" data-arg="${esc(arg)}@${at}">${label}</button>`;
+    let body = '', title, row;
+    if (a.kind === 'perm') {
+      title = byEngine(t, L('Claude chiede il tuo permesso'));
+      body = `<div class="small" style="margin-top:4px">${esc(`${a.verb || ''} ${a.text || ''}`.trim())}</div>${a.cmd && !compact ? `<pre class="askcmd">${esc(a.cmd)}</pre>` : ''}${a.message && !compact ? `<div class="muted small">${esc(a.message)}</div>` : ''}${compact ? '' : `<div class="muted small" style="margin-top:4px">${byEngine(t, L('«Sì» lo lascia fare una volta; «No» lo ferma e Claude ti chiede come procedere. Per le altre scelte (per esempio «non chiedere più») usa il terminale.'))}</div>`}`;
+      row = btn('yes', L('Sì, procedi'), 'primary') + btn('no', L('No'));
+    } else if (a.kind === 'plan') {
+      title = byEngine(t, L('Claude ha pronto il piano e aspetta il tuo via'));
+      body = a.plan && !compact ? `<div class="md small-md askplan">${MD.render(a.plan)}</div>` : '';
+      row = btn('yes', L('Approva il piano'), 'primary') + btn('no', L('Continua a pianificare'));
+    } else {
+      const qs = a.questions, multi = qs.some(q => q.multi || !q.options.length), sel = askSel[t.id] || (askSel[t.id] = []);
+      title = qs.length > 1 ? byEngine(t, L('Claude ti fa {0} domande', qs.length)) : byEngine(t, L('Claude ti fa una domanda'));
+      body = qs.map((q, qi) => `<div class="askq"><div class="small"><b>${esc(q.header ? q.header + ' · ' : '')}</b>${esc(q.question)}</div>${compact && qs.length > 1 ? '' : q.options.map((o, oi) => qs.length === 1 && !multi
+        ? `<button class="opt" data-act="askAnswer" data-id="${id}" data-arg="q:${oi}@${at}">${esc(o.label)}${o.description && !compact ? `<small>${esc(o.description)}</small>` : ''}</button>`
+        : `<button class="opt${sel[qi] === oi ? ' rec' : ''}" data-act="askPick" data-id="${id}" data-arg="${qi}:${oi}"${q.multi ? ' disabled' : ''}>${esc(o.label)}${o.description && !compact ? `<small>${esc(o.description)}</small>` : ''}</button>`).join('')}</div>`).join('');
+      const ready = qs.length > 1 && !multi && qs.every((q, qi) => typeof sel[qi] === 'number');
+      row = multi ? `<span class="muted small">${L('Qui si sceglie più di una voce: rispondi nel terminale (Spazio per scegliere, Invio per confermare).')}</span>`
+        : qs.length > 1 ? (compact ? '' : `<button class="btn small primary" data-act="askAnswer" data-id="${id}" data-arg="q:${qs.map((q, qi) => sel[qi]).join(',')}@${at}"${ready ? '' : ' disabled'}>${L('Invia le risposte')}</button>`) : '';
+    }
+    return forDraft(`<div class="info askbox" style="border-color:rgba(210,153,34,.8)"><b>${actIcon('wait', true)}${title}</b>${body}${retry}<div class="btnrow" style="margin-top:8px">${row}${term}</div></div>`, draft);
+  }
   const send = (type, payload) => vscode.postMessage({ type, ...payload });
   // Parla invece di scrivere: porta nel terminale della sessione, dove funziona il microfono di Claude Code (/voice).
   const micBtn = (kind, id, label) => `<button class="btn small mic" data-voice="${kind}:${esc(id)}"${tipAttr(L('Parla con Claude'), L('Apre la sessione di Claude con il cursore pronto: tieni premuto Spazio e parla, rilascia e premi Invio. È il microfono di Claude Code (/voice); se è spento, Maat Studio offre di accenderlo.'))}>${ICON.mic}${label ? ' ' + label : ''}</button>`;
-  const act = (action, id, arg, project) => send('action', { action, project: project || (proj() && proj().repo), id, arg });
+  const act = (action, id, arg, project) => {
+    if (action === 'runTests' && projects().some(p => (p.running || []).includes(id))) return toast(L('I test di questa task stanno già girando: aspetta l\'esito.'));
+    if (LONG_ACTS.has(action)) { const k = `${action}|${id || (arg && typeof arg === 'object' && arg.id) || ''}`; if (inflightKeys().includes(k)) return; clickedNow.set(k, Date.now()); markBusyAll(); }
+    send('action', { action, project: project || (proj() && proj().repo), id, arg });
+  };
   const projects = () => (data ? data.projects : []);
   const proj = () => (selProject && selProject !== '*' ? projects().find(p => p.repo === selProject) : null) || null;
   const task = id => { for (const p of projects()) { const t = p.tasks.find(x => x.id === id); if (t) return t; } return null; };
   const draft = id => { for (const p of projects()) { const d = (p.drafts || []).find(x => x.id === id); if (d) return d; } return null; };
   const projOfTask = id => projects().find(p => p.tasks.some(t => t.id === id));
+  // La pagina della task: un clic su una task (Flusso, barra laterale, Panoramica, unioni, ricerca…) apre la sua pagina
+  // intera nella vista principale; «← Torna» riporta alla vista da cui eri partito (taskFrom).
+  let taskFrom = saved.taskFrom || 'flow';
+  const TASK_FROM = ['flow', 'merge', 'prev', 'overview', 'board', 'activity', 'specs'];
+  function openTask(id, o = {}) {
+    const pp = projOfTask(id); if (pp) selProject = pp.repo; else if (o.project) selProject = o.project;
+    selTask = id;
+    if (o.tab) dtab = o.tab;
+    if (view !== 'task') taskFrom = TASK_FROM.includes(view) ? view : 'flow';
+    view = 'task';
+    const m = typeof document !== 'undefined' && document.getElementById ? document.getElementById('main') : null; if (m) m.__force = true;
+  }
   const projOfDraft = id => projects().find(p => (p.drafts || []).some(t => t.id === id));
   // «Mentre eri via»: l'ultima volta che hai usato il pannello; se è passato abbastanza, al ritorno un riassunto.
   const AWAY_MIN = 10 * 60000;
@@ -98,7 +218,7 @@
   let awayFrom = saved.awayFrom || (saved.lastActive && Date.now() - saved.lastActive > AWAY_MIN ? saved.lastActive : null);
   let awayTo = saved.awayTo || (awayFrom ? Date.now() : null); // il riassunto si ferma al ritorno
   let hiddenAt = null;
-  const persist = () => vscode.setState({ view, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo, tasksFilter, prefKind, advHidden: saved.advHidden || [] }); // advHidden: i consigli nascosti (advice.js)
+  const persist = () => vscode.setState({ view, taskFrom, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo, tasksFilter, prefKind, advHidden: saved.advHidden || [] }); // advHidden: i consigli nascosti (advice.js)
   const touch = () => { const n = Date.now(); if (n - lastActive > 30000) { lastActive = n; persist(); } else lastActive = n; };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
@@ -124,13 +244,77 @@
   const pending = new Set();
   function setHTML(el, html) {
     if (!el) return;
-    if (el.__h === html) return;
+    if (el.__h === html) { markBusy(el); return; }
     const a = document.activeElement;
     if (a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && el.__h !== undefined && !el.__force) { pending.add(el.id); return; }
     el.__force = false;
+    // le colonne che scorrono dentro la zona (scheda della specifica, dettaglio di una bozza…) nascono di nuovo a ogni
+    // ridisegno e ripartirebbero dalla cima: si annota dove erano e si rimettono lì (stessa classe, stesso ordine)
+    const sc = el.querySelectorAll ? [...el.querySelectorAll(SCROLLERS)].map((x, i) => [x.className, i, x.scrollTop, x.scrollLeft]).filter(s => s[2] || s[3]) : [];
     el.innerHTML = html; el.__h = html;
+    if (sc.length) { const now = [...el.querySelectorAll(SCROLLERS)]; for (const [cls, i, top, left] of sc) { const x = now[i]; if (x && x.className === cls) { x.scrollTop = top; x.scrollLeft = left; } } }
     nameIconButtons(el);
+    markBusy(el);
   }
+  // I test di una task già in corso (p.running, dall'estensione): ogni pulsante «Esegui i test» di quella task, ovunque
+  // sia (scheda, Flusso, consigli, da fare), diventa spento con «Test in corso…», così non si rilancia per sbaglio.
+  // Quando finiscono torna com'era. Vale anche se il resto della zona non cambia (il ridisegno sopra salta).
+  // Le altre operazioni lunghe (extension.js LONG_ACTIONS, data.inflight): spento il pulsante che l'ha lanciata (stessa
+  // azione e stessa task o bozza), già al clic (clickedNow) senza aspettare la risposta; torna quando l'operazione finisce.
+  const LONG_ACTS = new Set(['createTask', 'draftToTask', 'alt', 'merge', 'mergeAll', 'revert', 'remove', 'keepAlt', 'review', 'secondReview', 'openPr', 'gitPush', 'gitPull', 'askAnswer', 'draftAskAnswer', 'taskEnter', 'draftEnter', 'resume', 'resumeAll', 'compare', 'answer', 'draftReply', 'draftSay', 'answers', 'askResolve', 'fixTests', 'runSuite', 'combineTest', 'updateBase', 'reviewAskAnswer', 'compareAskAnswer', 'deploy', 'deploySetup', 'lostRestore', 'lostForget']);
+  // al clic, finché l'estensione non risponde (al massimo 10 s: se il messaggio si perde il pulsante non resta spento)
+  const clickedNow = new Map();
+  const inflightKeys = () => [...((data && data.inflight) || []), ...[...clickedNow].filter(([, at]) => Date.now() - at < 10000).map(([k]) => k)];
+  function markBusyAll() { if (typeof document === 'undefined' || !document.getElementById) return; for (const id of ['main', 'detail', 'side', 'head']) markBusy(document.getElementById(id)); }
+  function markBusy(el) {
+    if (!el || !el.querySelectorAll) return;
+    const inf = inflightKeys().map(k => { const i = k.indexOf('|'); return [k.slice(0, i), k.slice(i + 1)]; });
+    for (const b of el.querySelectorAll('[data-act]')) {
+      const a = b.dataset.act;
+      if (a === 'runTests' || !LONG_ACTS.has(a)) continue;
+      const on = inf.some(([x, id]) => x === a && (!id || id === (b.dataset.id || '')));
+      if (on && !b.__busy) { b.__busy = { html: b.innerHTML, dis: b.disabled }; b.innerHTML = `<span class="spin"></span> ${esc(L('In corso…'))}`; b.disabled = true; b.setAttribute('aria-disabled', 'true'); }
+      else if (!on && b.__busy) { b.innerHTML = b.__busy.html; b.disabled = b.__busy.dis; b.__busy = null; b.removeAttribute('aria-disabled'); }
+    }
+    const busy = new Set(projects().flatMap(p => p.running || []));
+    for (const b of el.querySelectorAll('[data-act="runTests"]')) {
+      const on = busy.has(b.dataset.id);
+      if (on && !b.__label) { b.__label = b.innerHTML; b.innerHTML = `<span class="spin"></span> ${esc(L('Test in corso…'))}`; b.disabled = true; b.setAttribute('aria-disabled', 'true'); b.title = L('I test di questa task stanno girando: il pulsante torna quando finiscono.'); }
+      else if (!on && b.__label) { b.innerHTML = b.__label; b.__label = null; b.disabled = false; b.removeAttribute('aria-disabled'); b.removeAttribute('title'); }
+    }
+  }
+  // La sessione avviata che non parte (extension.js startWatch, x.notStarted = secondi): di solito il terminale chiede di
+  // fidarsi della cartella nuova. «Sì, mi fido» preme Invio sulla prima scelta («Yes, proceed» / «Yes, allow»); se nel
+  // terminale c'è altro, «Mostra il terminale». kind: 'task' o 'draft' (azioni taskEnter / draftEnter).
+  function startBox(x, kind) {
+    if (!x || !x.notStarted) return '';
+    const id = esc(x.id), enter = kind === 'draft' ? 'draftEnter' : 'taskEnter', term = kind === 'draft' ? 'draftTerminal' : 'terminal';
+    const who = x.engine === 'codex' ? 'Codex' : 'Claude';
+    // Codex: la prima scelta della sua domanda di fiducia può cambiare la politica di approvazione (una scelta tua):
+    // niente Invio dal pannello, solo il terminale, dove leggi le opzioni
+    if (x.engine === 'codex') return `<div class="info askbox" style="border-color:rgba(210,153,34,.8)"><b>${actIcon('wait', true)}${L('{0} non è ancora partito: nel terminale chiede qualcosa', who)}</b>
+      <div class="small" style="margin-top:4px">${L('Avviato da {0} s e ancora nessuna attività. Di solito alla prima apertura di una cartella Codex chiede se fidarsi e con quali permessi lavorare: le scelte cambiano le sue approvazioni, quindi rispondi tu nel terminale.', x.notStarted)}</div>
+      <div class="btnrow" style="margin-top:8px"><button class="btn small primary" data-act="${term}" data-id="${id}">${L('Mostra il terminale')}</button></div></div>`;
+    return `<div class="info askbox" style="border-color:rgba(210,153,34,.8)"><b>${actIcon('wait', true)}${L('{0} non è ancora partito: nel terminale chiede qualcosa', who)}</b>
+      <div class="small" style="margin-top:4px">${L('Avviato da {0} s e ancora nessuna attività. Quasi sempre è la prima apertura di questa cartella: {1} chiede se ti fidi dei suoi file («Do you trust the files in this folder?»). Può anche chiedere di approvare i server MCP del progetto o di accedere.', x.notStarted, who)}</div>
+      <div class="muted small" style="margin-top:4px">${L('«Sì, mi fido» conferma la prima scelta («Yes»). Se nel terminale vedi un\'altra domanda, aprilo e rispondi lì.')}</div>
+      <div class="btnrow" style="margin-top:8px"><button class="btn small primary" data-act="${enter}" data-id="${id}">${L('Sì, mi fido')}</button><button class="btn small" data-act="${term}" data-id="${id}">${L('Mostra il terminale')}</button></div></div>`;
+  }
+  // I test in corso di una task (p.running, p.testLive dall'estensione): cosa gira, da quanto, le ultime righe. Se girano
+  // in un'altra finestra di VS Code si sa solo che girano. compact: una riga per il Flusso e le unioni.
+  function testRunBox(p, t, compact = false) {
+    if (!p || !(p.running || []).includes(t.id)) return '';
+    const v = (p.testLive || {})[t.id], sec = at => Math.max(0, Math.round((Date.now() - at) / 1000));
+    const dur = at => { const s = sec(at); return s < 60 ? L('{0} s', s) : L('{0} min {1} s', Math.floor(s / 60), s % 60); };
+    const what = v ? `${v.of > 1 && v.n ? `${v.n}/${v.of} · ` : ''}${v.label || ''}` : L('in un\'altra finestra di VS Code');
+    if (compact) return `<div class="trunning small">${actIcon('run')}<b>${L('Test in corso')}</b> · ${esc(what)}${v ? ` <span class="faint">· ${dur(v.at)}</span>` : ''}</div>`;
+    return `<div class="info run trunning-box">${actIcon('run', true)}<b>${L('Test in corso')}</b>${v ? ` <span class="muted small">· ${L('da {0}', dur(v.at))}</span>` : ''}
+      <div class="small mono ell" style="margin-top:4px">${esc(what)}</div>
+      ${v && v.tail && v.tail.length ? `<pre class="ttail">${v.tail.map(esc).join('\n')}</pre>` : ''}
+      <div class="muted small" style="margin-top:4px">${L('Non serve fare niente: alla fine arriva l\'esito qui e una notifica.')}</div>
+      <div class="btnrow" style="margin-top:6px"><button class="btn small" data-act="showOutput">${L('Mostra l\'uscita completa')}</button></div></div>`;
+  }
+  const SCROLLERS = '.seditor, .sside, .dleft, .dright, .studio, .dview, .scrolly, .fspec, .helpl, .helpt';
   // Un pulsante con solo un simbolo (✎ ⇄ × ↻…) non ha un nome per chi usa un lettore di schermo: prende il titolo del suo
   // suggerimento. Quelli con un testo o un aria-label restano come sono.
   function nameIconButtons(el) {

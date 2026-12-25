@@ -162,6 +162,20 @@ prossima mossa utile (test da rifare, ordine di unione, due task sullo stesso fi
 - **Maat 2.1.0 o successivo** (anche questo lo installa «Configura automaticamente»), per le specifiche (`/maat:spec`) e per il piano, i test e il riepilogo nel pannello. Con
   Maat 2.0.2 si vedono solo le fasi.
 
+## Compatibilità
+
+| Componente | Supportato | Come si verifica |
+|---|---|---|
+| VS Code | 1.85 o successivo | Test automatici con un VS Code finto; un test d'integrazione in un VS Code vero su Windows |
+| Node | Quello dentro VS Code (niente da installare) | La logica gira in CI su Node 18, 20, 22 e 24 (Linux) e 20 (macOS) |
+| Sistema | Windows 10/11, macOS, Linux | CI: logica su Linux e macOS, `install.ps1` su Windows, `install.sh` su Linux e macOS. Uso vero: Windows |
+| Git | 2.38 o successivo | Tutti i test usano git vero |
+| Claude Code (predefinito) | L'estensione di VS Code, o la CLI `claude`, con l'accesso fatto | Un `claude` finto nei test; sessioni a mano con Claude Code vero su Windows |
+| Codex (beta) | La CLI di Codex, con l'accesso a ChatGPT | Un `codex` finto nei test; non ancora provato da capo a fondo con la CLI vera (lista di controllo nelle note di rilascio) |
+| Maat | 2.1.0 o successivo con Claude Code; 2.2.0 o successivo con Codex | Controllato all'avvio; «Configura automaticamente» lo installa per te |
+| GitHub CLI (`gh`) | Facoltativa | Pull request e issue passano dall'API di GitHub, con il token di `GH_TOKEN`, del gestore delle credenziali di git o di `gh auth token` |
+| Comandi di test e di deploy | I tuoi, eseguiti dalla shell del sistema (`sh` su macOS e Linux, `cmd.exe` su Windows) | Comandi veri nei test su Linux e macOS |
+
 ## Come si usa
 
 1. Apri **Maat Studio** dalla barra delle attività, oppure premi Ctrl+Alt+M. I repository git aperti in VS Code ci sono
@@ -187,9 +201,19 @@ prossima mossa utile (test da rifare, ordine di unione, due task sullo stesso fi
    - Una suite lunga (end-to-end) si può segnare **solo a richiesta**: non parte da sola e non blocca l'unione, ma si
      vede che non è stata eseguita. La prova insieme esegue le stesse suite sul codice unito.
 6. Quando una task è **fatta**, premi **Unisci…**:
-   - prima controlla la cartella principale e simula l'unione;
-   - poi chiede conferma;
-   - salva in un commit le modifiche della task e fa `git merge --no-ff` nel ramo principale.
+   - chiede in quale ramo unire (proposto quello da cui la task è partita: anche la task nuova chiede da quale ramo
+     partire, proposto quello aperto nella cartella del progetto);
+   - controlla la cartella principale e simula l'unione: modifiche non salvate in altri file vanno bene, negli stessi
+     file no (con il pulsante per il Controllo del codice sorgente); un ramo non aperto si unisce senza toccare la
+     cartella;
+   - poi chiede conferma, salva in un commit le modifiche della task e fa `git merge --no-ff`.
+   - Una task non unita si toglie con **Annulla e cancella**: prima ne salva una copia in `refs/maat-backup/<id>`.
+7. Il **Flusso** mostra il percorso di ogni task come un grafo: Codice → Test → Unione → DEV → Produzione. I test sono
+   un nodo (in corso, verdi, rossi, saltati per scelta); «senza test» va dritto all'unione; i test rossi tornano al
+   codice con il numero di giri (↺ ×N). Ogni pallino si clicca.
+8. **DEV e produzione**: i comandi di pubblicazione li scrivi tu, per progetto (Maat Studio non ne sceglie). La
+   produzione parte solo dopo DEV, sullo stesso commit, e solo con una conferma esplicita; l'esito e le ultime righe
+   restano, e il Flusso mostra quali task sono in DEV e in produzione.
 
 ### Issue di GitHub
 

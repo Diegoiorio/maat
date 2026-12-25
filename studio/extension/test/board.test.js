@@ -259,11 +259,12 @@ test('lavagna: le task nelle colonne giuste, unite solo le recenti, schede con c
   assert.match(html, /data-act="merge" data-id="c"/, 'la pronta ha «Unisci…»');
   assert.doesNotMatch(html, /data-act="merge" data-id="i"/, 'le proposte da scegliere no');
   assert.doesNotMatch(html, /data-bcard="h"/, 'unita da più di 7 giorni: fuori');
-  // clic sulla scheda: apre la task restando sulla lavagna, con il dettaglio accanto
+  // clic sulla scheda: apre la pagina della task; «← Torna» riporta alla lavagna
   P.click({ act: 'select', id: 'a', view: 'board' });
   assert.strictEqual(P.run('selTask'), 'a');
-  assert.strictEqual(P.run('view'), 'board');
-  assert.ok(P.ids.detail.innerHTML.length > 0, 'il dettaglio della task si apre accanto');
+  assert.strictEqual(P.run('view'), 'task');
+  assert.strictEqual(P.run('taskFrom'), 'board');
+  assert.match(P.ids.main.innerHTML, /data-task-back>← Torna a Lavagna/, 'la pagina della task, con il ritorno alla lavagna');
   // la scheda è nelle schede del progetto, l'ultima (tasto 7)
   assert.deepStrictEqual(P.run('TABS.map(x => x[0])'), ['overview', 'specs', 'flow', 'merge', 'prev', 'activity', 'board']);
 });
@@ -345,7 +346,7 @@ test('tasti rapidi: m unisce (con la conferma dell\'estensione) solo se pronta, 
   P.key('7'); assert.strictEqual(P.run('view'), 'board');
   // sulla lavagna, m vale per la scheda che ha il fuoco
   P.state.active = el({ bcard: 'c' });
-  P.run("selTask = 'a'"); P.key('m');
+  P.run("selTask = 'a'"); P.msg({ type: 'inflight', keys: [] }); P.key('m');
   assert.deepStrictEqual(acts().slice(-1), ['merge:c']);
   P.state.active = null;
   // mentre si scrive, i tasti restano al campo

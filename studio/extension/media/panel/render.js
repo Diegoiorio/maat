@@ -9,6 +9,8 @@
     if (!p && !['home', 'inbox', 'focus', 'tasks', 'welcome'].includes(view)) view = 'home';
     if (p && ['home', 'inbox', 'tasks', 'welcome'].includes(view)) view = 'overview';
     if (selTask && !task(selTask)) selTask = null;
+    // la pagina della task: senza task (tolta, unita e sparita) o di un altro progetto si torna alla vista di prima
+    if (view === 'task' && !(p && selTask && projOfTask(selTask) === p)) view = TASK_FROM.includes(taskFrom) ? taskFrom : 'flow';
     if (view === 'draft' && !(selDraft && draft(selDraft))) view = 'specs';
     if (view === 'studio' && !studio) view = 'specs';
     // la Panoramica è la vista del progetto: nessuna task scelta da sola (il dettaglio si apre solo se la scegli tu)
@@ -19,7 +21,8 @@
     const app = document.getElementById('app');
     if (!app.__built) { app.innerHTML = '<aside class="side" id="side"></aside><div class="side-scrim" data-side-scrim></div><main><div id="head"></div><section class="view" id="main"></section></main><aside class="detail" id="detail"></aside>'; app.__built = true; app.className = 'app'; }
     // nel pannello stretto il dettaglio copre la vista e si chiude con «← Indietro» (narrow.js)
-    const withDetail = p && ['flow', 'merge', 'prev', 'overview', 'board'].includes(view) && selTask && task(selTask) && projOfTask(selTask) === p && !detailClosed();
+    // il dettaglio laterale non c'è più: la task si apre nella sua pagina (view 'task', taskPage)
+    const withDetail = false;
     app.classList.toggle('nodetail', !withDetail);
     narrowLayout(app, withDetail);
     side(); header();
@@ -34,8 +37,11 @@
     else if (view === 'prev') main = prevView(p);
     else if (view === 'activity') main = activityView(p);
     else if (view === 'board') main = boardView(p);
+    else if (view === 'task') main = taskPage();
     const mainEl = document.getElementById('main');
-    mainEl.classList.toggle('wide', view === 'studio' || view === 'draft');
+    // chi chiedeva di ridisegnare il dettaglio (cambio di scheda, una risposta…) ora parla della pagina della task
+    const detEl = document.getElementById('detail'); if (detEl && detEl.__force && view === 'task') { mainEl.__force = true; detEl.__force = false; }
+    mainEl.classList.toggle('wide', view === 'studio' || view === 'draft' || view === 'task');
     // in cima alla home, al progetto e alla lavagna: cosa aspetta te, a gruppi cliccabili (attention.js)
     const attn = ['home', 'overview', 'board'].includes(view) ? attnStrip(p ? p.repo : null) : '';
     setHTML(mainEl, (view !== 'welcome' ? choiceBar(data.setup || {}) : '') + fixBanner() + attn + adviceSlot(p) + main); // adviceSlot: il consiglio del momento (advice.js)

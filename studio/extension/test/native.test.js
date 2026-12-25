@@ -86,6 +86,26 @@ test('predefinita nativa: parte senza Maat, con gli agganci; fine turno → tocc
     fireWith('SessionStart', JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'sessione', transcript_path: tr }));
     await refresh();
     assert.match(task().now, /^Legge a\.txt/, 'il trascritto indicato dall\'aggancio, anche fuori dalla cartella solita');
+
+    // una richiesta nel terminale (permesso): l'aggancio Notification la segnala, il pannello la mostra e risponde lui
+    assert.ok(hooks.Notification, 'aggancio alle richieste del terminale');
+    fs.appendFileSync(tr, JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { id: 'm2', content: [{ type: 'tool_use', id: 'tu2', name: 'Bash', input: { command: 'scp a.txt dev:/srv', description: 'Copia su DEV' } }], usage: { input_tokens: 1, output_tokens: 1 } } }) + '\n');
+    await new Promise(r => setTimeout(r, 30));
+    fireWith('Notification', JSON.stringify({ hook_event_name: 'Notification', message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' }));
+    await refresh();
+    assert.strictEqual(task().ask && task().ask.kind, 'perm', 'la richiesta di permesso nel pannello');
+    assert.strictEqual(task().ask.cmd, 'scp a.txt dev:/srv', 'con il comando esatto');
+    assert.match(task().now, /Aspetta il tuo permesso: Esegue Copia su DEV/);
+    const term = f.terminals[0], before = term.keys.length;
+    await f.send({ type: 'action', action: 'askAnswer', project: repo, id: task().id, arg: 'yes@' + (task().ask.at - 5000) });
+    assert.strictEqual(term.keys.length, before, 'una richiesta diversa da quella vista: nessun tasto al buio');
+    await f.send({ type: 'action', action: 'askAnswer', project: repo, id: task().id, arg: 'yes@' + task().ask.at });
+    assert.deepStrictEqual(term.keys.slice(before), [['1', false]], '«Sì»: il tasto 1, senza Invio');
+    await refresh();
+    assert.strictEqual(task().ask, null, 'risposto: il riquadro sparisce');
+    await f.send({ type: 'action', action: 'askAnswer', project: repo, id: task().id, arg: 'rm -rf /@1' });
+    assert.strictEqual(term.keys.length, before + 1, 'altro che le forme note non arriva al terminale');
+    fs.appendFileSync(tr, JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { content: [{ type: 'tool_result', tool_use_id: 'tu2', content: 'ok' }] } }) + '\n');
     fs.appendFileSync(tr, Array.from({ length: 30 }, (_, i) => 'formato nuovo ' + i).join('\n') + '\n'); // i trascritti crescono solo in coda
     await refresh();
     assert.strictEqual(task().now, 'Sta usando Bash', 'trascritto illeggibile: nessun errore, resta l\'aggancio');
@@ -186,4 +206,23 @@ test('agganci PowerShell: testi e percorsi Unicode arrivano intatti in prompt.js
   fs.writeFileSync(path.join(wt, '.maat', 'studio', 'questions-note.md'), 'Nota: le domande così ✓\n');
   assert.strictEqual(run('session', JSON.stringify(start)).toString('utf8'), 'Nota: le domande così ✓\n', 'all\'avvio la nota, byte per byte');
   assert.strictEqual(String(run('session', JSON.stringify({ ...start, source: 'resume' }))), '', 'alla ripresa no');
+});
+
+test('Codex: «Claude» diventa «Codex» nei testi, mai fra «…» (titoli e parole tue); «Claude Code» resta', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-swap-')));
+  const f = fakeVscode(root, []);
+  const orig = Module._load;
+  let ext;
+  try {
+    Module._load = function (req, ...rest) { return req === 'vscode' ? f.vscode : orig.call(this, req, ...rest); };
+    delete require.cache[require.resolve('../extension.js')];
+    ext = require('../extension.js');
+  } finally { Module._load = orig; }
+  const sw = ext._swapClaude;
+  assert.strictEqual(sw('La sessione di «Integra le API di Claude» è chiusa: riprendila per avvisare Claude.'), 'La sessione di «Integra le API di Claude» è chiusa: riprendila per avvisare Codex.');
+  assert.strictEqual(sw('Messaggio inviato a Claude'), 'Messaggio inviato a Codex');
+  assert.strictEqual(sw('Apri Claude Code'), 'Apri Claude Code');
+  // il pannello fa lo stesso
+  const src = fs.readFileSync(path.join(__dirname, '..', 'media', 'panel', 'core.js'), 'utf8');
+  assert.match(src, /split\(\/\(«\[\^»\]\*»\)\/\)/, 'anche byEngine lascia stare il testo fra «…»');
 });

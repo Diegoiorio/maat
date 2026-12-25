@@ -54,35 +54,30 @@ const T = (id, st, x = {}) => ({ id, title: `Task ${id}`, st, at: 1, percent: 40
 const fixture = () => ({ setup: { lang: 'it', ready: true }, tourDone: true, projects: [{ repo: '/r/negozio', name: 'negozio', base: 'main', percent: 40, links: [], events: [], env: [], order: [], drafts: [], sim: {}, tasks: [T('a', 'run'), T('b', 'you', { questions: [{ id: 'q', text: 'Quale?', options: [] }] })] }] });
 const app = P => P.ids.app;
 
-test('pannello stretto: «← Indietro» chiude il dettaglio a tutto schermo; sceglierla di nuovo lo riapre; Esc lo chiude', () => {
-  const P = panel(360);
-  P.model(fixture());
-  P.run("selProject = '/r/negozio'; view = 'flow'; selTask = 'a'; render()");
-  assert.match(P.ids.detail.innerHTML, /data-detail-back/, 'il dettaglio ha «← Indietro» in cima');
-  assert.ok(app(P).classList.contains('detail-on'));
-  P.click({ detailBack: '' });
-  assert.strictEqual(P.ids.detail.innerHTML, '', 'dettaglio chiuso');
-  assert.ok(!app(P).classList.contains('detail-on'));
-  assert.ok(app(P).classList.contains('nodetail'));
-  assert.strictEqual(P.run('selTask'), 'a', 'la task resta scelta (tasti m, r)');
-  P.run('render()');
-  assert.strictEqual(P.ids.detail.innerHTML, '', 'il Flusso non la riapre da solo');
-  P.click({ task: 'a', project: '/r/negozio' });
-  assert.match(P.ids.detail.innerHTML, /data-detail-back/, 'scegliere la stessa task la riapre');
-  P.key('Escape');
-  assert.strictEqual(P.ids.detail.innerHTML, '', 'Esc la chiude');
-  P.click({ act: 'select', id: 'b' });
-  assert.match(P.ids.detail.innerHTML, /Task b/);
-});
-
-test('pannello largo: nessun selettore attivo né chiusura del dettaglio; il dettaglio resta accanto', () => {
-  const P = panel(1280);
-  P.model(fixture());
-  P.run("selProject = '/r/negozio'; view = 'flow'; selTask = 'a'; render()");
-  P.click({ detailBack: '' }); // il pulsante esiste solo nel CSS stretto: anche se arrivasse un clic, niente cambia
-  assert.match(P.ids.detail.innerHTML, /Task a/);
-  P.click({ sidetoggle: '' });
-  assert.ok(!app(P).classList.contains('side-open'), 'oltre i 760 px non c\'è un elenco da aprire');
+test('pagina della task (stretto e largo): il clic apre la pagina intera, niente dettaglio laterale; «← Torna» ed Esc riportano dov\'eri', () => {
+  for (const w of [360, 1280]) {
+    const P = panel(w);
+    P.model(fixture());
+    P.run("selProject = '/r/negozio'; view = 'flow'; selTask = null; render()");
+    assert.strictEqual(P.ids.detail.innerHTML, '', 'nessun dettaglio laterale');
+    assert.ok(app(P).classList.contains('nodetail'));
+    P.click({ task: 'a', project: '/r/negozio' });
+    assert.strictEqual(P.run('view'), 'task');
+    assert.match(P.ids.main.innerHTML, /class="taskpage"[^]*data-task-back>← Torna a Flusso[^]*Task a/, 'la pagina della task con il ritorno');
+    assert.match(P.ids.head.innerHTML, /data-v="flow" class="on"/, 'nella testata resta evidenziato il Flusso');
+    P.click({ taskBack: '' });
+    assert.strictEqual(P.run('view'), 'flow', '«← Torna»: al Flusso');
+    assert.strictEqual(P.run('selTask'), 'a', 'la task resta scelta (tasti m, r)');
+    P.click({ act: 'select', id: 'b' });
+    assert.strictEqual(P.run('view'), 'task');
+    assert.match(P.ids.main.innerHTML, /Task b/);
+    P.key('Escape');
+    assert.strictEqual(P.run('view'), 'flow', 'Esc: indietro');
+    P.run("view = 'overview'; render()");
+    P.click({ task: 'b', project: '/r/negozio' });
+    P.key('Escape');
+    assert.strictEqual(P.run('view'), 'overview', 'torna alla vista da cui eri partito');
+  }
 });
 
 test('pannello stretto: il selettore in alto dice dove sei e apre l\'elenco; una voce lo chiude e porta lì', () => {

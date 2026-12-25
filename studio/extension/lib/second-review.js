@@ -367,13 +367,24 @@ async function freshness(repo, t, st) {
 
 // Lo stato nel modello del pannello (t.secondReview), per ogni task del progetto.
 // fresh: { [taskId]: freshness } calcolata da poll (revisione superata, quanti file cambiati).
-async function attach(p, fresh = {}) {
+async function attach(p, fresh = {}, isAlive = null) {
   for (const t of p.tasks || []) {
     const st = await getState(p.repo, t.id).catch(() => null);
     const fr = fresh[t.id] || null;
     t.secondReview = st ? { state: st.state, label: label(st), engine: st.engine || null, count: st.count || 0, error: st.error || '', at: st.at || 0, invalid: (st.invalid || []).length,
-      stale: !!(fr && fr.stale && st.state === 'done'), staleFiles: fr ? fr.files : 0 } : null;
+      stale: !!(fr && fr.stale && st.state === 'done'), staleFiles: fr ? fr.files : 0, live: st.state === 'running' && st.copy && isAlive && isAlive(t.id) ? liveOf(st) : null } : null;
   }
+}
+// Il revisore al lavoro, letto come una task: un permesso o una domanda nel terminale (l'aggancio Notification scrive
+// nella sua copia), fermo per Esc o un errore, nessuna attività da troppo. Prima si vedeva solo «Revisione in corso…»
+// anche mentre aspettava il permesso di scrivere il file dei rilievi.
+function liveOf(st) {
+  const M = require('./model');
+  let live = null;
+  try { live = st.engine === 'codex' ? require('./codex').read(st.copy) : require('./sessions').read(st.copy); } catch { live = null; }
+  const d = { id: 'r', st: 'run', alive: true, engine: st.engine || 'claude', status: {}, live };
+  M._draftExtras(d, st.copy);
+  return { view: d.view, ask: d.ask || null, halt: d.halt || null, idleMin: d.idleMin || 0, now: d.now || '', waitsYou: d.waitsYou == null ? null : d.waitsYou };
 }
 
 // ---------- in VS Code ----------
@@ -396,10 +407,19 @@ function host(deps) {
     return pick ? pick.id : undefined;
   }
 
+  // Un avvio alla volta per task: fra il controllo del terminale e la sua apertura ci sono la scelta del revisore e la
+  // copia (secondi). Un secondo avvio (pannello e vista ad albero, che non passa da guardedAction) trovava la revisione
+  // «abbandonata» e ne cancellava la copia, sotto il revisore appena partito.
+  const starting = new Set();
   async function start(p, t, arg) {
     const key = termKey(t.id);
     const old = deps.alive(key);
     if (old) { old.show(); post({ type: 'toast', text: L('La revisione di «{0}» è già in corso', t.title) }); return; }
+    if (starting.has(t.id)) { post({ type: 'toast', text: L('La revisione di «{0}» sta partendo', t.title) }); return; }
+    starting.add(t.id);
+    try { return await startNow(p, t, arg, key); } finally { starting.delete(t.id); }
+  }
+  async function startNow(p, t, arg, key) {
     const want = arg && typeof arg === 'object' ? arg.engine : (arg === 'claude' || arg === 'codex' ? arg : null);
     const engine = await pickEngine(t, want);
     if (!engine) return;
@@ -407,7 +427,11 @@ function host(deps) {
     const r = await prepare(p.repo, t, { engine, maat, UserError: deps.UserError, ...(deps.tmpRoot ? { tmpRoot: deps.tmpRoot } : {}) });
     // Codex: la sessione della task si fissa prima che nella sua cartella ne nasca un'altra (quella del revisore)
     if (engine === 'codex' && deps.CX) { try { deps.CX.findSession(t.worktree, { store: deps.CX.taskStore(t.worktree) }); } catch { /* niente da fissare */ } }
-    deps.openTerminal(key, L('Maat · revisione · {0}', t.title), r.cwd, r.args, {}, deps.agentExe(engine));
+    // Claude: gli agganci (richieste nel terminale, attività) nella copia del revisore, letti da liveOf; per il pannello
+    // la sua richiesta di permesso è un riquadro con i pulsanti, come per le task
+    let set = null;
+    if (engine === 'claude' && deps.hooks) { try { set = deps.hooks(); } catch (e) { log(e.message); } }
+    deps.openTerminal(key, L('Maat · revisione · {0}', t.title), r.cwd, [...(set ? ['--settings', set] : []), ...r.args], set ? { MAAT_STUDIO_WT: r.cwd } : {}, deps.agentExe(engine));
     post({ type: 'toast', text: L('{0} rivede «{1}» in sola lettura: i rilievi arrivano qui come commenti', deps.engLabel(engine), t.title), ms: 7000 });
     return refresh();
   }
@@ -433,7 +457,7 @@ function host(deps) {
       } catch (e) { log(L('Revisione di «{0}»: {1}', t.title, e.message)); }
     }
     await sweep(p).catch(e => log(e.message));
-    return attach(p, fresh);
+    return attach(p, fresh, id => !!deps.alive(termKey(id)));
   }
 
   // Le revisioni di task tolte, scartate o unite: si puliscono. Una in corso in un'altra finestra ancora aperta la pulisce

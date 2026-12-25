@@ -47,6 +47,8 @@
   function narrowKey(e) {
     if (e.key !== 'Escape' || document.getElementById('modal').innerHTML) return false;
     if (sideOpen) { sideOpen = false; render(); return true; }
+    // la pagina della task: Esc torna alla vista di prima (non mentre scrivi in un campo)
+    if (view === 'task' && !(e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) { view = TASK_FROM.includes(taskFrom) ? taskFrom : 'flow'; document.getElementById('main').__force = true; render(); return true; }
     if (narrowDetail() && selTask && !detailClosed() && document.getElementById('app').classList.contains('detail-on')) { detailClosedFor = selTask; render(); return true; }
     return false;
   }

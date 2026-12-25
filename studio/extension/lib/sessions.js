@@ -60,6 +60,9 @@ function emptyState(file) {
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     context: 0, model: null, started: null, lastAt: null, tools: 0, turns: 0,
     edited: new Set(), feed: [], todos: null, lastSay: null, errors: 0, waitingUser: false,
+    bgPending: new Map(), bg: new Map(), // comandi e agenti lanciati in background: in partenza (id dello strumento) e in corso (id del compito)
+    open: new Map(), // strumenti partiti e senza esito (più agenti in parallelo: ognuno finché non arriva il suo)
+    modelTurn: false, // l'ultima riga è un esito o un messaggio: tocca al modello (ragiona, scrive una risposta lunga)
   };
 }
 
@@ -82,12 +85,33 @@ function toolItem(cwd, c) {
     case 'TodoWrite': return { kind: 'plan', text: '', verb: L('Aggiorna il piano') };
     case 'Task': case 'Agent': return { kind: 'agent', text: clip(i.description || i.prompt, 120), verb: L('Delega a un agente') };
     case 'WebFetch': case 'WebSearch': return { kind: 'web', text: clip(i.url || i.query, 120), verb: L('Cerca sul web') };
+    case 'AskUserQuestion': return { kind: 'wait', text: clip(((i.questions || [])[0] || {}).question, 140), verb: L('Ti chiede') };
+    case 'ExitPlanMode': return { kind: 'wait', text: '', verb: L('Propone il piano e aspetta il tuo via') };
     case 'Skill': return { kind: 'skill', text: clip(i.skill || i.name, 80), verb: L('Usa la skill') };
     default: return { kind: 'tool', text: clip(c.name, 80), verb: L('Usa') };
   }
 }
 
+// Cosa serve al pannello per mostrare una richiesta che Claude Code fa nel terminale su questo strumento: il nome, il
+// comando (per un permesso), le domande con le scelte (AskUserQuestion), il piano da approvare (ExitPlanMode).
+function askOf(c, it) {
+  const i = c.input || {}, o = { tool: String(c.name || '').slice(0, 80) };
+  if (it.cmd) o.cmd = it.cmd;
+  if (c.name === 'AskUserQuestion' && Array.isArray(i.questions)) {
+    o.questions = i.questions.slice(0, 4).map(q => ({
+      question: clip(q && q.question, 300), header: clip(q && q.header, 40), multi: !!(q && q.multiSelect),
+      options: (Array.isArray(q && q.options) ? q.options : []).slice(0, 6).map(x => ({ label: clip(x && x.label, 80), description: clip(x && x.description, 200) })),
+    }));
+  }
+  if (c.name === 'ExitPlanMode') o.plan = clip(i.plan, 1200);
+  return o;
+}
+
+// Un tuo messaggio nuovo dopo un piano tutto spuntato: quel piano era della richiesta di prima, non vale più (la
+// percentuale resterebbe al 99% per tutto il lavoro nuovo). Un piano a metà resta: forse rispondi a una sua domanda.
+function oldPlan(st, item) { if (item.kind === 'you' && st.todos && st.todos.length && st.todos.every(x => x.done)) st.todos = null; }
 function push(st, item) {
+  oldPlan(st, item);
   st.feed.push(item);
   if (st.feed.length > FEED_MAX) st.feed.splice(0, st.feed.length - FEED_MAX);
 }
@@ -95,6 +119,11 @@ function push(st, item) {
 function absorb(st, cwd, j) {
   const at = j.timestamp ? Date.parse(j.timestamp) : null;
   if (at) { if (!st.started) st.started = at; st.lastAt = at; }
+  // compattazione della conversazione: il contesto riparte da capo (il chip «contesto 95%» non resta acceso)
+  if (j.type === 'system' && j.subtype === 'compact_boundary') { st.context = 0; push(st, { at, kind: 'note', verb: L('Avviso'), text: L('Conversazione compattata') }); st.modelTurn = true; return; }
+  // righe scritte da Claude Code come messaggio dell'utente ma non tue: il riassunto dopo la compattazione, il testo
+  // di una skill, gli avvisi («Caveat: …»). Non vanno nel diario come «Tu: …»
+  if (j.type === 'user' && (j.isCompactSummary || j.isMeta)) { st.modelTurn = true; return; }
   if (j.type === 'assistant' && j.message) {
     const m = j.message;
     const id = m.id || j.requestId || j.uuid;
@@ -126,20 +155,55 @@ function absorb(st, cwd, j) {
         }
         if (it.kind === 'edit' && it.file) st.edited.add(it.file);
         push(st, { at, ...it });
+        if (c.id) { st.running = { id: c.id, at, kind: it.kind, verb: it.verb, text: it.text || '', ...askOf(c, it) }; st.open.set(c.id, st.running); if (st.open.size > 30) st.open.delete(st.open.keys().next().value); } // in corso finché non arriva il suo esito
+        if (c.id && (c.input || {}).run_in_background) st.bgPending.set(c.id, { at, kind: it.kind, text: it.text || '' });
       } else if (c.type === 'text' && c.text && c.text.trim()) {
         st.lastSay = clip(c.text, 400);
         push(st, { at, kind: 'say', verb: 'Claude', text: clip(c.text, 220) });
       }
     }
     st.waitingUser = m.stop_reason === 'end_turn';
+    st.modelTurn = false;
+    if (st.waitingUser) { st.running = null; st.open.clear(); }
+    // errore dell'API o limite d'uso: Claude Code scrive un messaggio sintetico e si ferma ad aspettare (niente Stop)
+    if (j.isApiErrorMessage || m.model === '<synthetic>') {
+      const txt = (m.content || []).filter(c => c.type === 'text').map(c => c.text).join(' ').trim();
+      st.halt = { kind: /limit|resets?\b/i.test(txt) ? 'limit' : 'error', at, text: clip(txt || 'API Error', 300) };
+      st.running = null; st.open.clear();
+    } else st.halt = null;
   } else if (j.type === 'user' && j.message && !j.isSidechain) {
     const content = j.message.content;
     if (typeof content === 'string' || (Array.isArray(content) && content.some(c => c.type === 'text'))) {
       const txt = typeof content === 'string' ? content : content.filter(c => c.type === 'text').map(c => c.text).join(' ');
-      if (txt && !/^<(command|local-command|system)/.test(txt.trim())) push(st, { at, kind: 'you', verb: L('Tu'), text: clip(txt, 200) });
+      // avvisi che Claude Code scrive da sé come messaggio (un comando o un agente in background finito, il resoconto di
+      // un agente): una riga leggibile nel diario, non «Tu: <task-notification>…»; e il compito non è più in corso
+      const sys = /<(task|bash|agent)-notification>|<agent-message\b|^Another Claude session sent a message/.test(String(txt || '').trim());
+      if (sys) {
+        for (const m of String(txt).matchAll(/<(?:task-id|shell-id|bash-id)>\s*([^<\s]+)\s*</g)) st.bg.delete(m[1]);
+        for (const m of String(txt).matchAll(/from="([^"]+)"/g)) st.bg.delete(m[1]);
+        const sum = (String(txt).match(/<summary>([\s\S]*?)<\/summary>/) || [])[1];
+        push(st, { at, kind: 'note', verb: L('Avviso'), text: clip(sum || (/agent-message|Another Claude session/.test(txt) ? L('Un agente ha consegnato il suo resoconto') : L('Un compito in background è finito')), 200) });
+      } else if (txt && !/^<(command|local-command|system)/.test(txt.trim())) push(st, { at, kind: 'you', verb: L('Tu'), text: clip(txt, 200) });
       st.waitingUser = false;
+      // «No» a un permesso o Esc: Claude Code annota l'interruzione e aspetta istruzioni (lo Stop non scatta)
+      st.halt = /^\[Request interrupted by user/.test(String(txt || '').trim()) ? { kind: 'interrupted', at, text: '' } : null;
+      if (st.halt) { st.running = null; st.open.clear(); }
     }
-    if (Array.isArray(content)) for (const c of content) if (c.type === 'tool_result' && c.is_error) st.errors++;
+    st.modelTurn = !st.halt;
+    if (Array.isArray(content)) for (const c of content) if (c.type === 'tool_result') {
+      if (c.is_error) st.errors++;
+      st.open.delete(c.tool_use_id);
+      // finito uno strumento: in corso resta l'ultimo ancora aperto (un altro agente lanciato insieme)
+      if (st.running && c.tool_use_id === st.running.id) st.running = st.open.size ? [...st.open.values()].pop() : null;
+      const b = st.bgPending.get(c.tool_use_id);
+      if (b) { // partito in background: l'esito immediato porta l'id del compito, che l'avviso di fine nominerà
+        st.bgPending.delete(c.tool_use_id);
+        const out = typeof c.content === 'string' ? c.content : Array.isArray(c.content) ? c.content.map(x => (x && x.text) || '').join(' ') : '';
+        const id = (out.match(/\bID:\s*([\w-]+)/) || out.match(/agentId:\s*([\w-]+)/) || [])[1];
+        if (!c.is_error) st.bg.set(id || c.tool_use_id, b);
+        if (st.bg.size > 20) st.bg.delete(st.bg.keys().next().value);
+      }
+    }
   }
 }
 
@@ -196,6 +260,15 @@ function read(cwd, { sessionId = null, file: known = null } = {}) {
     todos: st.todos,
     lastSay: st.lastSay,
     endTurn: st.waitingUser,
+    modelTurn: !!st.modelTurn && !st.waitingUser,
+    // quanti strumenti sono aperti, e quanti sono agenti delegati (lavorano a lungo senza scrivere nel trascritto)
+    openTools: st.open.size, openAgents: [...st.open.values()].filter(x => x.kind === 'agent').length,
+    // fermo ad aspettarti per un motivo preciso: { kind: interrupted|error|limit, at, text } o null
+    halt: st.halt || null,
+    // comandi e agenti in background non ancora finiti (Claude li aspetta e riparte da solo quando finiscono)
+    bg: [...st.bg.values()].slice(-5),
+    // lo strumento partito e non ancora finito (un comando lungo, i test): { at, verb, text } o null
+    running: st.running ? { at: st.running.at, kind: st.running.kind, verb: st.running.verb, text: st.running.text, tool: st.running.tool, cmd: st.running.cmd, questions: st.running.questions, plan: st.running.plan } : null,
     partial: !!st.partial,
     // token per «giorno|modello» (giorno locale AAAA-MM-GG; «?» senza ora): completi solo se il trascritto è letto tutto
     split: { ...st.split },

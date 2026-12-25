@@ -137,6 +137,20 @@ delete by hand if you want:
 - Maat 2.1.0 or later; with **Codex** as the engine (beta, `maatStudio.engine`), Maat 2.2.0 or later and the Codex CLI
   with a ChatGPT sign-in.
 
+## Compatibility
+
+| Component | Supported | How it is checked |
+|---|---|---|
+| VS Code | 1.85 or later | Automatic tests against a fake VS Code; an integration test in a real VS Code on Windows |
+| Node | The one inside VS Code (no separate install) | The extension logic runs in CI on Node 18, 20, 22 and 24 (Linux) and 20 (macOS) |
+| Operating system | Windows 10/11, macOS, Linux | CI: logic on Linux and macOS, `install.ps1` on Windows, `install.sh` on Linux and macOS. Used for real: Windows |
+| Git | 2.38 or later | Every test uses real Git |
+| Claude Code (default engine) | The VS Code extension, or the `claude` CLI, signed in | A fake `claude` in tests; manual sessions with real Claude Code on Windows |
+| Codex (beta) | The Codex CLI, signed in with ChatGPT | A fake `codex` in tests; not yet tried end to end with the real CLI (manual checklist in the release notes) |
+| Maat | 2.1.0 or later with Claude Code; 2.2.0 or later with Codex | Checked at start-up; «Set up automatically» installs it for the user |
+| GitHub CLI (`gh`) | Optional | Pull requests and issues go through the GitHub API, with the token from `GH_TOKEN`, Git's credential helper or `gh auth token` |
+| Test and deploy commands | Yours, run by the system shell (`sh` on macOS and Linux, `cmd.exe` on Windows) | Real commands in tests on Linux and macOS |
+
 ## Beta status
 
 | | |

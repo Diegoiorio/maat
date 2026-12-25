@@ -12,7 +12,7 @@
     if (stale) return { id: `stale:${stale.id}:${(lastRun(stale) || {}).at || ''}`, text: L('I test di «{0}» sono vecchi: rifalli prima di unire.', stale.title), why: L('Il codice è cambiato dopo l\'ultima esecuzione: il verde di prima non vale più.'), btn: L('Esegui i test'), act: 'runTests', id2: stale.id, topic: 'tests' };
     // 2. test rossi su una task pronta: farli correggere
     const red = ready.find(t => t.testState !== 'stale' && lastRun(t) && lastRun(t).ok === false);
-    if (red) return { id: `red:${red.id}:${lastRun(red).at || ''}`, text: L('«{0}» ha i test rossi: falli correggere prima di unirla.', red.title), why: L('Claude riceve l\'errore dei test e prova a sistemarli; poi i test ripartono.'), btn: L('Fai correggere a Claude'), act: 'fixTests', id2: red.id, topic: 'tests' };
+    if (red) return { id: `red:${red.id}:${lastRun(red).at || ''}`, text: L('«{0}» ha i test rossi: falli correggere prima di unirla.', red.title), why: byEngine(CUR(), L('Claude riceve l\'errore dei test e prova a sistemarli; poi i test ripartono.')), btn: byEngine(CUR(), L('Fai correggere a Claude')), act: 'fixTests', id2: red.id, topic: 'tests' };
     // 3. pronta ma partita da un codice vecchio: aggiornarla
     const behind = ready.find(t => t.behind > 0);
     if (behind) return { id: `behind:${behind.id}:${behind.behind}`, text: L('«{0}» è partita da un {1} più vecchio: aggiornala prima di unirla.', behind.title, behind.base || 'main'), why: L('Così i test girano sul codice di adesso. Si può annullare.'), btn: L('Aggiorna da {0}', behind.base || 'main'), act: 'updateBase', id2: behind.id, topic: 'update' };
@@ -32,7 +32,7 @@
     const q = Q.analyze(s), words = q.words;
     if (words < 6) return null; // prima scrivi l'idea: nessun consiglio su un campo vuoto
     const crit = q.checks.find(c => c.id === 'criteria');
-    if (crit && !crit.ok) return { id: 'studio:criteria', text: L('Questa specifica non dice come verificare il risultato: aggiungi un criterio.'), why: L('Ogni criterio diventa un test o una prova: senza, «fatto» lo decide Claude.'), btn: s.kind === 'free' ? L('Inserisci la struttura') : L('+ Criterio'), local: s.kind === 'free' ? 'structure' : 'criteria', topic: 'spec' };
+    if (crit && !crit.ok) return { id: 'studio:criteria', text: L('Questa specifica non dice come verificare il risultato: aggiungi un criterio.'), why: byEngine(CUR(), L('Ogni criterio diventa un test o una prova: senza, «fatto» lo decide Claude.')), btn: s.kind === 'free' ? L('Inserisci la struttura') : L('+ Criterio'), local: s.kind === 'free' ? 'structure' : 'criteria', topic: 'spec' };
     const risk = q.suggestions.find(x => x.kind === 'risk');
     if (risk) return { id: `studio:risk:${risk.key}`, text: risk.text, why: L('Il piano si fermerà per la tua approvazione prima di scrivere il codice.'), btn: L('Segna come delicata'), local: `del:${risk.key}`, topic: 'spec' };
     return null;
@@ -42,7 +42,7 @@
     if (!t || !t.worktree || t.st === 'merged') return null;
     if (t.idleMin && t.st === 'run') return null; // c'è già il riquadro «Ferma?» con il pulsante
     if (t.st === 'done' && t.testState === 'stale') return { id: `tstale:${t.id}:${(lastRun(t) || {}).at || ''}`, text: L('I test sono vecchi: rifalli prima di unire.'), why: L('Il codice è cambiato dopo l\'ultima esecuzione.'), btn: L('Esegui i test'), act: 'runTests', id2: t.id, topic: 'tests' };
-    if (lastRun(t) && lastRun(t).ok === false && t.testState !== 'stale') return { id: `tred:${t.id}:${lastRun(t).at || ''}`, text: L('I test sono rossi: falli correggere a Claude, con l\'errore.'), why: L('Unire con i test rossi porterebbe l\'errore nel ramo principale.'), btn: L('Fai correggere a Claude'), act: 'fixTests', id2: t.id, topic: 'tests' };
+    if (lastRun(t) && lastRun(t).ok === false && t.testState !== 'stale') return { id: `tred:${t.id}:${lastRun(t).at || ''}`, text: byEngine(t, L('I test sono rossi: falli correggere a Claude, con l\'errore.')), why: L('Unire con i test rossi porterebbe l\'errore nel ramo principale.'), btn: byEngine(t, L('Fai correggere a Claude')), act: 'fixTests', id2: t.id, topic: 'tests' };
     if (t.st === 'done' && t.behind > 0) return { id: `tbehind:${t.id}:${t.behind}`, text: L('Il ramo {0} è andato avanti: aggiorna la task prima di unirla.', t.base || 'main'), why: L('Si può annullare; se c\'è un conflitto si ferma senza cambiare niente.'), btn: L('Aggiorna da {0}', t.base || 'main'), act: 'updateBase', id2: t.id, topic: 'update' };
     if (t.st === 'done' && !lastRun(t) && !t.altState) return { id: `tnone:${t.id}`, text: L('È fatta, ma i test non sono ancora stati eseguiti dal pannello.'), why: L('L\'unione vale solo con test verdi su questo codice.'), btn: L('Esegui i test'), act: 'runTests', id2: t.id, topic: 'tests' };
     return null;

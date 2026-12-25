@@ -159,7 +159,8 @@ test('estensione: l\'errore mostra i pulsanti, anche nel pannello; un clic esegu
     await f.send({ type: 'action', action: 'fix', project: p, arg: { id: 'ghLogin' } });
     assert.strictEqual(f.terminals.length, nt + 2);
     assert.strictEqual(f.terminals[nt].creationOptions.cwd, p);
-    assert.deepStrictEqual(f.terminals[nt + 1].sent, ['gh auth login'], 'scritto, non eseguito: lo conferma l\'utente');
+    // il clic sul pulsante è la conferma: il comando parte con le scelte già fatte (prima restava scritto, con tre domande)
+    assert.deepStrictEqual(f.terminals[nt + 1].keys, [['gh auth login --hostname github.com --git-protocol https --web', true]]);
   } finally {
     for (const x of subs) { try { x.dispose(); } catch { /* finto */ } }
     Module._load = orig;

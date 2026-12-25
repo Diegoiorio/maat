@@ -65,7 +65,12 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     assert.strictEqual(f.terminals.length, 1);
     const dt = f.terminals[0];
     const briefRel = `.maat/studio/drafts/${saved.id}/brief.md`;
-    const [o1, sid, a1] = dt.creationOptions.shellArgs;
+    // gli agganci di Claude Code anche per la bozza (attività e richieste nel terminale), nella sua cartella di lavoro
+    const [s0, s1, o1, sid, a1] = dt.creationOptions.shellArgs;
+    assert.strictEqual(s0, '--settings');
+    assert.ok(fs.existsSync(s1) && JSON.parse(fs.readFileSync(s1, 'utf8')).hooks.Notification, 'con l\'aggancio delle richieste');
+    assert.ok(!JSON.parse(fs.readFileSync(s1, 'utf8')).hooks.Stop, 'senza quello che riscrive lo stato: lo stato della bozza è della skill');
+    assert.strictEqual(dt.creationOptions.env.MAAT_STUDIO_WT, path.join(repo, '.maat', 'studio', 'drafts', saved.id));
     assert.strictEqual(o1, '--session-id', 'ogni bozza ha la sua sessione di Claude');
     assert.match(sid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.strictEqual(a1, `/maat:spec ${briefRel}`);
@@ -78,6 +83,7 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     assert.strictEqual(sh(repo, 'status', '--porcelain'), '', 'la cartella delle bozze è fuori da git');
     let d = last(f).projects[0].drafts[0];
     assert.strictEqual(d.st, 'run');
+    assert.strictEqual(d.view, 'run', 'lo stato di vista della bozza (lib/model.js draftExtras), lo stesso delle task');
     assert.strictEqual(last(f).projects[0].drafts.length, 1, 'stessa bozza, non una seconda');
 
     // 3. Claude chiede; arriva la notifica; si risponde dal pannello
@@ -89,12 +95,31 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     assert.strictEqual(d.questions.length, 2);
     assert.strictEqual(d.suggestions[0].text, 'Manca cosa succede ai coupon aziendali');
     assert.ok(f.shown.some(s => /domande sulla specifica/.test(s)), 'notifica quando Claude aspetta');
+    // il controllo dopo l'invio: la cartella dei trascritti di questa sessione c'è, e nessuno ci scrive
+    const SE = require('../lib/sessions'); const projOld = process.env.MAAT_STUDIO_CLAUDE_PROJECTS; process.env.MAAT_STUDIO_CLAUDE_PROJECTS = path.join(claudeHome, 'projects'); const sdir = path.join(claudeHome, 'projects', SE.encodeCwd(repo)); fs.mkdirSync(sdir, { recursive: true }); SE._reset();
+    process.env.MAAT_STUDIO_DELIVER_MS = '60';
+    const shown0 = f.shown.length;
     await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'draft', id: saved.id, answers: { chi: { choice: ['Sì, per email'] }, msg: { text: 'Hai già usato questo coupon' } }, extra: { suggestions: ['Manca cosa succede ai coupon aziendali'], note: '' } } });
     const ans = fs.readFileSync(path.join(dir, 'answers.md'), 'utf8');
     assert.match(ans, /Scelta: Sì, per email/);
     assert.match(ans, /Risposta: Hai già usato questo coupon/);
     assert.match(ans, /## Suggerimenti accettati/);
     assert.deepStrictEqual(dt.sent, [`Ho risposto nel pannello di Maat Studio: leggi .maat/studio/drafts/${saved.id}/answers.md e continua.`]);
+    // il testo senza Invio, poi Invio da solo: insieme, Claude Code li prende per un incolla e la riga resta nel campo
+    await new Promise(r => setTimeout(r, 30));
+    assert.deepStrictEqual(dt.keys.slice(-2), [[dt.sent[0], false], ['\r', false]]);
+    // Claude non ha scritto niente nel trascritto dopo l'invio: il messaggio è fermo, lo si dice (con le uscite)
+    await new Promise(r => setTimeout(r, 150));
+    assert.ok(f.shown.slice(shown0).some(x => /il messaggio non è partito/.test(x)), JSON.stringify(f.shown.slice(shown0)));
+    // partito davvero (il trascritto si muove): nessun avviso
+    const shown1 = f.shown.length;
+    fs.writeFileSync(path.join(sdir, 'sessione.jsonl'), '{}\n'); // Claude scrive nel trascritto (entro un secondo dall'invio)
+    await f.send({ type: 'action', action: 'draftReply', project: repo, arg: { id: saved.id, text: 'Va bene la A' } });
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(dt.sent[dt.sent.length - 1], 'Va bene la A');
+    assert.ok(!f.shown.slice(shown1).some(x => /non è partito/.test(x)), JSON.stringify(f.shown.slice(shown1)));
+    delete process.env.MAAT_STUDIO_DELIVER_MS;
+    if (projOld === undefined) delete process.env.MAAT_STUDIO_CLAUDE_PROJECTS; else process.env.MAAT_STUDIO_CLAUDE_PROJECTS = projOld; SE._reset();
     assert.strictEqual(last(f).projects[0].drafts[0].st, 'run', 'dopo le risposte Claude riprende');
     assert.ok(f.posted.some(m => m.type === 'answersSent' && m.key === `draft:${saved.id}`), 'il pannello svuota il modulo solo dopo la conferma');
 
@@ -106,8 +131,24 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'draft', id: saved.id, answers: { q3: { text: 'Rifiutati' } } } });
     assert.strictEqual(f.terminals.length, 2, 'una sessione ripresa');
     const dt2 = f.terminals[1];
-    assert.deepStrictEqual(dt2.creationOptions.shellArgs, ['--resume', sid, `Ho risposto nel pannello di Maat Studio: leggi .maat/studio/drafts/${saved.id}/answers.md e continua.`]);
+    assert.deepStrictEqual(dt2.creationOptions.shellArgs.slice(2), ['--resume', sid, `Ho risposto nel pannello di Maat Studio: leggi .maat/studio/drafts/${saved.id}/answers.md e continua.`]);
     assert.match(fs.readFileSync(path.join(dir, 'answers.md'), 'utf8'), /Risposta: Rifiutati/);
+
+    // 3c. «Chiedi una modifica» (draftSay): la bozza torna al lavoro solo se la richiesta parte davvero
+    S.writeJson(path.join(dir, 'status.json'), { step: 'write', state: 'waiting', note: 'Prima stesura' });
+    await f.send({ type: 'action', action: 'draftSay', project: repo, arg: { id: saved.id, text: 'Aggiungi i coupon aziendali' } });
+    assert.strictEqual(dt2.sent[dt2.sent.length - 1], 'Aggiungi i coupon aziendali');
+    assert.strictEqual(S.readJson(path.join(dir, 'status.json')).state, 'running', 'richiesta consegnata: al lavoro');
+    // sessione chiusa e conversazione sparita: la ripresa non parte, la bozza resta com'era e si chiede cosa fare
+    dt2.dispose();
+    S.writeJson(path.join(dir, 'status.json'), { step: 'write', state: 'waiting', note: 'Prima stesura' });
+    { const projOld2 = process.env.MAAT_STUDIO_CLAUDE_PROJECTS; const empty = path.join(claudeHome, 'vuoti'); fs.mkdirSync(empty, { recursive: true }); process.env.MAAT_STUDIO_CLAUDE_PROJECTS = empty; SE._reset();
+      const n0 = f.terminals.length, w0 = f.shown.length;
+      await f.send({ type: 'action', action: 'draftSay', project: repo, arg: { id: saved.id, text: 'Aggiungi i coupon scaduti' } });
+      assert.strictEqual(f.terminals.length, n0, 'nessuna sessione aperta');
+      assert.strictEqual(S.readJson(path.join(dir, 'status.json')).state, 'waiting', 'la bozza non finge di lavorare');
+      assert.ok(f.shown.slice(w0).some(x => /non si trova più/.test(x)), JSON.stringify(f.shown.slice(w0)));
+      if (projOld2 === undefined) delete process.env.MAAT_STUDIO_CLAUDE_PROJECTS; else process.env.MAAT_STUDIO_CLAUDE_PROJECTS = projOld2; SE._reset(); }
 
     // 4. specifica pronta → task
     fs.writeFileSync(path.join(dir, 'spec.md'), '# Coupon una volta sola\n\n## Criteri di accettazione\n\n- [ ] il secondo uso mostra un errore\n');

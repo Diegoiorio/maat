@@ -3,6 +3,77 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.18.2
+
+From spec to production in one view, and a panel that tells the truth: every question, permission and stuck message
+shows up in the panel with the button to answer it, and no state is shown as fine when it is not.
+
+### Added
+- **The Flow is a graph**: Code → Tests → Merge → DEV → Production. Tests are a node of their own (running, green,
+  red, skipped by choice); a direct «without tests» edge goes straight to Merge; red tests loop back to the code with
+  the round count (↺ ×N). Merged tasks stay in the Flow until they reach production. Every dot can be clicked.
+- **Publishing to DEV and production** with the commands you configure per project (never chosen by Maat Studio):
+  production only after DEV and only with an explicit confirmation, on the same commit; the result and the last lines
+  of output are kept, and the Flow shows which tasks are in DEV and in production.
+- **Branches you choose**: a new task or spec asks which branch to start from (proposed: the one open in the project
+  folder); «Merge» asks which branch to merge into (proposed: the one the task started from). Merging into a branch
+  that is not open leaves the project folder alone; unsaved changes there are allowed when they do not touch the
+  same files. The merge dot shows the target branch.
+- **«Cancel and delete»** for a task that is not merged: one confirmation listing what disappears, with a backup of
+  the work (commits and unsaved changes) in `refs/maat-backup/<id>`.
+- **Task page**: a task opens its own page instead of a side panel; Esc and «← Back» return where you were.
+- **Tests you can see**: while they run, every «Run the tests» of that task is disabled and shows «Tests running…»;
+  the task, the Flow and the sidebar show suite, duration and the last lines. The verdict is per suite («still to
+  run: …»), and fixing red tests reopens the same task instead of creating a new one.
+- **Live activity**: an outline icon animated by action (thinking, writing, reading, running, searching…) and the last
+  three actions scrolling next to it, for Claude Code and Codex. Still with «reduce motion».
+- **Git card in the Overview**: repository, main branch (selectable per project, with a warning when the chosen branch
+  no longer exists), remote with a link, what is left to push or pull. «Push» and «Pull» are run by Maat Studio with a
+  time limit and a real result; when they fail, the reason in words and the terminal as a way out.
+- **A task whose folder was deleted by hand** is no longer hidden or left with a «Resume» that fails: the Overview
+  shows it with «Recreate the folder» (from its branch) and «Remove from the list» (the branch stays).
+- **Compatibility table** in the README.
+
+### Fixed
+- **Messages sent from the panel always start.** Claude Code took text and Enter arriving together as a paste and left
+  the line in its input box. Every message Maat Studio types now sends the text, then Enter on its own. If Claude
+  still does not start within 15 s, the panel says so, with «Send now» and «Show the terminal».
+- **Requests made in the terminal appear in the panel**, for tasks, specs, the independent reviewer and the proposal
+  comparison: a permission prompt with the exact command and «Yes, go ahead» / «No», a multiple-choice question, a
+  plan waiting for approval. The panel presses the same keys you would and checks that they arrived. It relies on
+  Claude Code's Notification hook, so it applies to sessions started by this version.
+- **No false red and no false «waiting for you»**: background commands, sub-agents working in parallel, long thinking,
+  context compaction, a session open in another VS Code window and Codex approvals are read for what they are. The
+  tree, the status bar, the badge and «To do for you» use one display state, the same as the panel.
+- **Stopped is said**: after No, Esc or an API error, when the terminal exits, or when Claude ends its turn with a
+  question, the panel says what happened and how to go on; «Resume» no longer loops.
+- **Specs have the same live readings as tasks** (permissions, stops, long commands). «Ask for a change» and answers
+  to a spec are marked as sent only when they really start, also after choosing the Codex session; resending no
+  longer delivers them twice.
+- **Codex texts say Codex** in tasks and specs (your words and titles in «…» are never touched).
+- **One percentage everywhere**, and a plan whose steps are all done no longer stays on screen.
+- **Buttons are disabled while their operation runs** (merge, tests, review, push, publish, answers…); the extension
+  refuses a second click, and the reviewer starts once even when launched from the panel and the tree together.
+- **Merge refused because of changes in the project folder** offers «Source Control» instead of an OK only.
+- **Git never hangs forever**: every Git command has a time limit (10 minutes, `MAAT_STUDIO_GIT_MS`) and says the likely
+  cause (a password, an SSH passphrase, a GPG signature); Git never prompts on a terminal that is not there.
+- **Sign-ins and installs that really start**: GitHub sign-in runs `gh auth login` with the choices already made and
+  tells you to copy the code; switching Claude Code to claude.ai asks once, then runs; installing Git with winget
+  accepts its terms in the command (you confirmed in the dialog) and mentions the administrator prompt. If the browser
+  does not open, the panel says where the link and the code are.
+- **Answers are written under a lock** next to `answers.md`, never through a symlink; metadata writes refuse symlinked
+  folders under `.maat/`.
+- **Checkpoints and turns**: a message typed straight into the terminal is matched to the right turn, and a missing
+  checkpoint is reported with its reason.
+- **The sidebar selects a spec you just saved**, and changing an option no longer scrolls the page back to the top.
+
+### Manual checks (Codex is beta)
+These depend on the real Codex CLI and were not verified end to end:
+- the approval keys sent from the panel (`y`, Esc) on your Codex version;
+- the session file format read for live activity, including turn end and your own messages;
+- whether Maat Studio's `-c notify=…` replaces a `notify` you set in your Codex configuration;
+- the Codex trust prompt for a new task folder.
+
 ## 0.18.1
 
 Dictation that writes while you speak, reliably.

@@ -16,6 +16,8 @@ const path = require('path');
 const G = require('./git');
 const TC = require('../media/taskcolor');
 const { L } = require('../media/i18n');
+// La percentuale come la mostra il pannello (progressOf in model.js): «≈» se stimata, niente per una nativa senza piano.
+const pctOf = t => { const g = t.progress || { pct: t.percent }; return typeof g.pct === 'number' ? `${g.estimated ? '≈' : ''}${g.pct}%` : ''; };
 
 // ---------- parti pure ----------
 // Le intestazioni @@ di un diff -U0: [{ os, oc, ns, nc }] (inizio e numero di righe prima e dopo, contate da 1).
@@ -203,7 +205,7 @@ function createEngine({ ttl = 60000, git = G.git } = {}) {
 const STATE = () => ({ run: L('Claude sta lavorando'), you: L('Aspetta te'), done: L('Fatta'), block: L('In attesa'), stop: L('Ferma'), merged: L('Unita') });
 const PHASE = () => [L('Piano'), L('Codice e test'), L('Revisione'), L('Prova reale'), L('Fatta')];
 function stateLine(t) {
-  const parts = [STATE()[t.st] || '', PHASE()[t.at] || '', t.percent != null ? `${t.percent}%` : ''].filter(Boolean);
+  const parts = [STATE()[t.st] || '', PHASE()[t.at] || '', pctOf(t)].filter(Boolean);
   return parts.join(' · ');
 }
 function rangeText(r) {

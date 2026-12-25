@@ -28,6 +28,10 @@
   function secondReviewLine(t) {
     const s = t.secondReview;
     if (!s || !s.label) return '';
+    // il revisore aspetta te nel terminale (il permesso di scrivere il file dei rilievi, una domanda) o tace da troppo
+    const lv = s.state === 'running' && s.live;
+    if (lv && (lv.ask || lv.halt)) { const x = { id: t.id, engine: s.engine, ask: lv.ask, halt: lv.halt }; return lv.ask ? askBox(x, false, 'review') : haltBox(x, false, 'review'); }
+    if (lv && lv.idleMin) return `<div class="small c-red" data-second-review="idle">⚠ ${byEngine({ engine: s.engine }, L('Il revisore non scrive niente da {0} min: forse aspetta un permesso nel terminale.', lv.idleMin))} <button class="btn small" data-act="reviewTerminal" data-id="${esc(t.id)}">${L('Mostra il terminale')}</button></div>`;
     const style = s.state === 'malformed' || s.state === 'failed' || s.state === 'rejected' ? ' style="color:var(--red)"' : s.state === 'done' && !s.count && !s.stale ? ' style="color:var(--green)"' : '';
     // il codice è cambiato dopo la revisione: lo si dice, con il modo per rifarla
     const stale = s.stale && t.worktree ? `<div class="small" style="color:var(--amber);margin-top:2px" data-second-review-stale="1">⚠ ${s.staleFiles ? (s.staleFiles === 1 ? L('Revisione superata: un file è cambiato dopo la revisione.') : L('Revisione superata: {0} file sono cambiati dopo la revisione.', s.staleFiles)) : L('Revisione superata: il codice è cambiato dopo la revisione.')} <button class="btn small ghost" data-act="secondReview" data-id="${esc(t.id)}"${tipAttr(L('Rifai la revisione'), L('Un secondo agente rilegge il codice com\'è adesso. I rilievi già arrivati restano, spostati sulle righe di adesso o segnati «non più collocabile».'))}>${L('Rifai la revisione')}</button></div>` : '';

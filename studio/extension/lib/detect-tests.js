@@ -264,6 +264,8 @@ async function verify(dir, cand, run, { listTimeoutMs = 90000, runTimeoutMs = 60
     // l'elenco non è riuscito per altri motivi (versione del programma senza «list»): si prova la corsa vera
   }
   const y = await tryOne(cand.command, runTimeoutMs, 'run');
+  // fermato al tempo massimo senza aver scritto niente: aspetta una risposta o resta in ascolto, non «parte e lavora»
+  if (y.timedOut && !y.tail.replace(/\[Maat Studio\][^\n]*/g, '').trim()) return { ok: false, how: 'run', reason: L('fermo per {0} s senza scrivere niente: forse aspetta una risposta o resta in ascolto (modalità «watch»)', Math.round(runTimeoutMs / 1000)), tail: y.tail, ms: y.ms };
   if (y.timedOut) return { ok: true, how: 'started', reason: L('parte e lavora (fermato dopo {0} s: i test completi sono lunghi)', Math.round(runTimeoutMs / 1000)), tail: y.tail, ms: y.ms };
   if (y.r.ok) return NO_TESTS.test(y.tail) ? { ok: false, how: 'run', reason: L('nessun test trovato'), tail: y.tail, ms: y.ms } : { ok: true, how: 'run', reason: L('i test passano'), tail: y.tail, ms: y.ms };
   if (MISSING.test(y.tail) || y.r.code === 127 || y.r.code === 9009) return { ok: false, how: 'run', reason: missingWhy(y.tail), tail: y.tail, ms: y.ms };

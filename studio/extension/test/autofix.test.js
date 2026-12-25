@@ -190,7 +190,7 @@ test('git: con winget o brew lo installa nel terminale dopo una conferma; senza,
   let { h } = host(f, { which: async c => (c === 'winget' || c === 'brew' ? '1.0' : null) });
   assert.deepStrictEqual((await h.handlers.git({ items })).status, 'needs');
   assert.strictEqual(f.terminals.length, 0, 'senza conferma non installa');
-  for (const [platform, btn, re] of [['win32', 'Installa con winget', /^winget install --id Git\.Git -e --source winget$/], ['darwin', 'Installa con brew', /^brew install git$/]]) {
+  for (const [platform, btn, re] of [['win32', 'Installa con winget', /^winget install --id Git\.Git -e --source winget --accept-source-agreements --accept-package-agreements$/], ['darwin', 'Installa con brew', /^brew install git$/]]) {
     f = fakeCode([undefined]);
     ({ h } = host(f, { platform, which: async () => '1.0' }));
     await h.handlers.git({ items });
@@ -223,7 +223,7 @@ test('motore: il programma trovato nelle cartelle solite si scrive nelle imposta
   assert.deepStrictEqual([r2.status, f2.config.claudePath], ['needs', undefined]);
 });
 
-test('Maat solo in locale: si installa per te; cambio dell\'account per il microfono: comando pronto, non eseguito', async () => {
+test('Maat solo in locale: si installa per te; cambio dell\'account per il microfono: dopo la conferma il comando parte', async () => {
   const f = fakeCode();
   const { h, calls } = host(f, { runClaude: async (exe, args) => {
     calls.push(args.join(' '));
@@ -234,9 +234,17 @@ test('Maat solo in locale: si installa per te; cambio dell\'account per il micro
   const r = await h.handlers.maatUser({ repo: '/r/negozio', items: [] });
   assert.strictEqual(r.status, 'fixed', r.reason);
   assert.ok(calls.every(c => /--scope user/.test(c)), 'mai nel progetto');
-  const l = await h.handlers.loginMethod();
+  // il cambio dell'accesso lo decidi tu: senza conferma niente; confermato, il comando parte (non resta scritto)
+  f.answers.push(undefined);
+  let l = await h.handlers.loginMethod();
   assert.strictEqual(l.status, 'needs');
-  assert.deepStrictEqual(f.terminals[0].sent, [['"/opt/finto/claude" auth login --claudeai', false]], 'scritto, non lanciato');
+  assert.strictEqual(f.terminals.length, 0, 'senza conferma nessun terminale');
+  f.answers.push('Accedi con claude.ai');
+  l = await h.handlers.loginMethod();
+  assert.strictEqual(l.status, 'needs');
+  assert.match(l.reason, /completa nel browser/);
+  assert.deepStrictEqual(f.terminals[0].sent, [['"/opt/finto/claude" auth login --claudeai', true]], 'lanciato dopo la conferma');
+  assert.match(f.shown[f.shown.length - 1].o.detail, /incollare il codice/, 'anche il caso del browser che non si apre');
 });
 
 test('fixAll: tutte le voci in ordine, una conferma solo per il commit, il riepilogo al pannello', async () => {

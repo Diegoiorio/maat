@@ -153,26 +153,33 @@ function create(d) {
     const os = d.platform || process.platform; // per i test: il sistema da simulare
     const win = os === 'win32', mac = os === 'darwin';
     const pm = win ? ((await which('winget', ['--version'])) ? 'winget' : null) : mac ? ((await which('brew', ['--version'])) ? 'brew' : null) : null;
-    const cmd = pm === 'winget' ? (upgrade ? 'winget upgrade --id Git.Git -e --source winget' : 'winget install --id Git.Git -e --source winget')
+    // i termini di winget si accettano nel comando: la conferma l'hai appena data qui (prima winget chiedeva «Y/N» nel
+    // terminale e il pannello diceva solo «installazione avviata»)
+    const cmd = pm === 'winget' ? (upgrade ? 'winget upgrade --id Git.Git -e --source winget --accept-source-agreements --accept-package-agreements' : 'winget install --id Git.Git -e --source winget --accept-source-agreements --accept-package-agreements')
       : pm === 'brew' ? (upgrade ? 'brew upgrade git' : 'brew install git') : null;
     const B_PM = cmd ? L('Installa con {0}', pm) : null, B_WEB = L('Apri la pagina di download');
     const pick = await vscode.window.showWarningMessage(upgrade ? L('Aggiorno git?') : L('Installo git?'), { modal: true, detail: cmd ? L('«{0}» lancia in un terminale: {1}. Scarica da Internet e installa sul computer (può chiedere il permesso di amministratore). Quando ha finito, riapri VS Code.', B_PM, cmd) : L('Apro la pagina ufficiale di download di git: installalo, poi riapri VS Code.') }, ...[B_PM, B_WEB].filter(Boolean));
     if (pick === B_PM) {
       const term = vscode.window.createTerminal({ name: upgrade ? L('Aggiorna git') : L('Installa git') });
       term.show(); term.sendText(cmd, true);
-      return { status: 'needs', reason: L('installazione avviata nel terminale: quando finisce, riapri VS Code') };
+      return { status: 'needs', reason: pm === 'winget' ? L('installazione avviata nel terminale: Windows può chiedere il permesso di amministratore; quando finisce, riapri VS Code') : L('installazione avviata nel terminale: quando finisce, riapri VS Code') };
     }
     if (pick === B_WEB) { await vscode.env.openExternal(vscode.Uri.parse('https://git-scm.com/downloads')); return { status: 'needs', reason: L('installalo dalla pagina aperta, poi riapri VS Code') }; }
     return { status: 'needs', reason: L('installazione non confermata') };
   }
 
   // ---------- accesso con l'account claude.ai (per il microfono): resta a te ----------
+  // Cambia l'accesso di Claude Code: lo decidi tu con la conferma, poi il comando parte (prima restava scritto nel
+  // terminale con «premi Invio»).
   async function loginMethod() {
     const exe = agentExe('claude');
     const q = path.isAbsolute(exe) ? (process.platform === 'win32' ? `& "${exe}"` : `"${exe}"`) : 'claude';
+    const GO = L('Accedi con claude.ai');
+    const ok = await vscode.window.showWarningMessage(L('Cambio l\'accesso di Claude Code all\'account claude.ai?'), { modal: true, detail: L('Serve al microfono di Claude. Parte nel terminale «claude auth login --claudeai» e si apre il browser: accedi lì. Se il browser non si apre, il terminale mostra un link da aprire e poi chiede di incollare il codice che ti dà la pagina. Le sessioni in corso non si chiudono.') }, GO);
+    if (ok !== GO) return { status: 'needs', reason: L('cambio dell\'accesso non confermato') };
     const term = vscode.window.createTerminal({ name: L('Accesso a Claude') });
-    term.show(); term.sendText(`${q} auth login --claudeai`, false);
-    return { status: 'needs', reason: L('il comando è pronto nel terminale: premi Invio per cambiare l\'accesso, poi «Ricontrolla»') };
+    term.show(); term.sendText(`${q} auth login --claudeai`, true);
+    return { status: 'needs', reason: L('accesso avviato nel terminale: completa nel browser, poi «Ricontrolla»') };
   }
 
   const handlers = { tests, setup, maatUser, commitSettings, git, loginMethod };

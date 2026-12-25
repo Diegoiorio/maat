@@ -4,6 +4,35 @@
   // Dall'alto: cosa sistemare, la prossima mossa, la nuova specifica, chi è al lavoro e chi è pronta da unire. Il resto
   // (mappa, tutte le task, specifiche, token, attività) segue; nel pannello essenziale sta dietro «Mostra di più».
   // Cosa aspetta te lo dice la striscia dell'attenzione in cima (render.js): niente secondo elenco né secondo conteggio qui.
+  // Git in una scheda: quale repository, quale ramo, quale remoto (con il link), cosa c'è da inviare o ricevere, e come
+  // Maat Studio usa Git. Prima queste cose erano sparse (la testata, i suggerimenti di Pull e Push, il dettaglio della task).
+  function gitPanel(p) {
+    const sy = p.sync || {}, repo = esc(p.repo);
+    const host = sy.web ? (/github\.com/i.test(sy.web) ? 'GitHub' : /gitlab/i.test(sy.web) ? 'GitLab' : /bitbucket/i.test(sy.web) ? 'Bitbucket' : L('il sito del repository')) : '';
+    const ex = (p.tasks || []).find(t => t.branch && t.st !== 'merged');
+    const row = (k, v) => `<div class="gitrow"><span class="faint small">${k}</span><span class="grow">${v}</span></div>`;
+    const remote = !sy.remote
+      ? `${L('Nessun remoto: il progetto vive solo su questo computer. Va bene così; per GitHub o simili:')} <button class="btn small" data-act="gitPush">☁ ${L('Collega…')}</button>`
+      : `<span class="mono">${esc(sy.remote)}</span>${sy.url ? ` · <span class="mono small ell">${esc(sy.url)}</span>` : ''}${sy.web ? ` <button class="btn small" data-act="openRemote" data-project="${repo}">↗ ${L('Apri su {0}', host)}</button>` : ''}`;
+    const sync = !sy.remote ? '' : sy.upstream
+      ? row(L('Allineamento'), `${L('{0} da inviare, {1} da ricevere', sy.ahead || 0, sy.behind || 0)} <span class="faint small">(${L('rispetto a {0}, all\'ultimo controllo', esc(sy.upstream))})</span>`)
+      : sy.branch ? row(L('Allineamento'), L('Il ramo {0} non è ancora sul remoto: «Invia» lo pubblica.', `<span class="mono">${esc(sy.branch)}</span>`)) : '';
+    return `<div class="panel gitpanel" style="margin-top:14px"><h2 class="hx">Git</h2>
+      ${row(L('Repository'), `<span class="mono small">${repo}</span> ${folderBtns(p.repo)}`)}
+      ${row(L('Ramo principale'), `<span class="mono">${esc(p.base)}</span>${sy.chosenBase ? ` <span class="faint small">${L('scelto per il progetto')}</span>` : ''} <button class="btn small" data-act="setBaseBranch" data-project="${repo}"${tipAttr(L('Ramo principale'), L('Da qui partono le task nuove e qui si uniscono. Di solito main; scegli il ramo su cui lavori davvero (per esempio develop).'))}>${L('Cambia…')}</button>${sy.baseMissing ? `<div class="warnline small" style="margin-top:4px">⚠ ${L('Il ramo scelto per il progetto, {0}, non c\'è più: uso {1}. Con «Cambia…» ne scegli un altro.', `<span class="mono">${esc(sy.baseMissing)}</span>`, `<span class="mono">${esc(p.base)}</span>`)}</div>` : ''}${sy.branch && sy.branch !== p.base ? `<div class="${sy.baseAhead ? 'warnline' : 'faint'} small" style="margin-top:4px">${sy.baseAhead ? '⚠ ' + L('La cartella del progetto è sul ramo {0}, {1} commit avanti a {2}: le task partono da {2} e non vedono quel lavoro. Se lavori su {0}, sceglilo con «Cambia…».', `<span class="mono">${esc(sy.branch)}</span>`, sy.baseAhead, `<span class="mono">${esc(p.base)}</span>`) : L('la cartella del progetto ora è sul ramo {0}', esc(sy.branch))}</div>` : ''}`)}
+      ${row(L('Remoto'), remote)}
+      ${sync}
+      <div class="muted small" style="margin-top:8px">${L('Come lavora Maat Studio: ogni task ha un ramo e una cartella solo suoi (un worktree di Git){0}; il ramo principale cambia solo quando unisci. Non serve GitHub: basta il repository locale.', ex ? ` — ${L('per esempio {0}', `<span class="mono">${esc(ex.branch)}</span>`)}` : '')}</div></div>`;
+  }
+  // Task con la cartella cancellata a mano (lib/model.js, lost): cosa è successo e le due uscite
+  function lostBox(p) {
+    const lost = p.lost || [];
+    if (!lost.length) return '';
+    const row = x => `<div class="mini" style="align-items:flex-start;gap:8px;flex-wrap:wrap"><div class="grow" style="flex:1 1 260px;min-width:0"><b>${esc(x.title)}</b><div class="small muted">${x.hasBranch ? L('La cartella {0} non c\'è più. I commit sono nel ramo {1}; le modifiche non salvate in un commit erano nella cartella.', `<span class="mono">${esc(x.worktree || '')}</span>`, `<span class="mono">${esc(x.branch)}</span>`) : L('La cartella {0} e il ramo {1} non ci sono più.', `<span class="mono">${esc(x.worktree || '')}</span>`, `<span class="mono">${esc(x.branch || '')}</span>`)}</div></div>
+      ${x.hasBranch ? `<button class="btn small primary" data-act="lostRestore" data-id="${esc(x.id)}" data-project="${esc(p.repo)}"${tipAttr(L('Ricrea la cartella'), L('Un worktree nuovo dal ramo {0}, nello stesso posto: la task riparte dal suo ultimo commit.', x.branch))}>${L('Ricrea la cartella')}</button>` : ''}
+      <button class="btn small" data-act="lostForget" data-id="${esc(x.id)}" data-project="${esc(p.repo)}"${tipAttr(L('Togli dalla lista'), x.hasBranch ? L('La task esce da Maat Studio; il ramo {0} resta in git, con i suoi commit.', x.branch) : L('La task esce da Maat Studio.'))}>${L('Togli dalla lista')}</button></div>`;
+    return `<div class="fixbox" role="alert"><span class="fix-ic" aria-hidden="true">⚠</span><div class="grow"><b>${lost.length === 1 ? L('Una task non ha più la sua cartella') : L('{0} task non hanno più la loro cartella', lost.length)}</b><div class="muted small">${L('È stata cancellata fuori da Maat Studio. Scegli cosa fare:')}</div>${lost.map(row).join('')}</div></div>`;
+  }
   function overviewView(p) {
     const act = active(p);
     const inbox = inboxItems(p.repo); // stesso elenco della barra laterale e della striscia: dà la prossima mossa
@@ -14,7 +43,7 @@
     const ready = act.filter(t => tasksMatch(t, 'done'));
     const recent = p.tasks.filter(t => t.st === 'merged').sort((a, b) => (b.mergedAt || 0) - (a.mergedAt || 0)).slice(0, 5);
     const drafts = (p.drafts || []).filter(d => d.st !== 'task');
-    if (!act.length && !drafts.length && !recent.length) return envPanel(p) + projectErrorBox(p) + emptyProject(p);
+    if (!act.length && !drafts.length && !recent.length) return envPanel(p) + projectErrorBox(p) + lostBox(p) + emptyProject(p) + gitPanel(p);
     const ess = essential();
     const pairs = (p.conflicts && p.conflicts.pairs) || [];
     const clash = pairs.some(x => x.state === 'conflict');
@@ -34,7 +63,7 @@
       ${usagePanel(p)}
       <div class="panel" style="margin-top:14px"><h2 class="hx">${L('Attività recente')}</h2>${(p.events || []).length ? timeline([...p.events].reverse().slice(0, 12).map(e => ({ ...e, p })), false) : `<div class="muted">${L('Ancora nulla.')}</div>`}</div>`;
     // nell'essenziale i conflitti veri (non le coppie pulite) restano in vista: decidono l'ordine delle unioni
-    return `${envPanel(p)}${projectErrorBox(p)}${hero}${newSpecStrip()}${ess && clash ? `${conflictsPanel(p, false)}` : ''}${now}${moreSection(rest)}`;
+    return `${envPanel(p)}${projectErrorBox(p)}${lostBox(p)}${hero}${newSpecStrip()}${ess && clash ? `${conflictsPanel(p, false)}` : ''}${now}${gitPanel(p)}${moreSection(rest)}`;
   }
   // Nuova specifica dalla vista del progetto: le stesse tre strade della scheda Specifiche
   function newSpecStrip() {
@@ -76,8 +105,8 @@
     return `<div class="work" data-task="${esc(t.id)}" data-project="${esc(projOfTask(t.id).repo)}">
       <div class="wh"><span class="pulse ${t.live && Date.now() - t.live.lastAt < 90000 ? 'on' : ''} ${t.idleMin ? 'red' : ''}"></span><b class="grow ell">${esc(t.title)}</b><span class="pct">${pctT(t)}</span></div>
       ${pbarT(t)}
-      <div class="small" style="margin-top:6px"><span class="c-blue">${esc(L(PHASES[t.at]))}</span> · ${esc(t.now || t.state)}</div>
-      ${t.idleMin ? `<div class="small c-red" style="margin-top:4px">${L('⚠ Nessuna attività da {0} min: guarda il terminale', t.idleMin)}</div>` : t.live ? `<div class="small muted ell" style="margin-top:4px">${liveLine(t.live)} <span class="faint">· ${agoS(t.live.lastAt)}</span></div>` : ''}
+      <div class="small" style="margin-top:6px">${t.doing ? actIcon(t.doing) : ''}<span class="c-blue">${esc(L(PHASES[t.at]))}</span> · ${esc(t.now || t.state)}</div>
+      ${t.idleMin ? `<div class="small c-red" style="margin-top:4px">${L('⚠ Nessuna attività da {0} min: guarda il terminale', t.idleMin)}</div>` : t.live ? (actTicker(t.live) || `<div class="small muted ell" style="margin-top:4px">${liveLine(t.live)} <span class="faint">· ${agoS(t.live.lastAt)}</span></div>`) : ''}
       ${t.todo.length ? `<div class="muted small" style="margin-top:4px">${L('{0} di {1} punti del piano fatti', done, t.todo.length)}${t.todo.find(x => !x.done) ? ` · ${L('prossimo: {0}', esc(t.todo.find(x => !x.done).text))}` : ''}</div>` : ''}</div>`;
   }
   // «Prima di cominciare»: cosa manca nell'ambiente, con il comando per sistemarlo.
@@ -97,8 +126,8 @@
   }
   function emptyProject(p) {
     return `<div class="empty"><h2>${L('Nessuna task in {0}', esc(p.name))}</h2>${L('Comincia da una specifica: scrivi cosa vuoi, anche in una riga. Maat Studio:')}<ol>
-      <li>${L('ti guida a scriverla bene, e ti dice cosa manca;')}</li><li>${L('se vuoi, fa preparare a Claude le domande o delle idee, e scrivere la specifica completa;')}</li>
-      <li>${L('crea un ramo e un worktree solo per la task, e avvia Claude con {0};', '<span class="mono">/maat:change</span>')}</li><li>${L('ti mostra qui a che punto è, e cosa aspetta da te.')}</li></ol><br>
+      <li>${L('ti guida a scriverla bene, e ti dice cosa manca;')}</li><li>${byEngine(CUR(), L('se vuoi, fa preparare a Claude le domande o delle idee, e scrivere la specifica completa;'))}</li>
+      <li>${byEngine(CUR(), L('crea un ramo e un worktree solo per la task, e avvia Claude con {0};', '<span class="mono">/maat:change</span>'))}</li><li>${L('ti mostra qui a che punto è, e cosa aspetta da te.')}</li></ol><br>
       <button class="btn primary" data-act="newSpec">${L('+ Nuova specifica')}</button></div>`;
   }
 
@@ -131,18 +160,18 @@
   function dayChart(events, opts) {
     const o = opts || {};
     const D = DAY.lanes(events, { now: Date.now() });
-    if (!D.lanes.length) return o.quiet ? '' : `<div class="panel day"><h2 class="hx">${L('La giornata')}</h2><div class="muted">${L('Oggi non è ancora successo nulla. Qui vedrai, task per task, quando Claude ha lavorato e quando ha aspettato te.')}</div></div>`;
+    if (!D.lanes.length) return o.quiet ? '' : `<div class="panel day"><h2 class="hx">${L('La giornata')}</h2><div class="muted">${byEngine(CUR(), L('Oggi non è ancora successo nulla. Qui vedrai, task per task, quando Claude ha lavorato e quando ha aspettato te.'))}</div></div>`;
     const span = D.to - D.from, x = t => ((t - D.from) / span * 100).toFixed(2);
     const hm = t => new Date(t).toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit' });
-    const KL = { work: L('Claude lavora'), you: L('Aspetta te'), stop: L('Ferma') };
+    const KL = { work: byEngine(CUR(), L('Claude lavora')), you: L('Aspetta te'), stop: L('Ferma') };
     const T = D.totals, W = D.longestWait;
     const sum = `<div class="dsum">
-      <span${tipAttr(L('Lavoro di Claude'), L('Somma, su tutte le task di oggi, del tempo in cui Claude lavorava (piano, codice, revisione, prova).'))}><i class="sw k-work"></i><b>${DAY.dur(T.work)}</b> ${L('di lavoro')}${D.lanes.filter(l => l.totals.work).length > 1 ? ` <span class="faint">${L('su {0} task in parallelo', D.lanes.filter(l => l.totals.work).length)}</span>` : ''}</span>
+      <span${tipAttr(byEngine(CUR(), L('Lavoro di Claude')), byEngine(CUR(), L('Somma, su tutte le task di oggi, del tempo in cui Claude lavorava (piano, codice, revisione, prova).')))}><i class="sw k-work"></i><b>${DAY.dur(T.work)}</b> ${L('di lavoro')}${D.lanes.filter(l => l.totals.work).length > 1 ? ` <span class="faint">${L('su {0} task in parallelo', D.lanes.filter(l => l.totals.work).length)}</span>` : ''}</span>
       <span${tipAttr(L('Attesa per te'), L('Tempo in cui una task era ferma su una tua risposta. È spesso il collo di bottiglia: rispondere prima accorcia la giornata più di qualunque modello.'))}><i class="sw k-you"></i><b>${DAY.dur(T.you)}</b> ${L('ad aspettare te')}</span>
       ${T.stop ? `<span${tipAttr(L('Ferma'), L('Tempo in cui una task era ferma per un problema.'))}><i class="sw k-stop"></i><b>${DAY.dur(T.stop)}</b> ${L('ferme')}</span>` : ''}
       ${W && W.ms >= 5 * 60000 ? `<span class="faint">${L('attesa più lunga:')} <a class="tlink" ${W.task ? `data-task="${esc(W.task)}"` : `data-draft="${esc(W.draft)}"`}>${esc(W.title)}</a>, ${DAY.dur(W.ms)}${W.open ? ` ${L('e continua')}` : ''}</span>` : ''}
     </div>`;
-    const axis = `<div class="drow axis"><div></div><div class="dtrack">${DAY.ticks(D.from, D.to).filter(t => (D.to - t) / span > 0.07).map(t => `<span class="tick" style="left:${x(t)}%">${hm(t)}</span>`).join('')}<span class="tick now" style="left:100%">${L('adesso')}</span></div><div class="dtot faint small"${tipAttr(L('Per task'), L('Tempo di lavoro di Claude · tempo in cui ha aspettato te (in giallo).'))}>${L('lavoro')} · <span class="c-amber">${L('attesa')}</span></div></div>`;
+    const axis = `<div class="drow axis"><div></div><div class="dtrack">${DAY.ticks(D.from, D.to).filter(t => (D.to - t) / span > 0.07).map(t => `<span class="tick" style="left:${x(t)}%">${hm(t)}</span>`).join('')}<span class="tick now" style="left:100%">${L('adesso')}</span></div><div class="dtot faint small"${tipAttr(L('Per task'), byEngine(CUR(), L('Tempo di lavoro di Claude · tempo in cui ha aspettato te (in giallo).')))}>${L('lavoro')} · <span class="c-amber">${L('attesa')}</span></div></div>`;
     const rows = D.lanes.map(LV => {
       const segs = LV.segs.map(s => `<span class="dseg k-${s.kind} st-${esc(s.step)}" style="left:${x(s.from)}%;width:${Math.max(0.4, x(s.to) - x(s.from))}%"${tipAttr(`${KL[s.kind]} · ${L(DAY.STEP_LABEL[s.step] || s.step || '')}`, `${hm(s.from)}–${hm(s.to)} · ${DAY.dur(s.to - s.from)}${s.note ? ` · ${s.note}` : ''}`)}></span>`).join('');
       const MK = { green: ['●', L('Test verdi')], red: ['●', L('Test rossi')], done: ['✓', L('Fatta')], merged: ['◆', L('Unita')], removed: ['×', L('Tolta')] };
@@ -152,7 +181,7 @@
       return `<div class="drow"><a class="dname" ${link}${LV.project ? ` data-project="${esc(LV.project)}"` : ''} title="${esc(LV.title)}${pn ? ` · ${esc(pn)}` : ''}">${LV.draft ? '✎ ' : ''}${esc(LV.title)}${pn ? ` <span class="faint small">· ${esc(pn)}</span>` : ''}</a><div class="dtrack">${segs}${marks}</div><div class="dtot faint small">${[LV.totals.work >= 60000 ? DAY.dur(LV.totals.work) : '', LV.totals.you >= 60000 ? `<span class="c-amber">${DAY.dur(LV.totals.you)}</span>` : ''].filter(Boolean).join(' · ')}</div></div>`;
     }).join('');
     const legend = `<div class="dlegend faint small"><span><i class="sw k-work st-plan"></i>${L('piano')}</span><span><i class="sw k-work st-code"></i>${L('codice')}</span><span><i class="sw k-work st-review"></i>${L('revisione e prova')}</span><span><i class="sw k-you"></i>${L('aspetta te')}</span><span><i class="sw k-stop"></i>${L('ferma')}</span><span>● test · ✓ ${L('fatta')} · ◆ ${L('unita')}</span></div>`;
-    return `<div class="panel day"><h2 class="hx">${L('La giornata')} <span class="qi"${tipAttr(L('La giornata'), L('Una riga per task o specifica toccata oggi. Le barre mostrano quando Claude lavorava e quando aspettava te. Passa sopra una barra per i dettagli, clicca un nome per aprirlo.'))}>?</span></h2>${sum}<div class="dchart">${axis}${rows}</div>${legend}</div>`;
+    return `<div class="panel day"><h2 class="hx">${L('La giornata')} <span class="qi"${tipAttr(L('La giornata'), byEngine(CUR(), L('Una riga per task o specifica toccata oggi. Le barre mostrano quando Claude lavorava e quando aspettava te. Passa sopra una barra per i dettagli, clicca un nome per aprirlo.')))}>?</span></h2>${sum}<div class="dchart">${axis}${rows}</div>${legend}</div>`;
   }
   function activityView(p) {
     const F = [['all', L('Tutto')], ['status', L('Fasi')], ['answer', L('Risposte')], ['tests', L('Test')], ['merged', L('Unioni')], ['spec', L('Specifiche')]];

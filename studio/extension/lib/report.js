@@ -8,6 +8,8 @@ const PHASES = () => [L('Piano'), L('Codice e test'), L('Revisione'), L('Prova r
 const LOC = () => (I.getLang() === 'it' ? 'it-IT' : 'en-US');
 
 const hm = ms => new Date(ms).toLocaleTimeString(LOC(), { hour: '2-digit', minute: '2-digit' });
+// La percentuale come la mostra il pannello (progressOf in model.js): «≈» se stimata, niente per una nativa senza piano.
+const pctOf = t => { const g = t.progress || { pct: t.percent }; return typeof g.pct === 'number' ? `${g.estimated ? '≈' : ''}${g.pct}%` : ''; };
 const one = s => String(s || '').replace(/\s+/g, ' ').trim();
 const tok = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)} k` : String(n);
 
@@ -49,11 +51,11 @@ function report(projects, { now = Date.now(), since = null } = {}) {
     const sec = (title, list, line) => { if (list.length) out.push(`**${title}**`, '', ...list.map(line), ''); };
     sec(L('Unite'), merged, t => `- ${t.title} · ${L('alle {0}', hm(t.mergedAt))}${t.adds || t.dels ? ` · ${L('+{0} −{1} righe', t.adds || 0, t.dels || 0)}` : ''}`);
     sec(L('Fatte, da unire'), done, t => `- ${t.title}${lastTest(t) ? ` · ${lastTest(t)}` : ''}${(t.outOfPlan || []).length ? ` · ${L('{0} file fuori dal piano', t.outOfPlan.length)}` : ''}${t.summary ? `\n  ${one(t.summary)}` : ''}`);
-    sec(L('Da scegliere fra più proposte'), choose, g => `- ${g[0].title.replace(/ · proposta \d+$/, '')} · ${L('{0} proposte', g.length)}${g.map((t, i) => `\n  P${i + 1}: ${t.st === 'done' ? L('fatta') : `${PH[t.at]} ${t.percent}%`}${lastTest(t) ? ` · ${lastTest(t)}` : ''} · +${t.adds || 0} −${t.dels || 0}${t.summary ? ` · ${one(t.summary)}` : ''}`).join('')}`);
+    sec(L('Da scegliere fra più proposte'), choose, g => `- ${g[0].title.replace(/ · proposta \d+$/, '')} · ${L('{0} proposte', g.length)}${g.map((t, i) => `\n  P${i + 1}: ${t.st === 'done' ? L('fatta') : `${PH[t.at]} ${pctOf(t)}`}${lastTest(t) ? ` · ${lastTest(t)}` : ''} · +${t.adds || 0} −${t.dels || 0}${t.summary ? ` · ${one(t.summary)}` : ''}`).join('')}`);
     sec(L('Proposte superate, da scartare'), dropped, t => `- ${t.title} · ${L('unita al suo posto: {0}', t.supersededBy)}`);
     sec(L('Al lavoro'), run, t => {
       const d = (t.todo || []).filter(x => x.done).length;
-      return `- ${t.title} · ${PH[t.at]} · ${t.percent}%${t.todo && t.todo.length ? ` · ${L('piano {0}/{1}', d, t.todo.length)}` : ''}${t.now ? `\n  ${L('Adesso: {0}', one(t.now))}` : ''}${t.idleMin ? `\n  ⚠ ${L('nessuna attività da {0} min', t.idleMin)}` : ''}`;
+      return `- ${t.title} · ${PH[t.at]}${pctOf(t) ? ` · ${pctOf(t)}` : ''}${t.todo && t.todo.length ? ` · ${L('piano {0}/{1}', d, t.todo.length)}` : ''}${t.now ? `\n  ${L('Adesso: {0}', one(t.now))}` : ''}${t.idleMin ? `\n  ⚠ ${L('nessuna attività da {0} min', t.idleMin)}` : ''}`;
     });
     sec(L('Aspettano una risposta'), you, t => `- ${t.title} · ${PH[t.at]}${t.questions && t.questions.length ? `\n  ${one(t.questions[0].text)}${t.questions.length > 1 ? ` ${L('(e altre {0})', t.questions.length - 1)}` : ''}` : ''}`);
     sec(L('Ferme o in attesa'), stop, t => `- ${t.title} · ${one(t.state)}`);

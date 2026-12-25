@@ -284,6 +284,7 @@ test('pannello: file cambiati, confronto con la base, commenti dall\'editor, inv
 
     // terminale chiuso e sessione di Claude Code non più trovata: non si riapre a vuoto, i commenti restano da inviare
     term.dispose();
+    { const SE = require('../lib/sessions'), d = path.join(SE.projectsRoot(), SE.encodeCwd(t0.worktree)); if (fs.existsSync(d)) for (const x of fs.readdirSync(d)) if (x.endsWith('.jsonl')) fs.unlinkSync(path.join(d, x)); } // il trascritto cancellato
     editorOn(f, f.vscode.Uri.file(path.join(t0.worktree, 'src', 'a.js')), text, 3, 3);
     answers.push('Aggiungi un test', undefined);
     await f.vscode._cmds['maatStudio.reviewComment']();

@@ -181,12 +181,14 @@ test('pannello: «Correggi questo» sui test rossi di una task (parte dal suo ra
     assert.ok(E.f.posted.some(m => m.type === 'toast' && /Nessun test rosso/.test(m.text)));
     await S.saveTestRun(E.repo, a.id, { ok: false, code: 1, at: Date.now(), ms: 1200, command: 'node --test', suite: 'Test', passed: 3, failed: 1, tail: 'ok 1 - a\n✖ applica lo sconto del 10% (2ms)\n# fail 1' });
     await E.api._test.refresh();
+    const nTasks = E.tasks().length;
     await E.f.send({ type: 'action', action: 'fixTests', project: E.repo, id: a.id, arg: '' });
-    assert.match(E.boxes.pop().prompt, /Parte dal ramo di «Sconti sul carrello» e si unisce dopo di lei\./);
-    const t = E.tasks().find(x => /^Fai tornare verdi i test di «Sconti sul carrello»/.test(x.request));
-    assert.ok(t, 'task creata dai test rossi');
-    assert.strictEqual(t.startedFrom, a.id, 'parte dal ramo della task con i test rossi');
-    assert.match(t.request, /Comando: node --test\nEsito: 1 falliti, 3 passati\nTest falliti:\n- applica lo sconto del 10%/);
+    // la correzione fa parte della stessa task: la richiesta va alla sua sessione, nessuna task nuova
+    assert.strictEqual(E.tasks().length, nTasks, 'nessuna task nuova');
+    const said = E.f.terminals.flatMap(x => x.sent).join('\n');
+    assert.match(said, /I test di questa task sono rossi \(1 falliti su 4\), comando «node --test»\. Falliti: applica lo sconto del 10%/);
+    assert.ok(!/\n/.test(said.split('\n').find(x => /sono rossi/.test(x)).trim()), 'una riga sola');
+    assert.ok(E.f.posted.some(m => m.type === 'toast' && /nella stessa task «Sconti sul carrello»/.test(m.text)));
     // la prova insieme rossa
     fs.writeFileSync(path.join(await S.home(E.repo), 'tests', 'insieme.json'), JSON.stringify({ ok: false, at: Date.now(), command: 'npm test', tasks: [{ id: 'x', title: 'Uno' }, { id: 'y', title: 'Due' }], failed: 2, tail: 'FAILED tests/test_a.py::test_b - boom' }));
     await E.f.send({ type: 'action', action: 'fixCombined', project: E.repo });
@@ -210,7 +212,8 @@ test('pannello: il pulsante «Correggi questo» compare solo accanto a un esito 
   for (const m of src.matchAll(/<script [^>]*src="\$\{u\('([^']+)'\)\}"><\/script>/g)) vm.runInContext(fs.readFileSync(path.join(ROOT, 'media', m[1]), 'utf8'), ctx, { filename: m[1] });
   vm.runInContext("window.MaatI18n.setLang('it')", ctx);
   ctx.T = { id: 't1', st: 'done' };
-  assert.match(vm.runInContext("fixTestsBtn(T, { ok: false, suite: 'Unit' })", ctx), /data-act="fixTests" data-id="t1" data-arg="Unit"/);
+  assert.match(vm.runInContext("fixTestsBtn(T, { ok: false, suite: 'Unit' })", ctx), /data-act="fixTests" data-id="t1" data-arg="Unit"[^>]*>✚ Fai correggere a Claude/);
+  assert.match(vm.runInContext("fixTestsBtn({ id: 't1', st: 'done', worktree: '/w' }, { ok: false })", ctx), /nella stessa task[^>]*>↻ Fai correggere a Claude/, 'con la cartella: nella stessa task');
   assert.strictEqual(vm.runInContext('fixTestsBtn(T, { ok: true })', ctx), '');
   assert.strictEqual(vm.runInContext("fixTestsBtn({ id: 't1', st: 'merged' }, { ok: false })", ctx), '');
   assert.match(vm.runInContext('fixCombinedBtn({ ok: false })', ctx), /data-act="fixCombined"/);
@@ -292,7 +295,7 @@ test('correzione dall\'editor su una task non unita: parte dal suo ramo con il c
   } finally { E.done(); }
 });
 
-test('correzione dai test rossi di una task con «Parti senza»: le modifiche non in un commit restano fuori e il brief lo dice', { timeout: 60000 }, async () => {
+test('correzione dai test rossi con modifiche non in un commit: va alla stessa task, la cartella resta com\'è, nessuna domanda', { timeout: 60000 }, async () => {
   const E = setup();
   try {
     await E.f.vscode._cmds['maatStudio.open']();
@@ -301,13 +304,11 @@ test('correzione dai test rossi di una task con «Parti senza»: le modifiche no
     fs.writeFileSync(path.join(a.worktree, 'bozza.js'), 'x\n');
     await S.saveTestRun(E.repo, a.id, { ok: false, code: 1, at: Date.now(), ms: 10, command: 'node --test', suite: 'Test', passed: 0, failed: 1, tail: 'not ok 1 - arrotonda' });
     await E.api._test.refresh();
-    E.answers.push('Parti senza');
+    const n = E.tasks().length, asked = E.answers.length;
     await E.f.send({ type: 'action', action: 'fixTests', project: E.repo, id: a.id, arg: '' });
-    const t = E.tasks().find(x => /^Fai tornare verdi i test di «Arrotonda»/.test(x.request));
-    assert.ok(t, 'task creata');
-    assert.strictEqual(t.startedFrom, a.id);
-    assert.ok(!fs.existsSync(path.join(t.worktree, 'bozza.js')), 'senza le modifiche non in un commit');
-    assert.match(t.request, /questa cartella parte dal suo ultimo commit, senza le sue modifiche non ancora in un commit/);
+    assert.strictEqual(E.tasks().length, n, 'nessuna task nuova');
+    assert.strictEqual(E.answers.length, asked, 'nessuna domanda: la correzione lavora sulle stesse modifiche');
+    assert.match(E.f.terminals.flatMap(x => x.sent).join('\n'), /Falliti: arrotonda/);
     assert.match(sh(a.worktree, 'status', '--porcelain'), /\?\? bozza\.js/, 'restano dove sono');
   } finally { E.done(); }
 });

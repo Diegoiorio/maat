@@ -161,6 +161,55 @@ test('Codex: Benvenuto e Prepara tutto con i comandi di Codex, task e revisione 
     assert.match(picks[1].o.placeHolder, /non so con certezza/);
     assert.deepStrictEqual(picks[1].items.filter(i => i.c).map(i => [i.c.id, i.detail]), [[cx(2), 'Coupon nativo 2'], [cx(1), 'Coupon nativo 1']], 'dalla più recente, col primo messaggio');
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(ntWt, '.maat', 'studio', 'codex-session.json'), 'utf8')).id, cx(1));
+    // «Revisione» con la sessione chiusa e non certa: lo stato «in corso» arriva con la riga, dopo la scelta (prima:
+    // la riga partiva e lo stato restava quello di prima)
+    for (const x of f.terminals.filter(x => (x.creationOptions.shellArgs || []).includes(cx(1)))) x.dispose();
+    fs.rmSync(path.join(ntWt, '.maat', 'studio', 'codex-session.json'));
+    fs.writeFileSync(path.join(ntWt, '.maat', 'status.json'), JSON.stringify({ step: 'done', state: 'done' }));
+    await f.vscode._cmds['maatStudio.refresh']();
+    const nRev = f.terminals.length, pRev = picks.length;
+    await f.send({ type: 'action', action: 'review', project: repo, id: ntask().id });
+    await until(() => f.terminals.length > nRev);
+    assert.strictEqual(picks.length, pRev + 1, 'passata dalla scelta');
+    assert.ok(f.terminals[nRev].creationOptions.shellArgs.some(x => /\$review/.test(x)), JSON.stringify(f.terminals[nRev].creationOptions.shellArgs));
+    await until(() => JSON.parse(fs.readFileSync(path.join(ntWt, '.maat', 'status.json'), 'utf8')).step === 'review');
+    assert.deepStrictEqual((({ step, state }) => [step, state])(JSON.parse(fs.readFileSync(path.join(ntWt, '.maat', 'status.json'), 'utf8'))), ['review', 'running']);
+    f.terminals[nRev].dispose();
+    // bozza di Codex con la sessione chiusa e non certa: le risposte risultano inviate solo se la riga parte davvero
+    // (prima: «non inviate» subito, e poi la scelta le mandava lo stesso; reinviate, arrivavano due volte)
+    await f.send({ type: 'saveDraft', project: repo, tmp: 'cx1', draft: { kind: 'guided', fields: { title: 'Bozza Codex' } } });
+    const did = f.posted.find(m => m.type === 'draftSaved' && m.tmp === 'cx1').id;
+    await f.send({ type: 'action', action: 'specStart', project: repo, arg: { draft: { id: did, kind: 'guided', fields: { title: 'Bozza Codex', goal: 'Una prova.' } }, how: 'questions', depth: 'minimal' } });
+    const dterm = f.terminals.filter(x => x.creationOptions.name.startsWith('Maat · specifica · Bozza Codex')).pop();
+    assert.ok(dterm, 'la bozza parte con Codex');
+    dterm.dispose();
+    const ddir = path.join(repo, '.maat', 'studio', 'drafts', did);
+    fs.writeFileSync(path.join(ddir, 'status.json'), JSON.stringify({ step: 'questions', state: 'waiting', questions: [{ id: 'q1', text: 'Va bene?' }] }));
+    await f.vscode._cmds['maatStudio.refresh']();
+    const sends = () => f.posted.filter(m => /^answers(Not)?Sent$/.test(m.type) && m.key === `draft:${did}`).map(m => m.type);
+    const dTerms = () => f.terminals.filter(x => x.creationOptions.name.startsWith('Maat · specifica · Bozza Codex')).length;
+    // scelta annullata: non inviate, nessuna sessione aperta
+    answer = () => undefined;
+    const n1 = dTerms();
+    await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'draft', id: did, answers: { q1: { text: 'Sì' } } } });
+    assert.deepStrictEqual(sends(), ['answersNotSent']);
+    assert.strictEqual(dTerms(), n1);
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(ddir, 'status.json'), 'utf8')).state, 'waiting', 'le domande restano');
+    // sessione scelta: la riga parte una volta, il modulo si svuota
+    const dsid = '0199dddd-1111-7222-8333-444455556666', dsid2 = '0199dddd-1111-7222-8333-444455556667';
+    const drol = (id, ms) => JSON.stringify({ timestamp: new Date(ms).toISOString(), type: 'session_meta', payload: { id, cwd: repo } }) + '\n' + JSON.stringify({ timestamp: new Date(ms).toISOString(), type: 'event_msg', payload: { type: 'user_message', message: `Usa la skill «spec»: .maat/studio/drafts/${did}/brief.md` } }) + '\n';
+    fs.writeFileSync(path.join(sdir, `rollout-2026-12-23T11-00-00-${dsid}.jsonl`), drol(dsid, Date.now()));
+    fs.writeFileSync(path.join(sdir, `rollout-2026-12-23T11-00-01-${dsid2}.jsonl`), drol(dsid2, Date.now() + 1000)); // due nate insieme: non è certa
+    await new Promise(r => setTimeout(r, 600));
+    answer = items => items.find(i => i.c && i.c.id === dsid) || items.find(i => i.c);
+    await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'draft', id: did, answers: { q1: { text: 'Sì' } } } });
+    assert.deepStrictEqual(sends(), ['answersNotSent', 'answersSent'], JSON.stringify({ picks: picks.slice(2).map(p => [p.o.placeHolder, p.items.map(i => i.c ? i.c.id : 'fresh')]), terms: dTerms(), n1, toasts: toasts(f).slice(-3) }));
+    assert.strictEqual(dTerms(), n1 + 1, 'una sessione ripresa');
+    assert.match(picks[picks.length - 1].o.placeHolder, /Bozza Codex.*non so con certezza/, 'passata dalla scelta');
+    const rterm = f.terminals.filter(x => x.creationOptions.name.startsWith('Maat · specifica · Bozza Codex')).pop();
+    assert.ok(rterm.creationOptions.shellArgs.some(x => /Ho risposto nel pannello di Maat Studio/.test(x)), JSON.stringify(rterm.creationOptions.shellArgs));
+    assert.ok(toasts(f).some(x => /Risposte inviate a Codex/.test(x)), toasts(f).join('\n'));
+    rterm.dispose();
     // Codex sparisce: la task non si riprende con un altro motore, si offre di riconfigurarlo
     third.dispose();
     f.vscode._config.codexPath = path.join(fake, 'codex-tolto');

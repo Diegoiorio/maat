@@ -4,15 +4,33 @@
 // degli agganci (extension.js, nativeHooks) con il programma di VS Code in modalità node (ELECTRON_RUN_AS_NODE=1):
 // niente node da installare. Solo git, nessun modello. Ambiente: MAAT_STUDIO_WT (worktree), MAAT_STUDIO_TASK (task);
 // il testo del messaggio è in .maat/studio/prompt.json, già scritto dallo script. Non blocca mai il messaggio.
-// L'esito va in .maat/studio/cp-hook.json: { prompt (mtime di prompt.json), state: trying | created | same | failed,
-// at, n?, error? }. «trying» si scrive prima di cominciare: se Claude Code ferma l'aggancio allo scadere dei 15 s, resta
+// L'esito va in .maat/studio/cp-hook.json (l'ultimo) e, una riga per evento, in .maat/studio/cp-hook.jsonl, che si
+// allunga soltanto: due messaggi fra due controlli del pannello non si coprono a vicenda. Ogni esecuzione ha un id:
+// { id, prompt (mtime di prompt.json), label, state: trying | created | same | failed, at, n?, error? }. Nello stesso
+// registro il pannello scrive { said } quando consegna lui un messaggio al terminale e { handled: id } quando ha già
+// avvisato di un punto mancante (lib/timeline-host.js). «trying» si scrive prima di cominciare: se Claude Code ferma l'aggancio allo scadere dei 15 s, resta
 // quello, e il pannello sa che il turno non ha un punto di prima (lib/timeline-host.js) invece di crederlo salvato.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
+const LOG_MAX = 256 * 1024; // oltre, il registro passa a cp-hook.jsonl.old e ricomincia
+const logFile = wt => path.join(wt, '.maat', 'studio', 'cp-hook.jsonl');
+// Una riga in fondo al registro. Mai attraverso un collegamento (lib/studio.js, guardMeta). Righe brevi: con O_APPEND
+// la scrittura di una riga non si mescola con quella di un altro processo.
+function append(wt, obj) {
+  const S = require('./studio');
+  const f = logFile(wt);
+  S.guardMeta(f);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  S.guardMeta(f);
+  try { if (fs.statSync(f).size > LOG_MAX) fs.renameSync(f, `${f}.old`); } catch { /* non c'è ancora */ }
+  fs.appendFileSync(f, JSON.stringify(obj) + '\n');
+}
 function record(wt, rec) {
-  const f = path.join(wt, '.maat', 'studio', 'cp-hook.json');
-  try { const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify({ ...rec, at: Date.now() })); fs.renameSync(tmp, f); } catch { /* niente: il pannello lo vedrà come mancante */ }
+  const full = { ...rec, at: Date.now() };
+  try { require('./studio').writeMeta(path.join(wt, '.maat', 'studio', 'cp-hook.json'), JSON.stringify(full)); } catch { /* niente (anche .maat collegato fuori): il pannello lo vedrà come mancante */ }
+  try { append(wt, full); } catch { /* idem */ }
 }
 
 async function main() {
@@ -21,14 +39,16 @@ async function main() {
   const pf = path.join(wt, '.maat', 'studio', 'prompt.json');
   let label = '', prompt = 0;
   try { prompt = fs.statSync(pf).mtimeMs; label = String(JSON.parse(fs.readFileSync(pf, 'utf8')).prompt || ''); } catch { /* senza etichetta */ }
-  record(wt, { prompt, state: 'trying' });
+  const run = crypto.randomBytes(6).toString('hex');
+  const short = label.replace(/\s+/g, ' ').trim().slice(0, 120);
+  record(wt, { id: run, prompt, label: short, state: 'trying' });
   // l'aggancio ha 15 secondi: un ritorno a un punto in un'altra finestra si aspetta al più 10
   if (!process.env.MAAT_STUDIO_CP_LOCK_MS) process.env.MAAT_STUDIO_CP_LOCK_MS = '10000';
   try {
     const r = await require('./checkpoints').create(wt, id, { reason: 'prompt', label: label.replace(/\s+/g, ' ').trim() });
-    record(wt, { prompt, state: r.created ? 'created' : 'same', n: r.checkpoint && r.checkpoint.n });
+    record(wt, { id: run, prompt, state: r.created ? 'created' : 'same', n: r.checkpoint && r.checkpoint.n });
   } catch (e) {
-    record(wt, { prompt, state: 'failed', error: String((e && e.message) || e).slice(0, 300) });
+    record(wt, { id: run, prompt, state: 'failed', error: String((e && e.message) || e).slice(0, 300) });
     throw e;
   }
 }
@@ -38,4 +58,4 @@ if (require.main === module) {
     .finally(() => process.exit(0));
 }
 
-module.exports = { main, record };
+module.exports = { main, record, append, logFile, LOG_MAX };

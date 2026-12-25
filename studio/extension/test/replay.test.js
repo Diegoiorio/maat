@@ -197,3 +197,39 @@ test('cronologia: i passi della moviola arrivano al pannello con i turni e i pun
   assert.strictEqual(g.data.rp.length, 2);
   assert.ok(g.data.rp.every(s => !s.point && s.why === 'gone'));
 });
+
+// Turni ravvicinati: prima la finestra fissa di 10 s (PRE) toglieva al primo turno il suo punto (caso della specifica:
+// turno a 100 000 ms con il punto a 99 000, turno a 106 000 con il punto a 105 000).
+test('abbinamento in sequenza: turni a 6 s di distanza tengono ognuno il proprio punto', () => {
+  const tA = [{ at: 100000, files: EDIT, cmds: [] }, { at: 106000, files: EDIT, cmds: [] }];
+  const s = RP.steps(tA, [{ n: 1, at: 99000, reason: 'say', commit: 'c1', tree: 't1' }, { n: 2, at: 105000, reason: 'say', commit: 'c2', tree: 't2' }]);
+  assert.deepStrictEqual(s.map(x => x.point && x.point.n), [1, 2]);
+  assert.ok(s.every(x => !x.shared));
+  // l'aggancio del prompt: il punto nasce subito dopo l'ora del turno, e resta di quel turno anche con il turno dopo vicino
+  const h = RP.steps(tA, [{ n: 1, at: 100400, reason: 'prompt', commit: 'c1', tree: 't1' }, { n: 2, at: 106300, reason: 'prompt', commit: 'c2', tree: 't2' }]);
+  assert.deepStrictEqual(h.map(x => x.point && x.point.n), [1, 2]);
+});
+
+test('abbinamento: un punto preso a turno iniziato non è mai il «prima» di quel turno; dopo, vale con il dubbio dichiarato', () => {
+  const tA = [{ at: at(0), end: at(50), files: EDIT, cmds: [] }, { at: at(100), files: EDIT, cmds: [] }];
+  const late = { n: 5, at: at(20), reason: 'late', commit: 'c5', tree: 't5' };
+  const s = RP.steps(tA, [late]);
+  assert.strictEqual(s[0].point, null, 'il punto tardivo ha già le modifiche del turno 1');
+  assert.strictEqual(s[1].point.n, 5, 'per il turno 2 è il punto più vicino');
+  assert.strictEqual(s[1].uncertain, true, 'ma salvato prima che il turno 1 finisse: incerto');
+  assert.match(s[1].note, /non è sicuro/);
+  // salvato a mano a turno 1 finito: sicuro
+  const m = RP.steps(tA, [{ n: 6, at: at(70), reason: 'manual', commit: 'c6', tree: 't6' }]);
+  assert.strictEqual(m[1].point.n, 6);
+  assert.strictEqual(m[1].uncertain, false);
+  assert.strictEqual(m[1].note, '');
+});
+
+test('abbinamento: tanti turni rapidi e messaggi uguali, ognuno al suo posto; un punto del turno dopo non torna indietro', () => {
+  const ts = [0, 3, 6, 9].map(s => ({ at: at(s), files: EDIT, cmds: [], prompt: 'continua' }));
+  const cps = [0, 3, 6, 9].map((s, k) => ({ n: k + 1, at: at(s) - 300, reason: 'say', commit: `c${k}`, tree: `t${k}` }));
+  assert.deepStrictEqual(RP.steps(ts, cps).map(x => x.point && x.point.n), [1, 2, 3, 4]);
+  // manca il punto del terzo: il terzo resta senza (il secondo ha cambiato file), non prende quello del quarto
+  const s = RP.steps(ts, cps.filter(c => c.n !== 3));
+  assert.deepStrictEqual(s.map(x => x.point && x.point.n), [1, 2, null, 4]);
+});

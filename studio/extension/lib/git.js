@@ -3,10 +3,24 @@
 const { execFile } = require('child_process');
 const path = require('path');
 
-function git(cwd, args, { allowFail = false, input, env } = {}) {
+// timeout (ms, facoltativo): oltre, git si ferma e l'esito ha timedOut (per i comandi di rete, che possono aspettare
+// una risposta che non arriverà mai). Senza timeout vale GIT_MS: prima un commit con la firma GPG (pinentry) o una
+// credenziale chiesta senza terminale lasciava «Unisco…» acceso per sempre.
+const GIT_MS = Number(process.env.MAAT_STUDIO_GIT_MS) || 10 * 60 * 1000;
+function git(cwd, args, { allowFail = false, input, env, timeout } = {}) {
+  const ms = timeout || GIT_MS;
   return new Promise((resolve, reject) => {
-    const child = execFile('git', args, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true, ...(env ? { env: { ...process.env, ...env } } : {}) }, (err, stdout, stderr) => {
+    // GIT_TERMINAL_PROMPT=0: git non chiede mai nome e password su un terminale che qui non c'è (resta il gestore
+    // delle credenziali del sistema, con la sua finestra)
+    const child = execFile('git', args, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true, timeout: ms, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...(env || {}) } }, (err, stdout, stderr) => {
       const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
+      if (err && err.killed) {
+        if (allowFail) return resolve({ code: code || 1, stdout, stderr, timedOut: true });
+        const { L } = require('../media/i18n');
+        const e = new Error(L('git {0} non ha risposto in {1} minuti e l\'ho fermato. Forse aspettava una password, una passphrase SSH o la firma del commit (GPG): fai l\'operazione una volta nel terminale, poi riprova.', args[0], Math.max(1, Math.round(ms / 60000))));
+        e.code = code; e.stdout = stdout; e.stderr = stderr; e.timedOut = true;
+        return reject(e);
+      }
       if (err && !allowFail) {
         const e = new Error(`git ${args.join(' ')}: ${(stderr || err.message).trim()}`);
         e.code = code; e.stdout = stdout; e.stderr = stderr;
@@ -46,6 +60,9 @@ async function currentBranch(repo) {
 
 // Il ramo principale: main, master, o quello corrente della cartella principale.
 async function mainBranch(repo) {
+  // scelto per il progetto (scheda Git della Panoramica): per chi lavora su un ramo diverso da main, per esempio develop
+  const chosen = await chosenBase(repo);
+  if (chosen) return chosen;
   for (const b of ['main', 'master']) {
     const r = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true });
     if (r.code === 0) return b;
@@ -57,6 +74,28 @@ async function mainBranch(repo) {
   return (await currentBranch(repo)) || 'HEAD';
 }
 
+// Il ramo principale scelto per il progetto (settings.json di Maat Studio, baseBranch), se esiste ancora in locale.
+async function chosenBase(repo) {
+  let b = '';
+  try { b = String((await require('./studio').loadSettings(repo)).baseBranch || '').trim(); } catch { return null; }
+  if (!b || !/^[\w./-]+$/.test(b) || b.startsWith('-')) return null;
+  return (await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true })).code === 0 ? b : null;
+}
+// Quanti commit ha il ramo della cartella principale che il ramo principale non ha (0 se è lo stesso ramo o è indietro).
+async function aheadOfBase(repo, base) {
+  const cur = await currentBranch(repo).catch(() => null);
+  if (!cur || cur === base) return { branch: cur, ahead: 0 };
+  const r = await git(repo, ['rev-list', '--count', `refs/heads/${base}..HEAD`], { allowFail: true });
+  return { branch: cur, ahead: r.code === 0 ? Number(r.stdout.trim()) || 0 : 0 };
+}
+// I commit che una task porterebbe nel ramo principale senza averli fatti lei: quelli del suo ramo che stanno anche su un
+// altro ramo locale (per esempio un merge di develop fatto dall'agente nella cartella della task).
+async function foreignCommits(repo, base, branch) {
+  const all = await git(repo, ['rev-list', '--count', `refs/heads/${base}..refs/heads/${branch}`], { allowFail: true });
+  const own = await git(repo, ['rev-list', '--count', `refs/heads/${branch}`, '--not', `refs/heads/${base}`, `--exclude=${branch}`, '--exclude=maat/*', '--branches'], { allowFail: true });
+  if (all.code !== 0 || own.code !== 0) return 0;
+  return Math.max(0, (Number(all.stdout.trim()) || 0) - (Number(own.stdout.trim()) || 0));
+}
 function parseWorktrees(text) {
   const list = []; let cur = null;
   for (const line of text.split(/\r?\n/)) {
@@ -233,7 +272,20 @@ async function syncState(repo) {
     const c = await git(repo, ['rev-list', '--left-right', '--count', 'HEAD...@{u}'], { allowFail: true });
     const m = c.stdout.trim().match(/^(\d+)\s+(\d+)$/); if (m) { ahead = +m[1]; behind = +m[2]; }
   }
-  return { branch, upstream, remote: upstream ? upstream.split('/')[0] : remotes[0] || null, ahead, behind, remotes };
+  const remote = upstream ? upstream.split('/')[0] : remotes[0] || null;
+  let url = null;
+  if (remote) { const u = await git(repo, ['remote', 'get-url', remote], { allowFail: true }); if (u.code === 0 && u.stdout.trim()) url = cleanRemoteUrl(u.stdout.trim()); }
+  return { branch, upstream, remote, ahead, behind, remotes, url, web: url ? remoteWebUrl(url) : null };
+}
+// L'indirizzo del remoto da mostrare: senza utente e password (https://utente:token@host/… → https://host/…).
+function cleanRemoteUrl(u) { return String(u).replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@\/\s]*@/i, '$1'); }
+// La pagina web del repository, se l'indirizzo ha una forma nota (ssh «git@host:proprietario/nome.git», ssh://, https://).
+// Solo http(s): un remoto locale (una cartella) o un protocollo diverso non ha pagina.
+function remoteWebUrl(u) {
+  let m = /^[\w.-]+@([\w.-]+):(?!\/)([^\s]+?)(?:\.git)?\/?$/.exec(u) || /^ssh:\/\/(?:[^@\/]+@)?([\w.-]+)(?::\d+)?\/([^\s]+?)(?:\.git)?\/?$/.exec(u);
+  if (m) return `https://${m[1]}/${m[2]}`;
+  m = /^(https?:\/\/[\w.-]+(?::\d+)?\/[^\s]+?)(?:\.git)?\/?$/i.exec(u);
+  return m ? m[1] : null;
 }
 
 // Di quanti commit il ramo principale è avanti rispetto alla cartella (commit di base che il suo HEAD non contiene).
@@ -244,4 +296,4 @@ async function behindCount(worktree, base) {
   return r.code === 0 ? Number(r.stdout.trim()) || 0 : 0;
 }
 
-module.exports = { git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, addAll, treeChanges, revParse, lineStats, commits, trackedFiles, syncState, behindCount };
+module.exports = { cleanRemoteUrl, remoteWebUrl, chosenBase, aheadOfBase, foreignCommits, git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, addAll, treeChanges, revParse, lineStats, commits, trackedFiles, syncState, behindCount };

@@ -20,6 +20,9 @@ test('resoconto: unite oggi, fatte, al lavoro, risposte, ferme, specifiche, tota
       T({ title: 'Coupon', st: 'done', at: 4, summary: 'Sconto 10%,\nuna volta per cliente.', testRuns: [{ ok: true, passed: 14 }], outOfPlan: ['src/x.ts'] }),
       T({ title: 'IVA', st: 'run', at: 3, percent: 84, now: 'Controllo il totale', todo: [{ done: true }, { done: false }], live: { tokens: { total: 120000 } } }),
       T({ title: 'SMS', idleMin: 9 }),
+      // nativa senza piano: nessuna percentuale (il pannello dice «Nessun piano»); stimata: con «≈»
+      T({ title: 'Nativa', mode: 'free', percent: 26, progress: { pct: null, estimated: true } }),
+      T({ title: 'Stima', at: 2, percent: 65, progress: { pct: 65, estimated: true } }),
       T({ title: 'PayPal', st: 'you', at: 0, questions: [{ text: 'Rimborsi parziali?' }, { text: 'Valuta?' }] }),
       T({ title: 'Storico', st: 'block', state: 'Aspetta che sia unita «CSV»' }),
     ],
@@ -27,7 +30,7 @@ test('resoconto: unite oggi, fatte, al lavoro, risposte, ferme, specifiche, tota
   };
   const md = report([p, { name: 'vuoto', tasks: [], drafts: [] }], { now });
   assert.match(md, /^# Resoconto · mercoledì 23 dicembre/);
-  assert.match(md, /1 unite · 5 aperte · 2 aspettano una risposta · 125 k token/);
+  assert.match(md, /1 unite · 7 aperte · 2 aspettano una risposta · 125 k token/);
   assert.match(md, /## negozio · 52%/);
   assert.match(md, /Tempo: Claude ha lavorato 1 h · ha aspettato te 8 h \(la più lunga: PayPal, 8 h, ancora aperta\)/);
   assert.match(md, /- CSV · alle 11:05 · \+40 −3 righe/);
@@ -35,6 +38,8 @@ test('resoconto: unite oggi, fatte, al lavoro, risposte, ferme, specifiche, tota
   assert.match(md, /- Coupon · test verdi \(14 passati\) · 1 file fuori dal piano\n  Sconto 10%, una volta per cliente\./);
   assert.match(md, /- IVA · Prova reale · 84% · piano 1\/2\n  Adesso: Controllo il totale/);
   assert.match(md, /- SMS · Codice e test · 30%\n  ⚠ nessuna attività da 9 min/);
+  assert.match(md, /- Nativa · Codice e test\n/);
+  assert.match(md, /- Stima · Revisione · ≈65%/);
   assert.match(md, /- PayPal · Piano\n  Rimborsi parziali\? \(e altre 1\)/);
   assert.match(md, /- Storico · Aspetta che sia unita «CSV»/);
   assert.match(md, /- Disattivare un cliente · pronta/);

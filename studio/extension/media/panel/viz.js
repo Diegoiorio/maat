@@ -85,7 +85,7 @@
   // Crea una task con la coda dell'uscita e i test falliti (estensione: fixTests / fixCombined, lib/fix.js).
   function fixTestsBtn(t, r) {
     if (!r || r.ok || t.st === 'merged') return '';
-    return ` <button class="btn small fixbtn" data-act="fixTests" data-id="${esc(t.id)}" data-arg="${esc(r.suite || '')}"${tipAttr(L('Correggi questo'), L('Crea una task che corregge questi test: con la coda dell\'uscita e i nomi dei test falliti. Prima ti chiede conferma.'))}>✚ ${L('Correggi questo')}</button>`;
+    return ` <button class="btn small fixbtn" data-act="fixTests" data-id="${esc(t.id)}" data-arg="${esc(r.suite || '')}"${tipAttr(L('Fai correggere a Claude'), t.worktree ? L('Lo chiede a Claude nella stessa task, con i nomi dei test falliti e le ultime righe dell\'uscita. La task torna al lavoro qui; poi rifai i test.') : L('La task non ha più la cartella: crea una task che corregge questi test. Prima ti chiede conferma.'))}>${t.worktree ? '↻' : '✚'} ${L('Fai correggere a Claude')}</button>`;
   }
   function fixCombinedBtn(l) {
     if (!l || l.ok || l.stoppedAt) return '';

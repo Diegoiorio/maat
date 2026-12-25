@@ -176,11 +176,16 @@ test('pannello: la revisione parte in sola lettura su una copia del worktree, i 
     assert.strictEqual(term.creationOptions.cwd, st0.copy, 'nella copia');
     assert.ok(path.basename(st0.copy).startsWith(SR.COPY_PREFIX));
     assert.strictEqual(term.creationOptions.env.MAAT_STUDIO_TASK, `r:${t0.id}`);
-    assert.ok(!term.creationOptions.shellArgs.includes('--settings'), 'senza gli agganci della task: lo stato della task non cambia');
+    // gli agganci delle richieste nel terminale, nella copia: mai quelli che riscrivono lo stato della task
+    const [s0, s1] = term.creationOptions.shellArgs;
+    assert.strictEqual(s0, '--settings');
+    const hk = JSON.parse(fs.readFileSync(s1, 'utf8')).hooks;
+    assert.ok(hk.Notification && !hk.Stop, 'Notification sì, Stop (lo stato) no');
+    assert.strictEqual(term.creationOptions.env.MAAT_STUDIO_WT, st0.copy, 'scrivono nella copia, non nel worktree della task');
     const st = await SR.getState(repo, t0.id);
     assert.strictEqual(st.state, 'running');
     assert.strictEqual(st.engine, 'claude', 'Codex non pronto: lo stesso motore, in una sessione nuova');
-    const arg = term.creationOptions.shellArgs.join(' ');
+    const arg = term.creationOptions.shellArgs.slice(2).join(' ');
     assert.match(arg, /^\/maat:review /, 'Claude Code con Maat installato: /maat:review');
     assert.ok(arg.includes(SR.outRel(st.id)));
     const diff = fs.readFileSync(path.join(st.copy, ...SR.diffRel(st.id).split('/')), 'utf8');
@@ -196,6 +201,24 @@ test('pannello: la revisione parte in sola lettura su una copia del worktree, i 
     const task = () => last(f).projects[0].tasks.find(x => x.id === t0.id);
     await refresh();
     assert.strictEqual(task().secondReview.label, 'Revisione in corso…');
+    // il revisore chiede il permesso di scrivere il file dei rilievi: il pannello lo vede (aggancio nella copia)
+    const prj = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-srp-')), SS = require('../lib/sessions');
+    process.env.MAAT_STUDIO_CLAUDE_PROJECTS = prj;
+    try {
+      fs.mkdirSync(path.join(prj, SS.encodeCwd(st0.copy)), { recursive: true });
+      fs.writeFileSync(path.join(prj, SS.encodeCwd(st0.copy), 'r.jsonl'), JSON.stringify({ type: 'assistant', timestamp: new Date(Date.now() - 20000).toISOString(), message: { id: 'm1', content: [{ type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: path.join(st0.copy, '.maat', 'studio', 'x.json'), content: '{}' } }], stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 } } }) + '\n');
+      fs.mkdirSync(path.join(st0.copy, '.maat', 'studio'), { recursive: true });
+      fs.writeFileSync(path.join(st0.copy, '.maat', 'studio', 'ask.json'), JSON.stringify({ message: 'Claude needs your permission to use Write', notification_type: 'permission_prompt' }));
+      SS._reset(); await refresh();
+      const lv = task().secondReview.live;
+      assert.ok(lv && lv.ask && lv.ask.kind === 'perm', 'la richiesta del revisore, con i pulsanti');
+      assert.strictEqual(lv.view, 'wait');
+      const before = term.keys.length;
+      await f.send({ type: 'action', action: 'reviewAskAnswer', project: repo, id: t0.id, arg: 'yes@' + lv.ask.at });
+      assert.deepStrictEqual(term.keys.slice(before), [['1', false]], '«Sì» al terminale del revisore');
+      assert.strictEqual(agent.keys.length, 0, 'mai all\'agente della task');
+      fs.rmSync(path.join(st0.copy, '.maat', 'studio', 'ask.json'));
+    } finally { delete process.env.MAAT_STUDIO_CLAUDE_PROJECTS; SS._reset(); }
     // un secondo clic mentre gira: nessuna seconda sessione
     await f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id });
     assert.strictEqual(f.terminals.length, nTerm + 1);
@@ -310,6 +333,23 @@ test('raccolta del risultato: una volta sola, anche chiamata due volte (due fine
   assert.deepStrictEqual([a.state, b.state, b.count], ['done', 'done', 1]);
   const list = await RV.comments(repo, 'tx');
   assert.deepStrictEqual(list.map(c => [c.file, c.code, c.by]), [['a.js', 'due', 'reviewer']], 'un commento solo');
+});
+
+test('due avvii insieme (pannello e vista ad albero): una revisione sola, e la sua copia resta', async () => {
+  const { repo } = repoWith({ 'src/a.js': 'uno\ndue\ntre\n', 'b.txt': 'b\n' });
+  const { f, close } = boot(repo);
+  try {
+    const t0 = await startedTask(f, repo);
+    const n = f.terminals.length;
+    await Promise.all([
+      f.send({ type: 'action', action: 'secondReview', project: repo, id: t0.id }),
+      f.vscode._cmds['maatStudio.secondReview']({ project: repo, id: t0.id }),
+    ]);
+    assert.strictEqual(f.terminals.length, n + 1, 'un revisore solo');
+    const st = await SR.getState(repo, t0.id);
+    assert.strictEqual(f.terminals[n].creationOptions.cwd, st.copy);
+    assert.ok(fs.existsSync(st.copy), 'la copia del revisore c\'è ancora');
+  } finally { close(); }
 });
 
 test('task senza modifiche: niente da rivedere, nessuna sessione', async () => {

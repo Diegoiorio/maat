@@ -163,7 +163,7 @@ test('punto dell\'aggancio non salvato: il pannello lo dice e salva un punto «l
   // esito «failed» dell'aggancio per questo messaggio
   put(wt, 'a.js', 'già cambiato dall\'agente\n');
   const mt = Date.now() + 5; fs.utimesSync(pf, mt / 1000, mt / 1000);
-  require('../lib/cp-hook').record(wt, { prompt: fs.statSync(pf).mtimeMs, state: 'failed', error: 'lucchetto occupato' });
+  require('../lib/cp-hook').record(wt, { id: 'h1', prompt: fs.statSync(pf).mtimeMs, state: 'failed', error: 'lucchetto occupato' });
   await h.promptCheckpoints({ repo, tasks: [task] });
   const cp = (await CP.list(wt, t.id))[0];
   assert.ok(cp && cp.reason === 'late', JSON.stringify(cp));
@@ -171,7 +171,7 @@ test('punto dell\'aggancio non salvato: il pannello lo dice e salva un punto «l
   // esito «created»: nessun punto in più
   const n = (await CP.list(wt, t.id)).length;
   const mt2 = Date.now() + 10; fs.utimesSync(pf, mt2 / 1000, mt2 / 1000);
-  require('../lib/cp-hook').record(wt, { prompt: fs.statSync(pf).mtimeMs, state: 'created', n: 9 });
+  require('../lib/cp-hook').record(wt, { id: 'h2', prompt: fs.statSync(pf).mtimeMs, state: 'created', n: 9 });
   await h.promptCheckpoints({ repo, tasks: [task] });
   assert.strictEqual((await CP.list(wt, t.id)).length, n);
 });

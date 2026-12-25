@@ -48,7 +48,7 @@
     const rows = [];
     const row = (key, label, tip, cells, vals, rule = true) => rows.push({ key, label, tip, cells, vals: vals || [], best: rule && vals ? bestOf(vals) : [] });
     row('engine', L('Motore'), '', group.map(x => x.engine ? `<span class="engpill e-${esc(x.engine)}">${esc(ENGINE_LABEL[x.engine] || x.engine)}</span>` : `<span class="faint">—</span>`));
-    row('state', L('Stato'), '', group.map(x => `<span class="dot s-${ds(x)}"></span> ${esc(L(STLABEL[ds(x)] || x.st))}${x.st !== 'merged' ? ` <span class="faint">· ${x.percent || 0}%</span>` : ''}`));
+    row('state', L('Stato'), '', group.map(x => `<span class="dot s-${ds(x)}"></span> ${esc(L(STLABEL[ds(x)] || x.st))}${x.st !== 'merged' ? ` <span class="faint">· ${pctT(x)}</span>` : ''}`));
     row('tests', L('Test'), L('Meno test rossi è meglio. L\'esito è quello dell\'ultima esecuzione; «da rifare» se il codice è cambiato dopo.'), tests.map(r => !r ? `<span class="faint">${L('non eseguiti')}</span>`
       : `<span class="${r.ok ? 'c-green' : 'c-red'}">${r.ok ? '✓' : '✕'} ${r.ok ? (r.passed != null ? L('{0} verdi', r.passed) : L('verdi')) : r.known ? L('{0} rossi', r.failed) : L('rossi')}</span>${!r.ok && r.passed != null ? ` <span class="faint">${L('su {0}', r.passed + r.failed)}</span>` : ''}${r.stale ? ` <span class="c-amber small">${L('da rifare')}</span>` : ''}${r.fromAgent ? ` <span class="faint small"${tipAttr(L('Dall\'agente'), L('Numeri scritti dall\'agente nello stato della task: Maat Studio non ha ancora eseguito i test.'))}>${L('dall\'agente')}</span>` : ''}`), tests.map(r => (r ? r.failed : null)));
     const lines = group.map(x => (x.adds || 0) + (x.dels || 0));
