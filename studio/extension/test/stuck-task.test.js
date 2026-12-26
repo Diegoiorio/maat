@@ -85,3 +85,101 @@ test('richieste del terminale: domande a scelta e piano dal trascritto, permesso
   M._liveExtras(t);
   assert.strictEqual(t.askMaybe, true, 'comando aperto da un po\' senza segnale: il suggerimento del terminale');
 });
+
+test('permesso senza strumento aperto (Claude Code 2.1.35x): dall\'aggancio, senza «Sì»; mai se più vecchio dell\'attività', () => {
+  const now = Date.now();
+  // il trascritto tace da 243 minuti (esito di prima, poi la chiamata al modello); l'aggancio è più recente
+  const live = { lastAt: now - 243 * 60000, feed: [], format: 'ok', modelTurn: true };
+  let t = base({ live, askHook: { at: now - 243 * 60000 + 16000, type: 'permission_prompt', message: 'Claude needs your permission' } });
+  M._liveExtras(t);
+  assert.ok(t.ask, 'la richiesta c\'è');
+  assert.strictEqual(t.ask.kind, 'perm');
+  assert.strictEqual(t.ask.blind, true);
+  assert.strictEqual(t.idleMin, 0, 'non è «ferma da 243 min»: aspetta te');
+  assert.strictEqual(M.viewOf(t), 'wait');
+  assert.match(t.now, /Aspetta il tuo permesso/);
+  t = base({ live: { ...live, lastAt: now - 5000 }, askHook: { at: now - 60000, type: 'permission_prompt', message: 'x' } });
+  M._liveExtras(t);
+  assert.strictEqual(t.ask, null, 'attività dopo l\'aggancio: la richiesta ha già avuto risposta');
+  t = base({ live, askHook: { at: now - 60000, type: 'idle_prompt', message: 'waiting for your input' } });
+  M._liveExtras(t);
+  assert.strictEqual(t.ask, null, '«aspetta il tuo input» non è un permesso');
+  t = base({ live, engine: 'codex', askHook: { at: now - 60000, type: 'permission_prompt', message: 'x' } });
+  M._liveExtras(t);
+  assert.strictEqual(t.ask, null, 'Codex: le sue richieste si leggono dalla chiamata');
+  t = base({ live, askHook: { at: now - 60000, type: 'permission_prompt', message: 'x' }, askDone: now - 2000 });
+  M._liveExtras(t);
+  assert.strictEqual(t.ask, null, 'appena risposto dal pannello: sparisce');
+  t = base({ live, askHook: { at: now - 60000, type: 'permission_prompt', message: 'x' }, askDone: now - 30000 });
+  M._liveExtras(t);
+  assert.strictEqual(t.ask.retry, true, 'ancora lì dopo 15 s: torna con l\'avviso');
+  t = base({ alive: false, live, askHook: { at: now - 60000, type: 'permission_prompt', message: 'x' } });
+  M._liveExtras(t);
+  assert.ok(!t.ask, 'sessione chiusa: nessuna richiesta');
+});
+
+test('risposta dal pannello a un permesso senza comando: «Sì» rifiutato, «No» ammesso', () => {
+  const { fakeVscode } = require('./helpers');
+  const Module = require('module');
+  const f = fakeVscode(require('os').tmpdir(), []);
+  const orig = Module._load;
+  Module._load = function (req, ...rest) { return req === 'vscode' ? f.vscode : orig.call(this, req, ...rest); };
+  try {
+    delete require.cache[require.resolve('../extension.js')];
+    const { _askCheck } = require('../extension.js');
+    const blind = { kind: 'perm', at: 5, blind: true }, known = { kind: 'perm', at: 5, cmd: 'ls' };
+    assert.strictEqual(_askCheck(blind, 'yes', '5'), 'bad');
+    assert.strictEqual(_askCheck(blind, 'no', '5'), '');
+    assert.strictEqual(_askCheck(known, 'yes', '5'), '', 'con il comando mostrato il «Sì» resta');
+  } finally { Module._load = orig; }
+});
+
+test('permesso senza comando: niente falsi riquadri (permesso dato subito, turno finito, notifiche d\'altro tipo); messaggio in coda non è «fermo»', () => {
+  const now = Date.now();
+  const live = { lastAt: now - 60000, feed: [], format: 'ok', modelTurn: true };
+  // permesso dato subito nel terminale: l'esito del comando è scritto 0,5 s prima che l'aggancio (lento) finisca
+  let t = base({ live: { ...live, lastAt: now - 59500 }, askHook: { at: now - 60000 + 0, type: 'permission_prompt', message: 'x' } });
+  t.live.lastAt = now - 60000 + 500; t.askHook.at = now - 60000 + 100;
+  M._liveExtras(t);
+  assert.strictEqual(t.ask, null, 'attività dopo l\'aggancio, anche di poco: nessuna richiesta');
+  t = base({ live: { ...live, endTurn: true }, askHook: { at: now - 30000, type: 'permission_prompt', message: 'x' } });
+  M._liveExtras(t);
+  assert.ok(!t.ask, 'turno finito: non sta chiedendo un permesso');
+  t = base({ live, askHook: { at: now - 30000, type: '', message: 'Claude is waiting for your input' } });
+  M._liveExtras(t);
+  assert.ok(!t.ask, 'versione senza tipo: «aspetta il tuo input» non è un permesso');
+  t = base({ live, askHook: { at: now - 30000, type: '', message: 'Claude needs your permission to use Bash' } });
+  M._liveExtras(t);
+  assert.ok(t.ask && t.ask.blind, 'versione senza tipo: dal testo');
+  // risposte dal pannello messe in coda da Claude Code mentre era occupato: prese, non ferme
+  t = base({ status: { answered: now - 30000 }, live: { lastAt: now - 60000, queuedAt: now - 29000, feed: [], format: 'ok' } });
+  M._liveExtras(t);
+  assert.strictEqual(t.notSent, false);
+});
+
+test('permesso con uno strumento già aperto: delega o sessione con «call-started» → senza «Sì»; formato vecchio → il comando', () => {
+  const now = Date.now();
+  const hook = { at: now - 6000, type: 'permission_prompt', message: 'Claude needs your permission to use Bash' };
+  const grep = { at: now - 8000, kind: 'search', verb: 'Cerca', text: 'coupon', tool: 'Grep', cmd: '' };
+  let t = base({ live: { lastAt: grep.at, feed: [], format: 'ok', running: grep, callStarted: true }, askHook: hook });
+  M._liveExtras(t);
+  assert.ok(t.ask && t.ask.blind, 'la richiesta è per un altro strumento, non scritto: niente «Sì» sulla ricerca');
+  assert.strictEqual(t.ask.cmd, '');
+  const agent = { at: now - 8000, kind: 'agent', verb: 'Delega', text: 'revisione', tool: 'Agent', cmd: '' };
+  t = base({ live: { lastAt: agent.at, feed: [], format: 'ok', running: agent }, askHook: hook });
+  M._liveExtras(t);
+  assert.ok(t.ask && t.ask.blind, 'chiesto da un agente delegato: il comando non si vede');
+  const bash = { at: now - 8000, kind: 'run', verb: 'Esegue', text: 'Copia', tool: 'Bash', cmd: 'scp a b' };
+  t = base({ live: { lastAt: bash.at, feed: [], format: 'ok', running: bash }, askHook: hook });
+  M._liveExtras(t);
+  assert.ok(t.ask && !t.ask.blind && t.ask.cmd === 'scp a b', 'formato di prima: la chiamata aperta è quella che chiede');
+});
+
+test('formato nuovo con strumento aperto: un permesso dato subito non torna come richiesta mentre il comando gira', () => {
+  const now = Date.now();
+  // call-started del comando approvato 0,5 s dopo che l'aggancio (lento) ha scritto la richiesta
+  const run = { at: now - 60000, kind: 'run', verb: 'Esegue', text: 'npm test', tool: 'Bash', cmd: 'npm test' };
+  const t = base({ live: { lastAt: now - 59500, feed: [], format: 'ok', running: run, callStarted: true }, askHook: { at: now - 60000, type: 'permission_prompt', message: 'x' } });
+  M._liveExtras(t);
+  assert.strictEqual(t.ask, null);
+});

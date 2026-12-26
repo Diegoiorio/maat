@@ -353,7 +353,7 @@ function askKeys(arg, engine = 'claude') {
 // e si mostra il terminale. Limite: fra la verifica e i tasti resta una finestra di millisecondi.
 function askCheck(ask, what, seen) {
   if (!ask || String(ask.at) !== String(seen || '')) return 'changed';
-  if (what === 'yes' && !['perm', 'plan'].includes(ask.kind)) return 'bad';
+  if (what === 'yes' && (!['perm', 'plan'].includes(ask.kind) || ask.blind)) return 'bad';
   const q = /^q:(.+)$/.exec(what);
   if (q) {
     const qs = Array.isArray(ask.questions) ? ask.questions : [], idx = q[1].split(',').map(Number);
@@ -3772,4 +3772,4 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate, _voice: { writeVoiceFiles, micArgs, hookOutput }, _hooks: { nativeHooks }, _askKeys: askKeys, _swapClaude: s => swapClaude(s) };
+module.exports = { activate, deactivate, _voice: { writeVoiceFiles, micArgs, hookOutput }, _hooks: { nativeHooks }, _askKeys: askKeys, _askCheck: askCheck, _swapClaude: s => swapClaude(s) };

@@ -170,6 +170,11 @@
       title = byEngine(t, L('Claude chiede il tuo permesso'));
       body = `<div class="small" style="margin-top:4px">${esc(`${a.verb || ''} ${a.text || ''}`.trim())}</div>${a.cmd && !compact ? `<pre class="askcmd">${esc(a.cmd)}</pre>` : ''}${a.message && !compact ? `<div class="muted small">${esc(a.message)}</div>` : ''}${compact ? '' : `<div class="muted small" style="margin-top:4px">${byEngine(t, L('«Sì» lo lascia fare una volta; «No» lo ferma e Claude ti chiede come procedere. Per le altre scelte (per esempio «non chiedere più») usa il terminale.'))}</div>`}`;
       row = btn('yes', L('Sì, procedi'), 'primary') + btn('no', L('No'));
+      // il comando non si conosce ancora (lo scrive solo il terminale): niente «Sì» dal pannello
+      if (a.blind) {
+        body = `${a.message && !compact ? `<div class="muted small" style="margin-top:4px">${esc(a.message)}</div>` : ''}${compact ? '' : `<div class="small" style="margin-top:4px">${byEngine(t, L('Il comando si vede solo nel terminale: guardalo lì e rispondi. «No» lo ferma e Claude ti chiede come procedere.'))}</div>`}`;
+        row = `<button class="btn small primary" data-act="terminal" data-id="${id}">${L('Mostra il terminale')}</button>` + btn('no', L('No'));
+      }
     } else if (a.kind === 'plan') {
       title = byEngine(t, L('Claude ha pronto il piano e aspetta il tuo via'));
       body = a.plan && !compact ? `<div class="md small-md askplan">${MD.render(a.plan)}</div>` : '';
@@ -184,7 +189,7 @@
       row = multi ? `<span class="muted small">${L('Qui si sceglie più di una voce: rispondi nel terminale (Spazio per scegliere, Invio per confermare).')}</span>`
         : qs.length > 1 ? (compact ? '' : `<button class="btn small primary" data-act="askAnswer" data-id="${id}" data-arg="q:${qs.map((q, qi) => sel[qi]).join(',')}@${at}"${ready ? '' : ' disabled'}>${L('Invia le risposte')}</button>`) : '';
     }
-    return forDraft(`<div class="info askbox" style="border-color:rgba(210,153,34,.8)"><b>${actIcon('wait', true)}${title}</b>${body}${retry}<div class="btnrow" style="margin-top:8px">${row}${term}</div></div>`, draft);
+    return forDraft(`<div class="info askbox" style="border-color:rgba(210,153,34,.8)"><b>${actIcon('wait', true)}${title}</b>${body}${retry}<div class="btnrow" style="margin-top:8px">${row}${a.blind ? '' : term}</div></div>`, draft);
   }
   const send = (type, payload) => vscode.postMessage({ type, ...payload });
   // Parla invece di scrivere: porta nel terminale della sessione, dove funziona il microfono di Claude Code (/voice).

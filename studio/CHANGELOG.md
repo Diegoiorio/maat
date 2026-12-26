@@ -3,6 +3,29 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.18.9
+
+### Fixed
+- **Permission prompts are shown again with Claude Code 2.1.35x.** Claude Code now writes a tool call to its
+  transcript only after you grant the permission, so while it waited in the terminal the panel saw no open tool,
+  ignored the permission notification and, after six minutes, showed the task as «no activity for N min». A queued
+  background-task notice written meanwhile also counted as Claude's activity and hid the request. Now the panel shows
+  the request from the notification alone, and queued notices no longer count as activity. In this case the command
+  is shown only in the terminal, so the panel offers «Show the terminal» and «No», never «Yes»: nothing is approved
+  from the panel without the command being visible there.
+- After you approved in the terminal, the call written with its earlier generation time could keep the request box
+  on while the command ran: the last activity is now the most recent time in the transcript, not the last line's.
+- «Yes» is no longer offered for a permission asked while another tool is open, when the panel cannot know the
+  command: a request from a delegated agent, or any request in a session of Claude Code 2.1.358 or later (or one that writes `call-started` lines) (there the
+  open tool is already approved and the request is for another call, not yet written). Before, «Yes» showed the open
+  tool and approved the hidden one.
+- A message from the panel that Claude Code queued while busy no longer shows as «not sent».
+
+### Known limits
+- A permission asked by a background agent after the main turn has ended is not shown in the panel (as before).
+- With two read-only tools run in parallel, if one is still waiting for permission when the other finishes, the
+  request box disappears; the terminal still shows it.
+
 ## 0.18.8
 
 Fixes from the audit after 0.18.7, each reproduced first with a test that fails on 0.18.7. No new features; still in

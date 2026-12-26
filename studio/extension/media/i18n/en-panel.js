@@ -1522,6 +1522,7 @@
     "Sta pianificando": "Planning",
     'La risposta mandata dal pannello non è arrivata: rispondi nel terminale (frecce e Invio).': 'The answer sent from the panel did not arrive: answer in the terminal (arrows and Enter).',
     'Claude chiede il tuo permesso': 'Claude is asking for your permission',
+    'Il comando si vede solo nel terminale: guardalo lì e rispondi. «No» lo ferma e Claude ti chiede come procedere.': 'The command is only shown in the terminal: check it there and answer. “No” stops it and Claude asks you how to proceed.',
     '«Sì» lo lascia fare una volta; «No» lo ferma e Claude ti chiede come procedere. Per le altre scelte (per esempio «non chiedere più») usa il terminale.': '“Yes” allows it once; “No” stops it and Claude asks you how to proceed. For the other choices (such as “don’t ask again”) use the terminal.',
     'Sì, procedi': 'Yes, go ahead',
     'No': 'No',

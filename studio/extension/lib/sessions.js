@@ -116,9 +116,26 @@ function push(st, item) {
   if (st.feed.length > FEED_MAX) st.feed.splice(0, st.feed.length - FEED_MAX);
 }
 
+// la prima versione di Claude Code vista scrivere la chiamata dopo il permesso
+function newFormat(v) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v || ''));
+  if (!m) return false;
+  const [a, b, c] = m.slice(1).map(Number);
+  return a > 2 || (a === 2 && (b > 1 || (b === 1 && c >= 358)));
+}
+
 function absorb(st, cwd, j) {
   const at = j.timestamp ? Date.parse(j.timestamp) : null;
-  if (at) { if (!st.started) st.started = at; st.lastAt = at; }
+  // l'ultima attività è la più recente, non l'ultima riga: Claude Code 2.1.35x scrive la chiamata a uno strumento dopo
+  // che è partita (dopo il tuo permesso), con l'ora di quando era stata generata. «queue-operation» non è attività di
+  // Claude: è un avviso (un comando in background finito) o un tuo messaggio messo in coda mentre lui è occupato o fermo
+  // su un permesso; contarla nasconderebbe la richiesta di permesso.
+  if (at && j.type !== 'queue-operation') { if (!st.started) st.started = at; if (!st.lastAt || at > st.lastAt) st.lastAt = at; }
+  // Claude Code 2.1.35x: la chiamata si scrive dopo che è partita (dopo il permesso), preceduta da «call-started»
+  // (non per tutti gli strumenti: Read e Agent mai): vale anche la versione scritta in ogni riga, dalla 2.1.358 in poi
+  if (j.type === 'call-started' || newFormat(j.version)) st.callStarted = true;
+  // un messaggio messo in coda però è stato preso da Claude Code (non è «fermo nel terminale»): conta per notSent
+  if (at && j.type === 'queue-operation' && j.operation === 'enqueue' && (!st.queuedAt || at > st.queuedAt)) st.queuedAt = at;
   // compattazione della conversazione: il contesto riparte da capo (il chip «contesto 95%» non resta acceso)
   if (j.type === 'system' && j.subtype === 'compact_boundary') { st.context = 0; push(st, { at, kind: 'note', verb: L('Avviso'), text: L('Conversazione compattata') }); st.modelTurn = true; return; }
   // righe scritte da Claude Code come messaggio dell'utente ma non tue: il riassunto dopo la compattazione, il testo
@@ -251,7 +268,7 @@ function read(cwd, { sessionId = null, file: known = null } = {}) {
   return {
     id: path.basename(file, '.jsonl'),
     model: st.model,
-    started: st.started, lastAt: st.lastAt,
+    started: st.started, lastAt: st.lastAt, queuedAt: st.queuedAt || null, callStarted: !!st.callStarted,
     tokens: { ...st.tokens, total: st.tokens.input + st.tokens.output + st.tokens.cacheRead + st.tokens.cacheWrite },
     context: st.context, contextPct: Math.min(100, Math.round(st.context * 100 / window)),
     tools: st.tools, turns: st.turns, errors: st.errors,

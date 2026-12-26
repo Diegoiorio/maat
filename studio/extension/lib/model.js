@@ -312,7 +312,7 @@ function liveExtras(t) {
     t.now = bg.length > 1 ? L_('Aspetta {0} comandi in background; riparte da solo quando finiscono', bg.length) : min >= 1 ? L_('Aspetta un comando in background: {0} (da {1} min); riparte da solo quando finisce', first.text, min) : L_('Aspetta un comando in background: {0}; riparte da solo quando finisce', first.text);
     t.idleMin = 0; t.doing = first.kind || 'run';
   }
-  t.notSent = !!(t.st === 'run' && t.alive && answered && (lastAt || 0) < answered && now - answered > NOTSENT_MS);
+  t.notSent = !!(t.st === 'run' && t.alive && answered && Math.max(lastAt || 0, (L && L.queuedAt) || 0) < answered && now - answered > NOTSENT_MS);
   t.waitsYou = t.st === 'run' && t.alive && !t.notSent && !t.bgWait && L && L.endTurn && L.lastAt && now - L.lastAt > ENDED_MS && (!answered || L.lastAt >= answered) && !(act && act.at > L.lastAt) ? String(L.lastSay || '') : null;
   t.ask = askOf(t, run, lastAt, now);
   // fermo e in attesa per un motivo preciso: hai detto «No» o premuto Esc (interrupted), errore dell'API o limite d'uso;
@@ -322,6 +322,7 @@ function liveExtras(t) {
     : t.st === 'run' && t.alive && !t.ask && !t.notSent && !t.bgWait && (t.waitsYou === null || t.waitsYou === undefined) && h && h.type === 'idle_prompt' && h.at >= (lastAt || 0) - 1000 && (!answered || h.at >= answered) ? { kind: 'idle', at: h.at, text: String(h.message || '') }
     : null;
   if (t.halt) { t.idleMin = 0; t.now = t.halt.kind === 'interrupted' ? L_('Interrotto: aspetta che tu gli dica come continuare') : t.halt.kind === 'limit' ? L_('Fermo: limite d\'uso raggiunto') : t.halt.kind === 'error' ? L_('Fermo per un errore: {0}', t.halt.text) : L_('Aspetta un tuo messaggio'); }
+  if (t.ask) t.idleMin = 0;
   if (t.ask) t.now = t.ask.kind === 'question' ? L_('Ti fa una domanda: rispondi qui nel pannello') : t.ask.kind === 'plan' ? L_('Aspetta il tuo via sul piano') : L_('Aspetta il tuo permesso: {0}', `${t.ask.verb || ''} ${t.ask.text || ''}`.trim());
   if (t.notSent || (t.waitsYou !== null && t.waitsYou !== undefined) || (t.st === 'you' && t.alive) || t.ask || t.halt) t.doing = 'wait';
   // un comando aperto da un po' senza segnale di richiesta: potrebbe essere un permesso chiesto da una sessione partita
@@ -370,11 +371,20 @@ function viewOf(t) {
 // - perm: l'aggancio Notification è arrivato dopo l'inizio dello strumento in corso (un permesso, «Do you want to proceed?»).
 // Sparisce quando lo strumento ha un esito, quando c'è attività più recente o quando hai risposto dal pannello.
 function askOf(t, run, lastAt, now) {
-  if (!run || t.st === 'done' || !t.alive) return null;
-  const done = Number(t.askDone) || 0;
-  // risposto dal pannello: il riquadro sparisce per ASK_SENT_MS; se poi la richiesta è ancora lì, torna con l'avviso
-  // che i tasti non sono arrivati (retry) e il pulsante per il terminale
-  const seen = at => done >= at ? (now - done < ASK_SENT_MS ? null : { retry: true }) : {};
+  if (t.st === 'done' || !t.alive) return null;
+  // Claude Code 2.1.35x scrive la chiamata nel trascritto solo dopo il permesso: mentre lo chiede non c'è uno strumento
+  // aperto, solo l'aggancio Notification più recente di ogni attività. Il comando allora si vede solo nel terminale:
+  // il riquadro c'è, ma senza «Sì» (non si approva dal pannello quello che il pannello non mostra).
+  if (!run) {
+    const h = t.askHook;
+    // solo un permesso (o una domanda di un server MCP), strettamente dopo ogni attività: l'ora dell'aggancio è quella
+    // in cui ha finito (su Windows PowerShell parte dopo un secondo o più), e un permesso dato subito nel terminale
+    // con il comando già finito non deve tornare come richiesta. Turno finito: Claude non sta chiedendo un permesso.
+    const perm = h && (h.type === 'permission_prompt' || h.type === 'elicitation_dialog' || (!h.type && /permission/i.test(String(h.message || ''))));
+    if (t.engine === 'codex' || !perm || !h.at || h.at <= (lastAt || 0) || (t.live && t.live.endTurn)) return null;
+    const s = seen(t, h.at, now);
+    return s ? { kind: 'perm', at: h.at, message: String(h.message || ''), verb: '', text: '', cmd: '', tool: '', blind: true, ...s } : null;
+  }
   let o = null;
   if (run.tool === 'AskUserQuestion' && Array.isArray(run.questions) && run.questions.length) o = { kind: 'question', at: run.at, questions: run.questions };
   else if (run.tool === 'ExitPlanMode') o = { kind: 'plan', at: run.at, plan: run.plan || '' };
@@ -385,13 +395,24 @@ function askOf(t, run, lastAt, now) {
     if (run.escalated && pol !== 'never' && now - run.at > 3000) o = { kind: 'perm', at: run.at, message: run.justification || '', verb: run.verb, text: run.text, cmd: run.cmd || '', tool: run.tool || '' };
   } else {
     const h = t.askHook;
-    if (h && h.at && h.at >= run.at - 1000 && h.at >= (lastAt || 0) - 1000 && h.type !== 'idle_prompt' && h.type !== 'auth_success')
-      // chiesto da un agente delegato: lo strumento in corso è la delega, la richiesta vera è nel messaggio dell'aggancio
-      o = run.kind === 'agent' ? { kind: 'perm', at: h.at, message: h.message, verb: '', text: String(h.message || ''), cmd: '', tool: '' } : { kind: 'perm', at: h.at, message: h.message, verb: run.verb, text: run.text, cmd: run.cmd || '', tool: run.tool || '' };
+    // formato nuovo: lo strumento aperto è già approvato, una richiesta per un altro arriva dopo ogni attività (stretto,
+    // come senza strumento aperto: un permesso dato subito non torna come richiesta mentre il comando gira)
+    const fresh = t.live && t.live.callStarted ? h && h.at > (lastAt || 0) : h && h.at >= (lastAt || 0) - 1000;
+    if (h && h.at && fresh && h.at >= run.at - 1000 && h.type !== 'idle_prompt' && h.type !== 'auth_success')
+      // chiesto da un agente delegato (lo strumento in corso è la delega), oppure da una sessione che scrive la chiamata
+      // solo dopo il permesso (riga «call-started», Claude Code 2.1.35x: lo strumento aperto è già approvato, la
+      // richiesta è per un altro non ancora scritto): il comando non si conosce, niente «Sì» dal pannello
+      o = run.kind === 'agent' || (t.live && t.live.callStarted) ? { kind: 'perm', at: h.at, message: String(h.message || ''), verb: '', text: '', cmd: '', tool: '', blind: true } : { kind: 'perm', at: h.at, message: h.message, verb: run.verb, text: run.text, cmd: run.cmd || '', tool: run.tool || '' };
   }
   if (!o) return null;
-  const s = seen(o.at);
+  const s = seen(t, o.at, now);
   return s ? { ...o, ...s } : null;
+}
+// risposto dal pannello: il riquadro sparisce per ASK_SENT_MS; se poi la richiesta è ancora lì, torna con l'avviso
+// che i tasti non sono arrivati (retry) e il pulsante per il terminale
+function seen(t, at, now) {
+  const done = Number(t.askDone) || 0;
+  return done >= at ? (now - done < ASK_SENT_MS ? null : { retry: true }) : {};
 }
 
 // ---------- file in comune ----------

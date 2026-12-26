@@ -112,3 +112,36 @@ test('in inglese i verbi del diario sono verbi, non i pulsanti con lo stesso tes
     assert.deepStrictEqual(L.feed.filter(x => x.verb).map(x => x.verb), ['Searches', 'Edits']);
   } finally { I.setLang('it'); }
 });
+
+test('formato 2.1.35x: «queue-operation» non è attività; l\'ultima attività è la più recente anche se una riga arriva dopo', () => {
+  SS._reset();
+  const cwd3 = path.join(root, 'formato-nuovo');
+  const f3 = path.join(root, 'altrove', 'nuovo.jsonl');
+  fs.mkdirSync(path.dirname(f3), { recursive: true });
+  const L3 = lines => fs.appendFileSync(f3, lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+  fs.writeFileSync(f3, '');
+  L3([
+    { type: 'user', timestamp: at(10), message: { content: [{ type: 'tool_result', tool_use_id: 't0', content: 'ok' }] } },
+    { type: 'api-request', timestamp: at(11), id: 'r1' },
+    { type: 'queue-operation', operation: 'enqueue', timestamp: at(500), content: '<task-notification><task-id>b1</task-id></task-notification>' },
+  ]);
+  let L = SS.read(cwd3, { file: f3 });
+  assert.strictEqual(L.lastAt, T0 + 11000, 'l\'avviso in coda non sposta l\'ultima attività');
+  assert.strictEqual(L.running, null, 'nessuno strumento aperto: la chiamata non è ancora scritta');
+  assert.strictEqual(L.queuedAt, T0 + 500000, 'l\'ora della coda resta, per sapere che un messaggio è stato preso');
+  // permesso dato: «call-started», poi la chiamata con l'ora di quando era stata generata
+  L3([
+    { type: 'call-started', timestamp: at(600), toolUseId: 't1', name: 'Bash', input: { command: 'ls' } },
+    asst(12, 'm1', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }], U(1, 0, 0, 1)),
+  ]);
+  L = SS.read(cwd3, { file: f3 });
+  assert.strictEqual(L.lastAt, T0 + 600000, 'la più recente, non l\'ultima riga');
+  assert.ok(L.running && L.running.tool === 'Bash', 'lo strumento ora è in corso');
+  assert.strictEqual(L.callStarted, true, 'formato con «call-started» riconosciuto');
+  // senza «call-started» ma con la versione di Claude Code nella riga: 2.1.358 sì, 2.1.357 no
+  const v = (ver, name) => { const g = path.join(root, 'altrove', name); fs.writeFileSync(g, JSON.stringify({ ...asst(1, 'v' + name, [{ type: 'tool_use', id: 'tv', name: 'Grep', input: { pattern: 'x' } }], U(1, 0, 0, 1)), version: ver }) + '\n'); return SS.read(cwd3, { file: g }).callStarted; };
+  assert.strictEqual(v('2.1.358', 'a.jsonl'), true);
+  assert.strictEqual(v('2.2.0', 'b.jsonl'), true);
+  assert.strictEqual(v('2.1.357', 'c.jsonl'), false);
+  assert.strictEqual(v(undefined, 'd.jsonl'), false);
+});
