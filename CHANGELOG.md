@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.2.3 — guard
+
+Fixes from the audit after 2.2.2, each reproduced first with a test that fails on 2.2.2 and, for the data loss, with
+real git in throwaway repositories.
+
+- **A quoted `>` or `<` is an argument, not a redirection.** 2.2.2 removed the quotes before looking for redirections:
+  in `git restore --staged ">" -W file.txt` it dropped `-W` as the target of a redirection and let the restore pass.
+  The arguments are now read with a small word reader (not a shell interpreter): redirections are recognised only
+  outside quotes, a backslash escapes only a character the shell treats specially (`\>`), and a redirection with `&`
+  (`2>&1 -W`) no longer ends the arguments early.
+- **More forms that lose changes now ask:** `git checkout --merge`/`-m`/`--conflict=…` (they recreate a conflict over
+  a resolution made by hand), `git reset --merge`, `git rm -f`/`--force` (not with `--cached` or `-n`), also
+  abbreviated, grouped (`-qf`), with global options and inside wrappers. `git checkout -m <branch>` also asks: with
+  one word git cannot be told a branch from a file by the command alone.
+- **The value of an option is not an option.** In `git restore --pathspec-from-file --staged` the word `--staged` is
+  the file with the paths: the restore touches the files and now asks. The values of `--source`/`-s`,
+  `--pathspec-from-file`, `--conflict`, `-U`/`--unified`, `--inter-hunk-context` (restore), `--conflict`, `--orphan`,
+  `-b`/`-B` (checkout) and `--pathspec-from-file` (rm) are skipped, attached (`=`, `-sHEAD`) or in the next word.
+- **Process substitution is a redirection target.** `git checkout main 2> >(tee errors.log)` asked in 2.2.2; it no
+  longer does. A git command inside `>(…)`, `<(…)` or `$(…)` is still checked on its own.
+- Known limits: text that mentions a destructive git command outside a lone `git commit` (an `echo`, a heredoc
+  message) asks; `git checkout -m <branch>` asks.
+
 ## 2.2.2 — guard
 
 - The guard also asks for `git checkout <commit> <file>` without `--` (it puts files back as in that commit), also

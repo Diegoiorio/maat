@@ -267,6 +267,68 @@ class Rules(unittest.TestCase):
         self.assertIsNotNone(guard.check("git restore --staged prod-db.sql", cfg))
         self.assertIsNotNone(guard.check("git restore -S secret.txt", cfg))
 
+    # 2.2.3 (audit after 2.2.2): one test per defect, each fails on 2.2.2
+    def test_quoted_redirection_chars_are_arguments(self):
+        # a quoted ">" is a file name, not a redirection: the option after it still counts
+        for c in ['git restore --staged ">" -W file.txt', 'git restore --staged ">" --worktree file.txt',
+                  "git restore --staged '<' -W file.txt", "git restore --staged \\> -W file.txt",
+                  'git restore --staged ">out" -W file.txt', 'git checkout HEAD ">" file.txt',
+                  "git restore --staged x.txt 2>&1 -W", "git restore --staged x.txt > out.txt -W"]:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+        for c in ["git restore --staged file.txt", 'git restore -S "my file.txt"', "git checkout main 2>&1",
+                  "git checkout main > /dev/null", "git checkout main *> $null", "git checkout main >> log.txt",
+                  "git checkout main 2>/dev/null", "git checkout main >$null", "git checkout main 1>out 2>&1",
+                  "git checkout main >| out", "git checkout main &> /dev/null", "git checkout main 2>&1 >/dev/null",
+                  'git restore --staged "a > b.txt"', "git restore --staged x.txt > out.txt",
+                  "wsl -- bash -lc 'git restore --staged x.txt' 2>&1", 'bash -c "git checkout main > /dev/null"']:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+
+    def test_destructive_merge_and_force_variants(self):
+        for c in ["git checkout --merge file.txt", "git checkout --conflict=merge file.txt", "git checkout -m file.txt",
+                  "git checkout --conflict diff3 file.txt", "git checkout --me file.txt", "git checkout -qm file.txt",
+                  "git reset --merge HEAD", "git reset --me", "git -C repo reset --merge",
+                  "git rm -f file.txt", "git rm --force file.txt", "git rm -rf src", "git rm -fr src",
+                  "git rm --fo -- file.txt", "git -C repo rm -qf a.txt", "wsl -- bash -lc 'git rm -f file.txt'"]:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+        for c in ["git checkout main", "git checkout -b feature", "git switch main", "git reset --soft HEAD~1",
+                  "git restore --staged file.txt", "git rm --cached file.txt", "git rm --cached -f file.txt",
+                  "git rm -n -f file.txt", "git rm --dry-run --force file.txt", "git rm file.txt",
+                  "git reset --mixed HEAD~1", "git reset HEAD file.txt", "git reset --keep HEAD~1"]:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+
+    def test_option_values_are_not_flags(self):
+        # the value of an option is not an option: --pathspec-from-file --staged reads the paths from a file "--staged"
+        for c in ["git restore --pathspec-from-file --staged", "git restore --pathspec-from-file=--staged",
+                  "git restore --pathspec-from --staged", "git restore --source --staged file.txt",
+                  "git restore -s --staged file.txt", "git restore -s -S file.txt", "git restore --source HEAD -- file.txt",
+                  "git restore -- --staged", "git restore -- file.txt -S", 'git restore -- "report --staged.txt"',
+                  'git restore -- "report -S.txt"', "git restore -U --staged file.txt", "git restore --conflict -S x.txt",
+                  "git rm --pathspec-from-file -n -f", "git rm --pathspec-from-file --cached -f"]:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+        for c in ["git restore --staged file.txt", "git restore -S file.txt", 'git restore --staged -- "my file.txt"',
+                  "git restore --source HEAD --staged file.txt", "git restore -sHEAD -S file.txt",
+                  "git restore --source=HEAD -S file.txt", "git restore -S --source HEAD file.txt",
+                  "git restore --staged --pathspec-from-file list.txt", "git restore -Ss HEAD file.txt"]:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+
+    def test_process_substitution_is_a_redirection(self):
+        for c in ["git checkout main 2> >(tee errors.log)", "git checkout main > >(cat)", "git checkout main > /dev/null",
+                  "git checkout main 2> >(grep -v warning >&2)", "git restore --staged x.txt 2> >(tee e.log)"]:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+        # a destructive command inside the substitution is still seen
+        for c in ["git checkout main 2> >(git reset --hard)", "git status > >(git checkout HEAD file.txt)",
+                  "git checkout main 2> >(git restore file.txt)", "git log > >(git rm -f a.txt)",
+                  "diff <(git checkout HEAD a.txt) b"]:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+
     def test_message_only_in_a_lone_command(self):
         # quotes cannot be read as every shell does: a message is skipped only when the whole command is one git
         # command; an apostrophe in a heredoc, a comment or a here-string must not turn a real command into a message
