@@ -27,11 +27,11 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
   // non ha una cartella viva (niente da salvare). Se non riesce lo chiede: «Riprova», «Procedi senza punto» o «Annulla»
   // (anche chiudendo la finestra): allora false, e chi chiama non avvia il turno. ask: false (il turno è già partito,
   // per esempio dall'aggancio del prompt): niente domanda, solo il registro.
-  async function checkpointBefore(t, reason, label = '', { ask = true } = {}) {
+  async function checkpointBefore(t, reason, label = '', { ask = true, lockMs } = {}) {
     if (!live(t)) return null;
     for (;;) {
       try {
-        const r = await CP.create(t.worktree, t.id, { reason, label: oneLine(label) });
+        const r = await CP.create(t.worktree, t.id, { reason, label: oneLine(label), ...(lockMs ? { lockMs } : {}) });
         // solo i punti nati dal pannello (avvio, ripresa, messaggio): per un po' l'aggancio del prompt che segue è lo stesso turno
         if (reason !== 'late' && reason !== 'prompt') { lastCp.set(t.id, Date.now()); lastTree.set(t.id, r.checkpoint && r.checkpoint.tree); }
         return { ...r, outcome: r.created ? 'created' : 'same' };
@@ -63,6 +63,8 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
   // Entro il tempo dell'aggancio: un invio più vecchio era in coda, l'agente ha lavorato nel frattempo e il punto del
   // pannello non è più lo stato prima di questo turno (prima 120 s).
   const SAY_HOOK_MS = HOOK_WAIT_MS;
+  const LOCK_WAIT_MS = 1000; // il lucchetto del registro: lo si tiene per millisecondi, oltre è guasto o un'altra finestra ferma
+  const RETRY_MAX = 5;       // ritentativi del segno nel registro e del punto tardivo, uno per giro
   const keep = (set, k) => { set.delete(k); set.add(k); };
   const logs = new Map(); // task → { off, said, pending, hooked, handled, prompt }
   const lastTree = new Map(); // task → contenuto del punto del pannello appena salvato, per l'invio che segue (noteSent)
@@ -81,9 +83,12 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
   // diverso scritto poi a mano, e il suo fallimento spariva. Ogni esito chiude gli invii che lo precedono: quello
   // accoppiato si consuma (due messaggi uguali: uno per esito), quelli prima o non accoppiati non sono arrivati prima
   // di questo messaggio e non coprono un turno dopo. Nel dubbio non si copre: meglio un avviso in più che un
-  // fallimento nascosto. Torna il contenuto del punto del pannello ('' se nessun invio corrisponde): vale solo se la
-  // cartella è ancora quella (unchanged), perché un messaggio in coda parte quando l'agente ha già lavorato, e quel
-  // lavoro (strumenti riusciti o no, processi in background) il punto del pannello non lo contiene.
+  // fallimento nascosto. Torna il contenuto del punto del pannello ('' se nessun invio corrisponde): vale solo se è
+  // uguale al contenuto che l'aggancio ha visto PRIMA del turno (tree nel registro, lib/cp-hook.js), perché un
+  // messaggio in coda parte quando l'agente ha già lavorato, e quel lavoro (strumenti riusciti o no, processi in
+  // background, modifiche a mano) il punto del pannello non lo contiene. Senza quella prova (aggancio fermato prima di
+  // calcolarlo, aggancio che non risponde, versione di prima) non si copre: lo stato visto adesso, dopo l'inizio del
+  // turno, non prova lo stato di prima (A → B → A). Fino a 0.18.6 si guardava la cartella al momento del controllo.
   function cover(st, at, h, sid) {
     const before = st.said.filter(s => s.at <= at);
     const i = h && sid ? before.findIndex(s => at - s.at <= SAY_HOOK_MS && s.h === h && s.sid === sid && s.tree) : -1;
@@ -91,12 +96,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
     st.said = st.said.filter(s => s.at > at).concat(before.slice(i < 0 ? before.length : i + 1));
     return tree;
   }
-  // Il contenuto della cartella è ancora quello del punto del pannello: solo allora il punto è lo stato prima del turno.
-  // Si calcola solo quando un aggancio coperto fallisce (raro); nel dubbio (git non risponde) no: un avviso in più.
-  async function unchanged(t, tree) {
-    if (!tree) return false;
-    try { return (await G.contentTree(t.worktree)) === tree; } catch { return false; }
-  }
+  const proven = e => !!(e.covered && e.tree && e.tree === e.covered);
   // Righe intere da off; whole: anche l'ultima senza a capo (il file .old non cresce più).
   function readFrom(f, off, size, whole = false) {
     const fd = fs.openSync(f, 'r');
@@ -131,24 +131,53 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
     return out;
   }
   const size0 = st => st.off > 0;
+  // Il segno { handled } nel registro, sotto lucchetto: false se un'altra finestra l'ha già scritto (il segno può essere
+  // anche nel registro ruotato), true se l'ha scritto questa; un errore (lucchetto occupato, disco) si rilancia.
+  function markHandled(t, key, waitMs) {
+    const f = CPH.logFile(t.worktree);
+    return S.withFileLock(`${f}.lock`, () => {
+      const seen = g => { try { S.guardMeta(g); return fs.readFileSync(g, 'utf8').includes(`"handled":${JSON.stringify(key)}`); } catch { return false; } };
+      if (seen(f) || seen(`${f}.old`)) return false;
+      CPH.append(t.worktree, { handled: key, at: Date.now(), pid: process.pid }, { rotate: false }); // il lucchetto è già nostro
+      return true;
+    }, { waitMs });
+  }
+  // Un turno senza punto di prima: avviso, cronologia, punto «late». Le fasi sono distinte: ricevuto (la riga letta),
+  // segnato (handled in memoria: questa finestra non lo ripete), scritto nel registro (le altre finestre non lo
+  // ripetono), avvisato, punto tardivo. Fino a 0.18.6 un lucchetto occupato o un registro non scrivibile facevano
+  // perdere l'evento: segnato in memoria, mai avvisato, mai riprovato. Ora l'avviso parte comunque (meglio un doppione
+  // in un'altra finestra che un fallimento taciuto) e il segno nel registro e il punto tardivo si riprovano ai giri dopo,
+  // al più RETRY_MAX volte. L'attesa del lucchetto è breve (sincrona: non si tiene fermo VS Code per secondi).
   async function report(p, t, st, key, why, label) {
     st.handled.add(key);
-    const f = CPH.logFile(t.worktree);
-    let mine = false;
-    try {
-      mine = S.withFileLock(`${f}.lock`, () => {
-        // un'altra finestra l'ha già detto: il segno può essere anche nel registro ruotato
-        const seen = g => { try { S.guardMeta(g); return fs.readFileSync(g, 'utf8').includes(`"handled":${JSON.stringify(key)}`); } catch { return false; } };
-        if (seen(f) || seen(`${f}.old`)) return false;
-        CPH.append(t.worktree, { handled: key, at: Date.now(), pid: process.pid }, { rotate: false }); // il lucchetto è già nostro
-        return true;
-      });
-    } catch (e) { out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); return; }
+    let mine = true;
+    try { mine = markHandled(t, key, LOCK_WAIT_MS); } catch (e) {
+      out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}. Avviso lo stesso e riprovo a segnarlo.', t.title, e.message));
+      st.unsaved.set(key, 0);
+    }
     if (!mine) return;
     out.appendLine(L('Nessun punto di ripristino prima del messaggio a «{0}»: {1}', t.title, why));
     await S.logEvent(p.repo, { type: 'checkpoint', task: t.id, title: t.title, ...LE('Nessun punto prima del messaggio: {0}. Ne salvo uno ora, già dopo l\'inizio del turno.', why) }).catch(() => {});
     post({ type: 'toast', text: L('«{0}»: il punto di ripristino prima del tuo messaggio non si è salvato ({1}). Quello di adesso può contenere già modifiche dell\'agente.', t.title, why), ms: 9000 });
-    await checkpointBefore(t, 'late', label, { ask: false });
+    await late(t, st, key, label, 0);
+  }
+  // i ritentativi aspettano il lucchetto dei punti poco (LOCK_WAIT_MS, non 60 s): girano dentro l'aggiornamento del pannello
+  async function late(t, st, key, label, tries) {
+    const r = await checkpointBefore(t, 'late', label, { ask: false, ...(tries ? { lockMs: LOCK_WAIT_MS } : {}) });
+    if (r && r.outcome === 'failed') {
+      if (tries + 1 < RETRY_MAX) st.lates.set(key, { label, tries: tries + 1 });
+      else { st.lates.delete(key); out.appendLine(L('Punto di ripristino tardivo non salvato per «{0}» dopo {1} tentativi.', t.title, RETRY_MAX)); }
+    } else st.lates.delete(key);
+  }
+  // I ritentativi in sospeso, a ogni giro: il segno nel registro e il punto tardivo.
+  async function retries(t, st) {
+    for (const [key, n] of [...st.unsaved]) {
+      try { markHandled(t, key, 0); st.unsaved.delete(key); } catch (e) {
+        if (n + 1 < RETRY_MAX) st.unsaved.set(key, n + 1);
+        else { st.unsaved.delete(key); out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); }
+      }
+    }
+    for (const [key, x] of [...st.lates]) await late(t, st, key, x.label, x.tries);
   }
   const promptJson = t => { try { const j = JSON.parse(fs.readFileSync(path.join(t.worktree, '.maat', 'studio', 'prompt.json'), 'utf8')); return j && typeof j === 'object' ? j : {}; } catch { return {}; } };
   async function promptCheckpoints(p) {
@@ -156,9 +185,10 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
       if (!live(t)) continue;
       let st = logs.get(t.id);
       const first = !st;
-      if (!st) { st = { off: 0, ino: 0, said: [], pending: new Map(), hooked: [], handled: new Set(), done: new Set(), prompt: undefined }; logs.set(t.id, st); }
+      if (!st) { st = { off: 0, ino: 0, said: [], pending: new Map(), hooked: [], handled: new Set(), done: new Set(), prompt: undefined, unsaved: new Map(), lates: new Map() }; logs.set(t.id, st); }
       const lines = readNew(t, st);
       if (lines === null) { logs.delete(t.id); await legacyPrompt(p, t); continue; }
+      await retries(t, st);
       const now = Date.now();
       // la prima lettura (VS Code appena aperto) ripercorre il registro per la sequenza, ma non riavvisa per cose vecchie
       const stale = at => first && now - (at || 0) > PROMPT_FRESH_MS;
@@ -173,17 +203,18 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
         let e = st.pending.get(r.id);
         if (!e) { e = { covered: cover(st, Number(r.at) || 0, typeof r.h === 'string' ? r.h : '', typeof r.sid === 'string' ? r.sid : ''), at: Number(r.at) || 0, old: stale(r.at), label: '' }; st.pending.set(r.id, e); }
         if (r.label) e.label = String(r.label);
+        if (typeof r.tree === 'string' && r.tree) e.tree = r.tree; // il contenuto visto dall'aggancio prima del turno
         if (r.state === 'trying') continue;
         st.pending.delete(r.id); keep(st.done, r.id);
         if (r.state !== 'failed') continue;
-        if (await unchanged(t, e.covered)) { out.appendLine(L('Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello: il punto l\'ha già salvato il pannello, o hai scelto tu di procedere senza: {1}', t.title, r.error || '')); continue; }
+        if (proven(e)) { out.appendLine(L('Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello: il punto l\'ha già salvato il pannello, o hai scelto tu di procedere senza: {1}', t.title, r.error || '')); continue; }
         if (!e.old && !st.handled.has(r.id)) await report(p, t, st, r.id, String(r.error || ''), e.label);
       }
       // fermato: «trying» senza seguito oltre il tempo dell'aggancio
       for (const [id, e] of [...st.pending]) {
         if (now - e.at <= HOOK_WAIT_MS) continue;
         st.pending.delete(id); keep(st.done, id);
-        if (!e.old && !st.handled.has(id) && !(await unchanged(t, e.covered))) await report(p, t, st, id, L('tempo scaduto'), e.label);
+        if (!e.old && !st.handled.has(id) && !proven(e)) await report(p, t, st, id, L('tempo scaduto'), e.label);
       }
       // nessun esito: prompt.json è cambiato ma l'aggancio non è arrivato a lib/cp-hook.js (programma che non parte)
       let m = null; try { m = fs.statSync(path.join(t.worktree, '.maat', 'studio', 'prompt.json')).mtimeMs; } catch { /* nessun messaggio */ }
@@ -194,8 +225,9 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
           st.prompt = m;
           const key = `p:${Math.round(m)}`;
           const pj = promptJson(t);
-          const c = cover(st, m, pj.prompt != null ? CPH.promptHash(pj.prompt) : '', CPH.sessionOf(pj.session_id)); // consuma l'invio comunque
-          if (!st.handled.has(key) && !(await unchanged(t, c))) await report(p, t, st, key, L('l\'aggancio non ha risposto'), String(pj.prompt || ''));
+          // consuma l'invio comunque; senza esito dell'aggancio non c'è la prova dello stato prima del turno: si avvisa
+          cover(st, m, pj.prompt != null ? CPH.promptHash(pj.prompt) : '', CPH.sessionOf(pj.session_id));
+          if (!st.handled.has(key)) await report(p, t, st, key, L('l\'aggancio non ha risposto'), String(pj.prompt || ''));
         }
       }
       if (st.hooked.length > 50) st.hooked = st.hooked.slice(-50);

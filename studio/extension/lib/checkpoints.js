@@ -64,8 +64,8 @@ function serial(taskId, fn) {
 // scritto con wx, con pid e ora; quello di un processo morto si riprende). Mentre un'altra finestra torna a un punto non
 // si salva un punto (né parte l'agente, che lo aspetta), e due ritorni non si sovrappongono. Si aspetta il proprio turno.
 const LOCK_WAIT_MS = () => Number(process.env.MAAT_STUDIO_CP_LOCK_MS || 60000);
-async function withLock(wt, taskId, fn) {
-  const until = Date.now() + LOCK_WAIT_MS();
+async function withLock(wt, taskId, fn, waitMs) {
+  const until = Date.now() + (waitMs || LOCK_WAIT_MS());
   for (;;) {
     const c = await M.claimBusy(wt, `cp-${taskId}`, 'punti di ripristino');
     if (c.ok) { try { return await fn(); } finally { c.release(); } }
@@ -81,12 +81,15 @@ async function withLock(wt, taskId, fn) {
 async function create(wt, taskId, opts = {}) {
   if (!validId(taskId)) throw new Error(`id di task non valido: ${taskId}`);
   if (!wt || !fs.existsSync(wt)) throw userError(L('La cartella della task non c\'è più.'));
-  return serial(taskId, () => withLock(wt, taskId, () => createHeld(wt, taskId, opts)));
+  return serial(taskId, () => withLock(wt, taskId, () => createHeld(wt, taskId, opts), opts.lockMs));
 }
 // Il salvataggio vero, con il lucchetto già preso.
 // keep: il numero di un punto da non togliere nella potatura (il punto a cui si sta tornando).
-async function createHeld(wt, taskId, { reason = 'manual', label = '', force = false, keep = null } = {}) {
+// onTree: chiamata con il contenuto appena calcolato, sotto il lucchetto (l'aggancio del prompt lo registra come prova
+// dello stato prima del turno, anche se poi il punto non si salva: lib/cp-hook.js).
+async function createHeld(wt, taskId, { reason = 'manual', label = '', force = false, keep = null, onTree = null } = {}) {
   const tree = await G.contentTree(wt);
+  if (onTree) { try { onTree(tree); } catch { /* solo un'annotazione */ } }
   const cps = await list(wt, taskId);
   if (!force && cps[0] && cps[0].tree === tree) return { created: false, checkpoint: cps[0] };
   const at = Date.now();

@@ -842,6 +842,8 @@
     "Esito in ritardo dell'aggancio del punto per «{0}»: {1}": "Late outcome of the checkpoint hook for “{0}”: {1}",
     "Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello: il punto l'ha già salvato il pannello, o hai scelto tu di procedere senza: {1}": "Checkpoint hook failed for “{0}”, but the message came from the panel: the panel already saved the checkpoint, or you chose to proceed without one: {1}",
     "la copia {0} non si rilegge": "the copy {0} can't be read back",
+    "Punto di ripristino: registro non scritto per «{0}»: {1}. Avviso lo stesso e riprovo a segnarlo.": "Restore point: log not written for «{0}»: {1}. Warning anyway; I'll retry marking it.",
+    "Punto di ripristino tardivo non salvato per «{0}» dopo {1} tentativi.": "Late restore point not saved for «{0}» after {1} attempts.",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

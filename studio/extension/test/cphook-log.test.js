@@ -42,13 +42,32 @@ const pf = wt => path.join(wt, '.maat', 'studio', 'prompt.json');
 // quello che fa l'aggancio UserPromptSubmit per un messaggio: prompt.json, poi l'esito (una o più righe con lo stesso id).
 // Come lib/cp-hook.js main: la riga «trying» porta l'impronta del testo ricevuto (h) e la sessione (sid), se c'è.
 let seq = 0;
-// la sessione è quella della task; { sid: 'altra' } in fondo la cambia, { sid: '' } la toglie
+// Il contenuto della cartella come lib/git.js contentTree, ma sincrono: l'aggancio simulato lo registra nel momento
+// del messaggio, prima del turno, come lib/cp-hook.js (un test più sotto controlla che i due coincidano).
+function treeSync(wt) {
+  const tmp = path.join(os.tmpdir(), `maat-studio-test-indice-${process.pid}-${++seq}`);
+  try {
+    try { const idx = path.resolve(wt, sh(wt, 'rev-parse', '--git-path', 'index')); fs.copyFileSync(idx, tmp); const s = fs.statSync(idx); fs.utimesSync(tmp, s.atime, s.mtime); } catch { /* senza indice */ }
+    const env = { ...process.env, GIT_INDEX_FILE: tmp };
+    execFileSync('git', ['add', '-A', '--ignore-errors', '--', '.', ':(exclude).maat'], { cwd: wt, env, stdio: 'ignore' });
+    execFileSync('git', ['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--', '.maat'], { cwd: wt, env, stdio: 'ignore' });
+    return execFileSync('git', ['write-tree'], { cwd: wt, env, encoding: 'utf8' }).trim();
+  } finally { try { fs.unlinkSync(tmp); } catch { /* già tolto */ } }
+}
+// la sessione è quella della task; { sid: 'altra' } in fondo la cambia, { sid: '' } la toglie. Gli esiti (non
+// «trying») portano il contenuto visto adesso, come l'aggancio vero; { tree: '' } in un esito lo toglie (versione di
+// prima, o aggancio che non è riuscito a calcolarlo).
 function message(wt, text, ...states) {
   const sid = states.length && typeof states[states.length - 1] === 'object' && states[states.length - 1].sid !== undefined ? states.pop().sid : SID;
   put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: text, ...(sid ? { session_id: sid } : {}) }));
   const m = Date.now() + (++seq); fs.utimesSync(pf(wt), m / 1000, m / 1000);
   const prompt = fs.statSync(pf(wt)).mtimeMs, id = `r${seq}`;
-  for (const s of states) CPH.record(wt, { id, prompt, label: text, ...(typeof s === 'string' ? { state: s } : s), ...(s === 'trying' ? { h: CPH.promptHash(text), ...(sid ? { sid } : {}) } : {}) });
+  const tree = states.some(s => typeof s === 'object') ? treeSync(wt) : '';
+  for (const s of states) {
+    const o = typeof s === 'string' ? { state: s } : { ...(s.tree === undefined ? { tree } : {}), ...s };
+    if (o.tree === '') delete o.tree;
+    CPH.record(wt, { id, prompt, label: text, ...o, ...(s === 'trying' ? { h: CPH.promptHash(text), ...(sid ? { sid } : {}) } : {}) });
+  }
   return { id, prompt };
 }
 // l'invio del pannello come in extension.js: il punto prima del turno, poi la riga nel terminale
@@ -314,18 +333,20 @@ test('correlazione: sessione diversa, invio senza impronta (versione di prima), 
   message(wt, 'qualcosa', 'trying', { state: 'failed', error: 'x3' });
   await H.h.promptCheckpoints(p);
   assert.strictEqual(H.warned().length, 2);
-  // l'aggancio non risponde (prompt.json senza esito): coperto solo se è il messaggio inviato dal pannello
-  // (l'invio annotato come lo scrive noteSent, ma 26 s fa: prima del messaggio, come nella realtà)
+  // l'aggancio non risponde (prompt.json senza esito): anche il messaggio inviato dal pannello avvisa (0.18.7). Senza
+  // l'esito non c'è il contenuto visto prima del turno, e la cartella di adesso non lo prova (STUDIO-01)
+  // (l'invio annotato come lo scrive noteSent, ma 21 s fa: prima del messaggio, come nella realtà)
   CPH.append(wt, { said: true, at: Date.now() - 21000, pid: process.pid, h: CPH.promptHash('messaggio senza esito'), sid: SID, tree: await treeNow(wt) });
   put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: 'messaggio senza esito', session_id: SID }));
   let old = (Date.now() - 20500) / 1000; fs.utimesSync(pf(wt), old, old);
   await H.h.promptCheckpoints(p);
-  assert.strictEqual(H.warned().length, 2, 'il messaggio del pannello: coperto');
+  assert.strictEqual(H.warned().length, 3, 'il messaggio del pannello, senza prova: avviso');
+  assert.match(H.warned()[2].text, /non ha risposto/);
   put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: 'un altro, a mano', session_id: SID }));
   old = (Date.now() - 20200) / 1000; fs.utimesSync(pf(wt), old, old);
   await H.h.promptCheckpoints(p);
-  assert.strictEqual(H.warned().length, 3, 'uno diverso: avviso');
-  assert.match(H.warned()[2].text, /non ha risposto/);
+  assert.strictEqual(H.warned().length, 4, 'uno diverso: avviso');
+  assert.match(H.warned()[3].text, /non ha risposto/);
 });
 
 test('aggancio vero (lib/cp-hook.js): impronta del testo ricevuto e sessione nella riga «trying»', async () => {
@@ -468,7 +489,8 @@ test('messaggio del pannello in coda mentre l\'agente lavora: se la cartella è 
   message(wt, 'e la build', 'trying', { state: 'failed', error: 'build' });
   await H.h.promptCheckpoints(p);
   assert.strictEqual(H.warned().length, 2);
-  // l'aggancio non risponde: coperto solo se la cartella è ancora quella del punto del pannello
+  // l'aggancio non risponde: avviso anche con la cartella uguale al punto del pannello (0.18.7, STUDIO-01: lo stato di
+  // adesso non prova quello prima del turno)
   const noHook = async (text, worked, ago) => { // ago: ore diverse, due prompt.json nello stesso millisecondo sembrerebbero uno
     CPH.append(wt, { said: true, at: Date.now() - 21000, pid: process.pid, h: CPH.promptHash(text), sid: SID, tree: await treeNow(wt) });
     if (worked) put(wt, 'a.js', `cambiato: ${text}\n`);
@@ -477,13 +499,266 @@ test('messaggio del pannello in coda mentre l\'agente lavora: se la cartella è 
     await H.h.promptCheckpoints(p);
   };
   await noHook('senza esito, fermo', false, 20800);
-  assert.strictEqual(H.warned().length, 2, 'cartella invariata: coperto');
+  assert.strictEqual(H.warned().length, 3, 'cartella invariata, ma nessuna prova dello stato prima del turno: avviso');
   await noHook('senza esito, al lavoro', true, 20300);
-  assert.strictEqual(H.warned().length, 3);
-  assert.match(H.warned()[2].text, /non ha risposto/);
+  assert.strictEqual(H.warned().length, 4);
+  assert.match(H.warned()[3].text, /non ha risposto/);
   // un invio senza il suo punto (scelto «Procedi senza punto»): non copre
   H.h.noteSent(t, 'senza punto');
   message(wt, 'senza punto', 'trying', { state: 'failed', error: 'nessun punto' });
   await H.h.promptCheckpoints(p);
-  assert.strictEqual(H.warned().length, 4);
+  assert.strictEqual(H.warned().length, 5);
+});
+
+// Consolidamento per la beta (audit indipendente su 0.18.6). STUDIO-01: lo stato visto dopo l'inizio del turno non
+// prova lo stato di prima. STUDIO-02: un fallimento non si perde se il registro è bloccato.
+test('checkpoint: lo stato successivo non prova lo stato precedente', async () => {
+  const { wt, t, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  const old = fs.readFileSync(path.join(wt, 'a.js'), 'utf8');
+  await say(H, t, 'continua');
+  put(wt, 'a.js', 'lavoro manuale non salvato\n');
+  message(wt, 'continua', 'trying', { state: 'failed', error: 'checkpoint failed' });
+  // L'agente ha già sovrascritto le modifiche.
+  put(wt, 'a.js', old);
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 1);
+});
+
+test('checkpoint: avviso dopo il rilascio del lucchetto', async () => {
+  const { wt, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  message(wt, 'manuale', 'trying', { state: 'failed', error: 'checkpoint failed' });
+  const lock = CPH.logFile(wt) + '.lock';
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, token: 'audit-held', at: Date.now() }));
+  try {
+    await H.h.promptCheckpoints(p);
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 1);
+});
+
+// Varianti di STUDIO-01 e STUDIO-02 (0.18.7).
+test('aiuto dei test: il contenuto sincrono coincide con lib/git.js contentTree (anche file nuovi e .maat)', async () => {
+  const { wt } = await setup();
+  assert.strictEqual(treeSync(wt), await treeNow(wt));
+  put(wt, 'nuovo/b.js', 'b\n'); put(wt, 'a.js', 'cambiato\n'); put(wt, '.maat/studio/x.json', '{}');
+  assert.strictEqual(treeSync(wt), await treeNow(wt));
+});
+
+test('STUDIO-01: la copertura si decide sul contenuto visto dall\'aggancio prima del turno, non dopo', async () => {
+  const { wt, t, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  // l'agente rilavora i file dopo l'aggancio: il punto del pannello resta lo stato di prima, coperto
+  await say(H, t, 'uno');
+  message(wt, 'uno', 'trying', { state: 'failed', error: 'e1' });
+  put(wt, 'a.js', 'riscritto dall\'agente nel turno\n');
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 0, 'aggancio con prova uguale al punto del pannello: coperto');
+  // modifica a mano fra il punto del pannello e il messaggio: avviso anche se l'agente rimette il contenuto
+  const before = fs.readFileSync(path.join(wt, 'a.js'), 'utf8');
+  await say(H, t, 'due');
+  put(wt, 'a.js', 'a mano nel mezzo\n');
+  message(wt, 'due', 'trying', { state: 'failed', error: 'e2' });
+  put(wt, 'a.js', before);
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 1, 'A → B → A');
+  // esito senza prova (aggancio di prima, o contenuto non calcolato): avviso anche con la cartella invariata
+  await say(H, t, 'tre');
+  message(wt, 'tre', 'trying', { state: 'failed', error: 'e3', tree: '' });
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 2, 'nessuna prova: avviso');
+  // invio annullato (riga mai arrivata), poi lo stesso testo scritto a mano con lo stesso contenuto: coperto solo
+  // per il primo esito; il secondo uguale a mano si valuta da sé
+  await say(H, t, 'quattro');
+  message(wt, 'quattro', 'trying', { state: 'failed', error: 'e4' });
+  message(wt, 'quattro', 'trying', { state: 'failed', error: 'e5' });
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 3, 'un invio, un esito coperto; il doppione a mano avvisa');
+});
+
+test('STUDIO-01: aggancio fermato dopo aver registrato il contenuto, o prima', async () => {
+  const { wt, t, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  const stop = async (text, tree) => {
+    const { id, prompt } = message(wt, text, 'trying');
+    if (tree !== undefined) CPH.append(wt, { id, prompt, state: 'trying', tree, at: Date.now() });
+    // tutto 25 s fa (invio e «trying», nello stesso ordine): «trying» più vecchio del tempo dell'aggancio. Le ore hanno
+    // sempre 13 cifre: le righe già lette restano dove sono
+    const rows = fs.readFileSync(CPH.logFile(wt), 'utf8').split('\n').filter(Boolean).map(JSON.parse);
+    fs.writeFileSync(CPH.logFile(wt), rows.map(r => JSON.stringify(r.at ? { ...r, at: r.at - 25000 } : r) + '\n').join(''));
+    await H.h.promptCheckpoints(p);
+  };
+  await say(H, t, 'fermo con prova');
+  await stop('fermo con prova', await treeNow(wt));
+  assert.strictEqual(H.warned().length, 0, 'prova uguale al punto del pannello: coperto');
+  await say(H, t, 'fermo senza prova');
+  await stop('fermo senza prova');
+  assert.strictEqual(H.warned().length, 1, 'fermato prima di calcolare il contenuto: avviso');
+  await say(H, t, 'fermo, cartella cambiata');
+  put(wt, 'a.js', 'a mano\n');
+  await stop('fermo, cartella cambiata', await treeNow(wt));
+  assert.strictEqual(H.warned().length, 2, 'prova diversa dal punto del pannello: avviso');
+});
+
+test('STUDIO-01, aggancio vero: il contenuto visto prima del turno è nel registro, anche quando il punto fallisce', async () => {
+  const M = require('../lib/model');
+  const { wt, t } = await setup();
+  put(wt, 'a.js', 'prima del turno\n');
+  const want = await treeNow(wt);
+  put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: 'vai', session_id: SID }));
+  const run = extra => execFileSync(process.execPath, [path.join(__dirname, '..', 'lib', 'cp-hook.js')], { env: { ...process.env, MAAT_STUDIO_WT: wt, MAAT_STUDIO_TASK: t.id, ...extra } });
+  // il lucchetto dei punti tenuto da un'altra finestra: il punto non si salva
+  const c = await M.claimBusy(wt, `cp-${t.id}`, 'test');
+  assert.ok(c.ok);
+  try { run({ MAAT_STUDIO_CP_LOCK_MS: '300' }); } finally { c.release(); }
+  let rows = fs.readFileSync(CPH.logFile(wt), 'utf8').trim().split('\n').map(JSON.parse);
+  const failed = rows.find(r => r.state === 'failed');
+  assert.ok(failed, JSON.stringify(rows));
+  assert.strictEqual(failed.tree, want, 'lucchetto scaduto: il contenuto preso al momento del fallimento');
+  // riuscito: il punto salvato ha proprio quel contenuto (calcolato una volta sola)
+  run({});
+  rows = fs.readFileSync(CPH.logFile(wt), 'utf8').trim().split('\n').map(JSON.parse);
+  const ok = rows.find(r => r.state === 'created');
+  assert.strictEqual(ok.tree, want);
+  assert.ok(rows.some(r => r.id === ok.id && r.state === 'trying' && r.tree === want), 'anche in una riga «trying», per l\'aggancio fermato dopo');
+  assert.strictEqual((await CP.list(wt, t.id))[0].tree, want);
+});
+
+test('STUDIO-02: registro bloccato o non scrivibile: avviso e punto subito, segno nel registro ai giri dopo', async () => {
+  const S = require('../lib/studio');
+  const { wt, t, p } = await setup();
+  const A1 = host(), A2 = host();
+  await A1.h.promptCheckpoints(p); await A2.h.promptCheckpoints(p);
+  // lucchetto occupato in due finestre: tutte e due avvisano (un doppione, nessuna perdita) e salvano il punto tardivo
+  message(wt, 'bloccato', 'trying', { state: 'failed', error: 'x' });
+  const lock = CPH.logFile(wt) + '.lock';
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, token: 'test', at: Date.now() }));
+  const t0 = Date.now();
+  try { await A1.h.promptCheckpoints(p); await A2.h.promptCheckpoints(p); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
+  assert.ok(Date.now() - t0 < 6000, 'attesa breve del lucchetto');
+  assert.strictEqual(A1.warned().length, 1); assert.strictEqual(A2.warned().length, 1);
+  assert.ok((await lates(wt, t)).length >= 1);
+  // lucchetto libero: il segno si scrive al giro dopo, e una terza finestra non riavvisa
+  await A1.h.promptCheckpoints(p);
+  assert.match(fs.readFileSync(CPH.logFile(wt), 'utf8'), /"handled":"r\d+"/);
+  const A3 = host(); await A3.h.promptCheckpoints(p);
+  assert.strictEqual(A3.warned().length, 0);
+  // errore di scrittura (non il lucchetto): avviso lo stesso
+  const orig = CPH.append;
+  CPH.append = (w, o, x) => { if (o && o.handled) throw new Error('disco pieno'); return orig(w, o, x); };
+  try {
+    message(wt, 'disco', 'trying', { state: 'failed', error: 'y' });
+    await A1.h.promptCheckpoints(p);
+    assert.strictEqual(A1.warned().length, 2);
+    assert.ok(A1.lines.some(l => /disco pieno/.test(l)));
+    // i ritentativi sono limitati: dopo 5 giri si smette, con una riga
+    for (let i = 0; i < 6; i++) await A1.h.promptCheckpoints(p);
+    assert.strictEqual(A1.warned().length, 2, 'nessun avviso ripetuto');
+  } finally { CPH.append = orig; }
+  assert.ok(S); // il modulo dei lucchetti resta quello vero
+});
+
+test('STUDIO-02: punto tardivo che non si salva: riprovato ai giri dopo, entro un limite', async () => {
+  const { wt, t, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  const orig = CP.create;
+  let fail = true;
+  CP.create = (w, id, o) => (fail && o && o.reason === 'late') ? Promise.reject(new Error('lucchetto dei punti')) : orig(w, id, o);
+  try {
+    message(wt, 'tardivo', 'trying', { state: 'failed', error: 'z' });
+    await H.h.promptCheckpoints(p);
+    assert.strictEqual(H.warned().length, 1);
+    assert.strictEqual((await lates(wt, t)).length, 0);
+    fail = false;
+    await H.h.promptCheckpoints(p);
+    assert.strictEqual((await lates(wt, t)).length, 1, 'riprovato e salvato');
+    // sempre in errore: al più 5 tentativi, poi una riga
+    fail = true;
+    message(wt, 'tardivo 2', 'trying', { state: 'failed', error: 'z2' });
+    for (let i = 0; i < 8; i++) await H.h.promptCheckpoints(p);
+    assert.ok(H.lines.some(l => /dopo 5 tentativi/.test(l)), H.lines.join('\n'));
+  } finally { CP.create = orig; }
+});
+
+test('STUDIO-02: VS Code riavviato prima di segnare l\'evento nel registro: si riavvisa, non si perde', async () => {
+  const { wt, p } = await setup();
+  const A = host();
+  await A.h.promptCheckpoints(p);
+  message(wt, 'riavvio', 'trying', { state: 'failed', error: 'r' });
+  const lock = CPH.logFile(wt) + '.lock';
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, token: 'test', at: Date.now() }));
+  try { await A.h.promptCheckpoints(p); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
+  assert.strictEqual(A.warned().length, 1);
+  const B = host(); await B.h.promptCheckpoints(p); // la finestra riaperta, entro un minuto
+  assert.strictEqual(B.warned().length, 1, 'un doppione invece di una perdita');
+});
+
+// Revisione indipendente di 0.18.7 (D1): il contenuto si prende sotto il lucchetto dei punti, non prima dell'attesa.
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const hookChild = (wt, t, lockMs) => {
+  const { spawn } = require('child_process');
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'lib', 'cp-hook.js')], { env: { ...process.env, MAAT_STUDIO_WT: wt, MAAT_STUDIO_TASK: t.id, MAAT_STUDIO_CP_LOCK_MS: String(lockMs) }, stdio: 'ignore' });
+  return new Promise(r => child.on('exit', r));
+};
+test('STUDIO-01, aggancio vero: il punto «prompt» ha il contenuto di quando il lucchetto si libera', async () => {
+  const M = require('../lib/model');
+  const { wt, t } = await setup();
+  put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: 'vai', session_id: SID }));
+  const c = await M.claimBusy(wt, `cp-${t.id}`, 'altra finestra'); // per esempio sta tornando a un punto
+  assert.ok(c.ok);
+  const done = hookChild(wt, t, 8000);
+  await sleep(1500);
+  put(wt, 'a.js', 'contenuto ripristinato dall\'altra finestra\n');
+  const atTurnStart = await treeNow(wt);
+  c.release();
+  await done;
+  const rows = fs.readFileSync(CPH.logFile(wt), 'utf8').trim().split('\n').map(JSON.parse);
+  const outcome = rows.find(r => r.state === 'created' || r.state === 'same');
+  assert.ok(outcome, JSON.stringify(rows));
+  assert.strictEqual(outcome.tree, atTurnStart);
+  assert.strictEqual((await CP.list(wt, t.id)).find(x => x.n === outcome.n).tree, atTurnStart);
+});
+
+test('STUDIO-01, aggancio vero: lucchetto scaduto e file salvati durante l\'attesa: avviso', async () => {
+  const M = require('../lib/model');
+  const { wt, t, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  await say(H, t, 'vai'); // punto del pannello A
+  put(wt, '.maat/studio/prompt.json', JSON.stringify({ prompt: 'vai', session_id: SID }));
+  const c = await M.claimBusy(wt, `cp-${t.id}`, 'altra finestra');
+  const done = hookChild(wt, t, 2500);
+  await sleep(1200);
+  put(wt, 'a.js', 'B salvato dall\'editor mentre l\'aggancio aspetta\n'); // prima che Claude legga il messaggio
+  await done; c.release();
+  put(wt, 'a.js', 'lavoro dell\'agente\n');
+  await H.h.promptCheckpoints(p);
+  assert.strictEqual(H.warned().length, 1, 'lo stato di inizio turno (B) non è nel punto del pannello');
+});
+
+test('STUDIO-02: i ritentativi del segno nel registro sono contati e finiscono con una riga', async () => {
+  const { wt, p } = await setup();
+  const H = host();
+  await H.h.promptCheckpoints(p);
+  const orig = CPH.append;
+  let tries = 0;
+  CPH.append = (w, o, x) => { if (o && o.handled) { tries++; throw new Error('disco pieno'); } return orig(w, o, x); };
+  try {
+    message(wt, 'disco', 'trying', { state: 'failed', error: 'y' });
+    for (let i = 0; i < 10; i++) await H.h.promptCheckpoints(p);
+  } finally { CPH.append = orig; }
+  assert.strictEqual(H.warned().length, 1);
+  assert.strictEqual(tries, 6, 'un tentativo e 5 ritentativi');
+  assert.strictEqual(H.lines.filter(l => /registro non scritto/.test(l)).length, 2, 'la riga del primo errore e quella della resa');
 });

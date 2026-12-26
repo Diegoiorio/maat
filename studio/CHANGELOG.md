@@ -3,6 +3,39 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.18.7
+
+Fixes from the final audit before the public beta, each reproduced first with a test that fails on 0.18.6. No new
+features; still in feature freeze.
+
+### Fixed
+- **Restore points: a later state no longer proves the earlier one.** When the hook failed to save the point before a
+  panel message, 0.18.6 kept quiet if the task folder, when Maat Studio looked, matched the panel's point. That proves
+  nothing about the moment the turn started: you may have edited files in between and the agent may have put back the
+  earlier content (A → B → A), so your edits were in no point and no warning came. Now the hook records the content of
+  the folder while it is still running, so before Claude reads the message (Claude Code waits for the hook): when it
+  holds the restore-point lock, the same computation used for the point (no extra work), or at the moment it gives up
+  if the lock does not come. The panel's point covers the turn only if it is that same content. Without that evidence
+  (the hook stopped before computing it, the hook did not answer at all, or an older hook) there is a warning and a late
+  point, even for a panel message.
+- **Restore points: a failure is never lost when the log is busy.** The warning for a turn without a point depended on
+  writing a «handled» mark under the log's lock: with the lock held by another window, or a write error, the event was
+  marked as handled in memory and then dropped (no warning, no late point, no retry). Now the warning and the late
+  point happen anyway. On the following checks the mark gets up to 5 more attempts and a late point that could not be
+  saved up to 4 more (5 in all), each waiting at most 1 s for its lock. Waiting for the log's lock is shorter (1 s
+  instead of 4 s per event; it still blocks the extension for that time). With two windows and a busy lock you may get
+  the warning twice: a duplicate rather than a loss.
+
+### Known limits
+- A panel message whose hook does not answer at all, or is stopped before it records the content, now always gets a
+  warning and a late point, even if the panel's point exists: one warning too many, never a hidden failure.
+- A background process that keeps changing files while you send a message can change them between the panel's point
+  and the hook: you get a warning (the two contents differ).
+- If VS Code closes after a warning but before the «handled» mark is written, a window reopened within a minute warns
+  again. Pending retries live in memory: after a restart a late point that could not be saved is not retried.
+- If the hook is stopped by Claude Code after waiting for the lock but before computing the content (a very large
+  folder), there is no evidence and you get a warning.
+
 ## 0.18.6
 
 Fixes from a second independent audit, each reproduced first with a test that fails on 0.18.5. No new features; still

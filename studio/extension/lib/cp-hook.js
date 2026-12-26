@@ -6,7 +6,8 @@
 // il testo del messaggio è in .maat/studio/prompt.json, già scritto dallo script. Non blocca mai il messaggio.
 // L'esito va in .maat/studio/cp-hook.json (l'ultimo) e, una riga per evento, in .maat/studio/cp-hook.jsonl, che si
 // allunga soltanto: due messaggi fra due controlli del pannello non si coprono a vicenda. Ogni esecuzione ha un id:
-// { id, prompt (mtime di prompt.json), label, state: trying | created | same | failed, at, n?, error? }. Nello stesso
+// { id, prompt (mtime di prompt.json), label, state: trying | created | same | failed, at, n?, error?, tree? } (tree: il
+// contenuto visto prima del turno, in una seconda riga «trying» e negli esiti). Nello stesso
 // registro il pannello scrive { said } quando consegna lui un messaggio al terminale e { handled: id } quando ha già
 // avvisato di un punto mancante (lib/timeline-host.js). «trying» si scrive prima di cominciare: se Claude Code ferma l'aggancio allo scadere dei 15 s, resta
 // quello, e il pannello sa che il turno non ha un punto di prima (lib/timeline-host.js) invece di crederlo salvato.
@@ -55,11 +56,20 @@ async function main() {
   record(wt, { id: run, prompt, label: short, state: 'trying', h: promptHash(label), ...(sid ? { sid } : {}) });
   // l'aggancio ha 15 secondi: un ritorno a un punto in un'altra finestra si aspetta al più 10
   if (!process.env.MAAT_STUDIO_CP_LOCK_MS) process.env.MAAT_STUDIO_CP_LOCK_MS = '10000';
+  // Il contenuto della cartella mentre l'aggancio è ancora in corso, quindi prima che Claude legga il messaggio (Claude
+  // Code aspetta l'aggancio): è la sola prova dello stato prima del turno. Va nel registro (anche se poi il punto non si
+  // salva o l'aggancio viene fermato) e il pannello lo confronta con il punto che ha salvato lui (lib/timeline-host.js):
+  // uguali, il turno è protetto. Uno stato visto dopo non prova niente (A → B → A). Si calcola sotto il lucchetto dei
+  // punti, lo stesso del punto (nessun calcolo in più); se il lucchetto non arriva, al momento del fallimento: mai prima
+  // dell'attesa, perché quello che cambia mentre si aspetta (un ritorno a un punto, un salvataggio) è nello stato di prima.
+  let tree = '';
+  const onTree = x => { tree = x; record(wt, { id: run, prompt, state: 'trying', tree: x }); };
   try {
-    const r = await require('./checkpoints').create(wt, id, { reason: 'prompt', label: label.replace(/\s+/g, ' ').trim() });
-    record(wt, { id: run, prompt, state: r.created ? 'created' : 'same', n: r.checkpoint && r.checkpoint.n });
+    const r = await require('./checkpoints').create(wt, id, { reason: 'prompt', label: label.replace(/\s+/g, ' ').trim(), onTree });
+    record(wt, { id: run, prompt, state: r.created ? 'created' : 'same', n: r.checkpoint && r.checkpoint.n, ...(tree ? { tree } : {}) });
   } catch (e) {
-    record(wt, { id: run, prompt, state: 'failed', error: String((e && e.message) || e).slice(0, 300) });
+    if (!tree) { try { tree = await require('./git').contentTree(wt); } catch { /* senza prova: il pannello avvisa */ } }
+    record(wt, { id: run, prompt, state: 'failed', error: String((e && e.message) || e).slice(0, 300), ...(tree ? { tree } : {}) });
     throw e;
   }
 }
