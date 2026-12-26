@@ -321,4 +321,4 @@ function read(cwd, { sessionId = null, file: known = null } = {}) {
 
 function _reset() { cache.clear(); listing = { at: 0, root: null, names: [] }; }
 
-module.exports = { read, encodeCwd, sessionDir, projectsRoot, toolItem, _reset };
+module.exports = { read, encodeCwd, sessionDir, projectsRoot, toolItem, askInfo: askOf, _reset };

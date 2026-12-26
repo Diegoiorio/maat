@@ -336,9 +336,10 @@ const enterMs = () => { const v = Number(process.env.MAAT_STUDIO_ENTER_MS); retu
 // I tasti per rispondere a una richiesta del terminale di Claude Code (media/panel/task.js askBox). Solo forme note:
 // nient'altro arriva al terminale.
 // engine: Codex approva con «y» (Yes, proceed) e rifiuta con Esc; Claude Code con «1» e Esc
-// gli strumenti che possono chiedere un permesso nel terminale (gli altri non passano dall'aggancio: costa un avvio
-// di PowerShell o di sh a ogni chiamata)
-const PRE_MATCH = 'Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|Skill|mcp__.*';
+// gli strumenti che possono chiedere qualcosa nel terminale: un permesso, oppure le domande a scelta e il piano da
+// approvare (AskUserQuestion, ExitPlanMode: l'aggancio scatta prima del dialogo). Gli altri non passano dall'aggancio:
+// costa un avvio di PowerShell o di sh a ogni chiamata
+const PRE_MATCH = 'Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|Skill|AskUserQuestion|ExitPlanMode|mcp__.*';
 function askKeys(arg, engine = 'claude') {
   if (arg === 'yes') return [engine === 'codex' ? 'y' : '1'];
   if (arg === 'no') return ['\x1b'];
@@ -1608,6 +1609,13 @@ async function track(p) {
     if (it.kind === 'task' && it.st === 'done' && hasTests(p) && vscode.workspace.getConfiguration('maatStudio').get('autoTests', true)) {
       const t = p.tasks.find(x => x.id === it.key);
       if (t && t.worktree && !t.testSkip) setTimeout(() => runTests(p, t, null, { auto: true }).catch(e => out.appendLine(L('Test automatici: {0}', e.message))), 0);
+    }
+    // Task nativa con un giro di correzione dei test in corso: alla fine del turno di Claude (da «al lavoro» a «tocca a
+    // te», senza domande né permessi aperti) i test ripartono da soli. Le task native non tornano «fatte» da sole.
+    if (it.kind === 'task' && it.st === 'you' && before === 'run' && hasTests(p) && vscode.workspace.getConfiguration('maatStudio').get('autoFixTests', true)) {
+      const t = p.tasks.find(x => x.id === it.key);
+      const tf = t && t.testFix;
+      if (t && t.worktree && !t.merged && t.status && t.status.native && !t.ask && tf && !tf.ok && !tf.stopped) setTimeout(() => runTests(p, t, null, { auto: true }).catch(e => out.appendLine(L('Test automatici: {0}', e.message))), 0);
     }
   }
   // Sessione ferma senza motivo apparente (spesso un permesso da dare nel terminale): un avviso per volta.
@@ -2895,7 +2903,7 @@ function fixFromNotice(p, t, r) {
   const tt = (f && f.t) || t, pp = (f && f.p) || p;
   return (tt.worktree && tt.st !== 'merged' ? fixInTask(pp, tt, r || {}) : Promise.resolve(post({ type: 'toast', text: byEng(t, L('Questa task non ha più il suo worktree: usa «Fai correggere a Claude» nel pannello.')), ms: 7000 }))).catch(showError);
 }
-async function fixInTask(p, t, r) {
+async function fixInTask(p, t, r, { auto = 0 } = {}) {
   const names = FX.failedTestNames(r.tail);
   const tot = typeof r.passed === 'number' && typeof r.failed === 'number' ? r.passed + r.failed : null;
   const count = r.failed != null && tot ? L('{0} falliti su {1}', r.failed, tot) : L('rossi');
@@ -2905,11 +2913,12 @@ async function fixInTask(p, t, r) {
     + (tail ? ' ' + L('Ultime righe dell\'uscita: {0}', tail) : '')
     + ' ' + L('Trova la causa e correggila qui, con la modifica più piccola possibile. Se il test fallisce per un motivo che non c\'entra con questa task (ambiente, rete, un altro modulo), non cambiare codice: spiegalo e fermati. Poi rifai i test.')).slice(0, 2400);
   const how = await deliverToAgent(t, line);
-  if (!how) { post({ type: 'toast', text: L('Richiesta di correzione non inviata: la sessione non è ripartita.'), ms: 7000 }); return refresh(); }
+  if (!how) { post({ type: 'toast', text: L('Richiesta di correzione non inviata: la sessione non è ripartita.'), ms: 7000 }); await refresh(); return false; }
   backToWork(t, byEng(t, L('Claude corregge i test rossi ({0})', count)));
   await S.logEvent(p.repo, { type: 'fix', task: t.id, title: t.title, ...LE('Correzione dei test chiesta nella stessa task: {0}', count) });
-  post({ type: 'toast', text: byEng(t, L('Chiesto a Claude, nella stessa task «{0}», di correggere i test rossi. Lo vedi al lavoro nella scheda; poi rifai i test.', t.title)), ms: 8000 });
-  return refresh();
+  post({ type: 'toast', text: auto ? byEng(t, L('Test rossi: Claude li corregge nella stessa task «{0}» (giro {1} di {2}). Quando ha finito i test ripartono da soli.', t.title, auto, FX.TEST_FIX_MAX)) : byEng(t, L('Chiesto a Claude, nella stessa task «{0}», di correggere i test rossi. Lo vedi al lavoro nella scheda; poi rifai i test.', t.title)), ms: 8000 });
+  await refresh();
+  return true;
 }
 // Test rossi della prova insieme: l'esito salvato, con la coda intera. La correzione parte dall'unione delle task
 // della prova ancora da unire, rifatta dai loro ultimi commit (dopo aver chiesto per le modifiche non in un commit):
@@ -3222,8 +3231,8 @@ async function runTests(p, t, only = null, { auto = false, force = false } = {})
     // fase 1: i test mirati di ogni suite che li sa eseguire. Al primo rosso ci si ferma.
     const tstart = Date.now();
     for (const x of tphase) {
-      const { r } = await runOne(x.suite, x.targeted);
-      if (!r.ok) { targetedRed = { s: x.suite, r, targeted: x.targeted }; break; }
+      const { r, tree } = await runOne(x.suite, x.targeted);
+      if (!r.ok) { targetedRed = { s: x.suite, r, targeted: x.targeted, tree }; break; }
     }
     if (tphase.length && !targetedRed) post({ type: 'toast', text: L('Mirati: {0} file di test · verdi in {1} s. Ora tutti i test…', new Set(tphase.flatMap(x => x.targeted.files)).size, Math.round((Date.now() - tstart) / 1000)), ms: 5000 });
     // fase 2: tutti i test, l'esito che conta
@@ -3238,6 +3247,7 @@ async function runTests(p, t, only = null, { auto = false, force = false } = {})
       if (b === B_OUT) out.show(true);
       if (b === B_FIX) return fixFromNotice(p, t, targetedRed.r);
     };
+    if (!only && ['fix', 'stop'].includes(await autoFixTests(p, t, [{ s: targetedRed.s, r: targetedRed.r, tree: targetedRed.tree }], onPick, B_OUT, B_FIX))) return false;
     if (auto) notify('testsRed', `tests|${t.id}|${targetedRed.r.tree || ''}|mirati`, 'warn', msg, [B_ALL, B_OUT, B_FIX], onPick);
     else vscode.window.showWarningMessage(msg, B_ALL, B_OUT, B_FIX).then(onPick);
     await refresh();
@@ -3247,7 +3257,7 @@ async function runTests(p, t, only = null, { auto = false, force = false } = {})
     const okAll = results.every(x => x.r.ok);
     post({ type: 'toast', text: L('Tutti: {0} in {1} s', okAll ? L('verdi') : L('rossi'), Math.round(results.reduce((n, x) => n + (x.r.ms || 0), 0) / 1000)), ms: 5000 });
   }
-  return finishTests(p, t, results, { auto, multi, quiet: tphase.length > 0 });
+  return finishTests(p, t, results, { auto, multi, quiet: tphase.length > 0, partial: !!only });
 
   // Una corsa: tutta la suite (targeted null) o solo i test mirati. Ogni esito porta l'impronta del codice provato.
   async function runOne(s, targeted) {
@@ -3287,8 +3297,52 @@ async function runTests(p, t, only = null, { auto = false, force = false } = {})
   }
 }
 
+// Il ciclo test → correzione → test (impostazione autoFixTests): rossi → gli errori vanno a Claude nella stessa task,
+// da soli; quando la task torna fatta i test ripartono da soli (autoTests). Fino a FX.TEST_FIX_MAX giri; ci si ferma
+// prima se Claude non ha cambiato il codice dall'ultimo giro. I giri e i test falliti si vedono sulla scheda.
+// → 'fix' (correzione chiesta) o 'stop' (ciclo fermato, con il suo avviso): niente altro avviso; 'green' (verdi dopo
+// dei giri, già detto); null: l'avviso di sempre.
+async function autoFixTests(p, t, results, onRed, B_OUT, B_FIX) {
+  if (!t.worktree || t.merged) return null;
+  const f = path.join(t.worktree, '.maat', 'studio', 'test-fix.json');
+  const save = st => { try { if (st) S.writeMeta(f, JSON.stringify(st)); else S.removeMeta(f); } catch (e) { out.appendLine(e.message); } };
+  // spento: nessun conto rimasto a metà sulla scheda, e alla riaccensione si parte da 1
+  if (!vscode.workspace.getConfiguration('maatStudio').get('autoFixTests', true)) { if (fs.existsSync(f)) save(null); return null; }
+  // la task è al lavoro (corsa lanciata a mano mentre Claude corregge), o aspetta una tua risposta (domande, un
+  // permesso): nessun giro, il solito avviso. In Maat Assurance i test ripartono solo da soli (autoTests): spenti, il
+  // ciclo non potrebbe continuare.
+  const native = !!(t.status && t.status.native);
+  if (t.st === 'run' || t.ask || (t.st === 'you' && !native)) return null;
+  if (!native && (t.testSkip || !vscode.workspace.getConfiguration('maatStudio').get('autoTests', true))) return null;
+  const bad = results.filter(x => !x.r.ok);
+  const first = bad[0] || results[0];
+  // stesso worktree per tutte le suite: l'impronta del codice è una sola, qualunque sia il numero di suite
+  const tree = results.map(x => x.tree).find(Boolean) || '';
+  const prev = S.readJson(f, null);
+  const nx = FX.nextTestFix(prev, { ok: !bad.length, tree, names: bad.length ? FX.failedTestNames(first.r.tail) : [] });
+  save(nx.state);
+  if (nx.action === 'fix') {
+    // tipo proprio: il conto ↺ del flusso (eventi «fix») resta uno per correzione chiesta
+    await S.logEvent(p.repo, { type: 'testfix', task: t.id, title: t.title, ...LE('Test rossi: correzione automatica, giro {0} di {1}', nx.state.n, FX.TEST_FIX_MAX) });
+    // consegna non riuscita (sessione non ripartita, scelta annullata): il giro non conta e torna l'avviso di sempre
+    let sent = false;
+    try { sent = await fixInTask(p, t, first.r, { auto: nx.state.n }); } finally { if (!sent) save(prev); }
+    if (!sent) return null;
+    return 'fix';
+  }
+  if (nx.action === 'green') { post({ type: 'toast', text: L('Test verdi dopo {0} giri di correzione', nx.state.n) }); return 'green'; }
+  if (nx.action === 'stopSame' || nx.action === 'stopMax') {
+    const why = nx.action === 'stopMax' ? L('Test ancora rossi dopo {0} giri di correzione automatica per «{1}»: guarda tu.', FX.TEST_FIX_MAX, t.title) : byEng(t, L('Test ancora rossi per «{0}» e Claude non ha cambiato il codice dall\'ultimo giro (forse il guasto non c\'entra con la task): guarda tu.', t.title));
+    await S.logEvent(p.repo, { type: 'testfix', task: t.id, title: t.title, ...LE('Correzione automatica dei test fermata: {0}', nx.action === 'stopMax' ? LK('troppi giri') : LK('codice non cambiato')) });
+    vscode.window.showWarningMessage(why, B_OUT, B_FIX).then(onRed);
+    await refresh();
+    return 'stop';
+  }
+  return null;
+}
+
 // Dopo la corsa di tutti i test: l'avviso se sono rossi, «Test verdi» altrimenti (quiet: già detto dai test mirati).
-async function finishTests(p, t, results, { auto = false, multi = false, quiet = false } = {}) {
+async function finishTests(p, t, results, { auto = false, multi = false, quiet = false, partial = false } = {}) {
   const bad = results.filter(x => !x.r.ok);
   const B_OUT = L('Mostra l\'uscita'), B_FIX = byEng(t, L('Chiedi a Claude di correggere'));
   const onRed = async b => {
@@ -3298,6 +3352,9 @@ async function finishTests(p, t, results, { auto = false, multi = false, quiet =
   const redMsg = multi ? L('Test rossi per «{0}»: {1}.', t.title, bad.map(x => x.s.name).join(', ')) : L('Test rossi per «{0}».', t.title);
   // i test partiti da soli avvisano come notifica (tipo «test rossi», una volta per codice provato); quelli chiesti da te
   // rispondono sempre
+  const looped = partial ? null : await autoFixTests(p, t, results, onRed, B_OUT, B_FIX);
+  if (looped === 'fix' || looped === 'stop') return false;
+  if (looped === 'green') quiet = true; // «verdi dopo N giri» già detto: un secondo avviso lo coprirebbe
   if (bad.length && auto) notify('testsRed', `tests|${t.id}|${results.map(x => x.tree || '').join(',')}`, 'warn', redMsg, [B_OUT, B_FIX], onRed);
   else if (bad.length) vscode.window.showWarningMessage(redMsg, B_OUT, B_FIX).then(onRed);
   else if (!quiet) post({ type: 'toast', text: L('Test verdi') });
@@ -3828,7 +3885,7 @@ function activate(context) {
       }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => refresh({ simulate: true })),
-    ...(vscode.workspace.onDidChangeConfiguration ? [vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('maatStudio.language')) { I.setLang(uiLang()); refresh(); } else if (e.affectsConfiguration('maatStudio.panelMode')) refresh(); })] : []),
+    ...(vscode.workspace.onDidChangeConfiguration ? [vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('maatStudio.language')) { I.setLang(uiLang()); refresh(); } else if (e.affectsConfiguration('maatStudio.panelMode')) refresh(); else if (e.affectsConfiguration('maatStudio.autoFixTests') && !vscode.workspace.getConfiguration('maatStudio').get('autoFixTests', true)) { for (const pp of model.projects || []) for (const tt of pp.tasks || []) if (tt.testFix && tt.worktree) { try { S.removeMeta(path.join(tt.worktree, '.maat', 'studio', 'test-fix.json')); } catch (err) { out.appendLine(err.message); } } refresh(); } })] : []),
     { dispose: () => { if (pollTimer) pollTimer.dispose(); pollTimer = null; } },
   );
   const watcher = vscode.workspace.createFileSystemWatcher('**/.maat/**/status.json');

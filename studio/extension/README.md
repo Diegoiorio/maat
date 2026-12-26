@@ -176,6 +176,32 @@ prossima mossa utile (test da rifare, ordine di unione, due task sullo stesso fi
 | GitHub CLI (`gh`) | Facoltativa | Pull request e issue passano dall'API di GitHub, con il token di `GH_TOKEN`, del gestore delle credenziali di git o di `gh auth token` |
 | Comandi di test e di deploy | I tuoi, eseguiti dalla shell del sistema (`sh` su macOS e Linux, `cmd.exe` su Windows) | Comandi veri nei test su Linux e macOS |
 
+## Schermate
+
+Dati di esempio, tema scuro. Le stesse viste in inglese sono in `media/screenshots/en/`.
+
+**Flusso**: una riga per task, le fasi da sinistra a destra; le etichette dicono cosa sta facendo ognuna e chi aspetta.
+↻ 2 sulla prima: i test sono tornati verdi dopo due giri di correzione automatica.
+
+![La scheda Flusso con cinque task in fasi diverse](media/screenshots/it/1-flow.png)
+
+**Dettaglio della task**: riepilogo, test e simulazione dell'unione, con il pulsante per unire.
+
+![Una task fatta con i test verdi, pronta da unire](media/screenshots/it/2-task-tests.png)
+
+**Un permesso nel pannello**: quando Claude chiede di eseguire un comando, il pannello mostra il comando con **Sì,
+procedi** e **No**, senza cercarlo nel terminale.
+
+![Claude chiede il permesso per npm install: il comando e i pulsanti nel pannello](media/screenshots/it/3-permission.png)
+
+**Nuova specifica**: scrivi cosa vuoi con la guida, poi scegli domande di Claude, brainstorming o task subito.
+
+![L'editor della specifica con titolo, obiettivo, comportamento e criteri di accettazione](media/screenshots/it/4-new-spec.png)
+
+**Tutti i progetti**: l'avanzamento medio, la prossima mossa che aspetta te, cosa sta facendo ogni agente.
+
+![La vista iniziale con l'anello del progetto e la prossima mossa](media/screenshots/it/5-home.png)
+
 ## Come si usa
 
 1. Apri **Maat Studio** dalla barra delle attività, oppure premi Ctrl+Alt+M. I repository git aperti in VS Code ci sono

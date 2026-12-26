@@ -15,6 +15,10 @@ pkg = json.loads((EXT / "package.json").read_text(encoding="utf-8"))
 version = pkg["version"]
 out = ROOT / "dist" / f"{pkg['name']}-{version}.vsix"
 out.parent.mkdir(exist_ok=True)
+# the extension icon (package.json «icon»), as vsce declares it: in the metadata and as the default icon asset
+icon = pkg.get("icon")
+icon_meta = f"\n    <Icon>extension/{escape(icon)}</Icon>" if icon else ""
+icon_asset = f'\n    <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/{escape(icon)}" Addressable="true" />' if icon else ""
 
 manifest = f"""<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
@@ -32,7 +36,7 @@ manifest = f"""<?xml version="1.0" encoding="utf-8"?>
       <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="workspace" />
       <Property Id="Microsoft.VisualStudio.Code.LocalizedLanguages" Value="" />
     </Properties>
-    <License>extension/LICENSE</License>
+    <License>extension/LICENSE</License>{icon_meta}
   </Metadata>
   <Installation>
     <InstallationTarget Id="Microsoft.VisualStudio.Code" />
@@ -41,7 +45,7 @@ manifest = f"""<?xml version="1.0" encoding="utf-8"?>
   <Assets>
     <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
     <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
-    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true" />{icon_asset}
   </Assets>
 </PackageManifest>
 """
@@ -52,6 +56,7 @@ content_types = """<?xml version="1.0" encoding="utf-8"?>
   <Default Extension=".js" ContentType="application/javascript" />
   <Default Extension=".css" ContentType="text/css" />
   <Default Extension=".svg" ContentType="image/svg+xml" />
+  <Default Extension=".png" ContentType="image/png" />
   <Default Extension=".md" ContentType="text/markdown" />
   <Default Extension=".vsixmanifest" ContentType="text/xml" />
   <Default Extension="" ContentType="text/plain" />

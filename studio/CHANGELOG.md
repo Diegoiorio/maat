@@ -3,6 +3,27 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.18.11
+
+### Changed (requested by the user, outside the feature freeze)
+- **Red tests are fixed automatically, in a loop, until they are green.** When the tests of a task fail (also the
+  targeted ones), Maat Studio sends the failed tests and the end of the output to Claude in the same task, without
+  waiting for you; when the task is done again the tests run again on their own, and so on. The task card shows the
+  rounds (↻ 2) and, in its tooltip, what failed in the last one; green after some rounds, a notice says «Tests green
+  after N fix rounds». The loop stops with a warning, and the buttons to see the output or ask Claude yourself, after
+  5 rounds, or earlier when Claude did not change the code since the last round (the failure may have nothing to do
+  with the task); if the code then changes, it starts again. In native tasks the tests run again when Claude ends its
+  turn; with Maat Assurance, when the task is done again (so `maatStudio.autoTests` must be on). No round starts while
+  the task is working or waits for your answer, nor from a run of a single suite. Setting `maatStudio.autoFixTests`
+  (on by default): off, red tests only warn, as before, and the round count disappears from the cards.
+  Known limit: with two VS Code windows on the same project, the window that runs the tests may not be the one with
+  the task's terminal; then the fix is not sent and the usual warning appears.
+
+### Fixed
+- **Multiple-choice questions and plans to approve are shown in the panel even when Claude Code writes them late.**
+  The hook before each tool now also notes `AskUserQuestion` and `ExitPlanMode`, so the panel shows the question with
+  its options, or the plan with «Approve»/«Keep planning», as soon as Claude asks, instead of only in the terminal.
+
 ## 0.18.10
 
 ### Fixed

@@ -66,6 +66,32 @@ glossary, shortcuts and common problems, with search.
 - **In VS Code**: a coloured bar next to lines a task is changing, a CodeLens where two tasks touch the same code, a
   status bar item and the **Tasks** view in the sidebar, notifications when it's your turn.
 
+## Screenshots
+
+Sample data, dark theme. The same views exist in Italian (`extension/media/screenshots/it/`).
+
+**Flow**: one row per task, its phases from left to right; the badges say what each task is doing and who it is waiting
+for. ↻ 2 on the first task: its tests went green after two automatic fix rounds.
+
+![The Flow tab with five tasks in different phases](extension/media/screenshots/en/1-flow.png)
+
+**Task details**: summary, tests and the merge simulation, with the button to merge.
+
+![A finished task with green tests, ready to merge](extension/media/screenshots/en/2-task-tests.png)
+
+**A permission in the panel**: when Claude asks to run a command, the panel shows the command with **Yes, go ahead** and
+**No**, so you do not have to look for it in the terminal.
+
+![Claude asks permission to run npm install: the command and the buttons in the panel](extension/media/screenshots/en/3-permission.png)
+
+**New spec**: write what you want with the guide, then let Claude ask you the questions, brainstorm, or start the task.
+
+![The spec editor with title, goal, behaviour and acceptance criteria](extension/media/screenshots/en/4-new-spec.png)
+
+**All projects**: the average completion, the next move waiting for you, what each agent is doing right now.
+
+![The home view with the project ring and the next move](extension/media/screenshots/en/5-home.png)
+
 ## Troubleshooting
 
 | Problem | What to do |

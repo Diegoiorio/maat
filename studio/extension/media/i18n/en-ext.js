@@ -1,6 +1,15 @@
 // Traduzioni in inglese (ext): testo italiano esatto, come scritto dentro L(...) → testo inglese.
 (function (root) {
   const d = {
+    // ciclo test → correzione → test
+    "Test rossi: correzione automatica, giro {0} di {1}": "Red tests: automatic fix, round {0} of {1}",
+    "Test verdi dopo {0} giri di correzione": "Tests green after {0} fix rounds",
+    "Test rossi: Claude li corregge nella stessa task «{0}» (giro {1} di {2}). Quando ha finito i test ripartono da soli.": "Tests red: Claude is fixing them in the same task “{0}” (round {1} of {2}). When it is done the tests run again on their own.",
+    "Test ancora rossi dopo {0} giri di correzione automatica per «{1}»: guarda tu.": "Tests still red after {0} automatic fix rounds for «{1}»: please take a look.",
+    "Test ancora rossi per «{0}» e Claude non ha cambiato il codice dall'ultimo giro (forse il guasto non c'entra con la task): guarda tu.": "Tests still red for «{0}» and Claude did not change the code since the last round (maybe the failure has nothing to do with the task): please take a look.",
+    "Correzione automatica dei test fermata: {0}": "Automatic test fix stopped: {0}",
+    "troppi giri": "too many rounds",
+    "codice non cambiato": "code not changed",
     // rami: nuovo ramo, ramo di una specifica (0.18.10)
     "Nuovo ramo…": "New branch…",
     "creato da {0}": "created from {0}",

@@ -2,9 +2,10 @@
   "name": "maat-studio",
   "displayName": "Maat Studio",
   "description": "Scrivi specifiche migliori con la guida e le domande di Claude, poi segui le task di Claude Code una per worktree: fasi di Maat, percentuali, chi aspetta te, file in comune, test, ordine di unione.",
-  "version": "0.18.10",
+  "version": "0.18.11",
   "publisher": "diegoiorio",
   "license": "MIT",
+  "icon": "media/icon.png",
   "preview": true,
   "repository": {
     "type": "git",
@@ -359,6 +360,11 @@
           "type": "boolean",
           "default": true,
           "description": "%config.autoTests.description%"
+        },
+        "maatStudio.autoFixTests": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.autoFixTests.description%"
         },
         "maatStudio.targetedTests": {
           "type": "boolean",

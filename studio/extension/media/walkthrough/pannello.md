@@ -9,6 +9,8 @@ working, yellow your turn, red stopped, green ready.
 
 Every view and section has a **?**: it explains what you are looking at. **F1** opens the full Help.
 
+![The Flow tab: one row per task, its phases from left to right](../screenshots/en/1-flow.png)
+
 ---
 
 # Il pannello
@@ -21,3 +23,5 @@ toccano più task e in che ordine conviene unirle. I colori: blu Claude lavora, 
 pronta.
 
 Ogni vista e ogni sezione ha un **?**: spiega cosa stai guardando. **F1** apre la Guida completa.
+
+![La scheda Flusso: una riga per task, le fasi da sinistra a destra](../screenshots/it/1-flow.png)

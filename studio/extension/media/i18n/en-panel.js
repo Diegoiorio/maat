@@ -1,6 +1,13 @@
 // Traduzioni in inglese (panel): testo italiano esatto, come scritto dentro L(...) → testo inglese.
 (function (root) {
   const d = {
+    // ciclo test → correzione → test
+    "Correzione automatica dei test": "Automatic test fix",
+    "Verdi dopo {0} giri fra correzione e test.": "Green after {0} rounds of fixing and testing.",
+    "Correzione automatica fermata": "Automatic fix stopped",
+    "Ancora rossi dopo {0} giri: guarda tu.": "Still red after {0} rounds: please take a look.",
+    "Claude non ha cambiato il codice dall'ultimo giro: guarda tu.": "Claude did not change the code since the last round: please take a look.",
+    "Giro {0}: Claude corregge i test rossi, poi ripartono da soli.": "Round {0}: Claude is fixing the red tests, then they run again by themselves.",
     // rami: ramo principale e ramo di una specifica (0.18.10)
     "Le task nuove partono da qui e qui si uniscono. Clic per cambiarlo.": "New tasks start from here and merge back here. Click to change it.",
     "Parte da": "Starts from",

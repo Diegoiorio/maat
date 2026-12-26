@@ -117,4 +117,26 @@ function fromTests({ taskTitle = null, together = null, suite = null, command = 
 // della correzione parte da lì, e l'agente lo deve sapere.
 function withOrigin(fix, text) { return text ? { ...fix, context: `${text}\n${fix.context}` } : fix; }
 
-module.exports = { withOrigin, fromSelection, fromDiagnostics, fromTests, request, usefulTail, failedTestNames, MAX, CODE_MAX, DIAG_MAX };
+// Il ciclo test → correzione → test (TEST_FIX_MAX giri al più): dopo una corsa dei test, che cosa fare.
+// state: { n, tree, ok, names, at } salvato in .maat/studio/test-fix.json (o null); run: { ok, tree, names }.
+// → { action: 'fix' | 'stopSame' | 'stopMax' | 'green' | 'none', state }
+// - verdi: il ciclo è chiuso, il numero di giri resta (lo si mostra: «verdi dopo N giri»);
+// - rossi su un codice nuovo: un altro giro; rossi sullo stesso codice dell'ultimo giro (Claude non ha cambiato niente,
+//   per esempio perché il guasto non c'entra con la task): ci si ferma, rimandare gli stessi errori sarebbe un giro a vuoto;
+// - TEST_FIX_MAX giri senza verdi: ci si ferma e lo si dice.
+const TEST_FIX_MAX = 5;
+function nextTestFix(state, run, { max = TEST_FIX_MAX, now = Date.now() } = {}) {
+  let st = state && typeof state === 'object' && !state.ok ? state : { n: 0, tree: null };
+  // fermato, poi il codice è cambiato (l'hai toccato tu, o Claude dopo «Chiedi a Claude»): si riparte da capo
+  if (st.stopped && run.tree && st.tree !== run.tree) st = { n: 0, tree: null };
+  const n = Number(st.n) || 0;
+  if (run.ok) return { action: n ? 'green' : 'none', state: n ? { n, tree: run.tree || null, ok: true, names: [], at: now } : null };
+  const names = Array.isArray(run.names) ? run.names.slice(0, 8) : [];
+  // fermo: lo stato ricorda il codice su cui si è fermato, così rifare i test sullo stesso codice non riparte, e il motivo resta
+  if (st.stopped) return { action: st.stopped === 'max' ? 'stopMax' : 'stopSame', state: { ...st, names, at: now } };
+  if (n && run.tree && st.tree === run.tree) return { action: 'stopSame', state: { ...st, names, stopped: 'same', at: now } };
+  if (n >= max) return { action: 'stopMax', state: { ...st, tree: run.tree || st.tree || null, names, stopped: 'max', at: now } };
+  return { action: 'fix', state: { n: n + 1, tree: run.tree || null, ok: false, names, at: now } };
+}
+
+module.exports = { withOrigin, fromSelection, fromDiagnostics, fromTests, request, usefulTail, failedTestNames, nextTestFix, TEST_FIX_MAX, MAX, CODE_MAX, DIAG_MAX };

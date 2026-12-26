@@ -200,7 +200,17 @@
     const btn = (c.ready || 0) >= 2 ? `<button class="btn small" data-act="combineTest" ${busyT ? 'disabled' : ''}${tipAttr(L('Prova insieme'), L('Unisce le {0} task pronte, nell\'ordine qui sopra, in una cartella temporanea ed esegue lì «{1}». Trova i problemi che nascono solo dall\'unione, anche senza conflitti. Non tocca il ramo principale né le task.', c.ready, p.testCommand || L('il comando dei test')))}>${busyT ? '<span class="spin"></span> ' + L('Provo insieme…') : `⚗ ${L('Prova insieme ({0})', c.ready)}`}</button>` : '';
     return `<div class="panel" style="margin-top:14px"><h2 class="hx">${L('Insieme')}</h2><div class="small">${res}${per}</div>${btn ? `<div class="btnrow" style="margin-top:8px">${btn}</div>` : ''}</div>`;
   }
-  function lastTests(t) {
+  // il ciclo test → correzione → test: quanti giri, e che cosa è fallito nell'ultimo
+  function testFixTag(t) {
+    const f = t.testFix;
+    if (!f || !f.n) return '';
+    const names = f.names && f.names.length ? ' ' + L('Falliti: {0}.', f.names.join(', ')) : '';
+    if (f.ok) return ` <span class="tag ok"${tipAttr(L('Correzione automatica dei test'), L('Verdi dopo {0} giri fra correzione e test.', f.n))}>↻ ${f.n}</span>`;
+    if (f.stopped) return ` <span class="tag ko"${tipAttr(L('Correzione automatica fermata'), (f.stopped === 'max' ? L('Ancora rossi dopo {0} giri: guarda tu.', f.n) : byEngine(t, L('Claude non ha cambiato il codice dall\'ultimo giro: guarda tu.'))) + names)}>↻ ${f.n} ■</span>`;
+    return ` <span class="tag warn"${tipAttr(L('Correzione automatica dei test'), byEngine(t, L('Giro {0}: Claude corregge i test rossi, poi ripartono da soli.', f.n)) + names)}>↻ ${f.n}</span>`;
+  }
+  function lastTests(t) { return lastTests0(t) + testFixTag(t); }
+  function lastTests0(t) {
     const r = ('lastTest' in t ? t.lastTest : (t.testRuns || []).slice(-1)[0]);
     // più suite, non tutte eseguite su questo codice: si vede quante mancano
     const req = (t.suites || []).filter(x => x.enabled && !x.onDemand);

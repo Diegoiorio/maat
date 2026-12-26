@@ -130,7 +130,7 @@ test('notifiche per tipo: risposta, ferma, pronta; nessun doppione; il clic apre
 });
 
 test('test rossi partiti da soli: una notifica (tipo «test rossi»), spenta dall\'impostazione; quelli lanciati da te rispondono sempre', async t => {
-  const E = setup(t, { config: { autoTests: true } });
+  const E = setup(t, { config: { autoTests: true, autoFixTests: false } });
   const { f } = E;
   fs.writeFileSync(path.join(E.repo, 't.js'), "console.log('1 failed'); process.exit(1);\n");
   sh(E.repo, 'commit', '-q', '-am', 'rossi');
@@ -154,6 +154,111 @@ test('test rossi partiti da soli: una notifica (tipo «test rossi»), spenta dal
   await new Promise(r => setTimeout(r, 400));
   await f.send({ type: 'action', action: 'runTests', project: E.repo, id: B.id });
   assert.strictEqual(count(f, /^Test rossi per «Rossa due»/), 1, 'chiesti da te: rispondono sempre');
+});
+
+// Il ciclo test → correzione → test, da solo: rossi → la richiesta va a Claude nella stessa task (nessuna notifica da
+// guardare); quando la task torna fatta i test ripartono; i giri si contano sulla scheda; verdi → «dopo N giri».
+// Codice non cambiato dall'ultimo giro → si ferma con un avviso; poi, se il codice cambia, riparte da capo.
+test('test rossi: correzione automatica a giri finché tornano verdi; stop se il codice non cambia', { timeout: 180000 }, async t => {
+  const E = setup(t, { config: { autoTests: true, autoFixTests: true } });
+  const { f } = E;
+  const RED = n => `console.log('ok 1 - a'); console.log('\u2716 applica lo sconto ${n} (2ms)'); console.log('# fail 1'); process.exit(1);\n`;
+  fs.writeFileSync(path.join(E.repo, 't.js'), RED(0));
+  sh(E.repo, 'commit', '-q', '-am', 'rossi');
+  await S.saveSettings(E.repo, { testCommand: 'node t.js' });
+  await f.vscode._cmds['maatStudio.open']();
+  await f.send({ type: 'ready' });
+  await E.refresh();
+  const A = await newTask(E, 'Ciclo');
+  const state = () => { try { return JSON.parse(fs.readFileSync(path.join(A.worktree, '.maat', 'studio', 'test-fix.json'), 'utf8')); } catch { return null; } };
+  const said = () => f.terminals.flatMap(x => x.sent).filter(x => /I test di questa task sono rossi/.test(x));
+  const wait = async (ok, what) => { for (let i = 0; i < 600 && !ok(); i++) { await new Promise(r => setTimeout(r, 50)); } assert.ok(ok(), what); };
+  const done = async () => { E.status(A.worktree, { step: 'plan', state: 'running' }); await E.refresh(); E.status(A.worktree, { step: 'done', state: 'done' }); await E.refresh(); };
+  fs.writeFileSync(path.join(A.worktree, 'r.js'), '// r\n');
+  E.status(A.worktree, { step: 'done', state: 'done' }); await E.refresh();
+  // giro 1: la richiesta va da sola alla sessione della task, con i test falliti
+  await wait(() => said().length === 1, 'giro 1 chiesto a Claude');
+  assert.match(said()[0], /Falliti: applica lo sconto 0/);
+  assert.deepStrictEqual([state().n, state().ok, state().names], [1, false, ['applica lo sconto 0']]);
+  assert.ok(f.posted.some(m => m.type === 'toast' && /giro 1 di 5/.test(m.text)), 'il giro si dice');
+  assert.strictEqual(count(f, /^Test rossi per «Ciclo»/), 0, 'nessuna X rossa da guardare: corregge da solo');
+  await E.refresh();
+  assert.deepStrictEqual(last(f).projects[0].tasks.find(x => x.id === A.id).testFix, { n: 1, ok: false, stopped: null, names: ['applica lo sconto 0'] }, 'sulla scheda');
+  // Claude cambia il codice ma è ancora rosso: giro 2
+  fs.writeFileSync(path.join(A.worktree, 't.js'), RED(1));
+  await done();
+  await wait(() => said().length === 2, 'giro 2 chiesto a Claude');
+  assert.strictEqual(state().n, 2);
+  // Claude lo fa tornare verde: «verdi dopo 2 giri», e il conto resta sulla scheda
+  fs.writeFileSync(path.join(A.worktree, 't.js'), "console.log('3 passed');\n");
+  await done();
+  await wait(() => f.posted.some(m => m.type === 'toast' && /Test verdi dopo 2 giri di correzione/.test(m.text)), 'verdi dopo 2 giri');
+  assert.deepStrictEqual([state().n, state().ok], [2, true]);
+  await E.refresh();
+  assert.deepStrictEqual(last(f).projects[0].tasks.find(x => x.id === A.id).testFix, { n: 2, ok: true, stopped: null, names: [] });
+  // di nuovo rosso: si riparte dal giro 1; Claude non cambia nulla → si ferma e lo dice
+  fs.writeFileSync(path.join(A.worktree, 't.js'), RED(2));
+  await done();
+  await wait(() => said().length === 3, 'nuovo ciclo, giro 1');
+  assert.strictEqual(state().n, 1);
+  await done();
+  await wait(() => f.shown.some(s => /Claude non ha cambiato il codice dall'ultimo giro/.test(String(s))), 'fermato: codice non cambiato');
+  assert.strictEqual(said().length, 3, 'nessun altro giro');
+  assert.deepStrictEqual([state().stopped, state().n], ['same', 1]);
+  // il codice cambia (l'hai toccato tu): riparte da capo
+  fs.writeFileSync(path.join(A.worktree, 't.js'), RED(3));
+  await done();
+  await wait(() => said().length === 4, 'ripartito dopo lo stop');
+  assert.deepStrictEqual([state().n, state().stopped], [1, undefined]);
+  // spento dall'impostazione: torna l'avviso di sempre
+  f.vscode._config.autoFixTests = false;
+  fs.writeFileSync(path.join(A.worktree, 't.js'), RED(4));
+  await done();
+  await wait(() => count(f, /^Test rossi per «Ciclo»/) === 1, 'impostazione spenta: avviso');
+  assert.strictEqual(said().length, 4);
+});
+
+// Task nativa (Claude Code senza Maat Assurance): dopo la correzione la task non torna «fatta» da sola; a fine turno
+// (da «al lavoro» a «tocca a te») i test ripartono e il ciclo va avanti. Impostazione spenta: il conto si toglie.
+test('test rossi, task nativa: a fine turno i test ripartono da soli; impostazione spenta: il conto si toglie', { timeout: 180000 }, async t => {
+  const E = setup(t, { config: { autoTests: true, autoFixTests: true } });
+  const { f } = E;
+  const RED = n => `console.log('\u2716 caso ${n}'); process.exit(1);\n`;
+  fs.writeFileSync(path.join(E.repo, 't.js'), RED(0));
+  sh(E.repo, 'commit', '-q', '-am', 'rossi');
+  await S.saveSettings(E.repo, { testCommand: 'node t.js' });
+  await f.vscode._cmds['maatStudio.open']();
+  await f.send({ type: 'ready' });
+  await E.refresh();
+  const A = await newTask(E, 'Nativa');
+  const sf = path.join(A.worktree, '.maat', 'studio', 'test-fix.json');
+  const state = () => { try { return JSON.parse(fs.readFileSync(sf, 'utf8')); } catch { return null; } };
+  const said = () => f.terminals.flatMap(x => x.sent).filter(x => /I test di questa task sono rossi/.test(x));
+  const wait = async (ok, what) => { for (let i = 0; i < 600 && !ok(); i++) { await new Promise(r => setTimeout(r, 50)); } assert.ok(ok(), what); };
+  const native = s => fs.writeFileSync(path.join(A.worktree, '.maat', 'status.json'), JSON.stringify({ step: s === 'done' ? 'done' : 'code', state: s, native: true }));
+  // «Segna fatta»: i test partono, rossi → giro 1
+  native('done'); await E.refresh();
+  await wait(() => said().length === 1, 'giro 1');
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(A.worktree, '.maat', 'status.json'), 'utf8')).state, 'running', 'di nuovo al lavoro');
+  await E.refresh();
+  // Claude corregge (ancora rosso) e chiude il turno: l'aggancio nativo scrive «waiting»
+  fs.writeFileSync(path.join(A.worktree, 't.js'), RED(1));
+  native('waiting'); await E.refresh();
+  await wait(() => said().length === 2, 'fine turno: i test ripartono, giro 2');
+  assert.strictEqual(state().n, 2);
+  // di nuovo al lavoro, poi fine turno: giro 3
+  native('running'); await E.refresh();
+  fs.writeFileSync(path.join(A.worktree, 't.js'), RED(2));
+  native('waiting'); await E.refresh();
+  await wait(() => said().length === 3, 'giro 3');
+  assert.strictEqual(state().n, 3);
+  assert.strictEqual(count(f, /^Test rossi per «Nativa»/), 0, 'nessun avviso da guardare');
+  // spenta: il conto si toglie dalla scheda alla corsa successiva
+  f.vscode._config.autoFixTests = false;
+  await f.send({ type: 'action', action: 'runTests', project: E.repo, id: A.id });
+  assert.strictEqual(state(), null, 'conto tolto');
+  await E.refresh();
+  assert.strictEqual(last(f).projects[0].tasks.find(x => x.id === A.id).testFix, null);
 });
 
 test('festa: unione con i test verdi la manda al pannello; con maatStudio.celebrate spento no; giro guidato ricordato', async t => {

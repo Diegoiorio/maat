@@ -99,3 +99,16 @@ answers any other action with a toast, so a click is visible. Drive it with Chro
 tab, task details, Ctrl+K, the board's drag and drop (the MCP `drag` tool does not fire HTML5 drag events: dispatch
 `dragstart`/`dragover`/`drop` with a `DataTransfer`), keyboard only, widths 360/480/800/1280, both themes, a
 Lighthouse accessibility audit and a performance trace on `fx-30.html`.
+
+## Screenshots for the README and the walkthrough
+
+```bash
+node test-e2e/screenshots.js --work <dir> --lang en   # and --lang it; add --win-paths for a Windows browser from WSL
+```
+
+Builds a small sample project (`shop-demo`, five tasks in different phases, one waiting for a permission, one with
+green tests after two automatic fix rounds) with the real `lib/` code, and writes one page of the real panel per
+screenshot in `<dir>/<lang>/`, with `shots.json` listing them. The temporary paths are replaced by `~/code`.
+Capture them at 1440×900, dark theme, with a headless browser and a throwaway profile, for example
+`msedge --headless=new --user-data-dir=<tmp> --window-size=1440,900 --virtual-time-budget=5000 --screenshot=<png> <url>`,
+and copy the PNGs to `media/screenshots/<lang>/` (they are in the `.vsix`: the walkthrough shows them).

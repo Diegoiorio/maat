@@ -261,9 +261,11 @@ function hookInfo(wt) {
           if (s.size <= 4000000) {
             const j = JSON.parse(fs.readFileSync(f, 'utf8'));
             if (j && typeof j.tool_use_id === 'string' && typeof j.tool_name === 'string' && path.basename(f) === j.tool_use_id + '.json') {
-              const it = SS.toolItem(wt, { name: j.tool_name, input: j.tool_input && typeof j.tool_input === 'object' ? j.tool_input : {} });
-              // agent_id: lo strumento è di un agente delegato, non della sessione principale
-              rec = { at: s.mtimeMs, id: j.tool_use_id, tool: j.tool_name, verb: it.verb || '', text: it.text || '', cmd: it.cmd || '', file: it.file || '', agent: !!j.agent_id };
+              const c = { name: j.tool_name, input: j.tool_input && typeof j.tool_input === 'object' ? j.tool_input : {} };
+              const it = SS.toolItem(wt, c), ai = SS.askInfo(c, it);
+              // agent_id: lo strumento è di un agente delegato, non della sessione principale; questions/plan: le domande
+              // a scelta (AskUserQuestion) e il piano da approvare (ExitPlanMode)
+              rec = { at: s.mtimeMs, id: j.tool_use_id, tool: j.tool_name, verb: it.verb || '', text: it.text || '', cmd: it.cmd || '', file: it.file || '', agent: !!j.agent_id, ...(ai.questions ? { questions: ai.questions } : {}), ...(ai.plan !== undefined ? { plan: ai.plan || '' } : {}) };
             }
           }
         } catch { /* illeggibile */ }
@@ -448,8 +450,23 @@ function pendingAsk(t) {
   const blind = agents || p.agent || waiting.length > 1;
   return { kind: 'perm', at: h.at, message: String(h.message || ''), verb: p.verb, text: p.text, cmd: p.cmd, tool: p.tool, file: p.file, id: p.id, ...(blind ? { blind: true } : {}) };
 }
+// Domande a scelta (AskUserQuestion) e piano da approvare (ExitPlanMode) annotati dall'aggancio PreToolUse, che scatta
+// prima del dialogo: si vedono anche se Claude Code scrive la chiamata nel trascritto solo dopo la risposta. Il riquadro
+// resta finché lo strumento non ha righe nel trascritto (risposta data, anche nel terminale) o il suo file non è tolto
+// dall'aggancio di fine strumento.
+function pendingDialog(t) {
+  const L = t.live, pres = Array.isArray(t.preHook) ? t.preHook : [];
+  if (t.engine === 'codex' || !L || L.format === 'unknown' || !Array.isArray(L.began)) return null;
+  const ended = Array.isArray(L.ended) ? L.ended : [];
+  const p = pres.filter(x => (x.tool === 'AskUserQuestion' && Array.isArray(x.questions) && x.questions.length) || (x.tool === 'ExitPlanMode' && x.plan !== undefined))
+    .filter(x => !L.began.includes(x.id) && !ended.includes(x.id)).sort((a, b) => b.at - a.at)[0];
+  if (!p) return null;
+  return p.tool === 'AskUserQuestion' ? { kind: 'question', at: p.at, questions: p.questions, id: p.id } : { kind: 'plan', at: p.at, plan: p.plan || '', id: p.id };
+}
 function askOf(t, run, lastAt, now) {
   if (t.st === 'done' || !t.alive) return null;
+  const dlg = pendingDialog(t);
+  if (dlg) { const s = seen(t, dlg.at, now); return s ? { ...dlg, ...s } : null; }
   const pa = pendingAsk(t);
   if (pa !== undefined) { if (!pa) return null; const s = seen(t, pa.at, now); return s ? { ...pa, ...s } : null; }
   // Claude Code 2.1.35x scrive la chiamata nel trascritto solo dopo il permesso: mentre lo chiede non c'è uno strumento
@@ -735,6 +752,8 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       summary: typeof s.summary === 'string' ? s.summary : null,
       questions: S.questionsOf(status),
       testRuns: await S.testRuns(repo, r.id),
+      // il ciclo test → correzione → test (extension.js finishTests): giri fatti e test falliti dell'ultimo giro
+      testFix: (() => { if (!wt || r.merged) return null; const j = S.readJson(path.join(r.worktree, '.maat', 'studio', 'test-fix.json'), null); return j && typeof j === 'object' && Number(j.n) > 0 ? { n: Number(j.n), ok: !!j.ok, stopped: typeof j.stopped === 'string' ? j.stopped : null, names: Array.isArray(j.names) ? j.names.slice(0, 8).map(String) : [] } : null; })(),
       ...(() => { const h = wt && !r.merged ? hookInfo(r.worktree) : { session: null, activity: null }; return { activity: h.activity, askHook: h.ask || null, preHook: h.pre || null, askDone: h.askDone || null, sessionId: r.sessionId || (wt && !r.merged && h.session && /^[\w-]{8,80}$/.test(String(h.session.session_id || '')) ? h.session.session_id : null), live: wt && !r.merged ? safeLive(r.worktree, r.sessionId || null, h.session && h.session.transcript_path) : null }; })(),
       ...(() => { if (r.engine !== 'codex' || !wt || r.merged) return {}; const lv = codexLive(r.worktree); return { live: lv, sessionId: lv && lv.id ? lv.id : null }; })(),
       ...d,

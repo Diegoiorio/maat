@@ -174,3 +174,44 @@ test('hookInfo: pre/<id>.json dà id, strumento e comando; file malformati, nomi
   for (const n of fs.readdirSync(d)) fs.utimesSync(path.join(d, n), back, back);
   assert.deepStrictEqual(M._hookInfo(wt).pre, [], 'file di prima dell\'avvio della sessione: esclusi');
 });
+
+test('domande a scelta e piano dall\'aggancio PreToolUse: si vedono prima che il trascritto abbia la chiamata', () => {
+  const Q = { at: T0 + 1000, id: 'toolu_Q', tool: 'AskUserQuestion', verb: 'Ti chiede', text: 'Quale database?', cmd: '', file: '', agent: false,
+    questions: [{ question: 'Quale database?', header: 'DB', multi: false, options: [{ label: 'Postgres', description: '' }, { label: 'SQLite', description: '' }] }] };
+  let t = scene({ t: { preHook: [Q], askHook: null, activity: null } });
+  M._liveExtras(t);
+  assert.ok(t.ask, 'la domanda si vede');
+  assert.strictEqual(t.ask.kind, 'question');
+  assert.strictEqual(t.ask.questions[0].options[1].label, 'SQLite');
+  assert.strictEqual(M.viewOf(t), 'wait');
+  // risposta data (anche nel terminale): il trascritto ha la chiamata e il suo esito
+  t = scene({ t: { preHook: [Q], askHook: null, activity: null }, live: { began: ['toolu_F', 'toolu_Q'], ended: ['toolu_F', 'toolu_Q'] } });
+  M._liveExtras(t);
+  assert.ok(!t.ask || t.ask.kind !== 'question', 'risposta data: niente domanda');
+  // risposto dal pannello: sparisce subito
+  t = scene({ t: { preHook: [Q], askHook: null, activity: null, askDone: Date.now() - 1000 } });
+  M._liveExtras(t);
+  assert.strictEqual(t.ask, null);
+  const PL = { at: T0 + 1000, id: 'toolu_P', tool: 'ExitPlanMode', verb: '', text: '', cmd: '', file: '', agent: false, plan: '1. Tabella\n2. Test' };
+  t = scene({ t: { preHook: [PL], askHook: null, activity: null } });
+  M._liveExtras(t);
+  assert.strictEqual(t.ask.kind, 'plan');
+  assert.match(t.ask.plan, /Tabella/);
+  t = scene({ t: { preHook: [Q], askHook: null, activity: null, engine: 'codex' } });
+  M._liveExtras(t);
+  assert.ok(!t.ask || t.ask.kind !== 'question', 'Codex: non usa questi agganci');
+});
+
+test('hookInfo: AskUserQuestion e ExitPlanMode annotati danno domande e piano', () => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-pre-q-'));
+  const d = path.join(wt, '.maat', 'studio', 'pre');
+  fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, 'toolu_Q.json'), JSON.stringify({ tool_name: 'AskUserQuestion', tool_use_id: 'toolu_Q', tool_input: { questions: [{ question: 'Quale?', header: 'H', multiSelect: false, options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }] }] } }));
+  fs.writeFileSync(path.join(d, 'toolu_P.json'), JSON.stringify({ tool_name: 'ExitPlanMode', tool_use_id: 'toolu_P', tool_input: { plan: 'Il piano' } }));
+  const p = M._hookInfo(wt).pre;
+  const q = p.find(x => x.id === 'toolu_Q'), pl = p.find(x => x.id === 'toolu_P');
+  assert.strictEqual(q.questions[0].question, 'Quale?');
+  assert.strictEqual(q.questions[0].options.length, 2);
+  assert.strictEqual(pl.plan, 'Il piano');
+});
+

@@ -169,6 +169,7 @@ test('impostazioni: PreToolUse solo per gli strumenti che possono chiedere un pe
   const set = JSON.parse(fs.readFileSync(nat.settings, 'utf8'));
   const pre = set.hooks.PreToolUse[0];
   assert.ok(/(^|\|)Bash(\||$)/.test(pre.matcher) && /Write/.test(pre.matcher) && /mcp__/.test(pre.matcher));
+  assert.ok(/AskUserQuestion/.test(pre.matcher) && /ExitPlanMode/.test(pre.matcher), 'domande a scelta e piano: prima del dialogo');
   assert.ok(!/(^|\|)Read(\||$)/.test(pre.matcher), 'non per ogni lettura: costa un avvio di shell');
   assert.match(pre.hooks[0].command, / pre hook$/);
 });
