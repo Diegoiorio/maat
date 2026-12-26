@@ -78,7 +78,7 @@ function fakeVscode(repo, answers) {
       createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
       createTextEditorDecorationType: o => ({ options: o, dispose() {} }),
       registerTreeDataProvider: () => ({ dispose() {} }),
-      createTerminal: o => { startedSession(o); const t = { creationOptions: o, exitStatus: undefined, sent: [], keys: [], show() {}, sendText(x, run) { const prev = this.keys[this.keys.length - 1]; this.keys.push([x, run]); if (x !== '\r' || !prev || prev[0] === ' ') this.sent.push(x); }, /* l'Invio di sayLine (dopo un testo) non conta: sent resta l'elenco delle righe; quello del microfono (dopo lo Spazio) sì */ dispose() { this.exitStatus = { code: 0 }; closeEv.fire(this); } }; terminals.push(t); return t; },
+      createTerminal: o => { startedSession(o); const t = { creationOptions: o, exitStatus: undefined, sent: [], keys: [], shows: [], show(keep) { this.shows.push(keep === true); }, sendText(x, run) { const prev = this.keys[this.keys.length - 1]; this.keys.push([x, run]); if (x !== '\r' || !prev || prev[0] === ' ') this.sent.push(x); }, /* l'Invio di sayLine (dopo un testo) non conta: sent resta l'elenco delle righe; quello del microfono (dopo lo Spazio) sì */ dispose() { this.exitStatus = { code: 0 }; closeEv.fire(this); } }; terminals.push(t); return t; },
       createWebviewPanel: () => ({
         webview: { cspSource: 'vscode-resource:', asWebviewUri: u => u.fsPath, postMessage: m => { posted.push(m); return Promise.resolve(true); }, onDidReceiveMessage: fn => { onMsg = fn; return { dispose() {} }; }, html: '' },
         onDidDispose: () => ({ dispose() {} }), reveal() {},

@@ -3,6 +3,52 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.18.8
+
+Fixes from the audit after 0.18.7, each reproduced first with a test that fails on 0.18.7. No new features; still in
+feature freeze.
+
+### Fixed
+- **The panel no longer changes screen while you write.** Three causes, each reproduced with a test:
+  - a refresh that read the drafts just before the first save of a new specification arrived after it, without the
+    new draft: the panel took it as deleted, closed the Studio (at the next click or focus change) and stopped saving
+    what you wrote next, so the draft kept only its first lines and the list did not show it at once. The panel now
+    closes the Studio for a missing draft only if the refresh was read after that draft was saved;
+  - at the end of a long operation (a task started, a specification started with questions, a spoken story, an issue
+    turned into a specification) the panel jumped to that task or draft even with the Studio open or the cursor in a
+    field. Now it stays where you are; the new item is in the sidebar. Choices from a click on a notification or a
+    command still move the panel;
+  - the agent's terminal, opened on its own (a task that was waiting) or seconds after a click, took the keyboard:
+    what you were typing could end up in the terminal. It now opens without taking the focus; when you ask for it
+    («Terminal», then «Resume», also after choosing a Codex session) it still takes the keyboard. Answers and
+    messages sent from the panel to an open terminal (seconds later, after the restore point) show it without
+    taking the keyboard either.
+- **Restore points: the evidence is taken when the point fails, not earlier.** 0.18.7 recorded the folder's content
+  when the hook computed it and kept that value if the point then failed (for example in `update-ref`): files changed
+  in between (state B) were in no point, yet the panel's point (A) was taken as covering the turn. Now the hook
+  computes the content again at the moment of the failure (the hook is still running, so Claude has not read the
+  message) and records it only in the «failed» row, marked as such; if it cannot compute it, or more than 13 seconds
+  have passed since the hook script wrote the message (Claude Code stops the hook at 15; on a slow machine node may
+  start seconds after the script), there is no evidence and you get a warning. «Failed» rows written by
+  a 0.18.7 hook (a terminal still open with that version) are not taken as evidence. A hook stopped by Claude Code (no
+  outcome) always gets a warning, also for a panel message whose content had not changed.
+- **Restore points: an event is closed only when it is finished.** 0.18.7 wrote the «handled» mark first: if the
+  extension stopped before the warning or before the late point, the reopened window skipped the event. Now a
+  «started» mark is written when a window begins, and «handled» only after the warning and the late point (saved, or
+  failed after 5 attempts, which is now said with a warning). A started event without «handled» is taken up again when
+  VS Code reopens, within a day (other events: only within a minute, as before). A second window that sees an event
+  another live window has just started waits for it, and takes it over if that window dies or does not close it within
+  two minutes. The late point waits at most 2 s for the restore-point lock (the first attempt waited up to 60 s); it
+  can still wait behind a point this same window is saving.
+
+### Known limits
+- After a restart, or when two windows read an event at the very same moment, the same warning can appear twice: a
+  duplicate rather than a loss.
+- A process that keeps changing files exactly between the hook's failure and the moment Claude reads the message is
+  not seen.
+- An interrupted event is not taken up again if the log rotated in between (its row is in the old file), or, for «the
+  hook did not answer», if another message arrived after it; the newer message gets its own warning.
+
 ## 0.18.7
 
 Fixes from the final audit before the public beta, each reproduced first with a test that fails on 0.18.6. No new

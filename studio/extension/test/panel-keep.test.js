@@ -56,6 +56,113 @@ test('la specifica nuova, al primo salvataggio, chiede l\'aggiornamento e divent
   assert.match(src, /refresh: !st\.id/);
 });
 
+// Il pannello cambiava schermata da solo mentre si scriveva una specifica (segnalato nell'uso vero):
+// 1. un aggiornamento partito PRIMA del primo salvataggio arrivava dopo, senza la bozza nuova: il pannello la credeva
+//    eliminata e chiudeva lo Studio; quello che si scriveva dopo non veniva più salvato;
+// 2. a fine operazione (task avviata, specifica avviata con le domande, racconto a voce…) l'estensione sceglieva una
+//    vista e il pannello ci andava anche con lo Studio aperto o con il cursore in un campo;
+// 3. il terminale dell'agente, aperto da solo o secondi dopo il clic, si prendeva la tastiera.
+const MODEL = (drafts, readAt) => ({ setup: {}, projects: [{ repo: '/r', name: 'r', tasks: [{ id: 't9', st: 'run', title: 'x' }], drafts }], ...(readAt ? { readAt } : {}) });
+const send = (P, m) => P.listeners.forEach(f => f({ data: m }));
+function writing(P) {
+  P.run('render = () => {}; side = () => {};');
+  P.ctx.__m = MODEL([{ id: 'd1', st: 'draft' }], 1);
+  P.run('data = __m; selProject = "/r"; view = "studio"; selDraft = null; studio = { tmp: "t1", id: null, kind: "free", fields: { criteria: [""] }, free: "ciao" };');
+}
+
+test('un aggiornamento letto prima del primo salvataggio non chiude lo Studio', () => {
+  const P = panel(); writing(P);
+  send(P, { type: 'draftSaved', id: 'd7', tmp: 't1', at: 1000 });
+  send(P, { type: 'model', data: MODEL([{ id: 'd1', st: 'draft' }], 900) }); // letto prima del salvataggio: senza d7
+  assert.strictEqual(P.run('view'), 'studio');
+  assert.strictEqual(P.run('studio && studio.id'), 'd7');
+  assert.strictEqual(P.run('selDraft'), 'd7');
+  send(P, { type: 'model', data: MODEL([{ id: 'd1', st: 'draft' }, { id: 'd7', st: 'draft' }], 1100) });
+  assert.strictEqual(P.run('view'), 'studio');
+  // eliminata davvero: un modello letto dopo il salvataggio non la contiene più
+  send(P, { type: 'model', data: MODEL([{ id: 'd1', st: 'draft' }], 1200) });
+  assert.strictEqual(P.run('studio'), null);
+  assert.strictEqual(P.run('view'), 'specs');
+});
+
+test('una bozza riaperta (non salvata in questa sessione) che sparisce chiude lo Studio, come prima', () => {
+  const P = panel(); writing(P);
+  P.run('studio.id = "d1"; selDraft = "d1";');
+  send(P, { type: 'model', data: MODEL([], 5) });
+  assert.strictEqual(P.run('studio'), null);
+  assert.strictEqual(P.run('view'), 'specs');
+});
+
+test('a fine operazione la scelta dell\'estensione non porta via dallo Studio né dal campo in cui si scrive', () => {
+  const P = panel(); writing(P);
+  send(P, { type: 'model', data: MODEL([{ id: 'd1', st: 'draft' }], 2), select: { project: '/r', draft: 'd1', view: 'specs', soft: true } });
+  assert.strictEqual(P.run('view'), 'studio');
+  assert.ok(P.run('studio'));
+  send(P, { type: 'model', data: MODEL([{ id: 'd1', st: 'draft' }], 3), select: { project: '/r', task: 't9', view: 'flow', soft: true } });
+  assert.strictEqual(P.run('view'), 'studio');
+  // su un'altra vista, con il cursore in un campo (una risposta, una ricerca): resta dov'è
+  P.run('studio = null; view = "draft"; selDraft = "d1"; document = { activeElement: { tagName: "TEXTAREA" }, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };');
+  send(P, { type: 'model', data: MODEL([{ id: 'd1', st: 'draft' }], 4), select: { project: '/r', task: 't9', view: 'flow', soft: true } });
+  assert.strictEqual(P.run('view'), 'draft');
+  assert.strictEqual(P.run('selDraft'), 'd1');
+  // senza scrivere da nessuna parte la scelta vale: si va alla task appena avviata
+  P.run('document.activeElement = { tagName: "BUTTON" };');
+  send(P, { type: 'model', data: MODEL([{ id: 'd1', st: 'draft' }], 5), select: { project: '/r', task: 't9', view: 'flow', soft: true } });
+  assert.strictEqual(P.run('view'), 'flow');
+  assert.strictEqual(P.run('selTask'), 't9');
+  // una scelta chiesta da un gesto (notifica, comando) vale sempre, anche dallo Studio
+  writing(P);
+  send(P, { type: 'model', data: MODEL([{ id: 'd1', st: 'draft' }], 6), select: { project: '/r', view: 'merge' } });
+  assert.strictEqual(P.run('view'), 'merge');
+});
+
+test('la coda degli aggiornamenti non lascia che una scelta di fine operazione prenda il posto di quella di un gesto', () => {
+  // Studio aperto, aggiornamento in corso: il clic su «Vai alle unioni» (scelta piena) e poi una task che finisce di
+  // partire (scelta morbida) si accodano; prima restava solo la morbida, che il pannello ignora, e il clic andava perso
+  const src = fs.readFileSync(path.join(ROOT, 'extension.js'), 'utf8');
+  const fn = src.match(/function refresh\(opts = \{\}\) \{[\s\S]*?\n\}/)[0];
+  const ctx = { doRefresh: () => new Promise(() => {}), Promise };
+  vm.createContext(ctx);
+  vm.runInContext('let current = null, queued = null;\n' + fn + '\nglobalThis.refresh = refresh; globalThis.q = () => queued;', ctx);
+  ctx.refresh({});
+  ctx.refresh({ select: { project: '/r', view: 'merge' } });
+  ctx.refresh({ select: { project: '/r', task: 't9', view: 'flow', soft: true } });
+  assert.strictEqual(ctx.q().opts.select.view, 'merge');
+  // una scelta morbida dopo un'altra morbida, o piena dopo morbida: vale l'ultima, come prima
+  ctx.refresh({ select: { project: '/r', view: 'overview' } });
+  assert.strictEqual(ctx.q().opts.select.view, 'overview');
+});
+
+test('estensione: le scelte di fine operazione sono morbide, il modello dice quando è stato letto, il terminale non ruba la tastiera', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'extension.js'), 'utf8');
+  // ogni scelta che arriva dopo un'operazione lunga (task, specifica, racconto a voce, issue) è morbida
+  const selects = [...src.matchAll(/refresh\(\{[^\n]*select: \{([^\n}]*)\}/g)].map(m => m[1]);
+  const late = selects.filter(s => /task: (created|a)\.id|draft: d\.id/.test(s));
+  assert.ok(late.length >= 8, 'le scelte di fine operazione: ' + late.length);
+  for (const s of late) assert.match(s, /soft: true/, s);
+  // le scelte dai gesti (pulsanti delle notifiche) restano piene
+  for (const s of selects.filter(x => /view: '(merge|overview)'/.test(x))) assert.doesNotMatch(s, /soft/, s);
+  assert.match(src, /const readAt = Date\.now\(\);/);
+  assert.match(src, /model = \{ readAt, projects,/);
+  // l'ora del salvataggio si prende DOPO la scrittura: un modello letto dopo quell'ora contiene la bozza
+  assert.match(src, /const d = await S\.saveDraft\([^\n]*\);\s*const at = Date\.now\(\);[^\n]*\s*post\(\{ type: 'draftSaved', id: d\.id, tmp: m\.tmp, at \}\)/);
+  assert.match(src, /term\.show\(!!o\.keepFocus\)/);
+  // gli avvii dell'agente (task e specifica) tengono il fuoco dov'è, salvo quando il terminale l'hai chiesto tu
+  // («Terminale» → «Riprendi»); l'accesso, che va scritto, lo prende sempre
+  assert.match(src, /agentExe\(id\), \{ color: TC\.taskColor\(t\.id\)\.ansi, keepFocus: !focus \}/);
+  assert.match(src, /agentExe\(draftEngine\(d\)\), \{ keepFocus: !opts\.focus \}\)/);
+  assert.match(src, /again\.show\(!focus\)/);
+  assert.match(src, /launchClaude\(t, \{ resume: true, focus: true \}\)/);
+  assert.match(src, /launchDraft\(p, d, \{ resume: true, focus: true \}\)/);
+  // anche dopo la scelta della sessione di Codex (riprendi o nuova)
+  assert.match(src, /resume: s => launchClaude\(t, \{ resume: true, say, settle, focus \}\), fresh: \(\) => \{ if \(settle\) settle\(null\); return launchClaude\(t, \{ focus \}\); \}/);
+  assert.match(src, /return launchDraft\(p, d, \{ focus: later\.focus \}\); \}/);
+  // un messaggio consegnato al terminale già aperto (risposte, «Invia»), secondi dopo il clic: il terminale si vede ma
+  // la tastiera resta nel pannello
+  assert.doesNotMatch(src, /term\.show\(\); sayLine\(/);
+  assert.ok((src.match(/term\.show\(true\); sayLine\(/g) || []).length >= 2);
+});
+
 // Claude fermo mentre il pannello mostrava solo il caricamento: ora la scheda dice perché e come si esce.
 test('specifica al lavoro: messaggio non arrivato, turno finito con una domanda nel terminale, silenzio lungo', () => {
   const P = panel(); const now = Date.now();

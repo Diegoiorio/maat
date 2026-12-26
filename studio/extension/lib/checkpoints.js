@@ -85,11 +85,8 @@ async function create(wt, taskId, opts = {}) {
 }
 // Il salvataggio vero, con il lucchetto già preso.
 // keep: il numero di un punto da non togliere nella potatura (il punto a cui si sta tornando).
-// onTree: chiamata con il contenuto appena calcolato, sotto il lucchetto (l'aggancio del prompt lo registra come prova
-// dello stato prima del turno, anche se poi il punto non si salva: lib/cp-hook.js).
-async function createHeld(wt, taskId, { reason = 'manual', label = '', force = false, keep = null, onTree = null } = {}) {
+async function createHeld(wt, taskId, { reason = 'manual', label = '', force = false, keep = null } = {}) {
   const tree = await G.contentTree(wt);
-  if (onTree) { try { onTree(tree); } catch { /* solo un'annotazione */ } }
   const cps = await list(wt, taskId);
   if (!force && cps[0] && cps[0].tree === tree) return { created: false, checkpoint: cps[0] };
   const at = Date.now();

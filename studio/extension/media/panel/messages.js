@@ -29,15 +29,23 @@
       for (const dr of p.drafts || []) dr.status = note(dr.status);
     }
   }
+  // Le bozze salvate in questa sessione, con l'ora (dell'estensione) del salvataggio: un modello letto PRIMA di quell'ora
+  // può non contenerle ancora, e la loro assenza non vuol dire che siano state eliminate.
+  const savedAt = {};
+  const gone = id => !draft(id) && !(savedAt[id] && !(data && data.readAt > savedAt[id]));
+  // Il cursore in un campo del pannello: si sta scrivendo.
+  const typing = () => { const a = document.activeElement; return !!a && (/^(INPUT|TEXTAREA|SELECT)$/.test(String(a.tagName)) || a.isContentEditable === true); };
   window.addEventListener('message', e => {
     const m = e.data || {};
     if (m.type === 'model') {
       data = m.data;
       I18N.setLang(((data && data.setup) || {}).lang);
       statusInLang(data);
-      if (studio && studio.id && !draft(studio.id)) { studio = null; if (view === 'studio') view = 'specs'; }
-      if (selDraft && !draft(selDraft)) { selDraft = null; if (view === 'draft') view = 'specs'; }
-      if (m.select) {
+      if (studio && studio.id && gone(studio.id)) { studio = null; if (view === 'studio') view = 'specs'; }
+      if (selDraft && gone(selDraft)) { selDraft = null; if (view === 'draft') view = 'specs'; }
+      // una scelta che arriva a fine operazione (soft) non porta via da quello che si sta facendo: lo Studio aperto o un
+      // campo in cui si scrive; la voce nuova è comunque nella barra laterale. Le scelte dei gesti valgono sempre.
+      if (m.select && !(m.select.soft && (view === 'studio' || typing()))) {
         if (m.select.project) selProject = m.select.project;
         if (m.select.task !== undefined) selTask = m.select.task;
         if (m.select.draft !== undefined) { selDraft = m.select.draft; if (selDraft) view = 'draft'; }
@@ -48,7 +56,7 @@
       render();
     } else if (m.type === 'predict') { hits = m.hits || []; if (studio && view === 'studio') refreshStudioSide(); }
     else if (m.type === 'files') { files[m.project] = m.files; }
-    else if (m.type === 'draftSaved') { if (studio && (studio.tmp === m.tmp || studio.id === m.id)) { studio.id = m.id;
+    else if (m.type === 'draftSaved') { if (m.at) savedAt[m.id] = m.at; if (studio && (studio.tmp === m.tmp || studio.id === m.id)) { studio.id = m.id;
       // la bozza nuova, appena salvata, diventa la voce scelta nella barra laterale (prima restava evidenziato il progetto)
       if (view === 'studio' && selDraft !== m.id) { selDraft = m.id; side(); }
       persist(); } }

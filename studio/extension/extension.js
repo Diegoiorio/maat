@@ -322,7 +322,7 @@ function openTerminal(key, name, cwd, args, env = {}, exe = agentExe(), o = {}) 
     ...(o.color ? { color: new vscode.ThemeColor(o.color) } : {}), // il colore della task, come nel pannello e nell'editor
   });
   terminals.set(key, term);
-  if (!o.hide) term.show();
+  if (!o.hide) term.show(!!o.keepFocus); // keepFocus: un avvio che arriva da solo o dopo secondi non prende la tastiera
   // gli argomenti accorciati: la richiesta o il messaggio interi (che possono contenere dati incollati) non vanno nel registro
   const brief = a => { const s = String(a).replace(/\s+/g, ' '); return s.length > 60 ? `${s.slice(0, 57)}… (${s.length})` : s; };
   out.appendLine(`[${new Date().toLocaleTimeString()}] ${name}: ${path.basename(exe)} ${(Array.isArray(args) ? args : [args]).map(brief).join(' ')} in ${cwd}`);
@@ -448,7 +448,8 @@ function launchClaude(t, o = {}) {
   launching.set(t.id, p);
   return p;
 }
-async function launchClaudeNow(t, { resume = false, say = null, settle = null } = {}) {
+// focus: il terminale l'ha chiesto l'utente e prende la tastiera; gli altri avvii (da soli o secondi dopo un clic) no
+async function launchClaudeNow(t, { resume = false, say = null, settle = null, focus = false } = {}) {
   if (t.engine && READY[t.engine] === false) { engineGate(t.engine, `«${t.title}»`, t.worktree || ''); if (settle) settle(null); return null; }
   // ogni task resta con il motore con cui è nata: una sessione di Claude non si riprende con Codex, né il contrario
   const id = t.engine || (resume ? 'claude' : currentEngine());
@@ -485,7 +486,7 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null } 
     const store = t.worktree ? CX.taskStore(t.worktree) : null;
     cxId = store ? codexResumeId(t.worktree, { store }) : null;
     if (!cxId) {
-      chooseCodexSession(`«${t.title}»`, t.worktree, { store }, { resume: s => launchClaude(t, { resume: true, say, settle }), fresh: () => { if (settle) settle(null); return launchClaude(t); }, cancel: () => { if (settle) settle(null); } });
+      chooseCodexSession(`«${t.title}»`, t.worktree, { store }, { resume: s => launchClaude(t, { resume: true, say, settle, focus }), fresh: () => { if (settle) settle(null); return launchClaude(t, { focus }); }, cancel: () => { if (settle) settle(null); } });
       return null;
     }
   }
@@ -497,7 +498,7 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null } 
   // punto di ripristino del turno; non riuscito e «Annulla»: nessun turno (né terminale né ripresa)
   if (t.worktree && (await TLH.checkpointBefore(t, resume ? 'resume' : 'start', say || (resume ? '' : t.title))) === false) { unmark(); if (settle) settle(null); return null; }
   const again = alive(t.id); // aperto nel frattempo (per esempio dall'elenco dei terminali)
-  if (again) { if (turn) CP.markAgent(t.worktree, t.id, true); again.show(); if (settle) settle(null); return again; }
+  if (again) { if (turn) CP.markAgent(t.worktree, t.id, true); again.show(!focus); if (settle) settle(null); return again; }
   if (id === 'codex' && !resume && t.worktree) CX.markStart(CX.taskStore(t.worktree));
   const args = resume ? N.resumeArgs(id, say, id === 'codex' ? cxId : sid) : [...(sid ? ['--session-id', sid] : []), ...N.taskArgs(id, A.claudeArgs(t))];
   // Agganci (interfaccia pubblica di Claude Code, invece dei dettagli interni): per ogni task con Claude, all'avvio
@@ -508,7 +509,7 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null } 
   if (t.worktree && (id === 'claude' || native)) { try { nat = nativeHooks({ native }); } catch (e) { out.appendLine(L('Agganci per lo stato non scritti: {0}', e.message)); } }
   const pre = !nat ? [] : id === 'codex' ? ['-c', `notify=${JSON.stringify(nat.notify)}`] : ['--settings', nat.settings];
   let term;
-  try { term = openTerminal(t.id, `${t.mode === 'free' ? N.engine(id).short : 'Maat'} · ${t.title}${id !== currentEngine() ? ` (${N.engine(id).label})` : ''}`, t.worktree, [...pre, ...args], nat ? { MAAT_STUDIO_WT: t.worktree } : {}, agentExe(id), { color: TC.taskColor(t.id).ansi }); }
+  try { term = openTerminal(t.id, `${t.mode === 'free' ? N.engine(id).short : 'Maat'} · ${t.title}${id !== currentEngine() ? ` (${N.engine(id).label})` : ''}`, t.worktree, [...pre, ...args], nat ? { MAAT_STUDIO_WT: t.worktree } : {}, agentExe(id), { color: TC.taskColor(t.id).ansi, keepFocus: !focus }); }
   catch (e) { unmark(); throw e; } // nessun terminale: nessun turno; l'errore arriva a chi ha chiamato (anche a deliverToAgent)
   // il messaggio d'avvio (titolo, o la riga di una ripresa) parte con il terminale: il suo punto è già salvato
   if (id === 'claude' && t.worktree && (!resume || say)) TLH.noteSent({ ...t, engine: 'claude', sessionId: sid || t.sessionId }, resume ? say : A.claudeArgs(t)[0]);
@@ -759,7 +760,7 @@ function launchDraft(p, d, opts = {}) {
     const later = opts; opts = { ...opts, settle: null };
     chooseCodexSession(L('La specifica «{0}»', Q.titleOf(d) || L('bozza')), p.repo, codexDraftOpts(p, d), {
       resume: () => launchDraft(p, d, later),
-      fresh: () => { if (later.settle) later.settle(null); return launchDraft(p, d); },
+      fresh: () => { if (later.settle) later.settle(null); return launchDraft(p, d, { focus: later.focus }); },
       cancel: () => { if (later.settle) later.settle(null); },
     });
     return null;
@@ -772,7 +773,7 @@ function launchDraft(p, d, opts = {}) {
   // Solo quelli che non toccano lo stato: lo stato della bozza lo scrive la skill.
   let nat = null;
   if (draftEngine(d) === 'claude') { try { nat = nativeHooks({ native: false }); } catch (e) { out.appendLine(L('Agganci per lo stato non scritti: {0}', e.message)); } }
-  const term = openTerminal(key, L('Maat · specifica · {0}', Q.titleOf(d) || L('bozza')), p.repo, [...(nat ? ['--settings', nat.settings] : []), ...args], nat ? { MAAT_STUDIO_WT: S.draftWorkDir(p.repo, d.id) } : {}, agentExe(draftEngine(d)));
+  const term = openTerminal(key, L('Maat · specifica · {0}', Q.titleOf(d) || L('bozza')), p.repo, [...(nat ? ['--settings', nat.settings] : []), ...args], nat ? { MAAT_STUDIO_WT: S.draftWorkDir(p.repo, d.id) } : {}, agentExe(draftEngine(d)), { keepFocus: !opts.focus });
   settle(term && opts.say ? term : null);
   return term;
 }
@@ -1458,12 +1459,15 @@ function refresh(opts = {}) {
     queued = { opts: { ...opts }, p, resolve, reject };
   } else {
     queued.opts.simulate = queued.opts.simulate || opts.simulate;
-    queued.opts.select = opts.select || queued.opts.select;
+    // vale l'ultima scelta, ma una di fine operazione (soft) non prende il posto di quella di un gesto
+    const had = queued.opts.select;
+    if (opts.select && !(opts.select.soft && had && !had.soft)) queued.opts.select = opts.select;
   }
   return queued.p;
 }
 
 async function doRefresh({ simulate = false, select = null } = {}) {
+  const readAt = Date.now(); // le bozze si leggono dopo: il pannello sa se un salvataggio è già dentro questo modello
   const live = aliveSet();
   const doSim = simulate || Date.now() - lastSim > 15000;
   const projects = [];
@@ -1510,7 +1514,7 @@ async function doRefresh({ simulate = false, select = null } = {}) {
   for (const p of projects) for (const it of [...(p.tasks || []), ...(p.drafts || [])]) { const g = ghLinks.get(`${p.repo}|${it.id}`); if (g) it.gh = g; }
   const setup = setupState(projects);
   // l'avanzamento medio di tutti i progetti: lo stesso calcolo per la pagina dei progetti e la barra di stato
-  model = { projects, busy: null, claude: claudeExecutable(), setup, percent: M.projectPercent(projects.flatMap(p => p.tasks || [])), tourDone: !!ctx.globalState.get('maatStudio.tourDone', false), revealLabel: REV.revealLabel(), ...panelModeModel(), ...projectFixes(projects) };
+  model = { readAt, projects, busy: null, claude: claudeExecutable(), setup, percent: M.projectPercent(projects.flatMap(p => p.tasks || [])), tourDone: !!ctx.globalState.get('maatStudio.tourDone', false), revealLabel: REV.revealLabel(), ...panelModeModel(), ...projectFixes(projects) };
   vscode.commands.executeCommand('setContext', 'maatStudio.ready', !!setup.ready);
   post({ type: 'model', data: model, select });
   maybeWelcome(setup);
@@ -2022,7 +2026,7 @@ async function startTask(repo, opts, select = true) {
     if (await launchClaude(nt)) post({ type: 'toast', text: L('Avviata «{0}»', created.title) });
     else post({ type: 'toast', text: L('«{0}» è creata ma l\'agente non è partito: avvialo con «Riprendi» quando vuoi.', created.title), ms: 8000 });
   } else post({ type: 'toast', text: L('«{0}» parte quando l\'altra task è unita', created.title) });
-  if (select) await refresh({ select: { project: repo, task: created.id, view: 'flow' } });
+  if (select) await refresh({ select: { project: repo, task: created.id, view: 'flow', soft: true } });
   return created;
 }
 
@@ -2053,7 +2057,7 @@ async function startAttempts(repo, opts, select) {
     if (ok < 2) post({ type: 'toast', text: ok ? L('Due tentativi di «{0}» creati, uno solo è partito: avvia l\'altro con «Riprendi».', a.title) : L('Due tentativi di «{0}» creati, nessuno è partito: avviali con «Riprendi».', a.title), ms: 8000 });
     else post({ type: 'toast', text: a.engine && b.engine && a.engine !== b.engine ? L('Avviati due tentativi di «{0}»: {1} contro {2}. Alla fine li confronti fianco a fianco.', a.title, engLabel(a.engine), engLabel(b.engine)) : L('Avviati due tentativi di «{0}». Alla fine li confronti fianco a fianco.', a.title), ms: 7000 });
   } else post({ type: 'toast', text: L('I due tentativi di «{0}» partono quando l\'altra task è unita', a.title) });
-  if (select) await refresh({ select: { project: repo, task: a.id, view: 'flow' } });
+  if (select) await refresh({ select: { project: repo, task: a.id, view: 'flow', soft: true } });
   return a;
 }
 
@@ -2107,7 +2111,8 @@ async function onMessage(m) {
     // Si fonde con quella salvata: il pannello non conosce i campi della sessione (sessionId, taskId…).
     const prevD = m.draft && m.draft.id ? await S.getDraft(p.repo, m.draft.id) : null;
     const d = await S.saveDraft(p.repo, { ...(prevD || {}), ...m.draft });
-    post({ type: 'draftSaved', id: d.id, tmp: m.tmp });
+    const at = Date.now(); // dopo la scrittura: un modello letto dopo quest'ora contiene la bozza
+    post({ type: 'draftSaved', id: d.id, tmp: m.tmp, at });
     if (m.refresh) await refresh();
     return;
   }
@@ -2171,7 +2176,7 @@ async function doAction(m) {
     }
     case 'draftToTask': if (!await maatGate(m.project, a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode())) return; return draftToTask(m.project, a);
     case 'draftResume': { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: !alive('d:' + d.id) }); return refresh(); }
-    case 'draftTerminal': { const t = alive('d:' + a.id); if (t) t.show(); else { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: true }); } return; }
+    case 'draftTerminal': { const t = alive('d:' + a.id); if (t) t.show(); else { const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id); if (d) launchDraft(p, d, { resume: true, focus: true }); } return; }
     // Claude è fermo (pannello: draftStuck in specs.js): l'Invio che mancava, o una risposta a quello che ha scritto nel terminale
     case 'draftAskAnswer': {
       // come askAnswer, per la sessione di una bozza: gli stessi tasti, solo se la richiesta è ancora quella che vedevi
@@ -2281,7 +2286,7 @@ async function doAction(m) {
       if (term) term.show();
       else {
         const go = await vscode.window.showInformationMessage(byEng(t, L('Il terminale di «{0}» è chiuso. Riaprire Claude e continuare la conversazione di prima?', t.title)), L('Riprendi'));
-        if (go) { await launchClaude(t, { resume: true }); await refresh(); }
+        if (go) { await launchClaude(t, { resume: true, focus: true }); await refresh(); }
       }
       return;
     }
@@ -2374,7 +2379,7 @@ async function doAction(m) {
       const created = await busy(L('Preparo un\'altra proposta…'), () => A.createAlternative(p.repo, t.id, { engine }));
       if (await launchClaude(findTask(p.repo, created.id).t || { ...created })) post({ type: 'toast', text: L('Avviata «{0}»: lavora in parallelo, poi le confronti', created.title) });
       else post({ type: 'toast', text: L('«{0}» è creata ma l\'agente non è partito: avvialo con «Riprendi» quando vuoi.', created.title), ms: 8000 });
-      return refresh({ select: { project: p.repo, task: created.id, view: 'flow' } });
+      return refresh({ select: { project: p.repo, task: created.id, view: 'flow', soft: true } });
     }
     case 'keepAlt': return keepAlt(p, t);
     case 'cmpBoth': return compareBoth(p, t, m.arg);
@@ -2482,7 +2487,7 @@ async function specStart(repo, a) {
     if (!created) return refresh(); // annullata (ramo di partenza)
     await S.saveDraft(p.repo, { ...d, taskId: created.id });
     await S.logEvent(p.repo, { type: 'spec', draft: d.id, task: created.id, title: created.title, ...LE('Specifica scritta da te: task avviata') });
-    return refresh({ select: { project: p.repo, task: created.id, view: 'flow' } });
+    return refresh({ select: { project: p.repo, task: created.id, view: 'flow', soft: true } });
   }
   const mode = a.how === 'brainstorm' ? 'brainstorm' : 'questions';
   await M.ensureExcluded(p.repo);
@@ -2498,11 +2503,11 @@ async function specStart(repo, a) {
   launchDraft(p, d);
   if (a.voice) {
     await S.logEvent(p.repo, { type: 'spec', draft: d.id, title: Q.titleOf(d), ...LE('Racconto a voce avviato') });
-    await refresh({ select: { project: p.repo, draft: d.id, view: 'draft' } });
+    await refresh({ select: { project: p.repo, draft: d.id, view: 'draft', soft: true } });
     return voice(p.repo, { kind: 'draft', id: d.id });
   }
   post({ type: 'toast', text: mode === 'brainstorm' ? L('Brainstorming avviato: le idee arrivano qui') : byEng(d, L('Claude legge e prepara le domande')) });
-  return refresh({ select: { project: p.repo, draft: d.id, view: 'specs' } });
+  return refresh({ select: { project: p.repo, draft: d.id, view: 'specs', soft: true } });
 }
 
 async function draftToTask(repo, a) {
@@ -2525,7 +2530,7 @@ async function draftToTask(repo, a) {
   await S.saveDraft(p.repo, { ...(await S.getDraft(p.repo, d.id)), taskId: created.id });
   const t = alive('d:' + d.id); if (t) { t.dispose(); terminals.delete('d:' + d.id); }
   await S.logEvent(p.repo, { type: 'spec', draft: d.id, task: created.id, title: created.title, ...LE('La specifica è diventata una task') });
-  return refresh({ select: { project: p.repo, task: created.id, view: 'flow' } });
+  return refresh({ select: { project: p.repo, task: created.id, view: 'flow', soft: true } });
 }
 
 async function draftDelete(repo, id) {
@@ -2569,7 +2574,7 @@ async function sendAnswers(repo, a) {
   let sent;
   if (a.target === 'draft') {
     const term = alive(key);
-    if (term) { term.show(); sayLine(term, line); sent = true; watchDelivery(key, p.repo, draftTitle(item), draftEngine(item)); }
+    if (term) { term.show(true); sayLine(term, line); sent = true; watchDelivery(key, p.repo, draftTitle(item), draftEngine(item)); }
     // Sessione chiusa (VS Code riaperto, terminale chiuso): Claude riparte con la riga e legge le risposte.
     else sent = !!(await new Promise(res => launchDraft(p, item, { resume: true, say: line, settle: res })));
   } else sent = !!(await deliverToAgent(item, line, { answers: true }));
@@ -2670,7 +2675,7 @@ async function issueToTask(repo) {
     // Come una bozza scritta a mano, non ancora data a Claude: porta con sé l'Issue, che passa alla task.
     const d = await S.saveDraft(p.repo, { kind: 'free', fields: { title }, free: GI.issueRequest(i), issue });
     await S.logEvent(p.repo, { type: 'spec', draft: d.id, title, ...LE('Bozza dalla Issue #{0}', i.number) });
-    return refresh({ select: { project: p.repo, draft: d.id } });
+    return refresh({ select: { project: p.repo, draft: d.id, soft: true } });
   }
   const mode = taskMode();
   if (!await maatGate(p.repo, mode)) return;
@@ -3354,7 +3359,8 @@ function deliverToAgent(t, line, { answers = false } = {}) {
         if ((await TLH.checkpointBefore(t, 'say', line)) === false) { end(null); return; } // il punto del turno, prima dell'invio; «Annulla»: non parte
         const term = alive(t.id);
         if (!term) { end(null); return; } // chiuso nel frattempo
-        term.show(); sayLine(term, line); TLH.noteSent(t, line); watchDelivery(t.id, t.worktree, t.title, t.engine || currentEngine()); end('terminal');
+        // si vede, ma la tastiera resta dov'è (l'invio arriva secondi dopo il clic, dopo il punto di ripristino)
+        term.show(true); sayLine(term, line); TLH.noteSent(t, line); watchDelivery(t.id, t.worktree, t.title, t.engine || currentEngine()); end('terminal');
         return;
       }
       if ((t.engine || 'claude') === 'claude' && claudeSessionGone(t)) {

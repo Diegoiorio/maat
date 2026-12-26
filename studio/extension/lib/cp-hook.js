@@ -7,7 +7,7 @@
 // L'esito va in .maat/studio/cp-hook.json (l'ultimo) e, una riga per evento, in .maat/studio/cp-hook.jsonl, che si
 // allunga soltanto: due messaggi fra due controlli del pannello non si coprono a vicenda. Ogni esecuzione ha un id:
 // { id, prompt (mtime di prompt.json), label, state: trying | created | same | failed, at, n?, error?, tree? } (tree: il
-// contenuto visto prima del turno, in una seconda riga «trying» e negli esiti). Nello stesso
+// contenuto della cartella al momento del fallimento, solo nella riga «failed»). Nello stesso
 // registro il pannello scrive { said } quando consegna lui un messaggio al terminale e { handled: id } quando ha già
 // avvisato di un punto mancante (lib/timeline-host.js). «trying» si scrive prima di cominciare: se Claude Code ferma l'aggancio allo scadere dei 15 s, resta
 // quello, e il pannello sa che il turno non ha un punto di prima (lib/timeline-host.js) invece di crederlo salvato.
@@ -50,26 +50,30 @@ async function main() {
   const pf = path.join(wt, '.maat', 'studio', 'prompt.json');
   let label = '', prompt = 0, sid = '';
   try { prompt = fs.statSync(pf).mtimeMs; const j = JSON.parse(fs.readFileSync(pf, 'utf8')); label = String(j.prompt || ''); sid = sessionOf(j.session_id); } catch { /* senza etichetta */ }
-  const run = crypto.randomBytes(6).toString('hex');
+  // il tempo si conta da quando lo script ha scritto prompt.json (subito prima di avviare node, che può partire secondi dopo)
+  const run = crypto.randomBytes(6).toString('hex'), t0 = Math.min(Date.now(), prompt || Date.now());
   const short = label.replace(/\s+/g, ' ').trim().slice(0, 120);
   // h e sid: quale messaggio è arrivato, e a quale sessione (lib/timeline-host.js, cover)
   record(wt, { id: run, prompt, label: short, state: 'trying', h: promptHash(label), ...(sid ? { sid } : {}) });
   // l'aggancio ha 15 secondi: un ritorno a un punto in un'altra finestra si aspetta al più 10
   if (!process.env.MAAT_STUDIO_CP_LOCK_MS) process.env.MAAT_STUDIO_CP_LOCK_MS = '10000';
-  // Il contenuto della cartella mentre l'aggancio è ancora in corso, quindi prima che Claude legga il messaggio (Claude
-  // Code aspetta l'aggancio): è la sola prova dello stato prima del turno. Va nel registro (anche se poi il punto non si
-  // salva o l'aggancio viene fermato) e il pannello lo confronta con il punto che ha salvato lui (lib/timeline-host.js):
-  // uguali, il turno è protetto. Uno stato visto dopo non prova niente (A → B → A). Si calcola sotto il lucchetto dei
-  // punti, lo stesso del punto (nessun calcolo in più); se il lucchetto non arriva, al momento del fallimento: mai prima
-  // dell'attesa, perché quello che cambia mentre si aspetta (un ritorno a un punto, un salvataggio) è nello stato di prima.
-  let tree = '';
-  const onTree = x => { tree = x; record(wt, { id: run, prompt, state: 'trying', tree: x }); };
   try {
-    const r = await require('./checkpoints').create(wt, id, { reason: 'prompt', label: label.replace(/\s+/g, ' ').trim(), onTree });
-    record(wt, { id: run, prompt, state: r.created ? 'created' : 'same', n: r.checkpoint && r.checkpoint.n, ...(tree ? { tree } : {}) });
+    const r = await require('./checkpoints').create(wt, id, { reason: 'prompt', label: label.replace(/\s+/g, ' ').trim() });
+    record(wt, { id: run, prompt, state: r.created ? 'created' : 'same', n: r.checkpoint && r.checkpoint.n });
   } catch (e) {
-    if (!tree) { try { tree = await require('./git').contentTree(wt); } catch { /* senza prova: il pannello avvisa */ } }
-    record(wt, { id: run, prompt, state: 'failed', error: String((e && e.message) || e).slice(0, 300), ...(tree ? { tree } : {}) });
+    // Il punto non c'è. La sola prova dello stato prima del turno è il contenuto della cartella ADESSO, al fallimento:
+    // l'aggancio è ancora in corso e Claude non ha letto il messaggio (Claude Code aspetta l'aggancio). Il pannello lo
+    // confronta con il punto che ha salvato lui (lib/timeline-host.js): uguali, il turno è protetto. Si ricalcola sempre:
+    // un contenuto preso prima (in attesa del lucchetto, prima di update-ref) non sa cosa è cambiato dopo (0.18.7); se
+    // non si riesce, niente prova e il pannello avvisa. Solo entro PROOF_MS dall'inizio: Claude Code ferma l'aggancio a
+    // 15 s, e un processo rimasto vivo oltre scriverebbe uno stato visto a turno già cominciato. proof: 'fail' dice che
+    // il contenuto è stato preso al fallimento (le righe «failed» di 0.18.7, di un terminale ancora aperto con quella
+    // versione, avevano un contenuto preso prima: il pannello non le accetta come prova).
+    let tree = '';
+    const PROOF_MS = Number(process.env.MAAT_STUDIO_CP_PROOF_MS || 13000);
+    if (Date.now() - t0 < PROOF_MS) { try { tree = await require('./git').contentTree(wt); } catch { /* senza prova: il pannello avvisa */ } }
+    if (Date.now() - t0 >= PROOF_MS) tree = '';
+    record(wt, { id: run, prompt, state: 'failed', error: String((e && e.message) || e).slice(0, 300), ...(tree ? { tree, proof: 'fail' } : {}) });
     throw e;
   }
 }

@@ -186,11 +186,16 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     S.writeJson(path.join(wt, '.maat', 'status.json'), { step: 'plan', state: 'waiting', questions: [{ id: 'q1', text: 'Tabella nuova o colonna?', options: ['Tabella', 'Colonna'] }] });
     await refresh();
     assert.strictEqual(last(f).projects[0].tasks[0].st, 'you');
-    await f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'task', id: t.id, answers: { q1: { choice: ['Tabella'] } } } });
+    // con il terminale aperto la consegna finisce (risolve): un invio che resta appeso lascia il pannello «in corso»
+    const within = (pr, what) => Promise.race([pr, new Promise((_, no) => setTimeout(() => no(new Error(what + ': la consegna al terminale aperto non è finita')), 15000).unref())]);
+    await within(f.send({ type: 'action', action: 'answers', project: repo, arg: { target: 'task', id: t.id, answers: { q1: { choice: ['Tabella'] } } } }), 'risposte');
     assert.match(fs.readFileSync(path.join(wt, '.maat', 'studio', 'answers.md'), 'utf8'), /Scelta: Tabella/);
     assert.match(tt.sent.pop(), /^Ho risposto nel pannello di Maat Studio: leggi \.maat\/studio\/answers-[\w-]+\.md e continua\.$/);
-    await f.send({ type: 'action', action: 'say', project: repo, id: t.id, arg: { text: 'riga uno\nriga due' } });
+    // e il terminale si vede senza prendere la tastiera
+    const shown = tt.shows.length;
+    await within(f.send({ type: 'action', action: 'say', project: repo, id: t.id, arg: { text: 'riga uno\nriga due' } }), 'messaggio');
     assert.strictEqual(tt.sent.pop(), 'riga uno riga due', 'un a capo invierebbe il messaggio a metà');
+    assert.ok(tt.shows.length > shown && tt.shows.slice(shown).every(Boolean), 'il terminale si mostra senza la tastiera: ' + JSON.stringify(tt.shows));
     // un clic su un'opzione rimette subito la task al lavoro
     S.writeJson(path.join(wt, '.maat', 'status.json'), { step: 'plan', state: 'waiting', note: 'Approvi il piano?', todo: [{ text: 'tabella', done: false }] });
     await refresh();

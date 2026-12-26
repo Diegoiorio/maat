@@ -64,7 +64,11 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
   // pannello non è più lo stato prima di questo turno (prima 120 s).
   const SAY_HOOK_MS = HOOK_WAIT_MS;
   const LOCK_WAIT_MS = 1000; // il lucchetto del registro: lo si tiene per millisecondi, oltre è guasto o un'altra finestra ferma
-  const RETRY_MAX = 5;       // ritentativi del segno nel registro e del punto tardivo, uno per giro
+  const RETRY_MAX = 5;       // tentativi del punto tardivo e ritentativi del segno nel registro, uno per giro
+  const LATE_LOCK_MS = 2000; // il punto tardivo aspetta il lucchetto dei punti al più così (fino a 0.18.7 il primo 60 s)
+  const INCOMPLETE_MAX_MS = 24 * 3600 * 1000; // un evento interrotto si riprende alla riapertura entro un giorno
+  const OTHER_MAX_MS = 120000; // un'altra finestra che gestisce un evento: la si aspetta al più così
+  const ME = require('crypto').randomBytes(6).toString('hex'); // questa finestra, nei segni { started }
   const keep = (set, k) => { set.delete(k); set.add(k); };
   const logs = new Map(); // task → { off, said, pending, hooked, handled, prompt }
   const lastTree = new Map(); // task → contenuto del punto del pannello appena salvato, per l'invio che segue (noteSent)
@@ -96,7 +100,7 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
     st.said = st.said.filter(s => s.at > at).concat(before.slice(i < 0 ? before.length : i + 1));
     return tree;
   }
-  const proven = e => !!(e.covered && e.tree && e.tree === e.covered);
+  const proven = (covered, tree) => !!(covered && tree && tree === covered);
   // Righe intere da off; whole: anche l'ultima senza a capo (il file .old non cresce più).
   function readFrom(f, off, size, whole = false) {
     const fd = fs.openSync(f, 'r');
@@ -131,53 +135,79 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
     return out;
   }
   const size0 = st => st.off > 0;
-  // Il segno { handled } nel registro, sotto lucchetto: false se un'altra finestra l'ha già scritto (il segno può essere
-  // anche nel registro ruotato), true se l'ha scritto questa; un errore (lucchetto occupato, disco) si rilancia.
-  function markHandled(t, key, waitMs) {
+  // Due segni nel registro, sotto lucchetto (il lucchetto che ruota il registro: lib/cp-hook.js). { started } quando una
+  // finestra comincia a gestire l'evento, { handled } solo quando ha finito: avviso dato e punto tardivo salvato, o detto
+  // che non si salva. Fino a 0.18.7 { handled } si scriveva per primo: un'estensione interrotta prima dell'avviso o del
+  // punto tardivo lasciava l'evento chiuso e perso. Ora un evento con { started } e senza { handled } è incompleto: alla
+  // riapertura si riprende (promptCheckpoints, incomplete), anche dopo il minuto in cui si riavvisano solo le cose
+  // fresche. Il segno può essere anche nel registro ruotato.
+  const seenIn = (t, mark, key) => { const f = CPH.logFile(t.worktree); const has = g => { try { S.guardMeta(g); return fs.readFileSync(g, 'utf8').includes(`"${mark}":${JSON.stringify(key)}`); } catch { return false; } }; return has(f) || has(`${f}.old`); };
+  // false se l'evento è già chiuso (da un'altra finestra, o da questa prima di un riavvio); un errore si rilancia
+  function mark(t, key, kind, waitMs) {
     const f = CPH.logFile(t.worktree);
     return S.withFileLock(`${f}.lock`, () => {
-      const seen = g => { try { S.guardMeta(g); return fs.readFileSync(g, 'utf8').includes(`"handled":${JSON.stringify(key)}`); } catch { return false; } };
-      if (seen(f) || seen(`${f}.old`)) return false;
-      CPH.append(t.worktree, { handled: key, at: Date.now(), pid: process.pid }, { rotate: false }); // il lucchetto è già nostro
+      if (seenIn(t, 'handled', key)) return false;
+      CPH.append(t.worktree, { [kind]: key, at: Date.now(), pid: process.pid, w: ME }, { rotate: false }); // il lucchetto è già nostro
       return true;
     }, { waitMs });
   }
-  // Un turno senza punto di prima: avviso, cronologia, punto «late». Le fasi sono distinte: ricevuto (la riga letta),
-  // segnato (handled in memoria: questa finestra non lo ripete), scritto nel registro (le altre finestre non lo
-  // ripetono), avvisato, punto tardivo. Fino a 0.18.6 un lucchetto occupato o un registro non scrivibile facevano
-  // perdere l'evento: segnato in memoria, mai avvisato, mai riprovato. Ora l'avviso parte comunque (meglio un doppione
-  // in un'altra finestra che un fallimento taciuto) e il segno nel registro e il punto tardivo si riprovano ai giri dopo,
-  // al più RETRY_MAX volte. L'attesa del lucchetto è breve (sincrona: non si tiene fermo VS Code per secondi).
-  async function report(p, t, st, key, why, label) {
+  // Un'altra finestra viva ha appena cominciato a gestire l'evento ({ started } suo da meno di OTHER_MAX_MS, processo
+  // vivo): questa aspetta invece di avvisare di nuovo, e lo riprende lei se quella non lo chiude (processo morto o tempo
+  // scaduto). Fino a 0.18.7 il segno unico evitava il doppione; con { started } senza questo controllo due finestre
+  // avvisavano quasi sempre tutte e due.
+  const pidAlive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); } };
+  function busyElsewhere(t, key) {
+    const f = CPH.logFile(t.worktree), now = Date.now(), tag = `"started":${JSON.stringify(key)}`;
+    let rows = []; try { S.guardMeta(f); rows = fs.readFileSync(f, 'utf8').split('\n').filter(l => l.includes(tag)); } catch { return false; }
+    return rows.some(l => { try { const r = JSON.parse(l); return r.w !== ME && now - (Number(r.at) || 0) < OTHER_MAX_MS && Number.isInteger(r.pid) && pidAlive(r.pid); } catch { return false; } });
+  }
+  // Un turno senza punto di prima: avviso, cronologia, punto «late». Le fasi: ricevuto (la riga letta), in elaborazione
+  // (handled in memoria: questa finestra non lo ripete; { started } nel registro), avvisato, punto tardivo salvato o
+  // fallito dopo RETRY_MAX tentativi (detto con un avviso), chiuso ({ handled }). Un lucchetto occupato o un registro non
+  // scrivibile non fermano l'avviso: meglio un doppione in un'altra finestra che un fallimento taciuto. Ogni attesa di
+  // lucchetto è breve (quello del registro è sincrono: al più LOCK_WAIT_MS per evento).
+  async function report(p, t, st, key, why, label, { takeover = false } = {}) {
     st.handled.add(key);
-    let mine = true;
-    try { mine = markHandled(t, key, LOCK_WAIT_MS); } catch (e) {
+    if (!takeover && busyElsewhere(t, key)) { st.waiting.set(key, { why, label, since: Date.now() }); return; }
+    let fresh = true;
+    try { fresh = mark(t, key, 'started', LOCK_WAIT_MS); } catch (e) {
       out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}. Avviso lo stesso e riprovo a segnarlo.', t.title, e.message));
-      st.unsaved.set(key, 0);
     }
-    if (!mine) return;
+    if (!fresh) return;
     out.appendLine(L('Nessun punto di ripristino prima del messaggio a «{0}»: {1}', t.title, why));
     await S.logEvent(p.repo, { type: 'checkpoint', task: t.id, title: t.title, ...LE('Nessun punto prima del messaggio: {0}. Ne salvo uno ora, già dopo l\'inizio del turno.', why) }).catch(() => {});
     post({ type: 'toast', text: L('«{0}»: il punto di ripristino prima del tuo messaggio non si è salvato ({1}). Quello di adesso può contenere già modifiche dell\'agente.', t.title, why), ms: 9000 });
-    await late(t, st, key, label, 0);
+    await late(p, t, st, key, label, 0);
   }
-  // i ritentativi aspettano il lucchetto dei punti poco (LOCK_WAIT_MS, non 60 s): girano dentro l'aggiornamento del pannello
-  async function late(t, st, key, label, tries) {
-    const r = await checkpointBefore(t, 'late', label, { ask: false, ...(tries ? { lockMs: LOCK_WAIT_MS } : {}) });
+  // Il punto tardivo, con un'attesa breve del lucchetto dei punti: gira dentro l'aggiornamento del pannello. Riuscito o
+  // fallito per l'ultima volta, l'evento si chiude; fallito prima, si riprova al giro dopo.
+  async function late(p, t, st, key, label, tries) {
+    const r = await checkpointBefore(t, 'late', label, { ask: false, lockMs: LATE_LOCK_MS });
     if (r && r.outcome === 'failed') {
-      if (tries + 1 < RETRY_MAX) st.lates.set(key, { label, tries: tries + 1 });
-      else { st.lates.delete(key); out.appendLine(L('Punto di ripristino tardivo non salvato per «{0}» dopo {1} tentativi.', t.title, RETRY_MAX)); }
+      if (tries + 1 < RETRY_MAX) { st.lates.set(key, { label, tries: tries + 1 }); return; }
+      st.lates.delete(key);
+      out.appendLine(L('Punto di ripristino tardivo non salvato per «{0}» dopo {1} tentativi.', t.title, RETRY_MAX));
+      await S.logEvent(p.repo, { type: 'checkpoint', task: t.id, title: t.title, ...LE('Punto di ripristino tardivo non salvato per «{0}» dopo {1} tentativi.', t.title, RETRY_MAX) }).catch(() => {});
+      post({ type: 'toast', text: L('Punto di ripristino tardivo non salvato per «{0}» dopo {1} tentativi.', t.title, RETRY_MAX), ms: 9000 });
     } else st.lates.delete(key);
+    finish(t, st, key, 0);
+  }
+  function finish(t, st, key, n) {
+    try { mark(t, key, 'handled', n ? 0 : LOCK_WAIT_MS); st.unsaved.delete(key); } catch (e) {
+      if (n + 1 <= RETRY_MAX) st.unsaved.set(key, n + 1); else st.unsaved.delete(key);
+      if (!n || n + 1 > RETRY_MAX) out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); // il primo errore e la resa
+    }
   }
   // I ritentativi in sospeso, a ogni giro: il segno nel registro e il punto tardivo.
-  async function retries(t, st) {
-    for (const [key, n] of [...st.unsaved]) {
-      try { markHandled(t, key, 0); st.unsaved.delete(key); } catch (e) {
-        if (n + 1 < RETRY_MAX) st.unsaved.set(key, n + 1);
-        else { st.unsaved.delete(key); out.appendLine(L('Punto di ripristino: registro non scritto per «{0}»: {1}', t.title, e.message)); }
-      }
+  async function retries(p, t, st) {
+    for (const [key, n] of [...st.unsaved]) finish(t, st, key, n);
+    for (const [key, x] of [...st.lates]) await late(p, t, st, key, x.label, x.tries);
+    for (const [key, w] of [...st.waiting]) {
+      if (seenIn(t, 'handled', key)) { st.waiting.delete(key); continue; } // l'altra finestra l'ha chiuso
+      if (busyElsewhere(t, key) && Date.now() - w.since < OTHER_MAX_MS) continue;
+      st.waiting.delete(key);
+      await report(p, t, st, key, w.why, w.label, { takeover: true });
     }
-    for (const [key, x] of [...st.lates]) await late(t, st, key, x.label, x.tries);
   }
   const promptJson = t => { try { const j = JSON.parse(fs.readFileSync(path.join(t.worktree, '.maat', 'studio', 'prompt.json'), 'utf8')); return j && typeof j === 'object' ? j : {}; } catch { return {}; } };
   async function promptCheckpoints(p) {
@@ -185,13 +215,18 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
       if (!live(t)) continue;
       let st = logs.get(t.id);
       const first = !st;
-      if (!st) { st = { off: 0, ino: 0, said: [], pending: new Map(), hooked: [], handled: new Set(), done: new Set(), prompt: undefined, unsaved: new Map(), lates: new Map() }; logs.set(t.id, st); }
+      if (!st) { st = { off: 0, ino: 0, said: [], pending: new Map(), hooked: [], handled: new Set(), done: new Set(), prompt: undefined, unsaved: new Map(), lates: new Map(), incomplete: new Set(), waiting: new Map() }; logs.set(t.id, st); }
       const lines = readNew(t, st);
       if (lines === null) { logs.delete(t.id); await legacyPrompt(p, t); continue; }
-      await retries(t, st);
+      await retries(p, t, st);
       const now = Date.now();
-      // la prima lettura (VS Code appena aperto) ripercorre il registro per la sequenza, ma non riavvisa per cose vecchie
-      const stale = at => first && now - (at || 0) > PROMPT_FRESH_MS;
+      // La prima lettura (VS Code appena aperto) ripercorre il registro per la sequenza, ma non riavvisa per cose vecchie;
+      // un evento cominciato e non chiuso ({ started } senza { handled }: estensione interrotta) sì, fino a un giorno.
+      if (first) {
+        const closed = new Set(lines.filter(r => r.handled).map(r => String(r.handled)));
+        for (const r of lines) if (r.started && !closed.has(String(r.started)) && now - (Number(r.at) || 0) < INCOMPLETE_MAX_MS) st.incomplete.add(String(r.started));
+      }
+      const stale = (at, key) => first && now - (at || 0) > PROMPT_FRESH_MS && !st.incomplete.has(key);
       for (const r of lines) {
         if (r.said) { st.said.push({ at: Number(r.at) || 0, h: typeof r.h === 'string' ? r.h : '', sid: typeof r.sid === 'string' ? r.sid : '', tree: typeof r.tree === 'string' ? r.tree : '' }); continue; }
         if (r.handled) { st.handled.add(String(r.handled)); continue; }
@@ -201,25 +236,26 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
         // nuovo e non prende la copertura di un altro messaggio (prima consumava l'invio del pannello che seguiva)
         if (st.done.has(r.id)) { if (r.state && r.state !== 'trying') out.appendLine(L('Esito in ritardo dell\'aggancio del punto per «{0}»: {1}', t.title, r.state)); continue; }
         let e = st.pending.get(r.id);
-        if (!e) { e = { covered: cover(st, Number(r.at) || 0, typeof r.h === 'string' ? r.h : '', typeof r.sid === 'string' ? r.sid : ''), at: Number(r.at) || 0, old: stale(r.at), label: '' }; st.pending.set(r.id, e); }
+        if (!e) { e = { covered: cover(st, Number(r.at) || 0, typeof r.h === 'string' ? r.h : '', typeof r.sid === 'string' ? r.sid : ''), at: Number(r.at) || 0, old: stale(r.at, r.id), label: '' }; st.pending.set(r.id, e); }
         if (r.label) e.label = String(r.label);
-        if (typeof r.tree === 'string' && r.tree) e.tree = r.tree; // il contenuto visto dall'aggancio prima del turno
         if (r.state === 'trying') continue;
         st.pending.delete(r.id); keep(st.done, r.id);
         if (r.state !== 'failed') continue;
-        if (proven(e)) { out.appendLine(L('Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello: il punto l\'ha già salvato il pannello, o hai scelto tu di procedere senza: {1}', t.title, r.error || '')); continue; }
+        // la prova è solo il contenuto preso dall'aggancio AL MOMENTO del fallimento, nella riga «failed» stessa: mai una
+        // riga «trying» di prima (0.18.7), che non sa cosa è cambiato dopo
+        if (proven(e.covered, r.proof === 'fail' && typeof r.tree === 'string' ? r.tree : '')) { out.appendLine(L('Aggancio del punto non riuscito per «{0}», ma il messaggio veniva dal pannello: il punto l\'ha già salvato il pannello, o hai scelto tu di procedere senza: {1}', t.title, r.error || '')); continue; }
         if (!e.old && !st.handled.has(r.id)) await report(p, t, st, r.id, String(r.error || ''), e.label);
       }
       // fermato: «trying» senza seguito oltre il tempo dell'aggancio
       for (const [id, e] of [...st.pending]) {
         if (now - e.at <= HOOK_WAIT_MS) continue;
         st.pending.delete(id); keep(st.done, id);
-        if (!e.old && !st.handled.has(id) && !proven(e)) await report(p, t, st, id, L('tempo scaduto'), e.label);
+        if (!e.old && !st.handled.has(id)) await report(p, t, st, id, L('tempo scaduto'), e.label); // nessun esito: nessuna prova
       }
       // nessun esito: prompt.json è cambiato ma l'aggancio non è arrivato a lib/cp-hook.js (programma che non parte)
       let m = null; try { m = fs.statSync(path.join(t.worktree, '.maat', 'studio', 'prompt.json')).mtimeMs; } catch { /* nessun messaggio */ }
       if (m !== null && m !== st.prompt) {
-        if (st.prompt === undefined && now - m > PROMPT_FRESH_MS) st.prompt = m; // di prima
+        if (st.prompt === undefined && now - m > PROMPT_FRESH_MS && !st.incomplete.has(`p:${Math.round(m)}`)) st.prompt = m; // di prima
         else if (st.hooked.some(x => Math.abs(x - m) < 1)) st.prompt = m; // l'aggancio ne ha dato notizia
         else if (now - m > HOOK_WAIT_MS) {
           st.prompt = m;
