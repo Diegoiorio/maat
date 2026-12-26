@@ -480,7 +480,9 @@ function launchClaude(t, o = {}) {
   return p;
 }
 // focus: il terminale l'ha chiesto l'utente e prende la tastiera; gli altri avvii (da soli o secondi dopo un clic) no
-async function launchClaudeNow(t, { resume = false, say = null, settle = null, focus = false } = {}) {
+// auto: ripresa partita da sola (dopo un riavvio): nessuna finestra che aspetta una risposta; un ostacolo la salta
+async function launchClaudeNow(t, { resume = false, say = null, settle = null, focus = false, auto = false } = {}) {
+  if (t.engine && READY[t.engine] === false && auto) { out.appendLine(L('Ripresa di «{0}» non riuscita: {1}', t.title, L('il motore non è pronto'))); if (settle) settle(null); return null; }
   if (t.engine && READY[t.engine] === false) { engineGate(t.engine, `«${t.title}»`, t.worktree || ''); if (settle) settle(null); return null; }
   // ogni task resta con il motore con cui è nata: una sessione di Claude non si riprende con Codex, né il contrario
   const id = t.engine || (resume ? 'claude' : currentEngine());
@@ -490,6 +492,7 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null, f
   // la conversazione registrata non c'è (il primo avvio si è chiuso prima di partire, o il trascritto è stato
   // cancellato): «--resume» uscirebbe con «No conversation found» e la task tornerebbe «chiusa · Riprendi», all'infinito.
   // Lo si dice e si propone una sessione nuova (con un messaggio da consegnare lo fa già deliverToAgent).
+  if (resume && auto && id === 'claude' && claudeSessionGone(t)) { out.appendLine(L('Ripresa di «{0}» non riuscita: {1}', t.title, L('la conversazione non si trova più'))); if (settle) settle(null); return null; }
   if (resume && !say && id === 'claude' && claudeSessionGone(t)) {
     const B_NEW = L('Nuova sessione');
     const b = await vscode.window.showWarningMessage(L('La conversazione di Claude Code di «{0}» non si trova più: forse il primo avvio si è chiuso prima di partire. Non si può riprendere. Avvio una sessione nuova con la richiesta della task? Il lavoro nel worktree resta.', t.title), { modal: true }, B_NEW);
@@ -499,6 +502,7 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null, f
   // l'agente è già aperto in un'altra finestra di VS Code: una seconda sessione sulla stessa cartella e la stessa
   // conversazione si pesterebbero i piedi. Si dice dove lavora, non si apre niente.
   if (t.worktree && !alive(t.id) && await CP.agentElsewhere(t.worktree, t.id)) {
+    if (auto) { if (settle) settle(null); return null; }
     vscode.window.showWarningMessage(L('«{0}» è già aperta in un\'altra finestra di VS Code: continua da lì. Se quella finestra è chiusa da poco, riprova fra qualche secondo.', t.title), { modal: true });
     if (settle) settle(null); return null;
   }
@@ -527,7 +531,7 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null, f
   if (turn) await CP.markAgent(t.worktree, t.id, true, { turn });
   const unmark = () => { if (turn && !alive(t.id)) CP.markAgent(t.worktree, t.id, false); };
   // punto di ripristino del turno; non riuscito e «Annulla»: nessun turno (né terminale né ripresa)
-  if (t.worktree && (await TLH.checkpointBefore(t, resume ? 'resume' : 'start', say || (resume ? '' : t.title))) === false) { unmark(); if (settle) settle(null); return null; }
+  if (t.worktree && (await TLH.checkpointBefore(t, resume ? 'resume' : 'start', say || (resume ? '' : t.title), { ask: !auto })) === false) { unmark(); if (settle) settle(null); return null; }
   const again = alive(t.id); // aperto nel frattempo (per esempio dall'elenco dei terminali)
   if (again) { if (turn) CP.markAgent(t.worktree, t.id, true); again.show(!focus); if (settle) settle(null); return again; }
   if (id === 'codex' && !resume && t.worktree) CX.markStart(CX.taskStore(t.worktree));
@@ -1568,8 +1572,53 @@ async function doRefresh({ simulate = false, select = null } = {}) {
   updateStatusBar();
   reviewContext();
   if (marks) marks.update();
+  const first = firstRefresh;
   firstRefresh = false;
   flushAutoMerge();
+  if (first) setTimeout(() => autoResume().catch(showError), 0);
+}
+
+// Dopo un riavvio di VS Code («Reload Window» chiude i terminali): riprendono da sole solo le task che avevano la
+// sessione aperta quando VS Code si è chiuso (deactivate scrive .maat/studio/resume.json). Quelle che hai fermato tu
+// («Ferma», /exit, il cestino del terminale) a quel momento non avevano il terminale: non hanno il segno. Una volta
+// per segno, entro un giorno; nessuna finestra che aspetta una risposta (launchClaude auto).
+const RESUME_MAX_MS = 24 * 3600 * 1000;
+function resumeFile(t) { return path.join(t.worktree, '.maat', 'studio', 'resume.json'); }
+function noteResumable() {
+  for (const p of model.projects || []) for (const t of p.tasks || []) {
+    if (!t.worktree || !t.sessionId || (t.engine || 'claude') !== 'claude' || !alive(t.id)) continue;
+    // al lavoro adesso, letto dal trascritto (il modello del pannello può avere qualche secondo): un turno già finito
+    // (una domanda per te) non riceve «continua», che Claude potrebbe prendere per un sì
+    let ended = false; try { const lv = SE.read(t.worktree, { sessionId: t.sessionId }); ended = !!(lv && lv.endTurn); } catch { ended = true; }
+    try { S.writeMeta(resumeFile(t), JSON.stringify({ at: Date.now(), sid: t.sessionId, working: t.st === 'run' && t.doing !== 'wait' && !t.ask && !ended })); } catch { /* al prossimo avvio si riprende a mano */ }
+  }
+}
+async function autoResume() {
+  await new Promise(r => setTimeout(r, RESUME_DELAY_MS)); // i terminali che VS Code ricollega da solo arrivano prima
+  adoptTerminals();
+  const on = vscode.workspace.getConfiguration('maatStudio').get('autoResume', true);
+  const done = [];
+  for (const p of model.projects || []) for (const t of p.tasks || []) {
+    if (!t.worktree) continue;
+    const mark = S.readJson(resumeFile(t), null);
+    if (!mark) continue;
+    try { S.removeMeta(resumeFile(t)); } catch { /* una volta sola comunque: si toglie prima di riprendere */ }
+    if (!on || !(Date.now() - Number(mark.at) < RESUME_MAX_MS) || mark.sid !== t.sessionId) continue;
+    if (t.st !== 'stop' || t.alive || alive(t.id) || (t.engine || 'claude') !== 'claude' || (t.status && ['stopped', 'done'].includes(t.status.state))) continue;
+    // la conversazione scrive ancora (un terminale che VS Code ha tenuto vivo senza ridarcelo): una seconda sessione
+    // sulla stessa conversazione si pesterebbe i piedi con la prima
+    try { const lv = SE.read(t.worktree, { sessionId: t.sessionId }); if (lv && lv.lastAt && Date.now() - lv.lastAt < RESUME_LIVE_MS) { out.appendLine(L('Ripresa di «{0}» non riuscita: {1}', t.title, L('la conversazione è ancora attiva'))); continue; } } catch { /* trascritto illeggibile: si riprende */ }
+    try {
+      // al lavoro quando VS Code si è chiuso: un messaggio perché continui (riaperta e basta, resterebbe ferma al prompt)
+      const term = await launchClaude(t, { resume: true, auto: true, say: mark.working ? L('VS Code si è riavviato mentre lavoravi: continua da dove eri rimasto.') : null });
+      if (!term) continue;
+      done.push(t);
+      await S.logEvent(p.repo, { type: 'resumed', task: t.id, title: t.title, ...LE('Sessione ripresa da sola dopo il riavvio di VS Code') });
+    } catch (e) { out.appendLine(L('Ripresa di «{0}» non riuscita: {1}', t.title, e.message)); }
+  }
+  if (!done.length) return;
+  post({ type: 'toast', text: done.length === 1 ? L('«{0}»: sessione ripresa da sola dopo il riavvio', done[0].title) : L('{0} sessioni riprese da sole dopo il riavvio', done.length), ms: 6000 });
+  await refresh();
 }
 
 // Cronologia degli stati e notifiche quando qualcosa ha bisogno di te.
@@ -4067,6 +4116,8 @@ function activate(context) {
   return { _test: { onMessage, refresh, model: () => model, terminals, treeProvider, checkUpdate, marks: () => marks, panel: () => panel, tree: () => tasksTree, e2e: E2E, foresight } };
 }
 
-function deactivate() {}
+const RESUME_DELAY_MS = Number(process.env.MAAT_STUDIO_RESUME_DELAY_MS) || 4000, RESUME_LIVE_MS = 20000;
+// chiusura di VS Code (anche «Reload Window»): il segno per riprendere da sole le sessioni ancora aperte
+function deactivate() { try { noteResumable(); } catch { /* niente segno: si riprende a mano */ } }
 
 module.exports = { activate, deactivate, _voice: { writeVoiceFiles, micArgs, hookOutput }, _hooks: { nativeHooks }, _askKeys: askKeys, _askCheck: askCheck, _swapClaude: s => swapClaude(s) };

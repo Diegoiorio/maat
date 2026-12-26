@@ -3,6 +3,24 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.19.1
+
+### Fixed
+- **A question Claude writes in the terminal at the end of its turn reaches the panel.** When the transcript still
+  listed background commands (often finished long ago without their notice), the task stayed «working · waiting for
+  background commands» and the question was only in the terminal. Now a turn that ends with a question, or Claude
+  Code saying it waits for your input while the listed commands are more than 20 minutes old, shows the task as
+  waiting for you, with the question.
+- **No red test step while the task is still working.** A red result from an earlier run, while the task is not
+  finished, shows as amber «N failed earlier»: the final tests run again by themselves when the task is done.
+- **After a VS Code restart, open Claude sessions resume by themselves.** «Reload Window» (or closing VS Code) closes
+  the terminals, and the tasks showed «Claude session closed» until you clicked «Resume». Now, when VS Code closes,
+  Maat Studio notes which Claude tasks had their session open; at the next start (within a day) each of them reopens
+  it, as with «Resume», and Claude is asked to continue if it was working. Tasks you had stopped or whose terminal you
+  closed are not resumed, and nothing at startup waits for an answer (a session that can no longer be found is only
+  noted in the output). Setting `maatStudio.autoResume` (on by default).
+- A question at the end of a long message from Claude is recognised too (only the beginning of the message was read).
+
 ## 0.19.0
 
 ### Changed (requested by the user, outside the feature freeze)

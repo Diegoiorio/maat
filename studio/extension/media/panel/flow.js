@@ -90,7 +90,8 @@
     if (tf && tf.n && !tf.ok && tf.stopped === 'max' && t.testState === 'fresh') return 'fixstop';
     if (t.testSkip) return 'skip';
     if (!tv) return 'off';
-    if (t.st !== 'done') return tv === 'ko' ? 'ko' : 'todo';
+    // ancora al lavoro: l'esito rosso è di una corsa di prima, non quello finale (i test finali ripartono a task fatta)
+    if (t.st !== 'done') return tv === 'ko' ? 'kowork' : 'todo';
     return tv;
   }
   function testNode(p, t, k) {
@@ -104,6 +105,7 @@
       case 'fixing': { const tf = t.testFix, nm = (tf.names || []).length ? ' ' + L('Falliti: {0}.', tf.names.join(', ')) : ''; return gnode('run', '↻', L('Test'), L('Claude corregge · giro {0}', tf.n), byEngine(t, L('Giro {0} di correzione automatica: Claude corregge i test rossi nella stessa task, poi i test ripartono da soli. Non serve fare niente.', tf.n)) + nm); }
       case 'notTask': return gnode('skip', '≠', L('Test'), L('rossi, non per la task'), byEngine(t, L('Claude ha provato a correggerli e non ha cambiato il codice: il guasto non viene da questa task (per esempio l\'ambiente o un test che fallisce anche senza di lei). La task prosegue verso l\'unione.')) + (live ? ' ' + L('Clic per rifarli.') : ''), live ? run : null);
       case 'fixstop': return gnode('you', '⚠', L('Test'), L('{0} giri, non risolti', t.testFix.n), L('Ancora rossi dopo {0} giri di correzione automatica: qui serve il tuo sguardo (nel pannello a destra, l\'uscita e i test falliti). Clic per rifarli.', t.testFix.n), run);
+      case 'kowork': return gnode('you', '○', L('Test'), r && r.failed ? L('{0} falliti prima', r.failed) : L('rossi prima'), byEngine(t, L('L\'ultima corsa era rossa, ma la task è ancora al lavoro: i test finali ripartono da soli quando è fatta. Se Claude ti ha chiesto qualcosa, la domanda è nella task.')), run);
       case 'stale': return gnode('you', '↻', L('Test'), L('da rifare'), L('Il codice è cambiato dopo l\'ultima esecuzione. Clic per rifarli adesso.'), run);
       case 'none': return gnode('you', '○', L('Test'), L('da fare'), L('I test finali non sono ancora stati eseguiti su questo codice. Clic per eseguirli; per andare diretto all\'unione c\'è «Salta i test» accanto alla task.'), run);
       case 'skip': return gnode('skip', '↷', L('Test'), L('saltati'), live ? L('Hai scelto di saltare i test finali: la task va diretta all\'unione (l\'arco «senza test»). Clic per eseguirli comunque.') : L('Unita senza test finali verdi.'), live ? run : null);
@@ -226,7 +228,7 @@
     const req = (t.suites || []).filter(x => x.enabled && !x.onDemand);
     if (r && req.length > 1 && t.testState === 'none') { const miss = req.filter(x => x.state !== 'fresh').map(x => x.name); return `<span class="tag warn"${tipAttr(L('Test incompleti'), L('Suite non ancora eseguite su questo codice: {0}.', miss.join(', ')))}>${ICON.test} ${L('{0}/{1} suite', req.length - miss.length, req.length)}</span>`; }
     if (r && t.testState === 'stale') return `<span class="tag warn"${tipAttr(L('Test da rifare'), L('Il codice è cambiato dopo l\'ultima esecuzione ({0}, {1}): quell\'esito non vale più.', r.ok ? L('verdi') : L('rossi'), ago(r.at)))}>${ICON.test} ${L('da rifare')}</span>`;
-    const soft = r && !r.ok && (testsFixing(t) || testsNotTask(t));
+    const soft = r && !r.ok && (testsFixing(t) || testsNotTask(t) || (t.st !== 'done' && t.st !== 'merged'));
     if (r) return `<span class="tag ${r.ok ? 'ok' : soft ? '' : 'ko'}"${tipAttr(r.ok ? L('Test verdi') : L('Test rossi'), `${r.command} · ${ago(r.at)} · ${Math.round(r.ms / 1000)} s${r.passed != null ? ` · ${plural(r.passed, L('passato'), L('passati'))}` : ''}${r.failed ? ` · ${plural(r.failed, L('fallito'), L('falliti'))}` : ''}`)}>${ICON.test} ${r.ok ? L('verdi') : L('rossi')}</span>`;
     if (t.tests && (t.tests.passed != null || t.tests.failed != null)) return `<span class="tag ${t.tests.failed ? 'ko' : 'ok'}"${tipAttr(byEngine(t, L('Test riportati da Claude')), `${L('{0} passati, {1} falliti', t.tests.passed ?? '?', t.tests.failed ?? 0)}${t.tests.note ? ` · ${t.tests.note}` : ''}`)}>${ICON.test} ${t.tests.passed ?? '?'}/${(t.tests.passed || 0) + (t.tests.failed || 0)}</span>`;
     return '';

@@ -200,6 +200,7 @@ function absorb(st, cwd, j) {
         if (c.id && (c.input || {}).run_in_background) st.bgPending.set(c.id, { at, kind: it.kind, text: it.text || '' });
       } else if (c.type === 'text' && c.text && c.text.trim()) {
         st.lastSay = clip(c.text, 400);
+        st.lastSayEnd = String(c.text || '').trim().slice(-200); // la fine: una domanda in fondo a un messaggio lungo
         push(st, { at, kind: 'say', verb: 'Claude', text: clip(c.text, 220) });
       }
     }
@@ -301,6 +302,7 @@ function read(cwd, { sessionId = null, file: known = null } = {}) {
     feed: st.feed.slice(-40),
     todos: st.todos,
     lastSay: st.lastSay,
+    lastSayEnd: st.lastSayEnd || null,
     endTurn: st.waitingUser,
     modelTurn: !!st.modelTurn && !st.waitingUser,
     // quanti strumenti sono aperti, e quanti sono agenti delegati (lavorano a lungo senza scrivere nel trascritto)

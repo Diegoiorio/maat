@@ -819,6 +819,13 @@
   "«{0}»: test rossi non per la task (Claude non ha cambiato il codice). Si prosegue.": "«{0}»: tests red not because of the task (Claude did not change the code). Moving on.",
   "Test rossi, ma non per questa task: Claude non ha cambiato il codice provando a correggerli. ": "Tests red, but not because of this task: Claude did not change the code while trying to fix them. ",
   "il ramo principale è rimasto occupato (una pubblicazione o un'altra unione) troppo a lungo.": "the main branch stayed busy (a deployment or another merge) for too long.",
+  "Sessione ripresa da sola dopo il riavvio di VS Code": "Session resumed by itself after VS Code restarted",
+  "«{0}»: sessione ripresa da sola dopo il riavvio": "«{0}»: session resumed by itself after the restart",
+  "{0} sessioni riprese da sole dopo il riavvio": "{0} sessions resumed by themselves after the restart",
+  "la conversazione non si trova più": "the conversation can no longer be found",
+  "VS Code si è riavviato mentre lavoravi: continua da dove eri rimasto.": "VS Code restarted while you were working: continue where you left off.",
+  "la conversazione è ancora attiva": "the conversation is still active",
+  "il motore non è pronto": "the agent is not ready",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

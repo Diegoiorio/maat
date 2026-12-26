@@ -98,8 +98,8 @@ test('nodo Test: mai rosso durante il giro di correzione né per un guasto che n
   const mx = JSON.parse(JSON.stringify(node(T({ testFix: { n: 5, ok: false, stopped: 'max', names: [] } }))));
   assert.strictEqual(mx.k, 'fixstop'); assert.match(mx.html, /node you/); assert.match(mx.html, /5 giri, non risolti/);
   for (const x of [fixing, nt, mx]) assert.doesNotMatch(x.html, /node stop|✕/, x.k);
-  // giro mandato ma la sessione si è fermata: nessuno corregge, il rosso torna a vedersi
-  assert.strictEqual(node(T({ st: 'stop', testFix: { n: 1, ok: false, stopped: null, names: [] } })).k, 'ko');
+  // giro mandato ma la sessione si è fermata: nessuno corregge, non «Claude corregge» (ambra: la task non è fatta)
+  assert.strictEqual(node(T({ st: 'stop', testFix: { n: 1, ok: false, stopped: null, names: [] } })).k, 'kowork');
   // «non per la task» vale solo per il codice provato: cambiato il codice, i test sono da rifare
   assert.strictEqual(node(T({ testState: 'stale', testFix: { n: 1, ok: false, stopped: 'same', names: [] } })).k, 'stale');
   // la scheda: etichetta dei test non rossa mentre corregge o se non per la task; la casella «Fatta» lo dice
@@ -124,4 +124,15 @@ test('«Quando è fatta»: quattro scelte, dalla sosta prima dell\'unione alla p
   assert.doesNotMatch(pick('merge', {}), /Imposta…/);
   assert.match(pick('dev', {}), /DEV non impostato · Imposta…/);
   assert.match(pick(undefined, {}), /class="on" data-stop="dev"/, 'predefinito: unisci e DEV');
+});
+
+test('nodo Test con la task ancora al lavoro: un esito rosso di prima è ambra «da rivedere», non la X rossa', () => {
+  const P = panel();
+  const p = { repo: '/r', testCommand: 'npm test', testSuites: [], running: [] };
+  const red = { ok: false, failed: 1, passed: 3, at: Date.now(), command: 'npm test', ms: 1000 };
+  const t = { id: 'a', title: 'A', engine: 'claude', st: 'run', worktree: '/w', testState: 'fresh', lastTest: red, suites: [] };
+  const r = JSON.parse(JSON.stringify(P.run(`(() => { const p = ${JSON.stringify(p)}, t = ${JSON.stringify(t)}; const k = testStep(p, t); return { k, html: testNode(p, t, k), tag: lastTests(t) }; })()`)));
+  assert.strictEqual(r.k, 'kowork'); assert.match(r.html, /node you/); assert.match(r.html, /1 falliti prima/);
+  assert.doesNotMatch(r.html + r.tag, /node stop|tag ko/);
+  for (const st of ['stop', 'you']) assert.strictEqual(P.run(`testStep(${JSON.stringify(p)}, ${JSON.stringify({ ...t, st })})`), 'kowork', st);
 });

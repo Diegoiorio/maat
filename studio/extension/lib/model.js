@@ -349,7 +349,13 @@ function liveExtras(t) {
   // turno finito ma con comandi o agenti in background ancora in corso (la suite completa, un revisore): Claude non
   // aspetta te, aspetta loro, e riparte da solo quando finiscono. Lo si dice, senza «tocca a te» né «ferma?».
   const bg = L && Array.isArray(L.bg) ? L.bg : [];
-  t.bgWait = t.st === 'run' && t.alive && L && L.endTurn && bg.length ? bg : null;
+  // …a meno che Claude abbia chiuso il turno con una domanda per te, o che Claude Code dica che aspetta un tuo messaggio
+  // (idle_prompt) con comandi partiti da molto: un comando finito senza la sua notifica nel trascritto resterebbe «in
+  // corso» per sempre, e la domanda scritta nel terminale non arriverebbe mai al pannello.
+  const asks = L && L.endTurn && /\?\s*$/.test(String(L.lastSayEnd || L.lastSay || '').replace(/[\s*_`»"')\]…]+$/g, ''));
+  const hk = t.askHook, idleAfter = hk && hk.type === 'idle_prompt' && L && L.lastAt && hk.at >= L.lastAt - 1000;
+  const stale = bg.length && bg.every(x => x.at && Date.now() - x.at > BG_STALE_MS);
+  t.bgWait = t.st === 'run' && t.alive && L && L.endTurn && bg.length && !asks && !(idleAfter && stale) ? bg : null;
   if (t.bgWait) {
     const first = bg[0], min = first.at ? Math.floor((Date.now() - first.at) / 60000) : 0;
     t.now = bg.length > 1 ? L_('Aspetta {0} comandi in background; riparte da solo quando finiscono', bg.length) : min >= 1 ? L_('Aspetta un comando in background: {0} (da {1} min); riparte da solo quando finisce', first.text, min) : L_('Aspetta un comando in background: {0}; riparte da solo quando finisce', first.text);
@@ -463,6 +469,7 @@ function pendingDialog(t) {
   if (!p) return null;
   return p.tool === 'AskUserQuestion' ? { kind: 'question', at: p.at, questions: p.questions, id: p.id } : { kind: 'plan', at: p.at, plan: p.plan || '', id: p.id };
 }
+const BG_STALE_MS = 20 * 60 * 1000;
 function askOf(t, run, lastAt, now) {
   if (t.st === 'done' || !t.alive) return null;
   const dlg = pendingDialog(t);

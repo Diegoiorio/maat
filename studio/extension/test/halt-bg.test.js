@@ -104,3 +104,32 @@ test('pannello: riquadro «fermo» con Riprova (errore) o Scrivi (interrotto), e
   assert.match(h, /data-act="taskReply"/); assert.match(h, /data-act="terminal"/);
   assert.ok(execFileSync || true);
 });
+
+// Uso vero: Claude chiude il turno con una domanda («Vuoi che corregga …?») mentre il trascritto conta ancora comandi in
+// background partiti un'ora prima (finiti senza la loro notifica). La domanda deve arrivare al pannello («tocca a te»),
+// non restare dietro «aspetta i comandi in background».
+test('turno finito con una domanda, o idle_prompt con comandi vecchi: tocca a te, non «aspetta i comandi»', () => {
+  const bgLine = s => [
+    asst(s, [{ type: 'tool_use', id: 'tb' + s, name: 'Bash', input: { command: 'npx vitest run', description: 'Suite completa', run_in_background: true } }]),
+    user(s - 1, [{ type: 'tool_result', tool_use_id: 'tb' + s, content: 'Command running in background with ID: q' + s + '. Output is being written to: /tmp/x' }]),
+  ];
+  // domanda a fine turno: anche con un comando recente, la domanda vince
+  let L = session([...bgLine(120), asst(60, [{ type: 'text', text: 'Ci sono due modi.\n\nVuoi che corregga script/prod/check-coerenza.py in questo modo?' }], 'end_turn')]);
+  let t = task(L); M._liveExtras(t);
+  assert.strictEqual(t.bgWait, null, 'la domanda non resta dietro i comandi');
+  assert.match(String(t.waitsYou), /Vuoi che corregga/);
+  assert.strictEqual(t.doing, 'wait');
+  // nessuna domanda, comandi di un'ora fa e Claude Code che dice «aspetta un tuo messaggio»: tocca a te
+  L = session([...bgLine(3600), asst(1800, [{ type: 'text', text: 'Fatto il riepilogo.' }], 'end_turn')]);
+  t = { ...task(L), askHook: { type: 'idle_prompt', at: Date.now() - 1000, message: 'Claude is waiting for your input' } }; M._liveExtras(t);
+  assert.strictEqual(t.bgWait, null, 'comandi vecchi e idle_prompt: non aspetta più loro');
+  assert.strictEqual(t.doing, 'wait');
+  // domanda in fondo a un messaggio lungo (oltre i 400 caratteri tenuti come anteprima)
+  L = session([...bgLine(120), asst(60, [{ type: 'text', text: 'Spiegazione. '.repeat(60) + '\n\nVuoi che proceda così?' }], 'end_turn')]);
+  t = task(L); M._liveExtras(t);
+  assert.strictEqual(t.bgWait, null, 'domanda lunga: arriva comunque');
+  // comandi recenti senza domanda: aspetta ancora loro, anche con idle_prompt
+  L = session([...bgLine(300), asst(290, [{ type: 'text', text: 'Aspetto la suite.' }], 'end_turn')]);
+  t = { ...task(L), askHook: { type: 'idle_prompt', at: Date.now() - 1000, message: 'Claude is waiting for your input' } }; M._liveExtras(t);
+  assert.ok(t.bgWait, 'comando recente: aspetta lui');
+});

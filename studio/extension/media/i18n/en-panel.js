@@ -1758,6 +1758,9 @@
   "Test rossi, ma non per questa task": "Tests red, but not because of this task",
   "Claude ha provato a correggerli e non ha cambiato il codice: il guasto viene da fuori (l'ambiente o un test che fallisce anche senza la task). La task prosegue verso l'unione.": "Claude tried to fix them and did not change the code: the failure comes from outside (the environment, or a test that fails without the task too). The task moves on towards the merge.",
   "Fatta: test rossi, ma non per questa task.": "Finished: tests red, but not because of this task.",
+  "{0} falliti prima": "{0} failed earlier",
+  "rossi prima": "red earlier",
+  "L'ultima corsa era rossa, ma la task è ancora al lavoro: i test finali ripartono da soli quando è fatta. Se Claude ti ha chiesto qualcosa, la domanda è nella task.": "The last run was red, but the task is still working: the final tests run again by themselves when it is done. If Claude asked you something, the question is in the task.",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

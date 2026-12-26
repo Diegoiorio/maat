@@ -19,14 +19,17 @@ const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }
 const last = f => f.posted.filter(m => m.type === 'model').pop().data;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-function setup(t, config = {}) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-automerge-')));
+// again: un secondo avvio dell'estensione sullo stesso repository (come dopo «Reload Window»)
+function setup(t, config = {}, again = null) {
+  const root = again ? again.root : fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-automerge-')));
   const repo = path.join(root, 'negozio');
-  fs.mkdirSync(repo);
-  sh(root, 'init', '-q', '-b', 'main', repo);
-  sh(repo, 'config', 'user.email', 't@example.com'); sh(repo, 'config', 'user.name', 'T');
-  fs.writeFileSync(path.join(repo, 't.js'), "console.log('3 passed');\n");
-  sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'inizio');
+  if (!again) {
+    fs.mkdirSync(repo);
+    sh(root, 'init', '-q', '-b', 'main', repo);
+    sh(repo, 'config', 'user.email', 't@example.com'); sh(repo, 'config', 'user.name', 'T');
+    fs.writeFileSync(path.join(repo, 't.js'), "console.log('3 passed');\n");
+    sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'inizio');
+  }
   const answers = [];
   const f = fakeVscode(repo, answers);
   Object.assign(f.vscode._config, { autoTests: true, autoMerge: true }, config);
@@ -36,7 +39,9 @@ function setup(t, config = {}) {
   const ext = require('../extension.js');
   const subs = [];
   ext.activate({ subscriptions: subs, extensionUri: f.vscode.Uri.file(path.join(__dirname, '..')), globalState: { get: (k, d) => d, update: async () => {} } });
-  t.after(() => { for (const s of subs) { try { s.dispose(); } catch { /* finto */ } } Module._load = orig; for (const x of f.terminals) try { x.dispose(); } catch { /* chiuso */ } });
+  let closed = false;
+  const close = () => { if (closed) return; closed = true; try { ext.deactivate(); } catch { /* finto */ } for (const s of subs) { try { s.dispose(); } catch { /* finto */ } } Module._load = orig; for (const x of f.terminals) try { x.dispose(); } catch { /* chiuso */ } };
+  t.after(close);
   const refresh = () => f.vscode._cmds['maatStudio.refresh']();
   const status = (wt, s) => fs.writeFileSync(path.join(wt, '.maat', 'status.json'), JSON.stringify(s));
   // il comando di DEV scrive che cosa ha pubblicato
@@ -45,7 +50,7 @@ function setup(t, config = {}) {
   const pubs = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []);
   const task = id => last(f).projects[0].tasks.find(x => x.id === id);
   const wait = async (ok, what) => { for (let i = 0; i < 600 && !ok(); i++) { await sleep(50); await refresh(); } assert.ok(ok(), what); };
-  return { root, repo, f, answers, refresh, status, cmd, pubs, task, wait };
+  return { root, repo, f, answers, refresh, status, cmd, pubs, task, wait, close };
 }
 async function start(E, { tests = 'node t.js', dev = true } = {}) {
   await S.saveSettings(E.repo, { ...(tests ? { testCommand: tests } : {}) });
@@ -151,4 +156,41 @@ test('task nativa: verdi dopo il giro di correzione ⇒ segnata fatta e unita da
   native('running'); await E.refresh();
   native('waiting'); await E.refresh();
   await E.wait(() => E.task(A.id).st === 'merged', 'segnata fatta e unita');
+});
+
+test('dopo un riavvio di VS Code: riprende da sola la sessione che era aperta (e continua); quella chiusa da te no', { timeout: 120000 }, async t => {
+  process.env.MAAT_STUDIO_RESUME_DELAY_MS = '50';
+  t.after(() => { delete process.env.MAAT_STUDIO_RESUME_DELAY_MS; });
+  const E = setup(t);
+  await start(E, { dev: false });
+  const A = await newTask(E, 'Ripresa');
+  const B = await newTask(E, 'Chiusa');
+  for (const x of [A, B]) E.status(x.worktree, { step: 'code', state: 'running' });
+  await E.refresh();
+  const sid = E.task(A.id).sessionId;
+  assert.ok(sid, 'la sessione della task è nota');
+  // «Chiusa»: il suo terminale lo chiudi tu prima del riavvio (come «Ferma», /exit o il cestino)
+  const tb = E.f.terminals.find(x => x.creationOptions.env && x.creationOptions.env.MAAT_STUDIO_TASK === B.id);
+  tb.dispose(); await E.refresh();
+  // «Reload Window»: l'estensione si chiude (deactivate) con il terminale di «Ripresa» ancora aperto, poi riparte
+  E.close();
+  const R = setup(t, { autoResume: true }, E);
+  await R.f.vscode._cmds['maatStudio.open']();
+  await R.f.send({ type: 'ready' });
+  await R.wait(() => R.f.terminals.length >= 1, 'una sessione ripresa');
+  await sleep(300);
+  assert.strictEqual(R.f.terminals.length, 1, 'solo quella aperta, non quella chiusa da te');
+  const args = R.f.terminals[0].creationOptions.shellArgs;
+  assert.deepStrictEqual(args.slice(2, 4), ['--resume', sid]);
+  assert.match(args[4] || '', /continua da dove eri rimasto/, 'stava lavorando: continua');
+  assert.ok(R.f.posted.some(m => m.type === 'toast' && /«Ripresa»: sessione ripresa da sola dopo il riavvio/.test(m.text)));
+  assert.ok(!R.f.shown.length, 'nessuna finestra all\'avvio: ' + R.f.shown.join(' | '));
+  // il segno vale una volta: un altro riavvio senza sessione aperta non riapre niente
+  for (const x of R.f.terminals) x.dispose();
+  R.close();
+  const Q = setup(t, { autoResume: true }, E);
+  await Q.f.vscode._cmds['maatStudio.open']();
+  await Q.f.send({ type: 'ready' });
+  await sleep(500);
+  assert.strictEqual(Q.f.terminals.length, 0);
 });

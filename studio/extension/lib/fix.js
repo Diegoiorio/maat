@@ -50,7 +50,8 @@ function usefulTail(tail, lines = TAIL_LINES) {
 }
 
 // I nomi dei test falliti, quando l'uscita li dice in un formato noto: node:test, TAP, Jest/Vitest, pytest, Go, mocha.
-function failedTestNames(tail) {
+// max: quanti nomi al più (Infinity per l'attribuzione dei rossi, che li confronta tutti)
+function failedTestNames(tail, max = NAMES_MAX) {
   const names = [], add = n => { n = clip(oneLine(n), 150); if (n && !names.includes(n)) names.push(n); };
   for (const raw of String(tail || '').replace(ANSI, '').split(/\r?\n/)) {
     const s = raw.trim();
@@ -62,7 +63,7 @@ function failedTestNames(tail) {
     else if ((m = /^●\s+(.+)$/.exec(s)) && !/^Console$/.test(m[1])) add(m[1]);
     else if ((m = /^FAIL\s+(.+?)(?:\s+\[.*\])?$/.exec(s))) add(m[1]);
   }
-  return names.slice(0, NAMES_MAX);
+  return names.slice(0, max);
 }
 
 // La richiesta intera: la prima riga (confermata o cambiata), il contesto, cosa ci si aspetta. Mai oltre MAX.
