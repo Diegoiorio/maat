@@ -41,7 +41,9 @@
     const mainEl = document.getElementById('main');
     // chi chiedeva di ridisegnare il dettaglio (cambio di scheda, una risposta…) ora parla della pagina della task
     const detEl = document.getElementById('detail'); if (detEl && detEl.__force && view === 'task') { mainEl.__force = true; detEl.__force = false; }
-    mainEl.classList.toggle('wide', view === 'studio' || view === 'draft' || view === 'task');
+    // «wide» (senza scorrimento proprio) solo per le viste a colonne che scorrono da sole (Studio, bozza): la pagina della
+    // task scorre con la vista, anche quando il terminale o un altro pannello la accorcia
+    mainEl.classList.toggle('wide', view === 'studio' || view === 'draft');
     // in cima alla home, al progetto e alla lavagna: cosa aspetta te, a gruppi cliccabili (attention.js)
     const attn = ['home', 'overview', 'board'].includes(view) ? attnStrip(p ? p.repo : null) : '';
     setHTML(mainEl, (view !== 'welcome' ? choiceBar(data.setup || {}) : '') + fixBanner() + attn + adviceSlot(p) + main); // adviceSlot: il consiglio del momento (advice.js)

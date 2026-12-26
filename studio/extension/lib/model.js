@@ -355,7 +355,10 @@ function liveExtras(t) {
   const asks = L && L.endTurn && /\?\s*$/.test(String(L.lastSayEnd || L.lastSay || '').replace(/[\s*_`»"')\]…]+$/g, ''));
   const hk = t.askHook, idleAfter = hk && hk.type === 'idle_prompt' && L && L.lastAt && hk.at >= L.lastAt - 1000;
   const stale = bg.length && bg.every(x => x.at && Date.now() - x.at > BG_STALE_MS);
-  t.bgWait = t.st === 'run' && t.alive && L && L.endTurn && bg.length && !asks && !(idleAfter && stale) ? bg : null;
+  // comandi tutti vecchi e nessuna attività nella conversazione da altrettanto: un compito finito arriverebbe come avviso
+  // (una riga nuova), quindi non c'è più niente da aspettare, anche senza l'idle_prompt di Claude Code
+  const quiet = L && L.lastAt && Date.now() - L.lastAt > BG_STALE_MS;
+  t.bgWait = t.st === 'run' && t.alive && L && L.endTurn && bg.length && !asks && !(stale && (idleAfter || quiet)) ? bg : null;
   if (t.bgWait) {
     const first = bg[0], min = first.at ? Math.floor((Date.now() - first.at) / 60000) : 0;
     t.now = bg.length > 1 ? L_('Aspetta {0} comandi in background; riparte da solo quando finiscono', bg.length) : min >= 1 ? L_('Aspetta un comando in background: {0} (da {1} min); riparte da solo quando finisce', first.text, min) : L_('Aspetta un comando in background: {0}; riparte da solo quando finisce', first.text);

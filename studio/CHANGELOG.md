@@ -3,6 +3,18 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.19.2
+
+### Fixed
+- **Finished background commands no longer keep a task «waiting for background commands» for hours.** Recent Claude
+  Code versions record the notice that a background command finished as an attachment, not as a message, and Maat
+  Studio did not read it: the commands stayed «running» forever, and a task whose turn had ended (with Claude waiting
+  for your choice) showed as working. Maat Studio now reads that notice, and also counts commands Claude stopped itself
+  (TaskStop). As a safety net, when every listed command is more than 20 minutes old and the conversation has been
+  quiet just as long, the task shows as waiting for you.
+- **The task page scrolls.** With the terminal or another panel open below, the lower part of the task page (tests,
+  «When finished», the buttons) was cut off and could not be reached. The page now scrolls like the other views.
+
 ## 0.19.1
 
 ### Fixed

@@ -133,3 +133,43 @@ test('turno finito con una domanda, o idle_prompt con comandi vecchi: tocca a te
   t = { ...task(L), askHook: { type: 'idle_prompt', at: Date.now() - 1000, message: 'Claude is waiting for your input' } }; M._liveExtras(t);
   assert.ok(t.bgWait, 'comando recente: aspetta lui');
 });
+
+// Uso vero (26/12): Claude Code recenti scrivono l'avviso di fine di un comando in background come allegato
+// («queued_command» con <task-notification>), non come messaggio dell'utente. Il pannello diceva «aspetta 5 comandi in
+// background» per ore, a turno finito e con Claude che aspettava una scelta.
+const attach = (s, id, tid) => ({ type: 'attachment', timestamp: ago(s), attachment: { type: 'queued_command', commandMode: 'task-notification', prompt: `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>${tid}</tool-use-id>\n<status>completed</status>\n<summary>Background command "Suite" completed (exit code 0)</summary>\n</task-notification>` } });
+test('avviso di fine come allegato, TaskStop, avviso doppio: i comandi finiti non restano «in corso»; tocca a te', () => {
+  const bgLine = (s, k) => [
+    asst(s, [{ type: 'tool_use', id: 'tz' + k, name: 'Bash', input: { command: 'npx vitest run', description: 'Suite ' + k, run_in_background: true } }]),
+    user(s - 1, [{ type: 'tool_result', tool_use_id: 'tz' + k, content: `Command running in background with ID: z${k}. Output is being written to: /tmp/x` }]),
+  ];
+  const base = [...bgLine(900, 1), ...bgLine(800, 2), ...bgLine(700, 3)];
+  let L = session([...base, asst(600, [{ type: 'text', text: 'Aspetto.' }], 'end_turn')]);
+  assert.strictEqual(L.bg.length, 3, 'tre in corso');
+  L = session([...base,
+    attach(650, 'z1', 'tz1'),
+    asst(640, [{ type: 'tool_use', id: 'stop2', name: 'TaskStop', input: { task_id: 'z2' } }]),
+    user(639, [{ type: 'tool_result', tool_use_id: 'stop2', content: '{"message":"Successfully stopped task: z2"}' }]),
+    // il terzo: avviso come allegato e poi anche come messaggio (lo stesso)
+    attach(630, 'z3', 'tz3'),
+    user(629, '<task-notification> <task-id>z3</task-id> <status>completed</status> <summary>Background command "Suite" completed (exit code 0)</summary></task-notification>'),
+    asst(600, [{ type: 'text', text: 'Due strade:\n- escludere il test\n- non lanciare i test backend' }], 'end_turn'),
+  ]);
+  assert.strictEqual(L.bg.length, 0, 'finiti (allegato), fermato (TaskStop), finito (avviso doppio)');
+  assert.strictEqual(L.feed.filter(x => x.kind === 'note' && /completed/.test(x.text)).length, 2, 'una riga per avviso, anche se arriva due volte');
+  const t = task(L); M._liveExtras(t);
+  assert.strictEqual(t.bgWait, null, 'niente «aspetta i comandi»');
+  assert.strictEqual(t.doing, 'wait', 'tocca a te');
+});
+test('comandi vecchi e conversazione ferma da altrettanto: tocca a te anche senza idle_prompt; recenti: aspetta ancora', () => {
+  const bgLine = s => [
+    asst(s, [{ type: 'tool_use', id: 'ty' + s, name: 'Bash', input: { command: 'npx vitest run', description: 'Suite', run_in_background: true } }]),
+    user(s - 1, [{ type: 'tool_result', tool_use_id: 'ty' + s, content: `Command running in background with ID: y${s}. Output is being written to: /tmp/x` }]),
+  ];
+  let L = session([...bgLine(4 * 3600), asst(3 * 3600, [{ type: 'text', text: 'Fatto il riepilogo.' }], 'end_turn')]);
+  let t = task(L); M._liveExtras(t);
+  assert.strictEqual(t.bgWait, null, 'avviso di fine perso: dopo 20 minuti di silenzio non si aspetta più');
+  L = session([...bgLine(4 * 3600), asst(60, [{ type: 'text', text: 'Fatto il riepilogo.' }], 'end_turn')]);
+  t = task(L); M._liveExtras(t);
+  assert.ok(t.bgWait, 'comando vecchio ma conversazione viva da poco, senza idle_prompt: aspetta ancora');
+});

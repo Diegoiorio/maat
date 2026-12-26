@@ -118,6 +118,21 @@ function push(st, item) {
 
 // avvisi che Claude Code scrive da sé come messaggio: comandi o agenti in background finiti, resoconti, altre sessioni
 const SYS_MSG = /<(task|bash|agent)-notification>|<agent-message\b|^Another Claude session sent a message/;
+// Un avviso di fine (compito in background, resoconto di un agente): il compito non è più in corso (per id del compito
+// o dello strumento che l'ha lanciato) e una riga leggibile nel diario. Lo stesso avviso può arrivare due volte (come
+// allegato e come messaggio): la riga una volta sola.
+function bgDone(st, at, txt) {
+  const ids = [];
+  for (const m of txt.matchAll(/<(?:task-id|shell-id|bash-id|tool-use-id)>\s*([^<\s]+)\s*</g)) ids.push(m[1]);
+  for (const m of txt.matchAll(/from="([^"]+)"/g)) ids.push(m[1]);
+  for (const id of ids) { st.bg.delete(id); st.bgPending.delete(id); }
+  const key = ids[0] ? `id:${ids[0]}` : `txt:${txt.slice(0, 200)}`;
+  if (!st.bgSeen) st.bgSeen = new Set();
+  if (st.bgSeen.has(key)) return;
+  st.bgSeen.add(key); if (st.bgSeen.size > 200) st.bgSeen.delete(st.bgSeen.values().next().value);
+  const sum = (txt.match(/<summary>([\s\S]*?)<\/summary>/) || [])[1];
+  push(st, { at, kind: 'note', verb: L('Avviso'), text: clip(sum || (/agent-message|Another Claude session/.test(txt) ? L('Un agente ha consegnato il suo resoconto') : L('Un compito in background è finito')), 200) });
+}
 // il testo di un contenuto di messaggio: una stringa o i blocchi di testo
 function textOf(c) { return typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text || '').join(' ') : ''; }
 // la prima versione di Claude Code vista scrivere la chiamata dopo il permesso
@@ -165,6 +180,14 @@ function absorb(st, cwd, j) {
   // righe scritte da Claude Code come messaggio dell'utente ma non tue: il riassunto dopo la compattazione, il testo
   // di una skill, gli avvisi («Caveat: …»). Non vanno nel diario come «Tu: …»
   if (j.type === 'user' && (j.isCompactSummary || j.isMeta)) { st.modelTurn = true; return; }
+  // Claude Code recenti: l'avviso di fine di un compito in background arriva come allegato («queued_command» con
+  // <task-notification>), non come messaggio dell'utente. Senza leggerlo, il compito restava «in corso» per sempre e il
+  // pannello diceva «aspetta N comandi in background» anche a turno finito, con Claude che aspettava te.
+  if (j.type === 'attachment') {
+    const a = j.attachment || {}, txt = typeof a.prompt === 'string' ? a.prompt : '';
+    if (!j.isSidechain && a.type === 'queued_command' && /<task-notification>/.test(txt)) bgDone(st, at, txt);
+    return;
+  }
   if (j.type === 'assistant' && j.message) {
     const m = j.message;
     const id = m.id || j.requestId || j.uuid;
@@ -198,6 +221,8 @@ function absorb(st, cwd, j) {
         push(st, { at, ...it });
         if (c.id) { st.running = { id: c.id, at, kind: it.kind, verb: it.verb, text: it.text || '', ...askOf(c, it) }; st.open.set(c.id, st.running); if (st.open.size > 30) st.open.delete(st.open.keys().next().value); } // in corso finché non arriva il suo esito
         if (c.id && (c.input || {}).run_in_background) st.bgPending.set(c.id, { at, kind: it.kind, text: it.text || '' });
+        // un compito in background fermato da Claude (TaskStop, KillShell): non è più in corso
+        if (/^(TaskStop|KillShell|KillBash)$/.test(c.name || '')) { const k = (c.input || {}).task_id || (c.input || {}).shell_id || (c.input || {}).bash_id; if (k) st.bg.delete(String(k)); }
       } else if (c.type === 'text' && c.text && c.text.trim()) {
         st.lastSay = clip(c.text, 400);
         st.lastSayEnd = String(c.text || '').trim().slice(-200); // la fine: una domanda in fondo a un messaggio lungo
@@ -220,12 +245,8 @@ function absorb(st, cwd, j) {
       // avvisi che Claude Code scrive da sé come messaggio (un comando o un agente in background finito, il resoconto di
       // un agente): una riga leggibile nel diario, non «Tu: <task-notification>…»; e il compito non è più in corso
       const sys = SYS_MSG.test(String(txt || '').trim());
-      if (sys) {
-        for (const m of String(txt).matchAll(/<(?:task-id|shell-id|bash-id)>\s*([^<\s]+)\s*</g)) st.bg.delete(m[1]);
-        for (const m of String(txt).matchAll(/from="([^"]+)"/g)) st.bg.delete(m[1]);
-        const sum = (String(txt).match(/<summary>([\s\S]*?)<\/summary>/) || [])[1];
-        push(st, { at, kind: 'note', verb: L('Avviso'), text: clip(sum || (/agent-message|Another Claude session/.test(txt) ? L('Un agente ha consegnato il suo resoconto') : L('Un compito in background è finito')), 200) });
-      } else if (txt && !/^<(command|local-command|system)/.test(txt.trim())) push(st, { at, kind: 'you', verb: L('Tu'), text: clip(txt, 200) });
+      if (sys) bgDone(st, at, String(txt));
+      else if (txt && !/^<(command|local-command|system)/.test(txt.trim())) push(st, { at, kind: 'you', verb: L('Tu'), text: clip(txt, 200) });
       st.waitingUser = false;
       // «No» a un permesso o Esc: Claude Code annota l'interruzione e aspetta istruzioni (lo Stop non scatta)
       st.halt = /^\[Request interrupted by user/.test(String(txt || '').trim()) ? { kind: 'interrupted', at, text: '' } : null;

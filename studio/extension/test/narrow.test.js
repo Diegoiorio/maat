@@ -138,3 +138,20 @@ test('errore nel pannello: il riquadro con i pulsanti; un clic chiede la correzi
   const ov = P.run('overviewView(projects()[0])');
   assert.match(ov, /Non riesco a leggere il progetto[^]*fatal: boom[^]*data-fix="retry"/);
 });
+
+test('pagina della task coperta dal terminale: la vista scorre (niente «wide»), Studio e bozza tengono le loro colonne', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'media', 'panel.css'), 'utf8');
+  assert.match(css, /\.view \{[^}]*overflow: auto/, 'la vista normale scorre');
+  assert.match(css, /\.view\.wide \{[^}]*overflow: hidden/, '«wide» non scorre: serve solo a chi ha colonne proprie');
+  assert.match(css, /\.seditor \{[^}]*overflow: auto/); assert.match(css, /\.dleft \{[^}]*overflow: auto/);
+  for (const w of [360, 1280]) {
+    const P = panel(w);
+    P.model(fixture());
+    P.run("selProject = '/r/negozio'; view = 'flow'; selTask = null; render()");
+    P.click({ task: 'a', project: '/r/negozio' });
+    assert.strictEqual(P.run('view'), 'task');
+    assert.ok(!P.ids.main.classList.contains('wide'), 'la pagina della task scorre con la vista: si arriva in fondo anche col terminale aperto');
+  }
+  const render = fs.readFileSync(path.join(ROOT, 'media', 'panel', 'render.js'), 'utf8');
+  assert.match(render, /classList\.toggle\('wide', view === 'studio' \|\| view === 'draft'\)/, 'Studio e bozza restano a colonne');
+});
