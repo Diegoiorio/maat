@@ -87,7 +87,7 @@
     const tf = t.testFix;
     if (testsFixing(t)) return 'fixing';
     if (testsNotTask(t)) return 'notTask';
-    if (tf && tf.n && !tf.ok && tf.stopped === 'max' && t.testState === 'fresh') return 'fixstop';
+    if (tf && tf.n && !tf.ok && tf.stopped && t.testState === 'fresh') return 'fixstop';
     if (t.testSkip) return 'skip';
     if (!tv) return 'off';
     // ancora al lavoro: l'esito rosso è di una corsa di prima, non quello finale (i test finali ripartono a task fatta)
@@ -103,7 +103,7 @@
       case 'ok': return gnode('done', '✓', L('Test'), cnt ? L('verdi · {0}', cnt) : L('verdi'), L('Test verdi su questo codice. Clic per rifarli.'), live ? run : null);
       case 'ko': return gnode('stop', '✕', L('Test'), r && r.failed ? L('{0} falliti', r.failed) : L('rossi'), live ? byEngine(t, L('Test rossi. Nel pannello a destra: «Chiedi a Claude di correggere» (torna al codice della stessa task, il giro ↺) oppure unisci comunque. Clic per rifarli.')) : L('Era unita con i test rossi.'), live ? run : null);
       case 'fixing': { const tf = t.testFix, nm = (tf.names || []).length ? ' ' + L('Falliti: {0}.', tf.names.join(', ')) : ''; return gnode('run', '↻', L('Test'), L('Claude corregge · giro {0}', tf.n), byEngine(t, L('Giro {0} di correzione automatica: Claude corregge i test rossi nella stessa task, poi i test ripartono da soli. Non serve fare niente.', tf.n)) + nm); }
-      case 'notTask': return gnode('skip', '≠', L('Test'), L('rossi, non per la task'), byEngine(t, L('Claude ha provato a correggerli e non ha cambiato il codice: il guasto non viene da questa task (per esempio l\'ambiente o un test che fallisce anche senza di lei). La task prosegue verso l\'unione.')) + (live ? ' ' + L('Clic per rifarli.') : ''), live ? run : null);
+      case 'notTask': return gnode('skip', '≠', L('Test'), L('rossi anche su {0}', (t.testVerdict && t.testVerdict.into) || t.base), L('Gli stessi test falliscono anche su {0}, senza questa task (provato con le stesse suite): il guasto non viene da lei. La task prosegue verso l\'unione.', (t.testVerdict && t.testVerdict.into) || t.base) + (live ? ' ' + L('Clic per rifarli.') : ''), live ? run : null);
       case 'fixstop': return gnode('you', '⚠', L('Test'), L('{0} giri, non risolti', t.testFix.n), L('Ancora rossi dopo {0} giri di correzione automatica: qui serve il tuo sguardo (nel pannello a destra, l\'uscita e i test falliti). Clic per rifarli.', t.testFix.n), run);
       case 'kowork': return gnode('you', '○', L('Test'), r && r.failed ? L('{0} falliti prima', r.failed) : L('rossi prima'), byEngine(t, L('L\'ultima corsa era rossa, ma la task è ancora al lavoro: i test finali ripartono da soli quando è fatta. Se Claude ti ha chiesto qualcosa, la domanda è nella task.')), run);
       case 'stale': return gnode('you', '↻', L('Test'), L('da rifare'), L('Il codice è cambiato dopo l\'ultima esecuzione. Clic per rifarli adesso.'), run);
@@ -217,7 +217,7 @@
     if (!f || !f.n) return '';
     const names = f.names && f.names.length ? ' ' + L('Falliti: {0}.', f.names.join(', ')) : '';
     if (f.ok) return ` <span class="tag ok"${tipAttr(L('Correzione automatica dei test'), L('Verdi dopo {0} giri fra correzione e test.', f.n))}>↻ ${f.n}</span>`;
-    if (f.stopped === 'same') return ` <span class="tag"${tipAttr(L('Test rossi, non per la task'), byEngine(t, L('Claude non ha cambiato il codice dall\'ultimo giro: il guasto non viene da questa task, che prosegue.')) + names)}>↻ ${f.n} ≠</span>`;
+    if (f.stopped === 'same') return ` <span class="tag warn"${tipAttr(L('Correzione automatica fermata'), byEngine(t, L('Claude non ha cambiato il codice dall\'ultimo giro, ma questi test falliscono solo con la task: non si unisce da sola. Guarda tu.')) + names)}>↻ ${f.n} ■</span>`;
     if (f.stopped) return ` <span class="tag warn"${tipAttr(L('Correzione automatica fermata'), L('Ancora rossi dopo {0} giri: guarda tu.', f.n) + names)}>↻ ${f.n} ■</span>`;
     return ` <span class="tag warn"${tipAttr(L('Correzione automatica dei test'), byEngine(t, L('Giro {0}: Claude corregge i test rossi, poi ripartono da soli.', f.n)) + names)}>↻ ${f.n}</span>`;
   }

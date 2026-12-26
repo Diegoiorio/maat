@@ -90,11 +90,14 @@ async function aheadOfBase(repo, base) {
 }
 // I commit che una task porterebbe nel ramo principale senza averli fatti lei: quelli del suo ramo che stanno anche su un
 // altro ramo locale (per esempio un merge di develop fatto dall'agente nella cartella della task).
+// → un numero (0 = nessuno), oppure null se git non ha risposto: una verifica non riuscita non vale mai «nessuno».
 async function foreignCommits(repo, base, branch) {
   const all = await git(repo, ['rev-list', '--count', `refs/heads/${base}..refs/heads/${branch}`], { allowFail: true });
   const own = await git(repo, ['rev-list', '--count', `refs/heads/${branch}`, '--not', `refs/heads/${base}`, `--exclude=${branch}`, '--exclude=maat/*', '--branches'], { allowFail: true });
-  if (all.code !== 0 || own.code !== 0) return 0;
-  return Math.max(0, (Number(all.stdout.trim()) || 0) - (Number(own.stdout.trim()) || 0));
+  if (all.code !== 0 || own.code !== 0) return null;
+  const a = Number(all.stdout.trim()), o = Number(own.stdout.trim());
+  if (!Number.isFinite(a) || !Number.isFinite(o) || !/^\d+$/.test(all.stdout.trim()) || !/^\d+$/.test(own.stdout.trim())) return null;
+  return Math.max(0, a - o);
 }
 function parseWorktrees(text) {
   const list = []; let cur = null;

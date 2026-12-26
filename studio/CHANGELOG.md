@@ -3,6 +3,40 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.19.3
+
+### Changed
+- **Red tests are attributed by comparison, not by guess.** When a task's tests fail, Maat Studio runs the same suites
+  on the branch the task merges into, without the task, and compares the failed tests by name. Failures that are also
+  there are not the task's: it goes on towards the merge, with a note. Failures that happen only with the task start
+  the automatic fix rounds; if Claude then does not change the code, the task stops with the reason and is not merged
+  by itself. When the comparison is not possible, the task is never merged automatically. Results are cached by
+  content and test configuration, so the same comparison never runs twice; no AI is involved.
+- **Automatic merge only of what was tested together with the target branch.** If the branch moved after the task
+  started, Maat Studio first tests the task merged with the current branch. If that fails only because of the
+  combination, Claude is asked (at most twice) to bring in the branch and adapt the task. Right before merging,
+  everything is checked again under a lock: fresh tests, unchanged test suites, branch not moved, task code
+  unchanged, comparison still valid, no foreign commits. DEV starts by itself only when the merged commit has exactly
+  the tested content; production is never automatic.
+- **Automatic advancement is re-evaluated when something changes** (tests, stop, settings, the target branch), once
+  per change, with a pause after a temporary stop, and only for tasks that have a request still pending: old tasks are
+  never merged by surprise. Explicit stops are respected.
+- **After a manual merge, DEV starts by itself only when the tests cover what was merged** (green, failures already
+  present on the branch, or tests skipped by choice). After merging despite the «tests are red» warning, DEV waits
+  for you. The same rule applies to «Merge all».
+- **Red targeted tests with automatic fixing on run all the tests first**, so the comparison with the target branch
+  always happens; a task whose failures were already there no longer stops after a pointless fix round.
+- **Deploy commands whose environment cannot be told from the name** are marked «environment cannot be determined»
+  in the setup, with a warning when saved.
+
+### Fixed
+- **A failed check for foreign commits no longer counts as «none».** When git does not answer, the automatic merge
+  retries a few times and then stops with the reason; a manual merge asks you to confirm.
+- **The first click after typing in a field works.** A button (for example the answer to a question from Claude)
+  sometimes needed two clicks, because the panel redrew itself just as the field lost focus.
+- **Claude knows the test command belongs to Maat Studio.** The fix request now says so, and that excluding a test
+  is decided by whoever uses the panel; it no longer looks for the command in the project files.
+
 ## 0.19.2
 
 ### Fixed

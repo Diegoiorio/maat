@@ -1761,6 +1761,14 @@
   "{0} falliti prima": "{0} failed earlier",
   "rossi prima": "red earlier",
   "L'ultima corsa era rossa, ma la task è ancora al lavoro: i test finali ripartono da soli quando è fatta. Se Claude ti ha chiesto qualcosa, la domanda è nella task.": "The last run was red, but the task is still working: the final tests run again by themselves when it is done. If Claude asked you something, the question is in the task.",
+    // 0.19.3: ambiente non determinabile, rossi anche sul ramo di unione
+    "Ambiente non determinabile": "Environment cannot be determined",
+    "Il nome non dice se pubblica su DEV o in produzione: guarda che cosa fa prima di salvarlo.": "The name does not say whether it publishes to DEV or to production: check what it does before saving it.",
+    "ambiente non determinabile": "environment cannot be determined",
+    "rossi anche su {0}": "red on {0} too",
+    "Gli stessi test falliscono anche su {0}, senza questa task (provato con le stesse suite): il guasto non viene da lei. La task prosegue verso l'unione.": "The same tests also fail on {0}, without this task (tested with the same suites): the failure does not come from it. The task moves on towards the merge.",
+    "Claude non ha cambiato il codice dall'ultimo giro, ma questi test falliscono solo con la task: non si unisce da sola. Guarda tu.": "Claude has not changed the code since the last round, but these tests fail only with the task: it will not be merged automatically. Please take a look.",
+    "Gli stessi test falliscono anche su {0} senza questa task (provato con le stesse suite): il guasto viene da prima. La task prosegue verso l'unione.": "The same tests also fail on {0} without this task (tested with the same suites): the failure predates it. The task moves on towards the merge.",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

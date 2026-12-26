@@ -42,7 +42,7 @@ function panel(width) {
   const run = expr => { const v = vm.runInContext(expr, ctx); return v && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v; };
   const fire = (type, ev) => (on[type] || []).forEach(fn => fn({ preventDefault() {}, stopPropagation() {}, ...ev }));
   return {
-    run, ids, ctx,
+    run, ids, ctx, fire,
     sent: () => run('window.__sent || []'),
     click: attrs => fire('click', { target: el(attrs) }),
     key: key => fire('keydown', { key, target: { tagName: 'BODY' } }),
@@ -154,4 +154,23 @@ test('pagina della task coperta dal terminale: la vista scorre (niente «wide»)
   }
   const render = fs.readFileSync(path.join(ROOT, 'media', 'panel', 'render.js'), 'utf8');
   assert.match(render, /classList\.toggle\('wide', view === 'studio' \|\| view === 'draft'\)/, 'Studio e bozza restano a colonne');
+});
+
+test('primo clic dopo aver scritto in un campo: il ridisegno aspetta il rilascio del mouse (prima «Fammi le domande» andava cliccato due volte)', () => {
+  const P = panel(1280);
+  P.model(fixture());
+  P.run("selProject = '/r/negozio'; view = 'flow'; selTask = null; render()");
+  const q = [];
+  P.ctx.setTimeout = fn => { q.push(fn); return q.length; };
+  const tick = () => { while (q.length) q.shift()(); };
+  P.run("var __r = 0; var __render = render; render = function () { __r++; return __render.apply(this, arguments); }");
+  // aggiornamento tenuto da parte mentre scrivi; poi premi un pulsante: il campo perde il fuoco col tasto ancora giù
+  P.run("pending.add('x')");
+  P.fire('pointerdown', {}); P.fire('focusout', {}); tick();
+  assert.strictEqual(P.run('__r'), 0, 'tasto giù: nessun ridisegno, il pulsante sotto il mouse resta quello');
+  P.fire('pointerup', {}); tick();
+  assert.strictEqual(P.run('__r'), 1, 'rilasciato (dopo il clic): il ridisegno arriva');
+  // senza mouse (Tab): come prima
+  P.run("pending.add('y')"); P.fire('focusout', {}); tick();
+  assert.strictEqual(P.run('__r'), 2);
 });

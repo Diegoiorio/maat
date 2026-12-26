@@ -20,7 +20,8 @@
   // mai eseguiti. k come mergeTests del Flusso: ok / ko / stale / none / '' (nessun comando dei test).
   // test rossi su cui il giro di correzione si è fermato perché Claude non ha cambiato il codice: il guasto non è della
   // task (lo stesso criterio dell'estensione, testsNotTask)
-  function testsNotTask(t) { return !!(t && t.testFix && !t.testFix.ok && t.testFix.stopped === 'same' && t.testState === 'fresh' && t.lastTest && !t.lastTest.ok); }
+  // (lo stesso criterio dell'estensione: gli stessi test rossi anche sul ramo di unione, senza la task)
+  function testsNotTask(t) { return !!(t && t.testVerdict && t.testVerdict.kind === 'preexisting' && t.testState === 'fresh' && t.lastTest && !t.lastTest.ok); }
   // giro di correzione davvero in corso: Claude al lavoro, la task appena fatta (i test stanno per ripartire) o una task
   // nativa a fine turno. Sessione ferma o altro: il rosso torna a vedersi.
   function testsFixing(t) { const f = t && t.testFix; return !!(f && f.n && !f.ok && !f.stopped && (t.st === 'run' || t.st === 'done' || (t.st === 'you' && t.status && t.status.native && !t.ask))); }
@@ -37,7 +38,7 @@
     const tot = typeof r?.passed === 'number' && typeof r?.failed === 'number' ? r.passed + r.failed : null;
     const when = r ? ` <span class="faint">· ${ago(r.at)}${r.command ? ` · <span class="mono">${esc(r.command)}</span>` : ''}</span>` : '';
     let html;
-    if (k === 'ko' && testsNotTask(t)) return { k: 'nottask', html: `<div class="small" style="margin-top:4px">≠ ${L('Test rossi, ma non per questa task')}${when}</div><div class="muted small" style="margin-top:4px">${byEngine(t, L('Claude ha provato a correggerli e non ha cambiato il codice: il guasto viene da fuori (l\'ambiente o un test che fallisce anche senza la task). La task prosegue verso l\'unione.'))}</div>` };
+    if (k === 'ko' && testsNotTask(t)) return { k: 'nottask', html: `<div class="small" style="margin-top:4px">≠ ${L('Test rossi, ma non per questa task')}${when}</div><div class="muted small" style="margin-top:4px">${L('Gli stessi test falliscono anche su {0} senza questa task (provato con le stesse suite): il guasto viene da prima. La task prosegue verso l\'unione.', esc(t.testVerdict.into || t.base))}</div>` };
     if (k === 'ok') html = `<div class="small c-green" style="margin-top:4px">✓ ${n(r.passed) ? L('Test verdi: {0} passati', n(r.passed)) : L('Test verdi')}${when}</div>`;
     else if (k === 'ko') {
       const names = (r.failedNames || []).slice(0, 5);

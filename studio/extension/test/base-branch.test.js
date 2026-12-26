@@ -43,6 +43,8 @@ test('git: ramo avanti al principale, commit estranei in una task, ramo principa
   await S.saveSettings(repo, { ...(await S.loadSettings(repo)), baseBranch: 'develop' });
   assert.strictEqual(await G.mainBranch(repo), 'develop');
   assert.strictEqual(await G.foreignCommits(repo, 'develop', t.branch), 0);
+  // git non risponde (ramo sparito): la verifica non riuscita non vale «nessun commit estraneo»
+  assert.strictEqual(await G.foreignCommits(repo, 'develop', 'maat/non-esiste'), null);
   assert.deepStrictEqual(await G.aheadOfBase(repo, 'develop'), { branch: 'develop', ahead: 0 });
   // un ramo scelto che non c'è più, o un nome strano: si torna all'automatico
   await S.saveSettings(repo, { baseBranch: 'non-esiste' });

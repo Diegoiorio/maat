@@ -123,7 +123,7 @@ test('senza comando dei test: fatta ⇒ unita da sola; ostacolo ⇒ avviso con �
   assert.ok(E.f.buttons.some(b => /Ostacolo/.test(b.msg) && b.items.includes('Unisci…')), 'il pulsante per unire a mano');
 });
 
-test('test rossi non per la task (Claude non cambia il codice): nessun avviso rosso, si unisce con la nota', { timeout: 180000 }, async t => {
+test('test rossi anche sul ramo di unione (stessi test, stesse suite): nessun giro, nessun avviso, si unisce con la nota', { timeout: 180000 }, async t => {
   const E = setup(t, { autoFixTests: true });
   fs.writeFileSync(path.join(E.repo, 't.js'), "console.log('\\u2716 ambiente'); process.exit(1);\n");
   sh(E.repo, 'commit', '-q', '-am', 'rossi');
@@ -131,22 +131,37 @@ test('test rossi non per la task (Claude non cambia il codice): nessun avviso ro
   const A = await newTask(E, 'Ambiente');
   const said = () => E.f.terminals.flatMap(x => x.sent).filter(x => /I test di questa task sono rossi/.test(x));
   E.status(A.worktree, { step: 'done', state: 'done' }); await E.refresh();
-  await E.wait(() => said().length === 1, 'giro 1 a Claude');
-  // Claude non cambia niente e ha finito: «non per la task», si prosegue
-  E.status(A.worktree, { step: 'plan', state: 'running' }); await E.refresh();
-  E.status(A.worktree, { step: 'done', state: 'done' }); await E.refresh();
-  await E.wait(() => E.task(A.id).st === 'merged', 'unita nonostante i rossi esterni');
+  await E.wait(() => E.task(A.id).st === 'merged', 'unita: lo stesso test fallisce anche su main senza la task');
+  assert.strictEqual(said().length, 0, 'nessun giro di correzione: il guasto non è suo');
   assert.ok(!E.f.shown.some(s => /guarda tu|^Test rossi per «Ambiente»/.test(String(s))), 'nessun avviso da guardare');
   const ev = (await S.readEvents(E.repo)).filter(e => e.type === 'automerge');
-  assert.match(ev[0].text, /test rossi, ma non per la task/);
+  assert.match(ev[0].text, /test rossi, già presenti in main/);
+});
+
+test('Claude non cambia il codice ma il test passa su main: nessuna unione, stop motivato (non «non per la task»)', { timeout: 180000 }, async t => {
+  const E = setup(t, { autoFixTests: true });
+  await start(E);
+  const A = await newTask(E, 'Sua');
+  fs.writeFileSync(path.join(A.worktree, 't.js'), "console.log('\\u2716 caso'); process.exit(1);\n");
+  const said = () => E.f.terminals.flatMap(x => x.sent).filter(x => /I test di questa task sono rossi/.test(x));
+  E.status(A.worktree, { step: 'done', state: 'done' }); await E.refresh();
+  await E.wait(() => said().length === 1, 'giro 1 a Claude');
+  assert.match(said()[0], /passano: il guasto nasce dalle sue modifiche/, 'Claude sa che su main passano');
+  // Claude non cambia niente e chiude: stop motivato, la task non si unisce e DEV non parte
+  E.status(A.worktree, { step: 'plan', state: 'running' }); await E.refresh();
+  E.status(A.worktree, { step: 'done', state: 'done' }); await E.refresh();
+  await E.wait(() => E.f.shown.some(s => /«Sua»: Claude non ha cambiato il codice, ma questi test falliscono solo con la task/.test(String(s))), 'avviso con il motivo');
+  await sleep(500); await E.refresh();
+  assert.strictEqual(E.task(A.id).st, 'done', 'non unita');
+  assert.deepStrictEqual(E.pubs(), [], 'DEV non parte');
+  assert.ok(!E.task(A.id).testVerdict || E.task(A.id).testVerdict.kind === 'new');
 });
 
 test('task nativa: verdi dopo il giro di correzione ⇒ segnata fatta e unita da sola', { timeout: 180000 }, async t => {
   const E = setup(t, { autoFixTests: true });
-  fs.writeFileSync(path.join(E.repo, 't.js'), "console.log('\\u2716 caso'); process.exit(1);\n");
-  sh(E.repo, 'commit', '-q', '-am', 'rossi');
   await start(E, { dev: false });
   const A = await newTask(E, 'Nativa');
+  fs.writeFileSync(path.join(A.worktree, 't.js'), "console.log('\\u2716 caso'); process.exit(1);\n"); // rossi solo nella task
   const native = s => fs.writeFileSync(path.join(A.worktree, '.maat', 'status.json'), JSON.stringify({ step: s === 'done' ? 'done' : 'code', state: s, native: true }));
   const said = () => E.f.terminals.flatMap(x => x.sent).filter(x => /I test di questa task sono rossi/.test(x));
   native('done'); await E.refresh();

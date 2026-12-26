@@ -772,6 +772,15 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     const frozen = !!r.merged || !wt;
     const sv = await taskTestState(r.worktree, suites, t.testRuns, frozen);
     t.testState = sv.state; t.lastTest = sv.last; t.suites = sv.suites;
+    // di chi sono i test rossi (lib/attribution.js, scritto da extension.js): vale solo per il codice provato (o uno
+    // equivalente, che differisce per i soli artefatti dei test), per le suite di adesso e per il ramo di unione di adesso
+    t.testVerdict = (() => {
+      if (!wt || r.merged || !sv.current) return null;
+      const v = S.readJson(path.join(r.worktree, '.maat', 'studio', 'test-verdict.json'), null);
+      if (!v || typeof v !== 'object' || !['preexisting', 'new', 'uncertain'].includes(v.kind)) return null;
+      if (!(v.tree === sv.current || (sv.equiv && sv.equiv.has(v.tree))) || v.config !== S.suitesKey(S.requiredSuites(suites)) || v.into !== tbase) return null;
+      return { kind: v.kind, into: v.into, baseSha: typeof v.baseSha === 'string' ? v.baseSha : null, fresh: Array.isArray(v.fresh) ? v.fresh.slice(0, 8).map(String) : [], at: Number(v.at) || 0 };
+    })();
     // i nomi dei test falliti, per dirli nel riquadro della task (non solo «rossi»)
     if (t.lastTest && !t.lastTest.ok && !t.lastTest.failedNames) t.lastTest = { ...t.lastTest, failedNames: FX.failedTestNames(t.lastTest.tail) };
     liveExtras(t);
@@ -894,7 +903,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
 // da quella attuale solo per artefatti vale ancora. Un solo diff-tree per impronta diversa, solo se ci sono artefatti.
 async function taskTestState(wt, suites, runs, frozen = false) {
   runs = runs || [];
-  if (!runs.length || frozen || !wt) return S.suitesState(suites, runs, null, frozen || !wt);
+  if (!runs.length || frozen || !wt) return { ...S.suitesState(suites, runs, null, frozen || !wt), current: null, equiv: null };
   const current = await G.contentTree(wt).catch(() => null);
   const equiv = new Set();
   const arts = new Set(runs.flatMap(r => Array.isArray(r.artifacts) ? r.artifacts : []).filter(S.isTestArtifact));
@@ -905,7 +914,7 @@ async function taskTestState(wt, suites, runs, frozen = false) {
       if (ch && ch.length && ch.every(c => arts.has(c.file))) equiv.add(tr);
     }
   }
-  return S.suitesState(suites, runs, current, false, equiv);
+  return { ...S.suitesState(suites, runs, current, false, equiv), current, equiv };
 }
 // Le suite del progetto come sono adesso nelle impostazioni (per riverificare subito prima di unire).
 async function suitesNow(repo) {

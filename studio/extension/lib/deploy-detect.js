@@ -26,7 +26,8 @@ const SAFE = /^[\w.:@/+-]+$/;
 function detect(dir) {
   const out = { dev: [], prod: [] };
   const add = (env, cmd, why, rank) => {
-    for (const e of env === 'both' ? ['dev', 'prod'] : [env]) if (!out[e].some(x => x.cmd === cmd)) out[e].push({ cmd, why, rank: env === 'both' ? rank + 1 : rank });
+    // un nome generico («deploy», «release»…) non dice l'ambiente: proposto per tutti e due, ma segnato (STUDIO-05)
+    for (const e of env === 'both' ? ['dev', 'prod'] : [env]) if (!out[e].some(x => x.cmd === cmd)) out[e].push({ cmd, why, rank: env === 'both' ? rank + 1 : rank, ...(env === 'both' ? { ambiguous: true } : {}) });
   };
   if (!dir) return out;
   // script di npm / pnpm / yarn
@@ -78,7 +79,7 @@ function detect(dir) {
   }
   if (exists(path.join(dir, 'fly.toml'))) add('prod', 'fly deploy', L('progetto Fly.io'), 3);
   if (exists(path.join(dir, 'firebase.json'))) add('prod', 'npx firebase deploy', L('progetto Firebase'), 3);
-  for (const e of ['dev', 'prod']) out[e] = out[e].sort((a, b) => a.rank - b.rank).slice(0, MAX).map(({ cmd, why }) => ({ cmd, why }));
+  for (const e of ['dev', 'prod']) out[e] = out[e].sort((a, b) => a.rank - b.rank).slice(0, MAX).map(({ cmd, why, ambiguous }) => ({ cmd, why, ...(ambiguous ? { ambiguous: true } : {}) }));
   return out;
 }
 

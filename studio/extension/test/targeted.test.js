@@ -253,3 +253,28 @@ test('estensione: con maatStudio.targetedTests spento, e con un comando che non 
     assert.deepStrictEqual((await S.testRuns(F.repo, F.t.id)).map(r => [r.command, !!r.targeted]), [['node -e "process.exit(0)"', false]], 'ripiego: tutti i test subito');
   } finally { F.close(); }
 });
+
+// Revisione B: con la correzione automatica accesa, un rosso mirato non avvia i giri da solo: prima tutti i test, perché
+// solo sulla corsa completa si confronta con il ramo di unione. Rosso già presente su main ⇒ non è della task, si unisce.
+test('estensione: mirati rossi con correzione automatica ⇒ tutti i test e confronto con main; rosso già su main ⇒ unita', { timeout: 180000 }, async () => {
+  const repo = repoWith({ ...SHOP, 'carrello.js': 'module.exports = { totale: (a, b) => a - b };\n' });
+  await S.saveSettings(repo, { testCommand: 'node --test' });
+  const b = boot(repo, { autoFixTests: true, autoMerge: true });
+  try {
+    await b.f.vscode._cmds['maatStudio.open']();
+    await b.f.send({ type: 'ready' });
+    await b.refresh();
+    await b.f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Totale', mode: 'free', start: 'go' } });
+    const t = last(b.f).projects[0].tasks.find(x => x.title === 'Totale');
+    fs.writeFileSync(path.join(t.worktree, 'carrello.js'), 'module.exports = { totale: (a, b) => a - b }; // ritocco\n');
+    S.writeJson(path.join(t.worktree, '.maat', 'status.json'), { step: 'done', state: 'done' });
+    await b.refresh();
+    await b.f.send({ type: 'action', action: 'runTests', project: repo, id: t.id });
+    const runs = await S.testRuns(repo, t.id);
+    assert.deepStrictEqual(runs.map(r => [!!r.targeted, r.ok]), [[true, false], [false, false]], 'dopo il rosso mirato, tutti i test');
+    const task = () => last(b.f).projects[0].tasks.find(x => x.id === t.id);
+    for (let i = 0; i < 200 && task().st !== 'merged'; i++) { await sleep(50); await b.refresh(); }
+    assert.strictEqual(task().st, 'merged', 'rosso già presente su main: unita da sola ' + b.f.shown.join('\n'));
+    assert.ok(!b.f.terminals.flatMap(x => x.sent).some(x => /I test di questa task sono rossi/.test(x)), 'nessun giro chiesto a Claude');
+  } finally { b.close(); }
+});

@@ -333,7 +333,15 @@
       if (name) b.setAttribute('aria-label', name);
     }
   }
-  document.addEventListener('focusout', () => setTimeout(() => { if (pending.size) { pending.clear(); render(); } }, 60));
+  // Lasciando un campo, gli aggiornamenti tenuti da parte mentre scrivevi ridisegnano il pannello. Mai con il tasto del
+  // mouse (o il dito) ancora giù: il clic che ha tolto il fuoco al campo (per esempio «Fammi le domande») cadrebbe su un
+  // pulsante già sostituito, e andava ripetuto. Il ridisegno aspetta il rilascio e parte dopo il clic.
+  let pointerHeld = false;
+  const flushPending = () => { if (pending.size) { pending.clear(); render(); } };
+  document.addEventListener('pointerdown', () => { pointerHeld = true; }, true);
+  document.addEventListener('pointerup', () => { pointerHeld = false; setTimeout(flushPending, 0); }, true);
+  document.addEventListener('pointercancel', () => { pointerHeld = false; setTimeout(flushPending, 0); }, true);
+  document.addEventListener('focusout', () => setTimeout(() => { if (!pointerHeld) flushPending(); }, 60));
 
   function ring(pct, size = 44, w = 5, color) {
     const r = (size - w) / 2, c = 2 * Math.PI * r, v = pct == null ? 0 : Math.max(0, Math.min(100, pct));

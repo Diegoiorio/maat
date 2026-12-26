@@ -163,13 +163,13 @@ test('test rossi: correzione automatica a giri finché tornano verdi; stop se il
   const E = setup(t, { config: { autoTests: true, autoFixTests: true } });
   const { f } = E;
   const RED = n => `console.log('ok 1 - a'); console.log('\u2716 applica lo sconto ${n} (2ms)'); console.log('# fail 1'); process.exit(1);\n`;
-  fs.writeFileSync(path.join(E.repo, 't.js'), RED(0));
-  sh(E.repo, 'commit', '-q', '-am', 'rossi');
+  // main resta verde (t.js del repo di prova): i test falliscono solo con la task, quindi la correzione tocca a lei
   await S.saveSettings(E.repo, { testCommand: 'node t.js' });
   await f.vscode._cmds['maatStudio.open']();
   await f.send({ type: 'ready' });
   await E.refresh();
   const A = await newTask(E, 'Ciclo');
+  fs.writeFileSync(path.join(A.worktree, 't.js'), RED(0));
   const state = () => { try { return JSON.parse(fs.readFileSync(path.join(A.worktree, '.maat', 'studio', 'test-fix.json'), 'utf8')); } catch { return null; } };
   const said = () => f.terminals.flatMap(x => x.sent).filter(x => /I test di questa task sono rossi/.test(x));
   const wait = async (ok, what) => { for (let i = 0; i < 600 && !ok(); i++) { await new Promise(r => setTimeout(r, 50)); } assert.ok(ok(), what); };
@@ -202,9 +202,8 @@ test('test rossi: correzione automatica a giri finché tornano verdi; stop se il
   await wait(() => said().length === 3, 'nuovo ciclo, giro 1');
   assert.strictEqual(state().n, 1);
   await done();
-  // Claude non ha cambiato il codice: il guasto non è della task, nessun avviso «guarda tu», si prosegue
-  await wait(() => f.posted.some(m => m.type === 'toast' && /test rossi non per la task/.test(m.text)), 'fermato: non per la task, si prosegue');
-  assert.ok(!f.shown.some(s => /guarda tu/.test(String(s))), 'nessun avviso da guardare');
+  // Claude non ha cambiato il codice ma su main i test passano: stop motivato, nessuna unione da sola
+  await wait(() => f.shown.some(s => /falliscono solo con la task/.test(String(s))), 'fermato con il motivo');
   assert.strictEqual(said().length, 3, 'nessun altro giro');
   assert.deepStrictEqual([state().stopped, state().n], ['same', 1]);
   // il codice cambia (l'hai toccato tu): riparte da capo
@@ -226,13 +225,13 @@ test('test rossi, task nativa: a fine turno i test ripartono da soli; impostazio
   const E = setup(t, { config: { autoTests: true, autoFixTests: true } });
   const { f } = E;
   const RED = n => `console.log('\u2716 caso ${n}'); process.exit(1);\n`;
-  fs.writeFileSync(path.join(E.repo, 't.js'), RED(0));
-  sh(E.repo, 'commit', '-q', '-am', 'rossi');
   await S.saveSettings(E.repo, { testCommand: 'node t.js' });
   await f.vscode._cmds['maatStudio.open']();
   await f.send({ type: 'ready' });
   await E.refresh();
   const A = await newTask(E, 'Nativa');
+  // rossi solo nella task (sul ramo di unione sono verdi): sono suoi, e il giro di correzione parte
+  fs.writeFileSync(path.join(A.worktree, 't.js'), RED(0));
   const sf = path.join(A.worktree, '.maat', 'studio', 'test-fix.json');
   const state = () => { try { return JSON.parse(fs.readFileSync(sf, 'utf8')); } catch { return null; } };
   const said = () => f.terminals.flatMap(x => x.sent).filter(x => /I test di questa task sono rossi/.test(x));
