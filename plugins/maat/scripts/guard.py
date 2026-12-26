@@ -14,11 +14,22 @@ import os
 import re
 import sys
 
-ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"';&|]+)+"""  # a word, also with quoted parts (--git-dir="a b")
+ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"';&|])+"""  # a word, also with quoted parts (--git-dir="a b")
 # The start of a command: also inside a wrapper (wsl -- bash -lc "..."), after a path or with .exe
 CMD = r"""(?:^|[\s;&|(`"'{])(?:[^\s;&|"'()]*[/\\])?"""
 # git's global options, also those whose value is a separate word (git --git-dir .git push)
-GIT_TAIL = r"(?:\.exe)?\"?(?:\s+(?:-[Cc]\s+" + ARG + r"|--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path|attr-source)\s+(?!-)" + ARG + r"|-" + ARG + r"))*\s+"
+# git's global options whose value can be the next word (git --git-dir .git push). A value never starts with -, also for
+# -C and -c: otherwise -C -C -C ... could be read in exponentially many ways.
+VALUE_OPTS = r"--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path|attr-source)"
+
+
+def git_tail(sp):
+    """git's global options separated by sp (\\s, or [ \\t] for the same line); each run of spaces is taken whole."""
+    s = sp + r"+(?!" + sp + r")"
+    return r"(?:\.exe)?\"?(?:" + s + r"(?:-[Cc]" + s + r"(?!-)" + ARG + r"|" + VALUE_OPTS + s + r"(?!-)" + ARG + r"|-" + ARG + r"))*" + sp + r"+"
+
+
+GIT_TAIL = git_tail(r"\s")
 GIT = CMD + r"git" + GIT_TAIL
 OPTS = r"(?:\s+[^;&|\n]*?)?\s"  # anything up to the option, in the same command
 
@@ -106,7 +117,8 @@ CONTINUED = re.compile(r"(?:\\|`)\r?\n")
 # does (bash, PowerShell, heredocs, comments) is not possible from the text: anything else is read whole, as before.
 PLAIN = r"""[^;&|<>\n"'`$()\\]"""
 MESSAGE_ARG = r"""((?:-[a-zA-Z]*m|--message)(?:\s+|=))(?:"[^"'`$\\\n]+"|'[^'"\\\n]+')"""
-LONE_MESSAGE = re.compile(r"""\s*(?:[^\s;&|<>"'`$()\\]*/)?git(?:\.exe)?""" r"(?:\s+-[Cc]\s+" + PLAIN + r"+|\s+-" + PLAIN + r"+)*"
+WORD = r"""[^\s;&|<>"'`$()\\]"""
+LONE_MESSAGE = re.compile(r"""\s*(?:[^\s;&|<>"'`$()\\]*/)?git(?:\.exe)?""" r"(?:\s+(?!\s)-[Cc]\s+(?!\s)(?!-)" + WORD + r"+|\s+(?!\s)" + VALUE_OPTS + r"\s+(?!\s)(?!-)" + WORD + r"+|\s+(?!\s)-" + WORD + r"+)*"
                           r"\s+(?:commit|tag|stash|notes|merge)\b(?:" + PLAIN + r"|" + MESSAGE_ARG + r")*", re.I)
 
 
@@ -115,13 +127,31 @@ LONE_MESSAGE = re.compile(r"""\s*(?:[^\s;&|<>"'`$()\\]*/)?git(?:\.exe)?""" r"(?:
 # - a redirection outside quotes is dropped with its target (2>&1, > out, >> log, *> $null, 2> >(tee e.log));
 # - a comment (# at the start of a word, outside quotes) ends the words;
 # - $(...), `...` and >(...)/<(...) are one word each: what runs inside is a separate command, found by its own match;
-# - a backslash escapes only a character the shell treats specially (\> \' \# \$ \"...); before anything else it is a
-#   path separator (src\app.py, .\src in PowerShell);
+# - a backslash before a letter, a digit, . or _ is a path separator (src\app.py, .\src in PowerShell), except in an
+#   option (--\force is --force); before anything else it escapes the character (\> \- \#); an escaped quote (\" \') is a quote of a command inside a wrapper
+#   (bash -c "git restore \"-W\" f"), so it is dropped;
+# - inside double quotes \" \\ \$ and \` are the character itself;
 # - a quote left open by a wrapper (bash -c "git restore --staged x" 2>&1) ends the words there, if only redirections
 #   follow it.
 # None when the words cannot be read (a quote or a substitution left open in another way): the callers then ask.
 REDIR_OP = re.compile(r"(?:\d+|&|\*)?(?:>\||>>|<<<|<<|<>|>|<)&?")
-SPECIAL = set("<>|&;#\"'`$\\ \t()*?[]{}!")
+PATH_CHAR = re.compile(r"[A-Za-z0-9._]")
+
+
+def quoted(text, i):
+    """(index after the closing quote, text inside) of the quote at i, or (None, None) if it is left open."""
+    q, j, inner = text[i], i + 1, []
+    while j < len(text):
+        c = text[j]
+        if c == q:
+            return j + 1, "".join(inner)
+        if q == '"' and c == "\\" and text[j + 1:j + 2] in ('"', "\\", "$", "`"):
+            inner.append(text[j + 1])
+            j += 2
+            continue
+        inner.append(c)
+        j += 1
+    return None, None
 
 
 def closing(text, i, open_char, close_char):
@@ -170,15 +200,16 @@ def shell_words(args):
             i = REDIR_OP.match(args, i).end()
         elif c == "\\":
             nxt = args[i + 1:i + 2]
-            cur = (cur or "") + (nxt if nxt and nxt in SPECIAL else c)
-            i += 2 if nxt and nxt in SPECIAL else 1
+            if not nxt or (PATH_CHAR.match(nxt) and not (cur or "").startswith("-")):  # --\force is --force
+                cur, i = (cur or "") + c, i + 1
+            else:
+                cur, i = (cur or "") + ("" if nxt in "\"'" else nxt), i + 2
         elif c in "\"'":
-            end = args.find(c, i + 1)
-            if end < 0:
+            end, inner = quoted(args, i)
+            if end is None:
                 rest = shell_words(args[i + 1:])
                 return shell_words(args[:i]) if rest == [] and i > 0 else None
-            inner = args[i + 1:end]
-            cur, i = (cur or "") + ("$CMD" if c == '"' and ("$(" in inner or "`" in inner) else inner), end + 1
+            cur, i = (cur or "") + ("$CMD" if c == '"' and ("$(" in inner or "`" in inner) else inner), end
         elif c == "$" and args[i + 1:i + 2] == "(":
             end = closing(args, i + 1, "(", ")")
             if end is None:
@@ -228,8 +259,9 @@ def any_long(longs, pattern):
     return any(re.fullmatch(pattern, name) for name in longs)
 
 
-# The arguments of a command up to its end (; & | or a new line), but across the & of a redirection (2>&1, &> out)
-TAIL = r"((?:[<>]&|&>|>\||[^;&|\n])*)"
+# The arguments of a command up to its end (; & | or a new line), but across the & of a redirection (2>&1, &> out) and
+# across >(...), <(...) and $(...), whose ; and | belong to the command inside (three levels of parentheses)
+TAIL = r"((?:[<>$]\((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*\)|[<>]&|&>|>\||[^;&|\n])*)"
 
 
 def all_matches(rule, text):
@@ -280,13 +312,16 @@ def checkout_discards(args):
     letters, longs, names = git_args(words, CHECKOUT_VALUES, "bB")
     if letters & {"b", "B"} or any_long(longs, r"--or\w*"):
         return False
-    if "m" in letters or any_long(longs, r"--ou\w*|--th\w*|--pathspec-fr[\w-]*|--me\w*|--con\w*"):
-        return True
+    if letters & {"m", "f"} or "--" in words or any_long(longs, r"--ou\w*|--th\w*|--pathspec-fr[\w-]*|--me\w*|--con\w*|--f\w*"):
+        return True  # -f, --force and -- also when quoted ("-f"), which RULES does not see
     return len(names) >= 2 or any(re.match(r"\.{1,2}(?:[/\\]|$)|:/|.*[*?\[]", w) for w in names)
 
 
 # git rm -f removes files with changes not committed (also from the folder); not with --cached (only the index) or -n.
+# A word that is still a variable or a command could be -f, so it asks. Without -f git refuses to remove files with
+# changes: git rm -r is not the rm -r of RULES, which reads the text with git rm renamed (git _rm).
 RM = re.compile(GIT + r"rm\b" + TAIL, re.I | re.M)
+GIT_RM = re.compile(CMD + r"git" + git_tail(r"[ \t]") + r"rm\b", re.I | re.M)  # same line: "which git" + new line + "rm -r" is rm
 
 
 def rm_discards(args):
@@ -295,8 +330,11 @@ def rm_discards(args):
     if words is None:
         return True
     letters, longs, _ = git_args(words, [r"--pathspec-fr[\w-]*"], "")
-    force = "f" in letters or any_long(longs, r"--f[\w-]*")
-    return force and "n" not in letters and not any_long(longs, r"--ca[\w-]*|--d[\w-]*")
+    if any_long(longs, r"--ca[\w-]*"):
+        return False  # only the index
+    head = words[:words.index("--")] if "--" in words else words
+    force = "f" in letters or any_long(longs, r"--f[\w-]*") or any(c in word for word in head for c in "`$")
+    return force and "n" not in letters and not any_long(longs, r"--d[\w-]*")
 
 
 def strip_messages(text):
@@ -318,8 +356,9 @@ def check(command, config):
         if rule.search(command) or rule.search(joined):
             return "this project asks to confirm this command (%s)." % rule.pattern
     text = strip_messages(joined)
+    rules_text = GIT_RM.sub(lambda m: m.group(0)[:-2] + "_rm", text)
     for rule, why in RULES:
-        if rule.search(text):
+        if rule.search(rules_text):
             return why + "."
     if any(restore_discards(m.group(1)) for m in all_matches(RESTORE, text)):
         return "it discards uncommitted changes."

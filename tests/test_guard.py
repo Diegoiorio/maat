@@ -329,6 +329,64 @@ class Rules(unittest.TestCase):
             with self.subTest(c=c):
                 self.assertIsNotNone(guard.check(c, EMPTY))
 
+    def test_substitution_with_pipe_or_semicolon_inside(self):
+        # what is inside >(...), <(...) or $(...) does not end the git command: the names after it still count
+        for c in ["git checkout HEAD 2> >(grep -v x | cat) file.txt", "git checkout HEAD 2> >(tee a; cat) file.txt",
+                  "git restore --staged 2> >(grep x | cat) -W file.txt", "git rm 2> >(cat | cat) -f a.txt"]:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+        self.assertIsNotNone(guard.check("git checkout HEAD 2> >(a $(b $(c | d)) | e) file.txt", EMPTY))  # three levels
+        for c in ["git checkout main 2> >(grep -v x | cat)", "git restore --staged a.txt 2> >(tee e; cat)"]:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+
+    def test_long_words_are_read_quickly(self):
+        # the hook has a time limit: a slow regular expression would let the command through
+        import time
+        for c in ["git -c user.name=" + "ClaudeCodeAgent" * 4 + " status",
+                  "git -c core.quotepath=false -c " + "a" * 60 + "=b status",
+                  "git -c user.name=" + "x" * 80 + " reset --hard",
+                  "git --git-dir=" + "d" * 80 + " -c " + "e" * 80 + "=" + "f" * 80 + " log !"]:
+            with self.subTest(c=c[:40]):
+                start = time.perf_counter()
+                guard.check(c, EMPTY)
+                self.assertLess(time.perf_counter() - start, 0.5)
+        self.assertIsNotNone(guard.check("git -c user.name=" + "x" * 80 + " reset --hard", EMPTY))
+        self.assertIsNotNone(guard.check("git " + "-C -C " * 24 + "push x", EMPTY))
+        for c in ["git --no-pager log " + "--all --oneline " * 15 + "-n 50", "git " + "-a " * 30 + "status",
+                  "git -C" + " " * 1500 + "x status", "git --no-pager -c a=b " + "-q " * 30 + "commit -m 'x'",
+                  "git " + "-C -C " * 24 + "push x", "git " + "--work-tree -c " * 24 + "commit -m 'x'"]:
+            with self.subTest(c=c[:40]):
+                start = time.perf_counter()
+                guard.check(c, EMPTY)
+                self.assertLess(time.perf_counter() - start, 0.5)
+
+    def test_quoted_and_escaped_options(self):
+        for c in ['git checkout "-f"', "git checkout '-f' main", 'git checkout "--" file.txt', "git checkout '--force' main",
+                  "git restore --staged \\-W file.txt", 'bash -c "git restore --staged \\"-W\\" f.txt"',
+                  "git rm -$X a.txt", "git rm `echo -f` a.txt", "git rm -f\\ a.txt",
+                  # in an option a backslash before a letter is that letter (bash reads --\force as --force)
+                  "git rm --\\force x", "git checkout --\\merge f.txt", "git restore --\\worktree --staged f.txt"]:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+        for c in ["git restore --staged src\\app.py", "git restore --staged .\\src\\a.py", "git checkout main",
+                  'git restore --staged "a \\"b\\".txt"', "git rm --cached $F",
+                  'git restore --staged "\\-W" f.txt']:  # inside double quotes bash keeps \-W: a name for git
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+
+    def test_git_rm_is_not_the_rm_command(self):
+        # git rm -r without -f refuses to remove files with changes: it is not rm -r
+        for c in ["git rm -r --cached node_modules", "git rm -r old_dir", "git -C repo rm -r --cached build"]:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+        for c in ["git rm -r -f old_dir", "git rm -rf old_dir", "git rm x.txt; rm -r dir", "git rm -r x && rm -rf y",
+                  # git at the end of a line is not the git of an rm on the next one
+                  "which git\nrm -r node_modules", "command -v git\nrm -r build", "cd ~/src/git\nrm -r build",
+                  "echo git\nrm -r build", "git --version\nrm -r build", "git -C repo\nrm --recursive build", "git\nrm -R dir"]:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+
     def test_message_only_in_a_lone_command(self):
         # quotes cannot be read as every shell does: a message is skipped only when the whole command is one git
         # command; an apostrophe in a heredoc, a comment or a here-string must not turn a real command into a message
@@ -339,7 +397,10 @@ class Rules(unittest.TestCase):
             with self.subTest(c=c):
                 self.assertIsNotNone(guard.check(c, EMPTY))
         for c in ['git commit -m "fix git push retry"', 'git -C repo commit -am "after git reset --hard"',
-                  '/usr/bin/git tag -a v1 -m "git push --force is banned"']:
+                  '/usr/bin/git tag -a v1 -m "git push --force is banned"',
+                  # global options with the value in the next word
+                  'git --git-dir .git commit -m "git push"', 'git --work-tree w commit -m "rm -rf build"',
+                  'git -c a=b --git-dir .git tag -m "drop table x"']:
             with self.subTest(c=c):
                 self.assertIsNone(guard.check(c, EMPTY))
 

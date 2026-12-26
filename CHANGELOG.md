@@ -8,8 +8,10 @@ real git in throwaway repositories.
 - **A quoted `>` or `<` is an argument, not a redirection.** 2.2.2 removed the quotes before looking for redirections:
   in `git restore --staged ">" -W file.txt` it dropped `-W` as the target of a redirection and let the restore pass.
   The arguments are now read with a small word reader (not a shell interpreter): redirections are recognised only
-  outside quotes, a backslash escapes only a character the shell treats specially (`\>`), and a redirection with `&`
-  (`2>&1 -W`) no longer ends the arguments early.
+  outside quotes, a backslash before a letter, a digit, `.` or `_` is a path separator (`src\app.py`), except inside
+  an option (`--\force` is `--force`), and before anything else escapes the character (`\>`, `\-W`), inside double quotes `\"` is a quote (also the escaped quotes of
+  a wrapper: `bash -c "git restore --staged \"-W\" f"`), and a redirection with `&` (`2>&1 -W`) no longer ends the
+  arguments early.
 - **More forms that lose changes now ask:** `git checkout --merge`/`-m`/`--conflict=…` (they recreate a conflict over
   a resolution made by hand), `git reset --merge`, `git rm -f`/`--force` (not with `--cached` or `-n`), also
   abbreviated, grouped (`-qf`), with global options and inside wrappers. `git checkout -m <branch>` also asks: with
@@ -18,10 +20,24 @@ real git in throwaway repositories.
   the file with the paths: the restore touches the files and now asks. The values of `--source`/`-s`,
   `--pathspec-from-file`, `--conflict`, `-U`/`--unified`, `--inter-hunk-context` (restore), `--conflict`, `--orphan`,
   `-b`/`-B` (checkout) and `--pathspec-from-file` (rm) are skipped, attached (`=`, `-sHEAD`) or in the next word.
+- **Quoted options and variables.** `git checkout "-f"`, `'--force'` and `"--" file.txt` ask like their unquoted forms;
+  `git rm` with a variable or a command in its options (`-$X`, `` `echo -f` ``) asks, as `git restore` already did.
+- **`git rm -r` is not `rm -r`.** `git rm -r --cached node_modules` asked as if it deleted a folder; without `-f` git
+  refuses to remove files with changes, so it no longer asks (`git rm -r -f` still does). Only on the same line: `git`
+  at the end of a line (`which git`, then `rm -r build`) does not hide the `rm` of the next one.
+- **Slow reading of long words fixed.** A word of a git global option was read with a nested repetition: a long value
+  (`git -c user.name=ClaudeCodeAgent status`) took seconds, longer ones minutes, and a hook that runs out of time lets
+  the command through. It is now read in linear time, as are many options after `git` (`git --no-pager log --all
+  --oneline …`, which 2.2.2 also read in exponential time) and long runs of spaces; a test keeps each under half a
+  second.
 - **Process substitution is a redirection target.** `git checkout main 2> >(tee errors.log)` asked in 2.2.2; it no
-  longer does. A git command inside `>(…)`, `<(…)` or `$(…)` is still checked on its own.
+  longer does. A git command inside `>(…)`, `<(…)` or `$(…)` is still checked on its own, and a `|` or `;` inside them
+  no longer ends the outer command (`git checkout HEAD 2> >(grep x | cat) file.txt` asks), up to three levels of
+  parentheses.
 - Known limits: text that mentions a destructive git command outside a lone `git commit` (an `echo`, a heredoc
-  message) asks; `git checkout -m <branch>` asks.
+  message) asks; `git checkout -m <branch>` asks; a `|` or `;` inside more than three levels of parentheses ends the
+  command there; a backslash inside a word of a command read by a regular expression (`git reset --\hard`,
+  `git pu\sh`) is not removed: those forms do not ask.
 
 ## 2.2.2 — guard
 
