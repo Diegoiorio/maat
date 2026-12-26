@@ -196,6 +196,7 @@
     const brief = d.kind === 'free' ? MD.render(d.free || '') : MD.render(Q.compose(d));
     return `<div class="dview">
       <div class="dleft"><div class="dtop"><span class="tag" style="border-color:var(--${col});color:var(--${col})">${L(lab)}</span><h2 class="grow">${esc(dtitle(d))}</h2>${helpBtn('draft')}</div>${ghLine('draft', d, p)}
+        ${d.st !== 'task' ? `<div class="small muted dbase" style="margin:2px 0 8px">${L('Parte da')} <span class="mono">${esc(d.startBase || p.base)}</span>${d.startBase && d.startBase !== p.base ? ` <span class="faint">${L('(scelto per questa specifica)')}</span>` : ''} <button class="btn small" data-act="draftBase" data-id="${esc(d.id)}"${tipAttr(L('Ramo di partenza'), L('La task di questa specifica lavora su una copia di questo ramo e alla fine si unisce di nuovo lì.'))}>${L('Cambia…')}</button></div>` : ''}
         ${stepper}
         <div class="claude">${claude}</div>
         ${(d.suggestions || []).length && d.st !== 'you' ? `<div class="panel" style="margin-top:12px"><h2 class="hx">${byEngine(d, L('Osservazioni di Claude'))}</h2>${d.suggestions.map(x => `<div class="sg k-${esc(x.kind)}"><span class="sgk">${esc({ missing: L('Manca'), vague: L('Vago'), risk: L('Delicato'), idea: L('Idea') }[x.kind] || x.kind)}</span><span class="grow">${esc(x.text)}</span></div>`).join('')}</div>` : ''}

@@ -51,7 +51,7 @@ test('git: ramo avanti al principale, commit estranei in una task, ramo principa
   assert.strictEqual(await G.mainBranch(repo), 'main');
 });
 
-test('pannello: creare una task chiede da quale ramo partire (proposto quello aperto) e si unisce lì', async () => {
+test('pannello: una task parte senza domande dal ramo aperto nella cartella principale e si unisce lì (0.18.10)', async () => {
   const { root, repo } = repoWithDevelop();
   const claudeHome = path.join(root, 'claude-home'); fs.mkdirSync(claudeHome);
   process.env.MAAT_STUDIO_CLAUDE_HOME = claudeHome;
@@ -66,31 +66,27 @@ test('pannello: creare una task chiede da quale ramo partire (proposto quello ap
   try {
     await f.vscode._cmds['maatStudio.open']();
     await f.send({ type: 'ready' });
-    // la scelta proposta per prima è il ramo aperto nella cartella principale (develop), poi il ramo del progetto
-    let offered = null;
+    // nessuna domanda sul ramo: «Avvia» avvia, dal ramo principale del progetto (main: quello in testata)
+    let asked = 0;
     const qp = f.vscode.window.showQuickPick;
-    f.vscode.window.showQuickPick = async (items, o) => { offered = { items: await items, o }; return qp(items, o); };
-    // «Esc»: nessuna task
-    answers.push(undefined);
-    await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Prova', mode: 'free' } });
-    assert.deepStrictEqual(offered.items.map(x => x.b), ['develop', 'main']);
-    assert.match(offered.o.title, /Da quale ramo parte/);
-    assert.strictEqual((await require('../lib/model').loadRegistry(repo)).tasks.length, 0);
-    // develop: la task parte da develop e ricorda il ramo; il ramo del progetto resta quello di prima
-    answers.push(offered.items[0]);
+    f.vscode.window.showQuickPick = async (items, o) => { asked++; return qp(items, o); };
     await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Percentuali', mode: 'free' } });
-    assert.strictEqual((await S.loadSettings(repo)).baseBranch, undefined);
-    const t = (await require('../lib/model').loadRegistry(repo)).tasks[0];
-    assert.strictEqual(t.base, 'develop');
-    assert.strictEqual(sh(t.worktree, 'rev-parse', 'HEAD'), sh(repo, 'rev-parse', 'develop'));
-    assert.strictEqual(await A.taskBase(repo, await require('../lib/model').loadRegistry(repo), t), 'develop');
-    // main: la task parte da main
-    answers.push(offered.items[1]);
+    assert.strictEqual(asked, 0, 'nessuna scelta del ramo alla partenza');
+    const reg = async () => require('../lib/model').loadRegistry(repo);
+    const t = (await reg()).tasks[0];
+    assert.strictEqual(t.base, 'main');
+    assert.strictEqual(sh(t.worktree, 'rev-parse', 'HEAD'), sh(repo, 'rev-parse', 'main'));
+    assert.ok(f.posted.some(m => m.type === 'toast' && /Avviata «Percentuali», dal ramo «main»/.test(m.text)), 'l\'avviso dice da quale ramo');
+    // develop come ramo principale del progetto (testata o scheda Git): le task nuove partono da lì
+    await S.saveSettings(repo, { ...(await S.loadSettings(repo)), baseBranch: 'develop' });
     await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Altra', mode: 'free' } });
-    const t2 = (await require('../lib/model').loadRegistry(repo)).tasks.find(x => x.title !== t.title);
-    assert.strictEqual(t2.base, 'main');
-    assert.strictEqual(sh(t2.worktree, 'rev-parse', 'HEAD'), sh(repo, 'rev-parse', 'main'));
+    const t2 = (await reg()).tasks.find(x => x.title === 'Altra');
+    assert.strictEqual(t2.base, 'develop');
+    assert.strictEqual(sh(t2.worktree, 'rev-parse', 'HEAD'), sh(repo, 'rev-parse', 'develop'));
+    assert.strictEqual(await A.taskBase(repo, await reg(), t2), 'develop');
+    assert.strictEqual(asked, 0);
     f.vscode.window.showQuickPick = qp;
+    await S.saveSettings(repo, { ...(await S.loadSettings(repo)), baseBranch: undefined });
     // il ramo scelto per il progetto sparisce: il modello lo dice (scheda Git), il ramo usato è main
     await S.saveSettings(repo, { ...(await S.loadSettings(repo)), baseBranch: 'rilascio' });
     await f.vscode._cmds['maatStudio.refresh']();

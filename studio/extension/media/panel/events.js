@@ -197,7 +197,7 @@
       if (action === 'draftReply') { const p = projOfDraft(id); return promptModal(byEngine(draft(id), L('Rispondi a Claude')), L('Arriva nel suo terminale, come se lo scrivessi lì.'), byEngine(draft(id), L('Invia a Claude')), v => act('draftReply', null, { id, text: v }, p.repo)); }
       if (action === 'draftMore') { const p = projOfDraft(id); return promptModal(L('Cosa cambiare nella specifica?'), byEngine(draft(id), L('Claude la riscrive tenendo conto di quello che scrivi.')), byEngine(draft(id), L('Invia a Claude')), v => act('draftSay', null, { id, text: `Rivedi la specifica (${'spec.md'}) così: ${v}` }, p.repo)); }
       if (action === 'draftToTask') return act('draftToTask', null, { id, depth: ddepth[id] || 'minimal', mode: dmode[id] || defMode(), ...attemptsArg(dattempts[id]) }, projOfDraft(id).repo);
-      if (['draftResume', 'draftTerminal', 'draftOpenSpec', 'draftDelete'].includes(action)) return act(action, null, { id }, projOfDraft(id).repo);
+      if (['draftResume', 'draftTerminal', 'draftOpenSpec', 'draftDelete', 'draftBase'].includes(action)) return act(action, null, { id }, projOfDraft(id).repo);
       if (action === 'openGh') return act('openGh', null, { url: a.dataset.url }, '');
       if (action === 'ghLinks') { const kind = a.dataset.kind === 'draft' ? 'draft' : 'task', pp = kind === 'draft' ? projOfDraft(id) : projOfTask(id); return act('ghLinks', null, { kind, id }, pp && pp.repo); }
       // le cartelle: il progetto è scritto sul pulsante (anche fuori dalla vista del progetto, es. nella home)

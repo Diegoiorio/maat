@@ -36,7 +36,7 @@ OPTS = r"(?:\s+[^;&|\n]*?)?\s"  # anything up to the option, in the same command
 RULES = [(re.compile(p, re.I | re.M), why) for p, why in [
     (GIT + r"push\b", "it publishes commits outside this machine"),
     # long options also abbreviated, as git accepts them (--har, --forc); -f also among other short options (-qf, -ff)
-    (GIT + r"reset" + OPTS + r"--(?:ha|me)\w*", "it discards uncommitted changes"),  # --hard, --merge
+    (GIT + r"reset" + OPTS + r"--(?:h|me)\w*", "it discards uncommitted changes"),  # --hard (git takes --h too), --merge
     (GIT + r"clean" + OPTS + r"(?:-[a-z]*f|--f\w*)", "it deletes files git does not track"),
     (GIT + r"checkout(?:" + OPTS + r"(?:--(?=\s)|\.(?=[\s;&|\"']|$)|(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--f\w*))", "it discards uncommitted changes"),
     (GIT + r"switch" + OPTS + r"(?:(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--f\w*|--di\w*)", "it discards uncommitted changes"),
@@ -232,8 +232,9 @@ def shell_words(args):
 # option (--pathspec-from-file --staged reads the paths from a file named --staged). Every word after -- is a name.
 # values: the long options that take a value, as regular expressions for their accepted abbreviations; short: the short
 # options that take a value. Returns (short letters, long options without their value, names).
-def git_args(words, values, short):
-    letters, longs, names, take = set(), [], [], False
+def git_opts(words, values, short):
+    """The options in the order git reads them, ("-", letter) or ("--", long name), and the names."""
+    opts, names, take = [], [], False
     for k, word in enumerate(words):
         if take:
             take = False
@@ -242,17 +243,36 @@ def git_args(words, values, short):
             break
         elif word.startswith("--"):
             name = word.split("=", 1)[0]
-            longs.append(name)
+            opts.append(("--", name))
             take = "=" not in word and any(re.fullmatch(v, name) for v in values)
         elif word.startswith("-") and len(word) > 1:
             for j, letter in enumerate(word[1:]):
-                letters.add(letter)
+                opts.append(("-", letter))
                 if letter in short:
                     take = j == len(word) - 2  # the value is the rest of the word, or the next word
                     break
         else:
             names.append(word)
-    return letters, longs, names
+    return opts, names
+
+
+def git_args(words, values, short):
+    opts, names = git_opts(words, values, short)
+    return {o for kind, o in opts if kind == "-"}, [o for kind, o in opts if kind == "--"], names
+
+
+def git_flag(opts, letters, on, off):
+    """Whether an on/off option of git is on at the end: the last of its forms wins, and --no-<name> (also abbreviated,
+    as git accepts it) turns it off (git rm -f --cached --no-cached removes the file). letters: its short forms."""
+    state = False
+    for kind, name in opts:
+        if kind == "-" and name in letters:
+            state = True
+        elif kind == "--" and re.fullmatch(off, name):
+            state = False
+        elif kind == "--" and re.fullmatch(on, name):
+            state = True
+    return state
 
 
 def any_long(longs, pattern):
@@ -277,7 +297,7 @@ def all_matches(rule, text):
 
 # git restore touches the files unless it touches only the index: -S/--staged without -W/--worktree. A word that is
 # still a variable or a command ($F, `...`) could be anything, so it asks.
-RESTORE = re.compile(GIT + r"restore\b" + TAIL, re.I | re.M)
+RESTORE = re.compile(GIT + r"""(?:restore|"restore"|'restore')(?![\w-])""" + TAIL, re.I | re.M)
 RESTORE_VALUES = [r"--so\w*", r"--pathspec-fr[\w-]*", r"--con\w*", r"--un\w*", r"--inter[\w-]*"]
 
 
@@ -289,9 +309,9 @@ def restore_discards(args):
     head = words[:words.index("--")] if "--" in words else words
     if any(c in word for word in head for c in "`$"):
         return True
-    letters, longs, _ = git_args(words, RESTORE_VALUES, "sU")
-    staged = "S" in letters or any_long(longs, r"--st\w*")
-    worktree = "W" in letters or any_long(longs, r"--w\w*")
+    opts, _ = git_opts(words, RESTORE_VALUES, "sU")
+    staged = git_flag(opts, "S", r"--st\w*", r"--no-st[\w-]*")
+    worktree = git_flag(opts, "W", r"--w\w*", r"--no-w[\w-]*")
     return worktree or not staged
 
 
@@ -300,7 +320,7 @@ def restore_discards(args):
 # over a resolution made by hand; with a branch, -m is a switch that keeps the changes, but the two cannot be told
 # apart), or one name that cannot be a branch (./src, .\src, .., *.js, :/). Not when it creates a branch (-b, -B, which
 # RULES asks for, --orphan). The forms with -- and . are in RULES. Only up to the end of the line.
-CHECKOUT = re.compile(GIT + r"checkout\b" + TAIL, re.I | re.M)
+CHECKOUT = re.compile(GIT + r"""(?:checkout|"checkout"|'checkout')(?![\w-])""" + TAIL, re.I | re.M)
 CHECKOUT_VALUES = [r"--or\w*", r"--con\w*", r"--pathspec-fr[\w-]*"]
 
 
@@ -320,7 +340,7 @@ def checkout_discards(args):
 # git rm -f removes files with changes not committed (also from the folder); not with --cached (only the index) or -n.
 # A word that is still a variable or a command could be -f, so it asks. Without -f git refuses to remove files with
 # changes: git rm -r is not the rm -r of RULES, which reads the text with git rm renamed (git _rm).
-RM = re.compile(GIT + r"rm\b" + TAIL, re.I | re.M)
+RM = re.compile(GIT + r"""(?:rm|"rm"|'rm')(?![\w-])""" + TAIL, re.I | re.M)
 GIT_RM = re.compile(CMD + r"git" + git_tail(r"[ \t]") + r"rm\b", re.I | re.M)  # same line: "which git" + new line + "rm -r" is rm
 
 
@@ -329,12 +349,42 @@ def rm_discards(args):
     words = shell_words(args)
     if words is None:
         return True
-    letters, longs, _ = git_args(words, [r"--pathspec-fr[\w-]*"], "")
-    if any_long(longs, r"--ca[\w-]*"):
+    opts, _ = git_opts(words, [r"--pathspec-fr[\w-]*"], "")
+    if git_flag(opts, "", r"--ca[\w-]*", r"--no-ca[\w-]*"):
         return False  # only the index
     head = words[:words.index("--")] if "--" in words else words
-    force = "f" in letters or any_long(longs, r"--f[\w-]*") or any(c in word for word in head for c in "`$")
-    return force and "n" not in letters and not any_long(longs, r"--d[\w-]*")
+    force = git_flag(opts, "f", r"--f[\w-]*", r"--no-f[\w-]*") or any(c in word for word in head for c in "`$")
+    return force and not git_flag(opts, "n", r"--d[\w-]*", r"--no-d[\w-]*")
+
+
+# The git commands of RULES also as git gets their words: an option in quotes is the same option ("--hard" is --hard,
+# '-fd' is -fd). Each command is rebuilt from its words (shell_words: quotes taken off word by word, redirection
+# targets, comments and $(...) left out), so the rest of the text (messages, file names) is never unquoted as a whole.
+GIT_SUBS = r"push|reset|clean|checkout|switch|branch|stash|rebase|filter-branch|filter-repo|worktree"
+GIT_RULE_CMD = re.compile(GIT + r"""(["']?)(""" + GIT_SUBS + r")\1(?![\w-])" + TAIL, re.I | re.M)
+GIT_RULES = [(rule, why) for rule, why in RULES if rule.pattern.startswith(GIT)]
+
+
+def git_words_text(text):
+    """The git commands of RULES rewritten from their words, one per line ('' if there are none)."""
+    lines = []
+    for m in all_matches(GIT_RULE_CMD, text):
+        # bash ANSI-C quoting without escapes: $'--hard' is --hard
+        args = re.sub(r"\$'([^'\\]*)'", r"'\1'", m.group(3))
+        words = shell_words(args)
+        # a quote left open: the arguments were cut at a ; & | inside quotes, or the command ends a wrapper's quoted
+        # text (bash -c "git stash"). Up to the last quote, then without it; otherwise this command is left to RULES.
+        for _ in range(2):
+            if words is not None:
+                break
+            cut = max(args.rfind('"'), args.rfind("'"))
+            if cut < 0:
+                break
+            args = args[:cut]
+            words = shell_words(args)
+        if words is not None:
+            lines.append(("git %s %s" % (m.group(2), " ".join(words))).rstrip())
+    return "\n".join(lines)
 
 
 def strip_messages(text):
@@ -359,6 +409,10 @@ def check(command, config):
     rules_text = GIT_RM.sub(lambda m: m.group(0)[:-2] + "_rm", text)
     for rule, why in RULES:
         if rule.search(rules_text):
+            return why + "."
+    words_text = git_words_text(text)
+    for rule, why in GIT_RULES if words_text else []:
+        if rule.search(words_text):
             return why + "."
     if any(restore_discards(m.group(1)) for m in all_matches(RESTORE, text)):
         return "it discards uncommitted changes."

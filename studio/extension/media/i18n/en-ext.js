@@ -1,6 +1,18 @@
 // Traduzioni in inglese (ext): testo italiano esatto, come scritto dentro L(...) → testo inglese.
 (function (root) {
   const d = {
+    // rami: nuovo ramo, ramo di una specifica (0.18.10)
+    "Nuovo ramo…": "New branch…",
+    "creato da {0}": "created from {0}",
+    "Nuovo ramo (da {0})": "New branch (from {0})",
+    "Il nome del ramo, per esempio feature/coupon": "The branch name, for example feature/coupon",
+    "Il ramo {0} c'è già: sceglilo dall'elenco": "Branch {0} already exists: pick it from the list",
+    "Nome non valido per git": "Not a valid name for git",
+    "«{0}» non è un nome valido per un ramo di git.": "«{0}» is not a valid git branch name.",
+    "Non ho creato il ramo {0}: {1}": "Branch {0} was not created: {1}",
+    "Creato il ramo {0} da {1}.": "Created branch {0} from {1}.",
+    "+ Nuovo ramo…": "+ New branch…",
+    "Il ramo «{0}» scelto per questa specifica non c'è più: parto dal ramo principale del progetto.": "The branch «{0}» chosen for this spec no longer exists: starting from the project's main branch.",
     // rischio delle modifiche e conflitti visti in anticipo
     'Rischio delle modifiche: {0}': 'Risk of the changes: {0}',
     'Dopo questa unione dovranno sistemare dei conflitti: {0}.': 'After this merge these will have conflicts to resolve: {0}.',
@@ -221,6 +233,7 @@
     'Claude partirà lo stesso, ma senza Maat non scriverà lo stato e il pannello non vedrà le fasi.': 'Claude will start anyway, but without Maat it won’t write its status and the panel won’t see the phases.',
     'Creo il worktree…': 'Creating the worktree…',
     'Avviata «{0}»': 'Started “{0}”',
+    'Avviata «{0}», dal ramo «{1}»': 'Started “{0}”, from the branch “{1}”',
     "«{0}» parte quando l'altra task è unita": '“{0}” starts when the other task is merged',
     'Simulo le unioni…': 'Simulating merges…',
     'Regole salvate: valgono per le prossime specifiche': 'Rules saved: they apply to the next specs',

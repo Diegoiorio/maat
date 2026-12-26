@@ -122,6 +122,19 @@ test('specifiche: domande, risposte dal pannello, task dalla specifica, test, me
     await new Promise(r => setTimeout(r, 150));
     assert.strictEqual(dt.sent[dt.sent.length - 1], 'Va bene la A');
     assert.ok(!f.shown.slice(shown1).some(x => /non è partito/.test(x)), JSON.stringify(f.shown.slice(shown1)));
+    // 2.1.358: il trascritto si muove solo per una notifica automatica (un comando in background finito): non è la
+    // prova che il messaggio è arrivato, l'avviso resta (0.18.10)
+    const shown2 = f.shown.length;
+    fs.writeFileSync(path.join(sdir, 'sessione2.jsonl'), [{ type: 'assistant', timestamp: new Date(Date.now() - 60000).toISOString(), message: { id: 'sessione2', content: [{ type: 'text', text: 'Quale delle due?' }], usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: 'end_turn' } }, { type: 'queue-operation', operation: 'enqueue', timestamp: new Date().toISOString(), content: '<task-notification><task-id>b1</task-id></task-notification>' }].map(x => JSON.stringify(x)).join('\n') + '\n');
+    await f.send({ type: 'action', action: 'draftReply', project: repo, arg: { id: saved.id, text: 'Va bene la B' } });
+    await new Promise(r => setTimeout(r, 150));
+    assert.ok(f.shown.slice(shown2).some(x => /il messaggio non è partito/.test(x)), JSON.stringify(f.shown.slice(shown2)));
+    // il tuo messaggio messo in coda (Claude occupato): arrivato, nessun avviso
+    const shown3 = f.shown.length;
+    fs.writeFileSync(path.join(sdir, 'sessione3.jsonl'), [{ type: 'assistant', timestamp: new Date(Date.now() - 60000).toISOString(), message: { id: 'sessione3', content: [{ type: 'text', text: 'Quale delle due?' }], usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: 'end_turn' } }, { type: 'queue-operation', operation: 'enqueue', timestamp: new Date().toISOString(), content: 'Va bene la C' }].map(x => JSON.stringify(x)).join('\n') + '\n');
+    await f.send({ type: 'action', action: 'draftReply', project: repo, arg: { id: saved.id, text: 'Va bene la C' } });
+    await new Promise(r => setTimeout(r, 150));
+    assert.ok(!f.shown.slice(shown3).some(x => /non è partito/.test(x)), JSON.stringify(f.shown.slice(shown3)));
     delete process.env.MAAT_STUDIO_DELIVER_MS;
     if (projOld === undefined) delete process.env.MAAT_STUDIO_CLAUDE_PROJECTS; else process.env.MAAT_STUDIO_CLAUDE_PROJECTS = projOld; SE._reset();
     assert.strictEqual(last(f).projects[0].drafts[0].st, 'run', 'dopo le risposte Claude riprende');

@@ -514,6 +514,7 @@
     'La cartella {0} c\'è già e non è vuota: non la sovrascrivo.': 'The folder {0} already exists and is not empty: I won\'t overwrite it.',
     'Il ramo {0} non c\'è più: la cartella non si può ricreare. Togli la task dalla lista.': 'Branch {0} is gone: the folder cannot be recreated. Remove the task from the list.',
     'Cartella ricreata dal ramo {0}': 'Folder recreated from branch {0}',
+    'La cartella {0} non è più una copia di lavoro di git ma contiene ancora dei file: guardali e cancellala tu, poi togli la task dall\'elenco.': 'The folder {0} is no longer a git working copy but still contains files: check them and delete it yourself, then remove the task from the list.',
     'La cartella della task c\'è ancora: per toglierla usa «Annulla e cancella».': 'The task folder still exists: to remove it use “Cancel and delete”.',
     'Tolta dalla lista: il ramo {0} resta in git': 'Removed from the list: branch {0} stays in git',
     'Tolta dalla lista': 'Removed from the list',

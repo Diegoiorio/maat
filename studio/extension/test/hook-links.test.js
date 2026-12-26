@@ -28,7 +28,7 @@ function hooksFor(platform, dir) {
     return ext._hooks.nativeHooks({ native: true });
   } finally { Object.defineProperty(process, 'platform', desc); Module._load = orig; delete process.env.MAAT_STUDIO_NATIVE_DIR; }
 }
-const EVENTS = { prompt: { hook_event_name: 'UserPromptSubmit', prompt: 'ciao' }, ask: { hook_event_name: 'Notification', message: 'permesso?' }, session: { hook_event_name: 'SessionStart', session_id: 's', source: 'startup' }, activity: { tool_name: 'Bash' } };
+const EVENTS = { prompt: { hook_event_name: 'UserPromptSubmit', prompt: 'ciao' }, ask: { hook_event_name: 'Notification', message: 'permesso?' }, session: { hook_event_name: 'SessionStart', session_id: 's', source: 'startup' }, activity: { tool_name: 'Bash' }, pre: { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'ls' } } };
 
 test('sh: collegamenti in .maat non portano nessuna scrittura (né lettura della nota) fuori dal worktree', t => {
   if (process.platform === 'win32') { t.skip('sh: Linux e macOS'); return; }
@@ -138,4 +138,37 @@ test('PowerShell: junction e collegamenti in .maat non portano scritture fuori d
     const unj = p => { try { if (fs.lstatSync(p).isSymbolicLink()) { try { fs.unlinkSync(p); } catch { fs.rmdirSync(p); } } } catch { /* niente */ } };
     unj(path.join(wt, '.maat', 'studio', 'prompt.json')); unj(path.join(wt, '.maat', 'studio', 'prompt.json.tmp')); unj(path.join(wt, '.maat', 'studio')); unj(path.join(wt, '.maat'));
   }
+});
+
+test('sh: PreToolUse scrive pre/<id>.json, PostToolUse lo toglie; pre collegata fuori → niente scritto', t => {
+  if (process.platform === 'win32') { t.skip('sh: Linux e macOS'); return; }
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-pre-')));
+  const nat = hooksFor('linux', path.join(root, 'agganci'));
+  const sh = nat.notify[1];
+  const wt = path.join(root, 'task'); fs.mkdirSync(wt);
+  const run = (state, input) => spawnSync('sh', [sh, state, 'hook'], { input: JSON.stringify(input), env: { ...process.env, MAAT_STUDIO_WT: wt }, encoding: 'utf8', timeout: 30000 });
+  const pre = path.join(wt, '.maat', 'studio', 'pre');
+  assert.strictEqual(run('pre', EVENTS.pre).status, 0);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(pre, 'toolu_1.json'), 'utf8')).tool_input.command, 'ls');
+  assert.strictEqual(run('pre', { tool_name: 'Bash', tool_use_id: '../../fuori', tool_input: {} }).status, 0);
+  assert.deepStrictEqual(fs.readdirSync(pre), ['toolu_1.json'], 'un id con caratteri strani non scrive niente');
+  assert.strictEqual(run('activity', { tool_name: 'Bash', tool_use_id: 'toolu_1' }).status, 0);
+  assert.deepStrictEqual(fs.readdirSync(pre), [], 'strumento finito: il file sparisce');
+  assert.ok(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', 'activity.json'), 'utf8')).tool === 'Bash', 'l\'attività si scrive come prima');
+  const outside = path.join(root, 'fuori'); fs.mkdirSync(outside);
+  fs.rmSync(pre, { recursive: true }); fs.symlinkSync(outside, pre);
+  const r = run('pre', EVENTS.pre);
+  assert.strictEqual(r.status, 0);
+  assert.deepStrictEqual(fs.readdirSync(outside), [], 'niente scritto attraverso il collegamento');
+  assert.match(r.stderr, /non scrivo/);
+});
+
+test('impostazioni: PreToolUse solo per gli strumenti che possono chiedere un permesso', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-pre-set-'));
+  const nat = hooksFor(process.platform === 'win32' ? 'win32' : 'linux', path.join(root, 'agganci'));
+  const set = JSON.parse(fs.readFileSync(nat.settings, 'utf8'));
+  const pre = set.hooks.PreToolUse[0];
+  assert.ok(/(^|\|)Bash(\||$)/.test(pre.matcher) && /Write/.test(pre.matcher) && /mcp__/.test(pre.matcher));
+  assert.ok(!/(^|\|)Read(\||$)/.test(pre.matcher), 'non per ogni lettura: costa un avvio di shell');
+  assert.match(pre.hooks[0].command, / pre hook$/);
 });

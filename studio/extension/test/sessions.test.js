@@ -128,7 +128,7 @@ test('formato 2.1.35x: «queue-operation» non è attività; l\'ultima attività
   let L = SS.read(cwd3, { file: f3 });
   assert.strictEqual(L.lastAt, T0 + 11000, 'l\'avviso in coda non sposta l\'ultima attività');
   assert.strictEqual(L.running, null, 'nessuno strumento aperto: la chiamata non è ancora scritta');
-  assert.strictEqual(L.queuedAt, T0 + 500000, 'l\'ora della coda resta, per sapere che un messaggio è stato preso');
+  assert.strictEqual(L.userAt, null, 'un avviso automatico in coda non è un tuo messaggio');
   // permesso dato: «call-started», poi la chiamata con l'ora di quando era stata generata
   L3([
     { type: 'call-started', timestamp: at(600), toolUseId: 't1', name: 'Bash', input: { command: 'ls' } },

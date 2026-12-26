@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.2.4 — guard
+
+Fixes from the audit after 2.2.3, each reproduced first with a test that fails on 2.2.3; git's behaviour was checked
+with real git in throwaway repositories.
+
+- **An on/off option of git counts as git reads it: the last one wins.** 2.2.3 let `git rm -f --cached --no-cached`
+  and `git rm -f --dry-run --no-dry-run` pass, but git removes the files there (the `--no-` form turns the earlier
+  option off). Now `--cached`/`--no-cached`, `--dry-run`/`-n`/`--no-dry-run` and `--force`/`-f`/`--no-force` are read
+  in order, also abbreviated as git accepts them (`--no-ca`, `--no-dry`); the same for `--staged`/`--worktree` of
+  `git restore`. The reverse order (`--no-cached --cached`) still passes, as it only touches the index.
+- **A git option or subcommand in quotes is the same for git.** `git reset "--hard"`, `git reset '--merge'`,
+  `git clean '-fd'`, `git branch "-D"`, `git switch "--discard-changes"`, `git checkout "-f"`,
+  `git worktree remove "--force"` and `git "push"` now ask like their unquoted forms, also inside a wrapper
+  (`wsl -- bash -lc "git reset '--hard'"`). Each git command is rebuilt from its words as the shell passes them; the
+  rest of the text (commit messages, file names) is not unquoted.
+- `git reset --h` asks (git takes it as `--hard`); `$'--hard'` (bash ANSI-C quoting) counts as `--hard`.
+
+### Known limits
+- A git command written inside a message with mixed quotes (`-m "git reset '--hard'"`) asks, as messages with mixed
+  quotes did before: the guard does not strip them.
+- `git reset --hard --soft` still asks, although git applies the last mode.
+- A quoted option after a quoted argument that contains `;`, `&` or `|` (`git reset "a;b" "--hard"`) is not seen, as in
+  2.2.3: the command's arguments end at the first of those characters.
+
 ## 2.2.3 — guard
 
 Fixes from the audit after 2.2.2, each reproduced first with a test that fails on 2.2.2 and, for the data loss, with

@@ -585,6 +585,11 @@ async function restoreTask(repoIn, id) {
     return { worktree: t.worktree, branch: t.branch };
   } finally { c.release(); }
 }
+// La cartella è una copia di lavoro registrata in git? (git worktree list, percorsi confrontati senza maiuscole su Windows)
+async function isWorktree(repo, dir) {
+  const norm = p => { const x = path.resolve(p); return process.platform === 'win32' ? x.toLowerCase() : x; };
+  try { return (await G.worktrees(repo)).some(w => norm(w.path) === norm(dir)); } catch { return true; } // nel dubbio: non è persa
+}
 async function forgetTask(repoIn, id) {
   const repo = await mainWorktree(repoIn);
   const c = await holdBusy(repo, `task-${id}`, id);
@@ -592,7 +597,16 @@ async function forgetTask(repoIn, id) {
     const reg = await M.loadRegistry(repo);
     const t = reg.tasks.find(x => x.id === id);
     if (!t) throw new UserError(L('La task non esiste più'));
-    if (t.worktree && fs.existsSync(t.worktree)) throw new UserError(L('La cartella della task c\'è ancora: per toglierla usa «Annulla e cancella».'));
+    // una cartella rimasta vuota (git ha tolto la copia di lavoro, ma un terminale aperto lì la tiene su Windows) vale
+    // come assente: la si toglie se si può (rmdir cancella solo una cartella vuota), altrimenti resta e basta
+    if (t.worktree && fs.existsSync(t.worktree)) {
+      let empty = false; try { empty = fs.readdirSync(t.worktree).length === 0; } catch { /* non leggibile: non è vuota */ }
+      if (!empty) {
+        const live = await isWorktree(repo, t.worktree);
+        throw new UserError(live ? L('La cartella della task c\'è ancora: per toglierla usa «Annulla e cancella».') : L('La cartella {0} non è più una copia di lavoro di git ma contiene ancora dei file: guardali e cancellala tu, poi togli la task dall\'elenco.', t.worktree));
+      }
+      try { fs.rmdirSync(t.worktree); } catch { /* occupata (un terminale aperto lì): resta, vuota */ }
+    }
     await G.git(repo, ['worktree', 'prune'], { allowFail: true });
     await require('./checkpoints').removeAll(repo, id).catch(() => {});
     await require('./second-review').dropRefs(repo, id).catch(() => {});

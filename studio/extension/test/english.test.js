@@ -37,7 +37,7 @@ test('senza impostazione: inglese (toast, avvisi, stato del pannello); «Italian
     await f.vscode._cmds['maatStudio.refresh']();
     assert.strictEqual(last(f).setup.lang, 'en');
     await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Coupon once', mode: 'free', start: 'go' } });
-    assert.ok(toasts(f).includes(dict['Avviata «{0}»'].replace('{0}', 'Coupon once')), toasts(f).join('\n'));
+    assert.ok(toasts(f).includes(dict['Avviata «{0}», dal ramo «{1}»'].replace('{0}', 'Coupon once').replace('{1}', 'main')), toasts(f).join('\n'));
     assert.ok(!toasts(f).some(t => /^Avviata/.test(t)), 'niente italiano');
     const html = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
     assert.ok(/lang="\$\{uiLang\(\)\}"/.test(html), 'la pagina dichiara la lingua');
@@ -46,7 +46,7 @@ test('senza impostazione: inglese (toast, avvisi, stato del pannello); «Italian
     assert.strictEqual(f.vscode._config.language, 'it');
     assert.strictEqual(last(f).setup.lang, 'it');
     await f.send({ type: 'action', action: 'createTask', project: repo, arg: { request: 'Sconto', mode: 'free', start: 'go' } });
-    assert.ok(toasts(f).includes('Avviata «Sconto»'), toasts(f).join('\n'));
+    assert.ok(toasts(f).includes('Avviata «Sconto», dal ramo «main»'), toasts(f).join('\n'));
   } finally {
     for (const s of subs) { try { s.dispose(); } catch { /* finto */ } }
     Module._load = orig;

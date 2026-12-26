@@ -116,6 +116,10 @@ function push(st, item) {
   if (st.feed.length > FEED_MAX) st.feed.splice(0, st.feed.length - FEED_MAX);
 }
 
+// avvisi che Claude Code scrive da sé come messaggio: comandi o agenti in background finiti, resoconti, altre sessioni
+const SYS_MSG = /<(task|bash|agent)-notification>|<agent-message\b|^Another Claude session sent a message/;
+// il testo di un contenuto di messaggio: una stringa o i blocchi di testo
+function textOf(c) { return typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text || '').join(' ') : ''; }
 // la prima versione di Claude Code vista scrivere la chiamata dopo il permesso
 function newFormat(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v || ''));
@@ -134,8 +138,28 @@ function absorb(st, cwd, j) {
   // Claude Code 2.1.35x: la chiamata si scrive dopo che è partita (dopo il permesso), preceduta da «call-started»
   // (non per tutti gli strumenti: Read e Agent mai): vale anche la versione scritta in ogni riga, dalla 2.1.358 in poi
   if (j.type === 'call-started' || newFormat(j.version)) st.callStarted = true;
-  // un messaggio messo in coda però è stato preso da Claude Code (non è «fermo nel terminale»): conta per notSent
-  if (at && j.type === 'queue-operation' && j.operation === 'enqueue' && (!st.queuedAt || at > st.queuedAt)) st.queuedAt = at;
+  // gli strumenti già passati dal permesso: Claude Code 2.1.35x scrive «call-started», l'esito degli agganci
+  // (attachment con toolUseID) e il risultato solo dopo la risposta. Uno strumento che non ne ha ancora aspetta te.
+  const began = id => { if (!id || typeof id !== 'string') return; const b = st.began || (st.began = []); if (!b.includes(id)) { b.push(id); if (b.length > 200) b.shift(); } };
+  if (j.type === 'call-started') began(j.toolUseId);
+  if (j.type === 'attachment' && j.attachment) began(j.attachment.toolUseID);
+  if (j.type === 'user' && j.message && Array.isArray(j.message.content)) for (const c of j.message.content) if (c && c.type === 'tool_result') {
+    began(c.tool_use_id);
+    // finiti (anche falliti o rifiutati): non aspettano più niente
+    if (typeof c.tool_use_id === 'string') { const e = st.ended || (st.ended = []); if (!e.includes(c.tool_use_id)) { e.push(c.tool_use_id); if (e.length > 200) e.shift(); } }
+  }
+  // userAt: l'ultimo TUO messaggio che Claude Code ha preso (la prova che un invio dal pannello è arrivato). Solo righe
+  // che sono un messaggio dell'utente: una riga di testo, o (2.1.35x, Claude occupato) il messaggio messo in coda
+  // («queue-operation» enqueue, poi l'allegato «queued_command» con commandMode «prompt»). Mai le notifiche automatiche
+  // (un comando o un agente in background finito, il messaggio di un'altra sessione), che usano le stesse righe.
+  const mine = txt => { const s = String(txt || '').trim(); return !!s && !SYS_MSG.test(s) && !/^<(local-command|system)/.test(s) && !/^\[Request interrupted by user/.test(s); };
+  const seenMine = () => { if (at && (!st.userAt || at > st.userAt)) st.userAt = at; };
+  if (j.type === 'queue-operation' && j.operation === 'enqueue' && mine(textOf(j.content))) seenMine();
+  if (j.type === 'attachment' && j.attachment && j.attachment.type === 'queued_command' && j.attachment.commandMode !== 'task-notification' && mine(textOf(j.attachment.prompt))) seenMine();
+  if (j.type === 'user' && j.message && !j.isSidechain && !j.isMeta && !j.isCompactSummary) {
+    const c = j.message.content;
+    if (typeof c === 'string' ? mine(c) : Array.isArray(c) && c.some(x => x && x.type === 'text') && mine(textOf(c))) seenMine();
+  }
   // compattazione della conversazione: il contesto riparte da capo (il chip «contesto 95%» non resta acceso)
   if (j.type === 'system' && j.subtype === 'compact_boundary') { st.context = 0; push(st, { at, kind: 'note', verb: L('Avviso'), text: L('Conversazione compattata') }); st.modelTurn = true; return; }
   // righe scritte da Claude Code come messaggio dell'utente ma non tue: il riassunto dopo la compattazione, il testo
@@ -194,7 +218,7 @@ function absorb(st, cwd, j) {
       const txt = typeof content === 'string' ? content : content.filter(c => c.type === 'text').map(c => c.text).join(' ');
       // avvisi che Claude Code scrive da sé come messaggio (un comando o un agente in background finito, il resoconto di
       // un agente): una riga leggibile nel diario, non «Tu: <task-notification>…»; e il compito non è più in corso
-      const sys = /<(task|bash|agent)-notification>|<agent-message\b|^Another Claude session sent a message/.test(String(txt || '').trim());
+      const sys = SYS_MSG.test(String(txt || '').trim());
       if (sys) {
         for (const m of String(txt).matchAll(/<(?:task-id|shell-id|bash-id)>\s*([^<\s]+)\s*</g)) st.bg.delete(m[1]);
         for (const m of String(txt).matchAll(/from="([^"]+)"/g)) st.bg.delete(m[1]);
@@ -268,7 +292,8 @@ function read(cwd, { sessionId = null, file: known = null } = {}) {
   return {
     id: path.basename(file, '.jsonl'),
     model: st.model,
-    started: st.started, lastAt: st.lastAt, queuedAt: st.queuedAt || null, callStarted: !!st.callStarted,
+    started: st.started, lastAt: st.lastAt, userAt: st.userAt || null, callStarted: !!st.callStarted,
+    began: (st.began || []).slice(-100), ended: (st.ended || []).slice(-100),
     tokens: { ...st.tokens, total: st.tokens.input + st.tokens.output + st.tokens.cacheRead + st.tokens.cacheWrite },
     context: st.context, contextPct: Math.min(100, Math.round(st.context * 100 / window)),
     tools: st.tools, turns: st.turns, errors: st.errors,
@@ -296,4 +321,4 @@ function read(cwd, { sessionId = null, file: known = null } = {}) {
 
 function _reset() { cache.clear(); listing = { at: 0, root: null, names: [] }; }
 
-module.exports = { read, encodeCwd, sessionDir, projectsRoot, _reset };
+module.exports = { read, encodeCwd, sessionDir, projectsRoot, toolItem, _reset };

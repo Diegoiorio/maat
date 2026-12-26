@@ -1,6 +1,12 @@
 // Traduzioni in inglese (panel): testo italiano esatto, come scritto dentro L(...) → testo inglese.
 (function (root) {
   const d = {
+    // rami: ramo principale e ramo di una specifica (0.18.10)
+    "Le task nuove partono da qui e qui si uniscono. Clic per cambiarlo.": "New tasks start from here and merge back here. Click to change it.",
+    "Parte da": "Starts from",
+    "(scelto per questa specifica)": "(chosen for this spec)",
+    "Ramo di partenza": "Starting branch",
+    "La task di questa specifica lavora su una copia di questo ramo e alla fine si unisce di nuovo lì.": "This spec's task works on a copy of this branch and merges back into it at the end.",
     // conflitti visti in anticipo e rischio delle modifiche
     '«{0}» e «{1}» si uniscono senza conflitti.': '«{0}» and «{1}» merge without conflicts.',
     '«{0}» e «{1}» litigheranno su 1 riga in {2}.': '«{0}» and «{1}» will clash on 1 line in {2}.',

@@ -336,6 +336,9 @@ const enterMs = () => { const v = Number(process.env.MAAT_STUDIO_ENTER_MS); retu
 // I tasti per rispondere a una richiesta del terminale di Claude Code (media/panel/task.js askBox). Solo forme note:
 // nient'altro arriva al terminale.
 // engine: Codex approva con «y» (Yes, proceed) e rifiuta con Esc; Claude Code con «1» e Esc
+// gli strumenti che possono chiedere un permesso nel terminale (gli altri non passano dall'aggancio: costa un avvio
+// di PowerShell o di sh a ogni chiamata)
+const PRE_MATCH = 'Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|Skill|mcp__.*';
 function askKeys(arg, engine = 'claude') {
   if (arg === 'yes') return [engine === 'codex' ? 'y' : '1'];
   if (arg === 'no') return ['\x1b'];
@@ -407,6 +410,16 @@ function sayLine(term, text) {
 // con il motivo e le due uscite (Invia ora, Mostra il terminale), invece di lasciare il pannello «al lavoro». Codex e
 // le configurazioni in cui il trascritto non si trova: nessun giudizio (meglio nessun avviso che uno falso).
 const deliverMs = () => { const v = Number(process.env.MAAT_STUDIO_DELIVER_MS); return Number.isFinite(v) && v > 0 ? v : 15000; };
+// Il trascritto della sessione di una task o di una bozza, come l'ha annotato il suo aggancio SessionStart (null se no):
+// solo quello, non le altre sessioni della cartella (nella cartella principale ci sono anche le tue).
+function sessionTranscript(key, cwd) {
+  try {
+    const k = String(key), base = k.startsWith('d:') ? S.draftWorkDir(cwd, k.slice(2)) : cwd;
+    const s = JSON.parse(fs.readFileSync(path.join(base, '.maat', 'studio', 'session.json'), 'utf8'));
+    const f = s && typeof s.transcript_path === 'string' ? s.transcript_path : null;
+    return f && fs.existsSync(f) ? f : null;
+  } catch { return null; }
+}
 function watchDelivery(key, cwd, title, engine = 'claude') {
   if (!cwd) return;
   const who = engLabel(engine);
@@ -421,7 +434,24 @@ function watchDelivery(key, cwd, title, engine = 'claude') {
     const term = alive(key); if (!term) return; // chiuso: lo dice già il pannello
     let moved = false;
     if (engine === 'codex') { const f = codexFile(); if (!f) return; try { moved = fs.statSync(f).mtimeMs >= since - 1000; } catch { return; } }
-    else try { for (const n of fs.readdirSync(dir)) if (n.endsWith('.jsonl') && fs.statSync(path.join(dir, n)).mtimeMs >= since - 1000) { moved = true; break; } } catch { return; }
+    else {
+      // Claude Code: il trascritto che si muove non basta (2.1.35x lo riscrive anche per le notifiche automatiche e le
+      // righe di servizio). Se il trascritto della sessione si legge, conta solo un tuo messaggio preso dopo l'invio
+      // (sessions.js userAt, come il pannello); se non si legge, vale ancora il file che si muove (non verificabile:
+      // meglio nessun avviso che uno falso).
+      let files;
+      const known = sessionTranscript(key, cwd);
+      try { files = known ? [known] : fs.readdirSync(dir).filter(n => n.endsWith('.jsonl')).map(n => path.join(dir, n)).filter(f => fs.statSync(f).mtimeMs >= since - 1000); } catch { return; }
+      let anyMoved = false, verdict = null;
+      for (const f of files) {
+        try { if (fs.statSync(f).mtimeMs >= since - 1000) anyMoved = true; } catch { continue; }
+        let L = null; try { L = SE.read(cwd, { file: f }); } catch { /* illeggibile */ }
+        if (!L || L.format === 'unknown') continue;
+        if ((L.userAt || 0) >= since - 1000) { verdict = true; break; }
+        verdict = false;
+      }
+      moved = verdict === true || (verdict === null && anyMoved);
+    }
     if (moved) return;
     out.appendLine(L('Messaggio non partito per «{0}»: dopo {1} s {2} non ha cominciato (nessuna scrittura nella sessione).', title, Math.round(deliverMs() / 1000), who));
     const B_SEND = L('Invia ora'), B_SHOW = L('Mostra il terminale');
@@ -609,10 +639,15 @@ function nativeHooks({ native = true } = {}) {
       '  Move-Item -LiteralPath $t -Destination $g -Force',
       '}',
       '$m = Join-Path $wt ".maat"; Assert-MaatDir $m',
-      'if ($state -eq "session" -or $state -eq "activity" -or $state -eq "prompt" -or $state -eq "ask") {',
+      'if ($state -eq "session" -or $state -eq "activity" -or $state -eq "prompt" -or $state -eq "ask" -or $state -eq "pre") {',
       // l'evento arriva in UTF-8: si leggono i byte (Console.In userebbe la codifica della console, 850 o 1252)
       '  $ms = New-Object System.IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($ms); $raw = (New-Object System.Text.UTF8Encoding($false)).GetString($ms.ToArray())',
       '  $s = Join-Path $m "studio"; Assert-MaatDir $s; New-Item -ItemType Directory -Force -Path $s | Out-Null; Assert-MaatDir $m; Assert-MaatDir $s',
+      // pre: un file per strumento (pre/<id>.json), così un agente in background non sovrascrive quello che aspetta il
+      // permesso; activity (PostToolUse) toglie il file dello strumento finito
+      '  $id = ""; if ($raw -match \'"tool_use_id"\\s*:\\s*"([A-Za-z0-9_-]{1,100})"\') { $id = $Matches[1] }',
+      '  if ($state -eq "pre") { if (-not $id) { exit 0 }; $p = Join-Path $s "pre"; Assert-MaatDir $p; New-Item -ItemType Directory -Force -Path $p | Out-Null; Assert-MaatDir $p; Write-MaatFile (Join-Path $p ($id + ".json")) $raw; exit 0 }',
+      '  if ($state -eq "activity" -and $id) { $q0 = Join-Path (Join-Path $s "pre") ($id + ".json"); if ([System.IO.File]::Exists($q0) -and -not (Test-MaatLink $q0) -and -not (Test-MaatLink (Join-Path $s "pre"))) { Remove-Item -LiteralPath $q0 -Force -ErrorAction SilentlyContinue } }',
       '  if ($state -eq "session" -or $state -eq "prompt" -or $state -eq "ask") { $o = $raw; $g = Join-Path $s ($state + ".json") }',
       '  else { $tool = ""; try { $tool = [string](($raw | ConvertFrom-Json).tool_name) } catch {}; $o = \'{"at":\' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + \',"tool":"\' + ($tool -replace "[^\\w.:-]", "") + \'"}\'; $g = Join-Path $s "activity.json" }',
       '  Write-MaatFile $g $o',
@@ -650,15 +685,19 @@ function nativeHooks({ native = true } = {}) {
       'put() { if [ -L "$1" ] || [ -d "$1" ]; then no "$1"; fi; tf=$(mktemp "$1.XXXXXX") || exit 0',
       '  if cat > "$tf" && [ ! -L "$1" ] && [ ! -d "$1" ]; then mv -f "$tf" "$1"; else rm -f "$tf"; no "$1"; fi; }',
       'm="$MAAT_STUDIO_WT/.maat"; dirok "$m"',
-      'if [ "$1" = session ] || [ "$1" = activity ] || [ "$1" = prompt ] || [ "$1" = ask ]; then',
+      'if [ "$1" = session ] || [ "$1" = activity ] || [ "$1" = prompt ] || [ "$1" = ask ] || [ "$1" = pre ]; then',
       '  s="$m/studio"; dirok "$s"; mkdir -p "$s" || exit 0; dirok "$m"; dirok "$s"',
+      // pre: un file per strumento (pre/<id>.json); activity (PostToolUse) toglie quello dello strumento finito
+      '  if [ "$1" = pre ] || [ "$1" = activity ]; then raw=$(cat); id=$(printf %s "$raw" | grep -o \'"tool_use_id" *: *"[A-Za-z0-9_-]*"\' | sed -n \'1s/.*"\\([^"]*\\)"$/\\1/p\' | cut -c1-100); fi',
+      '  if [ "$1" = pre ]; then [ -n "$id" ] || exit 0; p="$s/pre"; dirok "$p"; mkdir -p "$p" || exit 0; dirok "$p"; printf %s "$raw" | put "$p/$id.json"; exit 0; fi',
+      '  if [ "$1" = activity ] && [ -n "$id" ] && [ -f "$s/pre/$id.json" ] && [ ! -L "$s/pre/$id.json" ] && [ ! -L "$s/pre" ]; then rm -f "$s/pre/$id.json"; fi',
       '  if [ "$1" = session ] || [ "$1" = prompt ] || [ "$1" = ask ]; then put "$s/$1.json"',
       // la nota mai attraverso un collegamento: porterebbe nel contesto dell'agente un file qualunque
       '    if [ "$1" = session ] && [ -f "$s/questions-note.md" ] && [ ! -L "$s/questions-note.md" ] && ! grep -q \'"source" *: *"resume"\' "$s/session.json"; then cat "$s/questions-note.md"; fi',
       // il punto di ripristino del messaggio, prima che Claude lo legga (lib/cp-hook.js, con il programma di VS Code come node).
       // Sempre come file di script, mai con -e: con ELECTRON_RUN_AS_NODE=1 l'eseguibile di VS Code esegue un file, «-e» no.
       `    if [ "$1" = prompt ]; then ELECTRON_RUN_AS_NODE=1 ${SHQ.quote(process.execPath, 'linux')} ${SHQ.quote(CP_HOOK, 'linux')} </dev/null >/dev/null 2>&1; fi`,
-      '  else t=$(cat | grep -o \'"tool_name" *: *"[A-Za-z0-9_.:-]*"\' | sed -n \'1s/.*"\\([^"]*\\)"$/\\1/p\'); printf \'{"at":%s000,"tool":"%s"}\\n\' "$(date +%s)" "$t" | put "$s/activity.json"; fi',
+      '  else t=$(printf %s "$raw" | grep -o \'"tool_name" *: *"[A-Za-z0-9_.:-]*"\' | sed -n \'1s/.*"\\([^"]*\\)"$/\\1/p\'); printf \'{"at":%s000,"tool":"%s"}\\n\' "$(date +%s)" "$t" | put "$s/activity.json"; fi',
       '  exit 0',
       'fi',
       'if [ "$2" = hook ]; then cat > /dev/null; fi',
@@ -679,6 +718,10 @@ function nativeHooks({ native = true } = {}) {
   S.writeJson(settings, {
     hooks: {
       SessionStart: hook('session'),
+      // prima di ogni strumento che può chiedere un permesso: l'evento (strumento, id, comando) va in .maat/studio/pre.json.
+      // Claude Code passa i permessi uno strumento alla volta: alla richiesta, l'ultimo scritto è quello che aspetta, e il
+      // pannello lo mostra con «Sì» e «No» (lib/model.js, pendingAsk)
+      PreToolUse: [{ matcher: PRE_MATCH, hooks: [one('pre')] }],
       PostToolUse: hook('activity'),
       // a ogni messaggio il testo va in .maat/studio/prompt.json: Maat Studio salva un punto di ripristino del turno
       UserPromptSubmit: [{ hooks: [...(native ? [one('running')] : []), one('prompt')] }],
@@ -1514,7 +1557,9 @@ async function doRefresh({ simulate = false, select = null } = {}) {
   for (const p of projects) for (const it of [...(p.tasks || []), ...(p.drafts || [])]) { const g = ghLinks.get(`${p.repo}|${it.id}`); if (g) it.gh = g; }
   const setup = setupState(projects);
   // l'avanzamento medio di tutti i progetti: lo stesso calcolo per la pagina dei progetti e la barra di stato
-  model = { readAt, projects, busy: null, claude: claudeExecutable(), setup, percent: M.projectPercent(projects.flatMap(p => p.tasks || [])), tourDone: !!ctx.globalState.get('maatStudio.tourDone', false), revealLabel: REV.revealLabel(), ...panelModeModel(), ...projectFixes(projects) };
+  // inflight: le operazioni lunghe ancora in corso. Senza, il primo aggiornamento a metà operazione (dopo la scelta di
+  // un ramo, alla creazione della cartella) riaccendeva il pulsante che l'aveva lanciata, con il caricamento ancora su.
+  model = { readAt, inflight: [...inflight.keys()], projects, busy: null, claude: claudeExecutable(), setup, percent: M.projectPercent(projects.flatMap(p => p.tasks || [])), tourDone: !!ctx.globalState.get('maatStudio.tourDone', false), revealLabel: REV.revealLabel(), ...panelModeModel(), ...projectFixes(projects) };
   vscode.commands.executeCommand('setContext', 'maatStudio.ready', !!setup.ready);
   post({ type: 'model', data: model, select });
   maybeWelcome(setup);
@@ -1996,22 +2041,40 @@ async function baseGate(repo, opts = {}) {
 
 // Scelta di un ramo (partenza o unione): i rami locali, con in testa quello proposto. Un ramo solo: nessuna domanda.
 // null = annullato. hints: { [ramo]: descrizione } per dire perché un ramo è proposto.
-async function pickBranch(repo, { title, placeHolder, first, hints = {} }) {
+// create: in fondo «+ Nuovo ramo…» (nasce dal ramo principale del progetto; sempre la scelta, anche con un ramo solo).
+async function pickBranch(repo, { title, placeHolder, first, hints = {}, create = false }) {
   const { all, current, project } = await A.localBranches(repo);
   const order = [...new Set([first, current, project, ...all].filter(b => b && all.includes(b)))];
-  if (order.length <= 1) return order[0] || first || project;
+  if (order.length <= 1 && !create) return order[0] || first || project;
   const desc = b => [hints[b], b === current ? L('aperto nella cartella principale') : '', b === project ? L('ramo principale del progetto') : ''].filter(Boolean).join(' · ');
-  const pick = await vscode.window.showQuickPick(order.map((b, i) => ({ label: `$(git-branch) ${b}`, description: desc(b), detail: i === 0 ? L('Proposto') : undefined, b })), { title, placeHolder, ignoreFocusOut: true });
-  return pick ? pick.b : null;
+  const NEW = { label: `$(add) ${L('Nuovo ramo…')}`, description: L('creato da {0}', project), b: null, create: true };
+  const pick = await vscode.window.showQuickPick([...order.map((b, i) => ({ label: `$(git-branch) ${b}`, description: desc(b), detail: i === 0 ? L('Proposto') : undefined, b })), ...(create ? [NEW] : [])], { title, placeHolder, ignoreFocusOut: true });
+  if (!pick) return null;
+  return pick.create ? newBranch(repo, project) : pick.b;
 }
-// Da quale ramo parte una task nuova: proposto quello aperto nella cartella principale (ci stai lavorando), poi il ramo
-// del progetto. Le modifiche si uniranno nello stesso ramo (all'unione si può scegliere un altro).
+// Un ramo nuovo, creato da «from» (git branch: la cartella principale resta sul suo ramo). Il nome lo controlla git
+// (check-ref-format); un nome che c'è già, o non valido, si dice e non si crea niente. null = annullato.
+async function newBranch(repo, from) {
+  const { all } = await A.localBranches(repo);
+  const name = await vscode.window.showInputBox({ title: L('Nuovo ramo (da {0})', from), prompt: L('Il nome del ramo, per esempio feature/coupon'), ignoreFocusOut: true,
+    validateInput: v => { const n = String(v || '').trim(); return !n ? L('Scrivi un nome') : all.includes(n) ? L('Il ramo {0} c\'è già: sceglilo dall\'elenco', n) : /^-|\s|\.\.|[~^:?*[\\]|@\{|\.lock$|\/$|^\/|\.$/.test(n) ? L('Nome non valido per git') : null; } });
+  const n = String(name || '').trim();
+  if (!n) return null;
+  const ok = await G.git(repo, ['check-ref-format', '--branch', n], { allowFail: true });
+  if (ok.code !== 0) { post({ type: 'toast', text: L('«{0}» non è un nome valido per un ramo di git.', n), ms: 7000 }); return null; }
+  const r = await G.git(repo, ['branch', '--', n, from], { allowFail: true });
+  if (r.code !== 0) { post({ type: 'toast', text: L('Non ho creato il ramo {0}: {1}', n, String(r.stderr || '').trim().slice(0, 200)), ms: 9000 }); return null; }
+  post({ type: 'toast', text: L('Creato il ramo {0} da {1}.', n, from) });
+  return n;
+}
+// Da quale ramo parte una task nuova: il ramo principale del progetto (quello in testata, «Cambia» lì o nella scheda
+// Git), o quello scelto nella specifica (draftBase). Senza domande: «Avvia» avvia (0.18.10). Le modifiche si uniranno
+// nello stesso ramo (all'unione si può scegliere un altro).
 async function pickStart(repo, opts) {
   if (opts.fromTaskId || opts.fromCommit || opts.waitForId || opts.base) return true;
   const { current, project } = await A.localBranches(repo);
-  const b = await pickBranch(repo, { title: L('Da quale ramo parte «{0}»?', String(opts.title || M.titleFrom(opts.request || '') || L('la task'))), placeHolder: L('La task lavora su una copia di questo ramo e alla fine si unisce di nuovo qui'), first: current || project, hints: {} });
-  if (!b) return false;
-  opts.base = b;
+  const b = project || current;
+  if (b) opts.base = b;
   return true;
 }
 async function startTask(repo, opts, select = true) {
@@ -2023,7 +2086,7 @@ async function startTask(repo, opts, select = true) {
   if (created.worktree) {
     const nt = findTask(repo, created.id).t || { ...created };
     // la task c'è anche se l'agente non parte (punto annullato, motore non pronto): lo si dice, non «Avviata»
-    if (await launchClaude(nt)) post({ type: 'toast', text: L('Avviata «{0}»', created.title) });
+    if (await launchClaude(nt)) post({ type: 'toast', text: opts.base ? L('Avviata «{0}», dal ramo «{1}»', created.title, opts.base) : L('Avviata «{0}»', created.title) });
     else post({ type: 'toast', text: L('«{0}» è creata ma l\'agente non è partito: avvialo con «Riprendi» quando vuoi.', created.title), ms: 8000 });
   } else post({ type: 'toast', text: L('«{0}» parte quando l\'altra task è unita', created.title) });
   if (select) await refresh({ select: { project: repo, task: created.id, view: 'flow', soft: true } });
@@ -2210,6 +2273,15 @@ async function doAction(m) {
       else launchDraft(p, d, { resume: true, say: oneLine(a.text), settle: x => { if (x) { working(); refresh(); } } }); // se non parte, launchDraft ha già detto perché
       return refresh();
     }
+    // da quale ramo partirà la task di questa specifica: si sceglie fra i rami locali e si ricorda nella bozza
+    case 'draftBase': {
+      const p = findProject(m.project), d = p && p.drafts.find(x => x.id === a.id);
+      if (!d) return;
+      const b = await pickBranch(p.repo, { title: L('Da quale ramo parte «{0}»?', Q.titleOf(d) || L('la specifica')), placeHolder: L('La task lavora su una copia di questo ramo e alla fine si unisce di nuovo qui'), first: d.startBase || p.base, hints: {}, create: true });
+      if (!b) return;
+      await S.saveDraft(p.repo, { ...(await S.getDraft(p.repo, d.id)), startBase: b === p.base ? null : b });
+      return refresh();
+    }
     case 'draftOpenSpec': { const p = findProject(m.project); if (p) await vscode.window.showTextDocument(vscode.Uri.file(path.join(S.draftWorkDir(p.repo, a.id), 'spec.md')), { preview: false }); return; }
     case 'draftDelete': return draftDelete(m.project, a.id);
     case 'answers': return sendAnswers(m.project, a);
@@ -2235,8 +2307,10 @@ async function doAction(m) {
       const names = r.stdout.split(/\r?\n/).filter(x => x && !x.startsWith('maat/'));
       const st = await S.loadSettings(p.repo);
       const AUTO = L('Automatico (main o master)');
-      const pick = await vscode.window.showQuickPick([AUTO, ...names].map(n => ({ label: n, description: n === p.base ? L('attuale') : '' })), { placeHolder: L('Ramo principale di «{0}»: le task nuove partono da qui e qui si uniscono', p.name) });
+      const NEWB = L('+ Nuovo ramo…');
+      let pick = await vscode.window.showQuickPick([AUTO, ...names, NEWB].map(n => ({ label: n, description: n === p.base ? L('attuale') : n === NEWB ? L('creato da {0}', p.base) : '' })), { placeHolder: L('Ramo principale di «{0}»: le task nuove partono da qui e qui si uniscono', p.name) });
       if (!pick) return;
+      if (pick.label === NEWB) { const n = await newBranch(p.repo, p.base); if (!n) return refresh(); pick = { label: n }; }
       const next = { ...st }; if (pick.label === AUTO) delete next.baseBranch; else next.baseBranch = pick.label;
       await S.saveSettings(p.repo, next);
       const open = (p.tasks || []).filter(x => x.st !== 'merged').length;
@@ -2525,7 +2599,13 @@ async function draftToTask(repo, a) {
   try { d.spec = fs.readFileSync(specPath, 'utf8'); } catch { /* resta quella letta */ }
   if (!d.spec) throw new A.UserError(L('La specifica non è ancora pronta.'));
   const title = (d.spec.match(/^#\s+(.+)$/m) || [])[1] || Q.titleOf(d) || 'Task';
-  const created = await startTask(p.repo, { request: d.spec, title: title.trim().slice(0, 80), spec: true, mode: a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode(), depth: A.DEPTHS.includes(a.depth) ? a.depth : 'minimal', draftId: d.id, issue: d.issue || null, ...startOpts(a) }, false);
+  // il ramo scelto per questa specifica («Parte da … Cambia»), se c'è ancora; altrimenti il ramo principale
+  let base = null;
+  if (d.startBase) {
+    if ((await A.localBranches(p.repo)).all.includes(d.startBase)) base = d.startBase;
+    else post({ type: 'toast', text: L('Il ramo «{0}» scelto per questa specifica non c\'è più: parto dal ramo principale del progetto.', d.startBase), ms: 8000 });
+  }
+  const created = await startTask(p.repo, { request: d.spec, title: title.trim().slice(0, 80), spec: true, mode: a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode(), depth: A.DEPTHS.includes(a.depth) ? a.depth : 'minimal', draftId: d.id, issue: d.issue || null, ...startOpts(a), ...(base ? { base } : {}) }, false);
   if (!created) return refresh(); // annullata (ramo di partenza)
   await S.saveDraft(p.repo, { ...(await S.getDraft(p.repo, d.id)), taskId: created.id });
   const t = alive('d:' + d.id); if (t) { t.dispose(); terminals.delete('d:' + d.id); }

@@ -143,7 +143,7 @@ test('estensione: le scelte di fine operazione sono morbide, il modello dice qua
   // le scelte dai gesti (pulsanti delle notifiche) restano piene
   for (const s of selects.filter(x => /view: '(merge|overview)'/.test(x))) assert.doesNotMatch(s, /soft/, s);
   assert.match(src, /const readAt = Date\.now\(\);/);
-  assert.match(src, /model = \{ readAt, projects,/);
+  assert.match(src, /model = \{ readAt, inflight: \[\.\.\.inflight\.keys\(\)\], projects,/);
   // l'ora del salvataggio si prende DOPO la scrittura: un modello letto dopo quell'ora contiene la bozza
   assert.match(src, /const d = await S\.saveDraft\([^\n]*\);\s*const at = Date\.now\(\);[^\n]*\s*post\(\{ type: 'draftSaved', id: d\.id, tmp: m\.tmp, at \}\)/);
   assert.match(src, /term\.show\(!!o\.keepFocus\)/);

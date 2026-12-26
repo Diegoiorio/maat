@@ -68,7 +68,7 @@ test('pannello: intestazione del progetto, dettaglio della task (accanto ad «Ap
   assert.match(core, /data-act="reveal"\$\{at\} aria-label="\$\{esc\(revealLabel\(\)\)\}"/);
   assert.match(core, /data-act="copyPath"\$\{at\} aria-label="\$\{esc\(L\('Copia il percorso'\)\)\}"/);
   // intestazione del progetto
-  assert.match(chrome, /\$\{esc\(p\.base\)\}<\/span>\$\{folderBtns\(p\.repo, null, p\.repo\)\}/);
+  assert.match(chrome, /data-act="setBaseBranch"[^\n]*>\$\{esc\(p\.base\)\} ▾<\/button>\$\{folderBtns\(p\.repo, null, p\.repo\)\}/);
   // barra laterale: il menu contestuale di VS Code (webview/context) sulla riga del progetto e su quella della task
   assert.match(chrome, /vsContext\(\{ webviewSection: 'project', repo: p\.repo \}\)/);
   assert.match(chrome, /vsContext\(\{ webviewSection: 'task', repo: p\.repo, task: t\.id \}\)/);

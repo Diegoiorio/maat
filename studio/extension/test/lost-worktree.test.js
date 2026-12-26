@@ -71,3 +71,24 @@ test('cartella di una task cancellata a mano: la voce con il motivo, «Ricrea la
     Module._load = orig;
   }
 });
+
+test('«Togli dalla lista» con la cartella rimasta vuota (ramo e copia di lavoro già tolti): passa; con dei file dentro: lo dice', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-lost2-')));
+  const repo = path.join(root, 'negozio');
+  sh(root, 'init', '-q', '-b', 'main', repo);
+  sh(repo, 'config', 'user.email', 't@example.com'); sh(repo, 'config', 'user.name', 'T');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'inizio');
+  const t = await A.createTask(repo, { request: 'Percentuali', mode: 'free' });
+  const u = await A.createTask(repo, { request: 'Altra', mode: 'free' });
+  // come su Windows con un terminale aperto nella cartella: git la toglie, la cartella resta vuota
+  for (const x of [t, u]) { fs.rmSync(x.worktree, { recursive: true, force: true }); fs.mkdirSync(x.worktree); }
+  sh(repo, 'worktree', 'prune'); sh(repo, 'branch', '-D', t.branch);
+  fs.writeFileSync(path.join(u.worktree, 'appunti.txt'), 'miei\n');
+  await A.forgetTask(repo, t.id);
+  const reg = await require('../lib/model').loadRegistry(repo);
+  assert.ok(!reg.tasks.some(x => x.id === t.id), 'tolta dalla lista');
+  assert.strictEqual(fs.existsSync(t.worktree), false, 'la cartella vuota è tolta');
+  // una cartella con dei file non si tocca, e il messaggio dice cosa fare (non un pulsante che lì non c'è)
+  await assert.rejects(A.forgetTask(repo, u.id), /non è più una copia di lavoro di git ma contiene ancora dei file/);
+  assert.strictEqual(fs.readFileSync(path.join(u.worktree, 'appunti.txt'), 'utf8'), 'miei\n');
+});

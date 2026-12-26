@@ -152,7 +152,7 @@ test('permesso senza comando: niente falsi riquadri (permesso dato subito, turno
   M._liveExtras(t);
   assert.ok(t.ask && t.ask.blind, 'versione senza tipo: dal testo');
   // risposte dal pannello messe in coda da Claude Code mentre era occupato: prese, non ferme
-  t = base({ status: { answered: now - 30000 }, live: { lastAt: now - 60000, queuedAt: now - 29000, feed: [], format: 'ok' } });
+  t = base({ status: { answered: now - 30000 }, live: { lastAt: now - 60000, userAt: now - 29000, feed: [], format: 'ok' } });
   M._liveExtras(t);
   assert.strictEqual(t.notSent, false);
 });

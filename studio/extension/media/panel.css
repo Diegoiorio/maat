@@ -64,6 +64,8 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .top { display: flex; align-items: center; gap: 14px; padding: 11px 20px; border-bottom: 1px solid var(--line); background: var(--bg); flex-wrap: wrap; }
 .top h1 { font-size: 16px; margin: 0; font-weight: 600; }
 .top .sub { color: var(--muted); }
+.linkbtn { background: none; border: 0; padding: 0 2px; cursor: pointer; font: inherit; border-radius: 4px; }
+.linkbtn:hover { color: var(--text); background: var(--hover, rgba(127,127,127,.15)); }
 .ptot { display: inline-flex; align-items: center; gap: 8px; cursor: help; }
 .ptot .pbar { width: 90px; }
 .tabs { display: flex; gap: 2px; background: var(--bg3); padding: 3px; border-radius: 8px; }

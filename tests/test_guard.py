@@ -375,6 +375,41 @@ class Rules(unittest.TestCase):
             with self.subTest(c=c):
                 self.assertIsNone(guard.check(c, EMPTY))
 
+    def test_negated_options_last_one_wins(self):
+        # git reads on/off options in order and the last one wins (checked with real git: these delete changed files)
+        for c in ["git rm -rf --cached --no-cached dir", "git rm -rf --dry-run --no-dry-run dir",
+                  "git rm -f --cached --no-cached file.txt", "git rm -f --dry-run --no-dry-run file.txt",
+                  "git rm -f --cached --no-cached --cached --no-cached f.txt", "git rm -f --no-ca f.txt",
+                  "git rm -f --cached --no-dry -r --no-ca d", "git rm --no-force -f file.txt", "git rm -n --no-dry-run -f f.txt",
+                  "git restore --staged --worktree --no-staged f.txt"]:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+        for c in ["git rm -rf --no-cached --cached dir", "git rm -rf --no-dry-run --dry-run dir", "git rm -rf --no-dry-run -n dir",
+                  "git rm -f --no-force file.txt", "git rm -r --cached dir", "git rm -rf -n dir",
+                  "git restore --worktree --no-worktree --staged f.txt", "git restore --staged f.txt"]:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+
+    def test_quoted_git_commands_of_the_rules(self):
+        # an option or a subcommand in quotes is the same for git: git reset "--hard" discards changes
+        for c in ['git reset "--hard" HEAD', "git reset '--hard' HEAD", 'git reset "--merge" HEAD', "git reset '--merge' HEAD",
+                  "git reset --h HEAD", "git reset --me HEAD", "git clean '-fd'", 'git clean "-f"', 'git branch "-D" x',
+                  "git branch '--delete' '--force' x", 'git switch "--discard-changes" main', "git switch '-f' main",
+                  'git checkout "-f" main', 'git worktree remove "--force" w', 'git "push"', 'git "push" --force',
+                  "git 'reset' --hard", 'git -C x "reset" "--hard"', 'git "stash" drop', 'git "rm" -rf d', "git 'restore' f",
+                  'git "checkout" -- f', 'wsl -- bash -lc "git reset \'--hard\' HEAD"', "git reset $'--hard'",
+                  "git clean $'-fd'", 'bash -c "git reset \'--hard\'"']:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+        for c in ['git reset "--soft" HEAD~1', 'git commit -m "git reset --hard"',
+                  'git log --grep "--hard"', 'echo "--hard"', 'git "status"', 'git "checkout" main', 'git "rm" --cached -r d',
+                  'git "restore" --staged f', "git switch main", "git branch -d x",
+                  # quotes that look open where the arguments end (wrapper, ; & | inside quotes): no crash, no ask
+                  'bash -c "git stash"', 'wsl -- bash -lc "cd /x && git stash"', 'bash -lc "git branch" 2>&1',
+                  'git branch --list "feat|fix*"', 'git stash push -m "wip; x" && npm test']:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+
     def test_git_rm_is_not_the_rm_command(self):
         # git rm -r without -f refuses to remove files with changes: it is not rm -r
         for c in ["git rm -r --cached node_modules", "git rm -r old_dir", "git -C repo rm -r --cached build"]:

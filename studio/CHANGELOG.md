@@ -3,6 +3,37 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.18.10
+
+### Fixed
+- **A permission asked in the terminal no longer disappears from the panel.** When Claude ran two tools in parallel,
+  or a delegated agent worked in the background, Maat Studio's activity hook of the other tool could finish after the
+  permission notification (PowerShell takes a second or more to start), and the panel took the request as already
+  answered: the task stayed «working» while Claude waited in the terminal. Now a hook before each tool that can ask
+  for a permission (Bash, PowerShell, file edits, web, skills, MCP tools) notes the tool and its command, one file per
+  tool, removed when the tool ends. The panel shows the request **with the command and «Yes»/«No»**, and it closes
+  the request when the transcript shows the answer (also given in the terminal), whatever order the hooks finish in.
+  «Yes» is offered only when the command is certainly the one asked about: with an agent at work (delegated or in the
+  background), a tool of an agent, or two tools waiting at once, the command is shown without «Yes». A tool that has
+  already ended (also failed or refused) no longer counts, so a file left behind cannot hide a later request. Sessions started
+  before the update keep their old hooks until restarted; for them, in Claude Code 2.1.358 and later, only the
+  transcript (not the activity hook) closes a request, so it no longer hides.
+- **«Not sent» only when your message really did not arrive.** An automatic notice (a background command or agent
+  finished) written by Claude Code counted as your message reaching Claude, and hid the warning. Now only your own
+  messages count (typed, or queued while Claude was busy).
+- **The start button stays disabled while the task is being created.** A refresh during the operation re-enabled it.
+- **«Remove from the list» on a lost task works when its folder is empty.** An empty leftover folder (git had already
+  removed the working copy) blocked the removal with «the task folder still exists»; now it is removed. A folder that
+  is no longer a git working copy but still has files is left alone, with a message saying to check it.
+
+### Changed (requested by the user, outside the feature freeze)
+- **«Start» starts the task, without asking which branch.** Every start opened a list of branches at the top of the
+  window. The task starts from the project's main branch, and the «Started» notice says which.
+- **Branch for each spec.** A spec shows «Starts from <branch>» with «Change…»; the choice is kept with the spec and
+  used when it starts (if that branch no longer exists, the project's main branch is used, with a notice).
+- **The project's main branch can be changed from the header** (click the branch name), and in both lists a new
+  branch can be created («New branch…», from the project's main branch).
+
 ## 0.18.9
 
 ### Fixed

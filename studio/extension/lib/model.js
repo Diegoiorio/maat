@@ -229,6 +229,7 @@ function safeLive(cwd, sessionId, file = null) { try { return SS.read(cwd, { ses
 function codexLive(wt) { try { return CX.read(wt, { store: CX.taskStore(wt) }); } catch { return null; } }
 // Scritti dagli agganci di Claude Code nella cartella della task (fuori da git): la sessione all'avvio (con il percorso
 // del trascritto) e l'ultima attività (ora e strumento). Non dipendono dal formato interno del trascritto.
+const PRE_CACHE = new Map();
 function hookInfo(wt) {
   if (!wt) return { session: null, activity: null, ask: null, askDone: null };
   const rd = f => { try { return JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', f), 'utf8')); } catch { return null; } };
@@ -237,7 +238,47 @@ function hookInfo(wt) {
   let ask = null;
   try { const f = path.join(wt, '.maat', 'studio', 'ask.json'), j = JSON.parse(fs.readFileSync(f, 'utf8')); ask = { at: fs.statSync(f).mtimeMs, message: String(j.message || '').slice(0, 300), type: String(j.notification_type || '').slice(0, 40) }; } catch { /* nessuna richiesta */ }
   const done = rd('ask-done.json');
-  return { session: rd('session.json'), activity: rd('activity.json'), ask, askDone: done && Number(done.at) || null };
+  // pre/<id>.json: gli strumenti passati dall'aggancio PreToolUse e non ancora finiti (PostToolUse toglie il file);
+  // l'ora è quella del file. I più recenti, al più 10; quelli vecchi di oltre un'ora si tolgono.
+  const pre = [];
+  try {
+    const dir = path.join(wt, '.maat', 'studio', 'pre');
+    const ls = fs.lstatSync(dir);
+    if (ls.isDirectory() && !ls.isSymbolicLink()) {
+      const files = [];
+      for (const n of fs.readdirSync(dir)) {
+        if (!/^[\w-]{1,100}\.json$/.test(n)) continue;
+        const f = path.join(dir, n);
+        try { const s = fs.lstatSync(f); if (!s.isFile()) continue; if (Date.now() - s.mtimeMs > 3600000) { fs.unlinkSync(f); continue; } files.push({ f, s }); } catch { /* sparito */ }
+      }
+      files.sort((a, b) => b.s.mtimeMs - a.s.mtimeMs);
+      for (const { f, s } of files.slice(0, 10)) {
+        // letto una volta: un file non cambia finché non cambiano ora e dimensione (un Write può essere grande)
+        const key = `${f}|${s.mtimeMs}|${s.size}`;
+        if (PRE_CACHE.has(key)) { const c = PRE_CACHE.get(key); if (c) pre.push(c); continue; }
+        let rec = null;
+        try {
+          if (s.size <= 4000000) {
+            const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+            if (j && typeof j.tool_use_id === 'string' && typeof j.tool_name === 'string' && path.basename(f) === j.tool_use_id + '.json') {
+              const it = SS.toolItem(wt, { name: j.tool_name, input: j.tool_input && typeof j.tool_input === 'object' ? j.tool_input : {} });
+              // agent_id: lo strumento è di un agente delegato, non della sessione principale
+              rec = { at: s.mtimeMs, id: j.tool_use_id, tool: j.tool_name, verb: it.verb || '', text: it.text || '', cmd: it.cmd || '', file: it.file || '', agent: !!j.agent_id };
+            }
+          }
+        } catch { /* illeggibile */ }
+        if (PRE_CACHE.size > 300) PRE_CACHE.clear();
+        PRE_CACHE.set(key, rec);
+        if (rec) pre.push(rec);
+      }
+    }
+  } catch { /* nessuno strumento annotato */ }
+  // solo gli strumenti della sessione di adesso: session.json si riscrive all'avvio e alla ripresa, e un file rimasto da
+  // prima (una sessione chiusa mentre aspettava un permesso) non deve dare un comando a una richiesta di adesso
+  let since = 0;
+  try { since = fs.statSync(path.join(wt, '.maat', 'studio', 'session.json')).mtimeMs; } catch { /* sessione non annotata */ }
+  const preNow = pre.filter(x => x.at >= since - 1000);
+  return { session: rd('session.json'), activity: rd('activity.json'), ask, pre: preNow, askDone: done && Number(done.at) || null };
 }
 
 const IDLE_MS = 6 * 60 * 1000;
@@ -312,7 +353,12 @@ function liveExtras(t) {
     t.now = bg.length > 1 ? L_('Aspetta {0} comandi in background; riparte da solo quando finiscono', bg.length) : min >= 1 ? L_('Aspetta un comando in background: {0} (da {1} min); riparte da solo quando finisce', first.text, min) : L_('Aspetta un comando in background: {0}; riparte da solo quando finisce', first.text);
     t.idleMin = 0; t.doing = first.kind || 'run';
   }
-  t.notSent = !!(t.st === 'run' && t.alive && answered && Math.max(lastAt || 0, (L && L.queuedAt) || 0) < answered && now - answered > NOTSENT_MS);
+  // arrivato = un tuo messaggio preso da Claude Code dopo l'invio (sessions.js userAt), non un'attività qualunque: una
+  // notifica automatica o il lavoro su un comando in background non dicono che la riga mandata è partita. Trascritto
+  // illeggibile o assente: non si può verificare, vale l'ultima attività (meglio nessun avviso che uno falso).
+  const readable = L && L.format !== 'unknown' && 'userAt' in L;
+  const gotAt = readable ? (L.userAt || 0) : (lastAt || 0);
+  t.notSent = !!(t.st === 'run' && t.alive && answered && gotAt < answered && now - answered > NOTSENT_MS);
   t.waitsYou = t.st === 'run' && t.alive && !t.notSent && !t.bgWait && L && L.endTurn && L.lastAt && now - L.lastAt > ENDED_MS && (!answered || L.lastAt >= answered) && !(act && act.at > L.lastAt) ? String(L.lastSay || '') : null;
   t.ask = askOf(t, run, lastAt, now);
   // fermo e in attesa per un motivo preciso: hai detto «No» o premuto Esc (interrupted), errore dell'API o limite d'uso;
@@ -336,7 +382,7 @@ function draftExtras(d, dir) {
   d.view = d.st;
   if (d.st !== 'run' || !d.alive || !d.live) return;
   const h = hookInfo(dir);
-  const x = { st: 'run', alive: true, mode: 'draft', engine: d.engine || 'claude', todo: [], phase: [], status: d.status || {}, live: d.live, activity: h.activity, askHook: h.ask, askDone: h.askDone, now: null };
+  const x = { st: 'run', alive: true, mode: 'draft', engine: d.engine || 'claude', todo: [], phase: [], status: d.status || {}, live: d.live, activity: h.activity, askHook: h.ask, preHook: h.pre || null, askDone: h.askDone, now: null };
   liveExtras(x);
   for (const k of ['idleMin', 'thinkMin', 'now', 'doing', 'running', 'ask', 'halt', 'bgWait', 'notSent', 'waitsYou', 'askMaybe']) d[k] = x[k];
   d.view = viewOf(x);
@@ -370,8 +416,42 @@ function viewOf(t) {
 // - plan: ExitPlanMode, il piano da approvare;
 // - perm: l'aggancio Notification è arrivato dopo l'inizio dello strumento in corso (un permesso, «Do you want to proceed?»).
 // Sparisce quando lo strumento ha un esito, quando c'è attività più recente o quando hai risposto dal pannello.
+// Claude Code (formato 2.1.35x) chiede il permesso per uno strumento che il pannello conosce dall'aggancio PreToolUse
+// (pre.json): l'aggancio Notification di un permesso è arrivato poco dopo, e il trascritto non ha ancora niente di
+// quello strumento (call-started, esito degli agganci, risultato: si scrivono solo dopo la risposta). Così la richiesta
+// si mostra con il comando, e sparisce quando hai risposto, anche nel terminale, senza confrontare le ore di agganci
+// che finiscono in ordine sparso (un altro strumento finito intanto non la nasconde più).
+// Restituisce: undefined (non si sa: valgono le regole di prima), null (nessuna richiesta), oppure la richiesta.
+const PRE_ASK_MS = 60000;
+function pendingAsk(t) {
+  const h = t.askHook, L = t.live, pres = Array.isArray(t.preHook) ? t.preHook : [];
+  if (t.engine === 'codex' || !pres.length || !h || !h.at || !L || L.format === 'unknown' || !L.callStarted || !Array.isArray(L.began)) return undefined;
+  const perm = h.type === 'permission_prompt' || (!h.type && /permission/i.test(String(h.message || '')));
+  if (!perm) return undefined;
+  // lo strumento della richiesta: l'ultimo annotato prima della notifica, entro un minuto (il classificatore della
+  // modalità auto può metterci qualche secondo). Quelli annotati dopo (un agente in background) non contano.
+  // Uno strumento già finito (ha un esito: riuscito, fallito o rifiutato) non aspetta niente: il suo file può restare se
+  // l'aggancio di fine non è scattato, e non deve decidere di una richiesta che è per un altro strumento.
+  const ended = Array.isArray(L.ended) ? L.ended : [];
+  const open = pres.filter(x => x.at <= h.at + 1000 && h.at - x.at <= PRE_ASK_MS && !ended.includes(x.id)).sort((a, b) => b.at - a.at);
+  if (!open.length) return undefined;
+  if (L.endTurn) return null;
+  // in attesa = senza righe nel trascritto. Tutti partiti: la richiesta è per uno strumento non annotato (un Read fuori
+  // dalla cartella) o ha già avuto risposta; decidono le regole di prima (nel formato nuovo: una riga del trascritto più
+  // recente della notifica, come il «call-started» dello strumento approvato)
+  const waiting = open.filter(x => !L.began.includes(x.id));
+  const p = waiting[0];
+  if (!p) return undefined;
+  // «Sì» solo se il comando è certamente quello che il terminale chiede: un solo strumento in attesa, della sessione
+  // principale, e nessun agente al lavoro (delegato o in background), i cui strumenti non stanno in questo trascritto
+  const agents = (L.openAgents || 0) > 0 || (Array.isArray(L.bg) && L.bg.some(b => b && b.kind === 'agent'));
+  const blind = agents || p.agent || waiting.length > 1;
+  return { kind: 'perm', at: h.at, message: String(h.message || ''), verb: p.verb, text: p.text, cmd: p.cmd, tool: p.tool, file: p.file, id: p.id, ...(blind ? { blind: true } : {}) };
+}
 function askOf(t, run, lastAt, now) {
   if (t.st === 'done' || !t.alive) return null;
+  const pa = pendingAsk(t);
+  if (pa !== undefined) { if (!pa) return null; const s = seen(t, pa.at, now); return s ? { ...pa, ...s } : null; }
   // Claude Code 2.1.35x scrive la chiamata nel trascritto solo dopo il permesso: mentre lo chiede non c'è uno strumento
   // aperto, solo l'aggancio Notification più recente di ogni attività. Il comando allora si vede solo nel terminale:
   // il riquadro c'è, ma senza «Sì» (non si approva dal pannello quello che il pannello non mostra).
@@ -381,7 +461,10 @@ function askOf(t, run, lastAt, now) {
     // in cui ha finito (su Windows PowerShell parte dopo un secondo o più), e un permesso dato subito nel terminale
     // con il comando già finito non deve tornare come richiesta. Turno finito: Claude non sta chiedendo un permesso.
     const perm = h && (h.type === 'permission_prompt' || h.type === 'elicitation_dialog' || (!h.type && /permission/i.test(String(h.message || ''))));
-    if (t.engine === 'codex' || !perm || !h.at || h.at <= (lastAt || 0) || (t.live && t.live.endTurn)) return null;
+    // formato nuovo: solo il trascritto dice che la richiesta ha avuto risposta; l'aggancio di attività no (finisce in
+    // ordine sparso: un comando parallelo o un agente in background che lavora intanto la nasconderebbero)
+    const after = t.live && t.live.callStarted && t.live.lastAt ? t.live.lastAt : lastAt;
+    if (t.engine === 'codex' || !perm || !h.at || h.at <= (after || 0) || (t.live && t.live.endTurn)) return null;
     const s = seen(t, h.at, now);
     return s ? { kind: 'perm', at: h.at, message: String(h.message || ''), verb: '', text: '', cmd: '', tool: '', blind: true, ...s } : null;
   }
@@ -397,7 +480,7 @@ function askOf(t, run, lastAt, now) {
     const h = t.askHook;
     // formato nuovo: lo strumento aperto è già approvato, una richiesta per un altro arriva dopo ogni attività (stretto,
     // come senza strumento aperto: un permesso dato subito non torna come richiesta mentre il comando gira)
-    const fresh = t.live && t.live.callStarted ? h && h.at > (lastAt || 0) : h && h.at >= (lastAt || 0) - 1000;
+    const fresh = t.live && t.live.callStarted ? h && h.at > (t.live.lastAt || lastAt || 0) : h && h.at >= (lastAt || 0) - 1000;
     if (h && h.at && fresh && h.at >= run.at - 1000 && h.type !== 'idle_prompt' && h.type !== 'auth_success')
       // chiesto da un agente delegato (lo strumento in corso è la delega), oppure da una sessione che scrive la chiamata
       // solo dopo il permesso (riga «call-started», Claude Code 2.1.35x: lo strumento aperto è già approvato, la
@@ -652,7 +735,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       summary: typeof s.summary === 'string' ? s.summary : null,
       questions: S.questionsOf(status),
       testRuns: await S.testRuns(repo, r.id),
-      ...(() => { const h = wt && !r.merged ? hookInfo(r.worktree) : { session: null, activity: null }; return { activity: h.activity, askHook: h.ask || null, askDone: h.askDone || null, sessionId: r.sessionId || (wt && !r.merged && h.session && /^[\w-]{8,80}$/.test(String(h.session.session_id || '')) ? h.session.session_id : null), live: wt && !r.merged ? safeLive(r.worktree, r.sessionId || null, h.session && h.session.transcript_path) : null }; })(),
+      ...(() => { const h = wt && !r.merged ? hookInfo(r.worktree) : { session: null, activity: null }; return { activity: h.activity, askHook: h.ask || null, preHook: h.pre || null, askDone: h.askDone || null, sessionId: r.sessionId || (wt && !r.merged && h.session && /^[\w-]{8,80}$/.test(String(h.session.session_id || '')) ? h.session.session_id : null), live: wt && !r.merged ? safeLive(r.worktree, r.sessionId || null, h.session && h.session.transcript_path) : null }; })(),
       ...(() => { if (r.engine !== 'codex' || !wt || r.merged) return {}; const lv = codexLive(r.worktree); return { live: lv, sessionId: lv && lv.id ? lv.id : null }; })(),
       ...d,
     };
@@ -844,7 +927,7 @@ function predictOverlap(request, tasks) {
 }
 
 module.exports = {
-  viewOf, _liveExtras: liveExtras, _draftExtras: draftExtras,
+  viewOf, _liveExtras: liveExtras, _draftExtras: draftExtras, _hookInfo: hookInfo,
   STEPS, loadRegistry, saveRegistry, takeDamaged, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder, skipWaiting,
   simulate, snapshotCommit, collectProject, taskTestState, suitesNow, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, doneAt, outOfPlan,
 };
