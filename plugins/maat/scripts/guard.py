@@ -12,6 +12,7 @@ Optional project rules in .claude/maat.json (regular expressions, case-insensiti
 import json
 import os
 import re
+import shlex
 import sys
 
 ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"';&|]+)+"""  # a word, also with quoted parts (--git-dir="a b")
@@ -28,10 +29,6 @@ RULES = [(re.compile(p, re.I | re.M), why) for p, why in [
     (GIT + r"reset" + OPTS + r"--ha\w*", "it discards uncommitted changes"),
     (GIT + r"clean" + OPTS + r"(?:-[a-z]*f|--f\w*)", "it deletes files git does not track"),
     (GIT + r"checkout(?:" + OPTS + r"(?:--(?=\s)|\.(?=[\s;&|\"']|$)|(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--f\w*))", "it discards uncommitted changes"),
-    # checkout <commit> <file>: two words that are not options put the files back as in that commit, also without --
-    # (not when it creates a branch: checkout -b new start)
-    (GIT + r"checkout(?![^;&|\n]*\s(?-i:-[a-zA-Z]*[bB]\b|--orphan\b))(?:\s+-[^\s;&|]+)*\s+[^\s\-;&|][^\s;&|]*\s+[^\s\-;&|]",
-     "it puts files back as in a commit, discarding their changes"),
     (GIT + r"switch" + OPTS + r"(?:(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--f\w*|--di\w*)", "it discards uncommitted changes"),
     # every forced form: -D, -d --force, -df, -f (moves a branch), -M and -C (overwrite another branch)
     (GIT + r"branch" + OPTS + r"(?:(?-i:-[a-zA-Z]*[DMCf][a-zA-Z]*\b)|--forc\w*)", "it deletes, moves or overwrites a branch without the usual checks"),
@@ -114,22 +111,79 @@ LONE_MESSAGE = re.compile(r"""\s*(?:[^\s;&|<>"'`$()\\]*/)?git(?:\.exe)?""" r"(?:
                           r"\s+(?:commit|tag|stash|notes|merge)\b(?:" + PLAIN + r"|" + MESSAGE_ARG + r")*", re.I)
 
 
+# The words of the arguments as the shell passes them: quotes removed ("report -S.txt" is one word), a comment dropped
+# (only where # starts a word, outside quotes, as in a shell), redirections dropped (2>&1, > out, *> $null). A closing
+# quote left over from a wrapper (bash -c "git restore --staged x") is tolerated. None when the words cannot be read.
+REDIRECT = re.compile(r"(?:\d*|\*|&)?[<>]+&?\S*")
+
+
+def shell_words(args):
+    cut, quote = len(args), None
+    for i, c in enumerate(args):
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "\"'":
+            quote = c
+        elif c == "#" and (i == 0 or args[i - 1].isspace()):
+            cut = i
+            break
+    text = args[:cut]
+    for attempt in (text, text.rstrip().rstrip("\"'")):
+        try:
+            found = shlex.split(attempt)
+        except ValueError:
+            continue
+        words, skip = [], False
+        for word in found:
+            if skip:
+                skip = False
+            elif REDIRECT.fullmatch(word):
+                skip = word.endswith((">", "<"))  # the target is the next word: > out
+            else:
+                words.append(word)
+        return words
+    return None
+
+
 # git restore touches the files unless it touches only the index. Options count only before -- (after it every word is
-# a file, also "-S.txt") and only as plain words: a quoted or expanded word cannot be read safely, so it asks.
+# a file, also "-S.txt"). A word that is still a variable or a command ($F, `...`) could be anything, so it asks.
 RESTORE = re.compile(GIT + r"restore\b([^;&|\n]*)", re.I | re.M)
 
 
 def restore_discards(args):
     """Whether the arguments of a git restore touch the working tree (when unsure: yes)."""
+    words = shell_words(args)
+    if words is None:
+        return True
     staged = worktree = False
-    for word in args.split():
+    for word in words:
         if word == "--":
             break
-        if any(c in word for c in "\"'`$\\"):
+        if any(c in word for c in "`$"):
             return True
         staged = staged or bool(re.fullmatch(r"--st\w*|-[a-zA-Z]*S[a-zA-Z]*", word))
         worktree = worktree or bool(re.fullmatch(r"--w\w*|-[a-zA-Z]*W[a-zA-Z]*", word))
     return worktree or not staged
+
+
+# git checkout puts files back, discarding their changes, when it gets files: two words that are not options
+# (checkout <commit> <file>, also with options in between), --ours/--theirs or --pathspec-from-file, or one word that
+# cannot be a branch (./src, .., *.js, :/). Not when it creates a branch (checkout -b new start). The forms with -- and
+# . are in RULES. Only up to the end of the line: the next line is another command.
+CHECKOUT = re.compile(GIT + r"checkout\b([^;&|\n]*)", re.I | re.M)
+
+
+def checkout_discards(args):
+    """Whether the arguments of a git checkout name files to put back (when unsure: yes)."""
+    words = shell_words(args)
+    if words is None:
+        words = [w.strip("\"'") for w in args.split() if not REDIRECT.fullmatch(w)]
+    if any(re.fullmatch(r"(?-i:-[a-zA-Z]*[bB][a-zA-Z]*)|--orphan(?:=.*)?", w) for w in words):
+        return False
+    if any(re.fullmatch(r"--ours|--theirs|--pathspec-from-file(?:=.*)?", w) for w in words):
+        return True
+    names = [w for w in words if not w.startswith("-")]
+    return len(names) >= 2 or any(re.match(r"\.{1,2}(?:/|$)|:/|.*[*?\[]", w) for w in names)
 
 
 def strip_messages(text):
@@ -156,6 +210,8 @@ def check(command, config):
             return why + "."
     if any(restore_discards(m.group(1)) for m in RESTORE.finditer(text)):
         return "it discards uncommitted changes."
+    if any(checkout_discards(m.group(1)) for m in CHECKOUT.finditer(text)):
+        return "it puts files back as in a commit, discarding their changes."
     return None
 
 

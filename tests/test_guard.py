@@ -219,12 +219,27 @@ class Rules(unittest.TestCase):
                   "git worktree remove -ff task", "git worktree remove --forc task",
                   "git restore --staged --workt file.txt", "git restore -S --w file.txt",
                   "git reset --har", "git clean --forc", "git switch --forc main", "git checkout --fo main",
-                  "git branch --forc main HEAD~1"]:
+                  "git branch --forc main HEAD~1",
+                  # options between the commit and the file, files named without a commit, conflict sides
+                  "git checkout HEAD -q file.txt", "git checkout HEAD~1 --quiet src/app.py",
+                  "git checkout main --no-overlay src", "git checkout ./src", "git checkout ..", "git checkout '*.js'",
+                  "git checkout :/", "git checkout --ours file.txt", "git checkout --theirs file.txt",
+                  "git checkout --pathspec-from-file=list.txt", 'git checkout "$REF" "$FILE"',
+                  "git restore file.txt # keep --staged", "git checkout HEAD file.txt 2>&1"]:
             with self.subTest(c=c):
                 self.assertIsNotNone(guard.check(c, EMPTY))
         for c in ["git checkout main", "git checkout -b feature main", "git checkout -q main",
                   "git checkout --track origin/x", "git switch -c feature origin/main", "git restore --stag a.py",
-                  "git worktree remove task", "git reset --soft HEAD~1"]:
+                  "git worktree remove task", "git reset --soft HEAD~1", "git checkout -", "git checkout -b feature HEAD",
+                  # a branch switch followed by a redirection, a comment or another line is not a file
+                  "git checkout main 2>&1", "git checkout develop 2>/dev/null", "git checkout main > /dev/null",
+                  "git checkout -q main 2>&1 | tail -2", "git checkout main 2>$null", "git checkout main *> $null",
+                  "git checkout --detach main 2>&1", "git checkout -t origin/feat 2>&1", "git checkout @{-1} 2>&1",
+                  "git checkout main # back to main", "wsl -- bash -lc 'git checkout develop' 2>&1",
+                  "git checkout main\nnpm test", "git fetch && git checkout main\ngit pull", "git checkout $BRANCH",
+                  # index only, with quoted names, Windows paths or inside a wrapper
+                  'git restore --staged "my file.txt"', "git restore --staged src\\app.py",
+                  "wsl -- bash -lc 'git restore --staged x.txt'", 'bash -c "git restore --staged x.txt"']:
             with self.subTest(c=c):
                 self.assertIsNone(guard.check(c, EMPTY))
 
@@ -232,11 +247,13 @@ class Rules(unittest.TestCase):
         # options count only before -- and outside quotes: a file name is not --staged
         for c in ["git restore -- --staged", "git restore -- file.txt -S", "git restore --source HEAD -- file.txt -S",
                   'git restore -- "report --staged.txt"', 'git restore -- "report -S.txt"',
-                  "git restore 'notes -S.md'", 'git restore "-S"x a.py']:
+                  "git restore 'notes -S.md'", 'git restore "-S"W a.py']:
             with self.subTest(c=c):
                 self.assertIsNotNone(guard.check(c, EMPTY))
         for c in ["git restore -S file.txt", "git restore --staged file.txt", "git restore --staged -- a.py",
-                  'git restore --staged -- "report --worktree.txt"', "git restore -S -- -W.txt"]:
+                  'git restore --staged -- "report --worktree.txt"', "git restore -S -- -W.txt",
+                  # the shell joins "-S"x into -Sx: git refuses it (unknown switch), nothing is lost
+                  'git restore "-S"x a.py']:
             with self.subTest(c=c):
                 self.assertIsNone(guard.check(c, EMPTY))
         # production and project rules still come first

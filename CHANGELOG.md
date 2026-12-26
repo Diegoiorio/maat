@@ -2,12 +2,18 @@
 
 ## 2.2.2 — guard
 
-- The guard also asks for `git checkout <commit> <file>` without `--` (it puts files back as in that commit), for
-  repeated force (`git worktree remove -ff`) and for long options abbreviated as git accepts them (`--har`, `--forc`,
-  `restore --workt`).
-- `git restore`: options count only before `--` and only as plain words. In 2.2.1 a file name such as
-  `"report -S.txt"`, or `-S` after `--`, was read as «only the index» and the restore passed without asking; 2.2.0
-  asked. A quoted or expanded option makes the guard ask. `git restore -S file` and `--staged file` still do not ask.
+- The guard also asks for `git checkout <commit> <file>` without `--` (it puts files back as in that commit), also
+  with options in between (`git checkout HEAD -q file`), for `checkout --ours/--theirs`, `--pathspec-from-file` and a
+  single word that cannot be a branch (`./src`, `..`, `'*.js'`, `:/`), for repeated force (`git worktree remove -ff`)
+  and for long options abbreviated as git accepts them (`--har`, `--forc`, `restore --workt`). A branch switch followed
+  by a redirection (`2>&1`, `> /dev/null`, `*> $null`), a comment or another line does not ask.
+- `git restore`: options count only before `--`, and the words are read as the shell passes them (quotes removed,
+  comments and redirections dropped). In 2.2.1 a file name such as `"report -S.txt"`, or `-S` after `--`, was read as
+  «only the index» and the restore passed without asking; 2.2.0 asked. A word that is still a variable (`$F`) or a
+  quote that cannot be read makes the guard ask. `git restore -S file`, `--staged file`, `--staged "my file.txt"` and
+  Windows paths (`src\app.py`) still do not ask.
+- Known limit: a commit message that mentions «git checkout X Y» asks, unless the command is a lone `git commit`
+  (messages in a heredoc or after `&&` are not skipped).
 
 ## 2.2.1 — guard
 
