@@ -225,7 +225,11 @@ class Rules(unittest.TestCase):
                   "git checkout main --no-overlay src", "git checkout ./src", "git checkout ..", "git checkout '*.js'",
                   "git checkout :/", "git checkout --ours file.txt", "git checkout --theirs file.txt",
                   "git checkout --pathspec-from-file=list.txt", 'git checkout "$REF" "$FILE"',
-                  "git restore file.txt # keep --staged", "git checkout HEAD file.txt 2>&1"]:
+                  "git restore file.txt # keep --staged", "git checkout HEAD file.txt 2>&1",
+                  # PowerShell paths, an escaped quote before a comment, abbreviated options
+                  "git checkout .\\src", "git checkout ..\\lib", "git checkout .\\src\\app.py",
+                  "git restore it\\'s.txt #note -S", "git checkout --ou file.txt", "git checkout --th file.txt",
+                  "git checkout --pathspec-from=list.txt"]:
             with self.subTest(c=c):
                 self.assertIsNotNone(guard.check(c, EMPTY))
         for c in ["git checkout main", "git checkout -b feature main", "git checkout -q main",
@@ -237,6 +241,8 @@ class Rules(unittest.TestCase):
                   "git checkout --detach main 2>&1", "git checkout -t origin/feat 2>&1", "git checkout @{-1} 2>&1",
                   "git checkout main # back to main", "wsl -- bash -lc 'git checkout develop' 2>&1",
                   "git checkout main\nnpm test", "git fetch && git checkout main\ngit pull", "git checkout $BRANCH",
+                  "git checkout $(git describe --tags --abbrev=0)", "git checkout $(git rev-parse --abbrev-ref HEAD) 2>&1",
+                  "git checkout --orph new", "git checkout feature\\x",
                   # index only, with quoted names, Windows paths or inside a wrapper
                   'git restore --staged "my file.txt"', "git restore --staged src\\app.py",
                   "wsl -- bash -lc 'git restore --staged x.txt'", 'bash -c "git restore --staged x.txt"']:

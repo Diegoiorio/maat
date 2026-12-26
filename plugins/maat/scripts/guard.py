@@ -114,10 +114,13 @@ LONE_MESSAGE = re.compile(r"""\s*(?:[^\s;&|<>"'`$()\\]*/)?git(?:\.exe)?""" r"(?:
 # The words of the arguments as the shell passes them: quotes removed ("report -S.txt" is one word), a comment dropped
 # (only where # starts a word, outside quotes, as in a shell), redirections dropped (2>&1, > out, *> $null). A closing
 # quote left over from a wrapper (bash -c "git restore --staged x") is tolerated. None when the words cannot be read.
+# A backslash is read as a path separator (.\src in PowerShell), not as an escape: an escaped quote then leaves a quote
+# open and the words cannot be read. $(...) is one word, as for the shell.
 REDIRECT = re.compile(r"(?:\d*|\*|&)?[<>]+&?\S*")
 
 
 def shell_words(args):
+    args = re.sub(r"\$\([^()]*\)", "$CMD", args.replace("\\", "/"))
     cut, quote = len(args), None
     for i, c in enumerate(args):
         if quote:
@@ -178,9 +181,9 @@ def checkout_discards(args):
     words = shell_words(args)
     if words is None:
         words = [w.strip("\"'") for w in args.split() if not REDIRECT.fullmatch(w)]
-    if any(re.fullmatch(r"(?-i:-[a-zA-Z]*[bB][a-zA-Z]*)|--orphan(?:=.*)?", w) for w in words):
+    if any(re.fullmatch(r"(?-i:-[a-zA-Z]*[bB][a-zA-Z]*)|--or\w*(?:=.*)?", w) for w in words):
         return False
-    if any(re.fullmatch(r"--ours|--theirs|--pathspec-from-file(?:=.*)?", w) for w in words):
+    if any(re.fullmatch(r"--ou\w*|--th\w*|--pathspec-fr[\w-]*(?:=.*)?", w) for w in words):
         return True
     names = [w for w in words if not w.startswith("-")]
     return len(names) >= 2 or any(re.match(r"\.{1,2}(?:/|$)|:/|.*[*?\[]", w) for w in names)
