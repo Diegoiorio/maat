@@ -54,6 +54,8 @@
         if (m.select.tab) dtab = m.select.tab;
       }
       render();
+      // la pubblicazione da impostare (il comando «Pubblica» senza comando): il dialogo, sopra la vista
+      if (m.select && (m.select.deploy === 'dev' || m.select.deploy === 'prod')) deployDialog(m.select.deploy, m.select.project);
     } else if (m.type === 'predict') { hits = m.hits || []; if (studio && view === 'studio') refreshStudioSide(); }
     else if (m.type === 'files') { files[m.project] = m.files; }
     else if (m.type === 'draftSaved') { if (m.at) savedAt[m.id] = m.at; if (studio && (studio.tmp === m.tmp || studio.id === m.id)) { studio.id = m.id;

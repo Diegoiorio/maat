@@ -107,7 +107,7 @@ function fakeVscode(repo, answers) {
     extensions: { getExtension: () => undefined },
     env: { openExternal: async u => executed.push(['openExternal', u.toString()]), clipboard: { writeText: async t => executed.push(['clipboard', t]) } },
     // il controllo degli aggiornamenti andrebbe su GitHub: spento, tranne nei test che lo provano
-    _cmds: {}, _config: { updates: false, language: 'it', autoFixTests: false }, // i test esistenti leggono i testi in italiano; il ciclo test → correzione lo accendono i suoi test
+    _cmds: {}, _config: { updates: false, language: 'it', autoFixTests: false, autoMerge: false }, // i test esistenti leggono i testi in italiano; il ciclo test → correzione e l'unione automatica li accendono i loro test
   };
   return { vscode, posted, terminals, executed, shown, buttons, send: m => onMsg(m) };
 }

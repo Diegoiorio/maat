@@ -18,6 +18,12 @@
   }
   // L'esito dei test della task in parole: ✓ verdi (quanti), ✕ rossi (quanti falliti su quanti, e quali), da rifare,
   // mai eseguiti. k come mergeTests del Flusso: ok / ko / stale / none / '' (nessun comando dei test).
+  // test rossi su cui il giro di correzione si è fermato perché Claude non ha cambiato il codice: il guasto non è della
+  // task (lo stesso criterio dell'estensione, testsNotTask)
+  function testsNotTask(t) { return !!(t && t.testFix && !t.testFix.ok && t.testFix.stopped === 'same' && t.testState === 'fresh' && t.lastTest && !t.lastTest.ok); }
+  // giro di correzione davvero in corso: Claude al lavoro, la task appena fatta (i test stanno per ripartire) o una task
+  // nativa a fine turno. Sessione ferma o altro: il rosso torna a vedersi.
+  function testsFixing(t) { const f = t && t.testFix; return !!(f && f.n && !f.ok && !f.stopped && (t.st === 'run' || t.st === 'done' || (t.st === 'you' && t.status && t.status.native && !t.ask))); }
   function testVerdict(p, t) {
     const has = (p.testSuites || []).some(x => x.enabled && !x.onDemand) || !!p.testCommand;
     // per suite: una suite richiesta rossa su questo codice rende rossa la task anche se un'altra non è ancora stata
@@ -31,6 +37,7 @@
     const tot = typeof r?.passed === 'number' && typeof r?.failed === 'number' ? r.passed + r.failed : null;
     const when = r ? ` <span class="faint">· ${ago(r.at)}${r.command ? ` · <span class="mono">${esc(r.command)}</span>` : ''}</span>` : '';
     let html;
+    if (k === 'ko' && testsNotTask(t)) return { k: 'nottask', html: `<div class="small" style="margin-top:4px">≠ ${L('Test rossi, ma non per questa task')}${when}</div><div class="muted small" style="margin-top:4px">${byEngine(t, L('Claude ha provato a correggerli e non ha cambiato il codice: il guasto viene da fuori (l\'ambiente o un test che fallisce anche senza la task). La task prosegue verso l\'unione.'))}</div>` };
     if (k === 'ok') html = `<div class="small c-green" style="margin-top:4px">✓ ${n(r.passed) ? L('Test verdi: {0} passati', n(r.passed)) : L('Test verdi')}${when}</div>`;
     else if (k === 'ko') {
       const names = (r.failedNames || []).slice(0, 5);
@@ -111,7 +118,7 @@
       // da rifare o mai eseguiti → esegui, verdi → unisci. «Unisci» resta, ma non in evidenza se i test non sono verdi.
       const tv = testVerdict(p, t), choose = t.altState === 'choose', mt = mergeTarget(p, t), into = esc(mt.base);
       const border = choose ? 'rgba(57,197,207,.55)' : tv.k === 'ko' ? 'rgba(248,81,73,.6)' : tv.k === 'ok' || !tv.k ? 'rgba(63,185,80,.5)' : 'rgba(210,153,34,.7)';
-      const head = choose ? L('Da scegliere.') : tv.k === 'ko' ? L('Fatta, ma i test sono rossi.') : tv.k === 'stale' ? L('Fatta, ma i test sono da rifare.') : tv.k === 'none' ? L('Fatta: mancano i test.') : L('Fatta.');
+      const head = choose ? L('Da scegliere.') : tv.k === 'ko' ? L('Fatta, ma i test sono rossi.') : tv.k === 'stale' ? L('Fatta, ma i test sono da rifare.') : tv.k === 'none' ? L('Fatta: mancano i test.') : tv.k === 'nottask' ? L('Fatta: test rossi, ma non per questa task.') : L('Fatta.');
       const btns = choose ? `<span class="muted small">${L('È una di {0} proposte per la stessa richiesta: confrontale qui sotto e scegline una.', t.alts.length + 1)}</span>`
         : tv.k === 'ko' ? `${fixTestsBtn(t, t.lastTest).replace('class="btn small fixbtn"', 'class="btn small primary fixbtn"')}<button class="btn small" data-act="showOutput">${L('Mostra l\'uscita')}</button><button class="btn small" data-act="runTests" data-id="${esc(t.id)}">${L('Rifai i test')}</button><button class="btn small" data-act="merge" data-id="${esc(t.id)}"${tipAttr(L('Unisci comunque'), L('I test di questo codice sono rossi: la conferma lo ricorda prima di unire.'))}>${L('Unisci comunque in «{0}»…', into)}</button>`
         : tv.k === 'stale' || tv.k === 'none' ? `<button class="btn small primary" data-act="runTests" data-id="${esc(t.id)}">${ICON.test} ${L('Esegui i test')}</button><button class="btn small" data-act="merge" data-id="${esc(t.id)}">${L('Unisci in «{0}»…', into)}</button>`
@@ -154,7 +161,7 @@
     const record = t.recordText ? `<div class="sec"><details ${t.st === 'done' ? 'open' : ''}><summary><h2 class="hx" style="display:inline">${L('Registro')}</h2></summary><div class="md small-md">${MD.render(t.recordText)}</div><button class="btn small" data-act="record" data-id="${esc(t.id)}">${L('Apri nell\'editor')}</button></details></div>` : '';
     const say = t.alive ? `<div class="sec"><h2 class="hx">${byEngine(t, L('Scrivi a Claude'))}</h2><div class="say"><input data-say="${esc(t.id)}" placeholder="${L('Una precisazione, un cambio di rotta… Invio per inviare')}"><button class="btn small" data-say-send="${esc(t.id)}">${L('messaggio\u0004Invia')}</button>${micBtn('task', t.id, L('Parla'))}</div></div>` : '';
     const oop = (t.outOfPlan || []).length && t.st !== 'merged' ? `<div class="oop"${tipAttr(L('Fuori dal piano'), L('Il piano di Maat non elencava questi file. Può essere giusto (un test, una correzione vicina) oppure un allargamento non chiesto: guardali prima di unire.'))}><b>${t.outOfPlan.length === 1 ? L('1 file fuori dal piano') : L('{0} file fuori dal piano', t.outOfPlan.length)}</b> ${t.outOfPlan.slice(0, 4).map(f => `<a class="mono tlink" data-act="openFile" data-id="${esc(t.id)}" data-arg="${esc(f)}">${esc(f.split('/').pop())}</a>`).join(', ')}${t.outOfPlan.length > 4 ? ` ${L('e altri {0}', t.outOfPlan.length - 4)}` : ''}</div>` : '';
-    return `${testRunBox(p, t)}${box}${behindBox(t)}${altsBox(p, t)}${oop}${summary}${todo}${t.mode === 'free' ? '' : `<div class="sec"><h2 class="hx">${L('Percorso')}</h2><ul class="steps">${steps}</ul></div>`}${tests}${record}${reviewHint(t)}${say}
+    return `${testRunBox(p, t)}${box}${behindBox(t)}${altsBox(p, t)}${oop}${summary}${todo}${t.mode === 'free' ? '' : `<div class="sec"><h2 class="hx">${L('Percorso')}</h2><ul class="steps">${steps}</ul></div>`}${tests}${t.st !== 'merged' ? `<div class="sec">${stopPicker(p, t.stopAt, `data-act="setStop" data-id="${esc(t.id)}" data-arg`)}</div>` : ''}${record}${reviewHint(t)}${say}
       <div class="sec btnrow">
         ${t.worktree ? `<button class="btn small" data-act="terminal" data-id="${esc(t.id)}">${L('Terminale')}</button><button class="btn small" data-act="diff" data-id="${esc(t.id)}">${L('Differenze')}</button><button class="btn small" data-act="openFolder" data-id="${esc(t.id)}"${tipAttr(L('Apri cartella'), L('Apre il worktree della task in una nuova finestra di VS Code.'))}>${L('Apri cartella')}</button><button class="btn small" data-act="reveal" data-id="${esc(t.id)}" data-project="${esc(p.repo)}"${tipAttr(revealLabel(), L('La cartella di lavoro della task, nel gestore di file del sistema.'), t.worktree)}>${esc(revealLabel())}</button>` : ''}
         ${t.mode !== 'free' && !['done', 'merged'].includes(t.st) && t.worktree && (t.files || []).length && t.st === 'stop' ? `<button class="btn small" data-act="markDone" data-id="${esc(t.id)}"${tipAttr(L('Segna fatta'), L('La sessione è chiusa ma ha lasciato {0}: se il lavoro va bene, la task passa a «fatta» e poi ai test e all\'unione.', plural(t.files.length, L('file cambiato'), L('file cambiati'))))}>${L('Segna fatta')}</button>` : ''}

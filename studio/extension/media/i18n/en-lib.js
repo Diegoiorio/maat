@@ -1,6 +1,17 @@
 // Traduzioni in inglese (lib): testo italiano esatto, come scritto dentro L(...) → testo inglese.
 (function (root) {
   const d = {
+    // pubblicazione: comandi riconosciuti dai file, richiesta a Claude
+    "script «{0}» in package.json": "“{0}” script in package.json",
+    "obiettivo «{0}» nel Makefile": "“{0}” target in the Makefile",
+    "script {0}": "script {0}",
+    "progetto Vercel: anteprima": "Vercel project: preview",
+    "progetto Vercel: produzione": "Vercel project: production",
+    "progetto Netlify: anteprima": "Netlify project: preview",
+    "progetto Netlify: produzione": "Netlify project: production",
+    "progetto Fly.io": "Fly.io project",
+    "progetto Firebase": "Firebase project",
+    "Prepara la pubblicazione {0} di questo progetto. Guarda come si pubblica oggi (documentazione, file di configurazione, script, CI) e scrivi uno script script/deploy-{1}.sh che la faccia da solo, senza tastiera, dalla cartella principale del progetto: riceve MAAT_DEPLOY_ENV e MAAT_COMMIT, esce con un codice diverso da 0 se qualcosa non va, e non contiene segreti (li legge da variabili d'ambiente o file non tracciati, che indichi tu). Quello che non puoi sapere dai file (server, credenziali, indirizzo dell'ambiente) chiedimelo prima di scrivere. Non eseguire lo script: la pubblicazione la lancio io da Maat Studio.": "Prepare the deploy {0} of this project. Look at how it is deployed today (documentation, configuration files, scripts, CI) and write a script script/deploy-{1}.sh that does it on its own, without a keyboard, from the project's main folder: it receives MAAT_DEPLOY_ENV and MAAT_COMMIT, exits with a non-zero code if something goes wrong, and contains no secrets (it reads them from environment variables or untracked files, which you point out). Ask me what you cannot know from the files (server, credentials, environment address) before writing. Do not run the script: I launch the deploy from Maat Studio.",
     // rischio delle modifiche e conflitti visti in anticipo
     'migrazione': 'migration',
     'Cambia lo schema o i dati del database: difficile da annullare.': 'Changes the database schema or data: hard to undo.',

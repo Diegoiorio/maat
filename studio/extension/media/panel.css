@@ -455,6 +455,16 @@ iframe.pv { width: 100%; height: 290px; border: 0; background: #fff; display: bl
 .modal { width: 560px; max-width: 92vw; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
 .modal h3 { margin: 0; font-size: 16px; }
 .modal .end { justify-content: flex-end; margin-top: 18px; }
+/* il dialogo della pubblicazione (media/panel/deploy-setup.js) */
+.modal.dsetup { width: 640px; }
+.dsetup .dsg { margin: 8px 0; }
+.dsetup .dsg .cmdrow .faint { white-space: nowrap; }
+.dsetup .dsclaude { display: flex; gap: 10px; align-items: center; margin: 10px 0; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }
+.dsetup .dsf { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+.dsetup .dsf input { width: 100%; box-sizing: border-box; }
+.dsetup .dserr:empty { display: none; }
+.dsetup .dserr { margin-top: 8px; }
+.stoppick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--vscode-notifications-background, #0f1012); color: var(--vscode-notifications-foreground, inherit); border: 1px solid var(--vscode-notifications-border, var(--vscode-widget-border, #4a4f56)); border-radius: 8px; padding: 8px 14px; opacity: 0; transition: opacity .2s; z-index: 60; pointer-events: none; }
 #toast.on { opacity: 1; }
 .busy { color: var(--muted); font-size: 11.5px; display: inline-flex; align-items: center; gap: 6px; }

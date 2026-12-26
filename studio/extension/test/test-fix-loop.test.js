@@ -69,10 +69,59 @@ test('scheda: ↻ con il numero di giri; verdi, in corso e fermato si distinguon
   const run = tag({ n: 1, ok: false, stopped: null, names: ['applica lo sconto'] });
   assert.match(run, /class="tag warn"/); assert.match(run, /Giro 1: Claude corregge i test rossi/); assert.match(run, /Falliti: applica lo sconto\./);
   const st = tag({ n: 5, ok: false, stopped: 'max', names: ['b'] });
-  assert.match(st, /class="tag ko"/); assert.match(st, /↻ 5 ■/); assert.match(st, /Ancora rossi dopo 5 giri: guarda tu\./);
-  assert.match(tag({ n: 1, ok: false, stopped: 'same', names: [] }), /non ha cambiato il codice dall/);
+  assert.match(st, /class="tag warn"/); assert.match(st, /↻ 5 ■/); assert.match(st, /Ancora rossi dopo 5 giri: guarda tu\./);
+  // mai il rosso: troppi giri è ambra; codice non cambiato è grigio, «non per la task»
+  const same = tag({ n: 1, ok: false, stopped: 'same', names: [] });
+  assert.match(same, /class="tag"/); assert.match(same, /↻ 1 ≠/); assert.match(same, /il guasto non viene da questa task/);
+  assert.doesNotMatch(st + same + run, /tag ko/);
   // la scheda del flusso lo mostra accanto all'esito dei test
   P.run("window.MaatI18n.setLang('en')");
   const en = tag({ n: 1, ok: false, stopped: null, names: ['x'] });
   assert.doesNotMatch(en, /Giro|corregge|Falliti/, en);
+});
+
+// L'utente: «non deve essere rosso… vederlo rosso e bloccato lì finché non intervengo». Il nodo Test del flusso: mentre
+// Claude corregge è «in corso»; fermato perché il codice non cambia è grigio «non per la task» e la linea prosegue;
+// troppi giri è ambra «guarda tu». Il rosso resta solo per i test rossi senza giro di correzione.
+test('nodo Test: mai rosso durante il giro di correzione né per un guasto che non è della task', () => {
+  const P = panel();
+  const p = { repo: '/r', testCommand: 'npm test', testSuites: [], running: [] };
+  const red = { ok: false, failed: 1, passed: 3, at: Date.now(), command: 'npm test', ms: 1000 };
+  const T = o => ({ id: 'a', title: 'A', engine: 'claude', st: 'done', worktree: '/w', testState: 'fresh', lastTest: red, suites: [], ...o });
+  const node = t => P.run(`(() => { const p = ${JSON.stringify(p)}, t = ${JSON.stringify(t)}; const k = testStep(p, t); return { k, html: testNode(p, t, k) }; })()`);
+  const plain = node(T({}));
+  assert.strictEqual(plain.k, 'ko'); assert.match(plain.html, /node stop/, 'senza giro: rosso come prima');
+  const fixing = JSON.parse(JSON.stringify(node(T({ st: 'run', testFix: { n: 2, ok: false, stopped: null, names: ['sconto'] } }))));
+  assert.strictEqual(fixing.k, 'fixing'); assert.match(fixing.html, /node run/); assert.match(fixing.html, /Claude corregge · giro 2/); assert.match(fixing.html, /Falliti: sconto/);
+  const nt = JSON.parse(JSON.stringify(node(T({ testFix: { n: 1, ok: false, stopped: 'same', names: [] } }))));
+  assert.strictEqual(nt.k, 'notTask'); assert.match(nt.html, /node skip/); assert.match(nt.html, /rossi, non per la task/); assert.match(nt.html, /La task prosegue verso l/);
+  const mx = JSON.parse(JSON.stringify(node(T({ testFix: { n: 5, ok: false, stopped: 'max', names: [] } }))));
+  assert.strictEqual(mx.k, 'fixstop'); assert.match(mx.html, /node you/); assert.match(mx.html, /5 giri, non risolti/);
+  for (const x of [fixing, nt, mx]) assert.doesNotMatch(x.html, /node stop|✕/, x.k);
+  // giro mandato ma la sessione si è fermata: nessuno corregge, il rosso torna a vedersi
+  assert.strictEqual(node(T({ st: 'stop', testFix: { n: 1, ok: false, stopped: null, names: [] } })).k, 'ko');
+  // «non per la task» vale solo per il codice provato: cambiato il codice, i test sono da rifare
+  assert.strictEqual(node(T({ testState: 'stale', testFix: { n: 1, ok: false, stopped: 'same', names: [] } })).k, 'stale');
+  // la scheda: etichetta dei test non rossa mentre corregge o se non per la task; la casella «Fatta» lo dice
+  const card = t => P.run(`lastTests(${JSON.stringify(t)})`);
+  assert.doesNotMatch(card(T({ testFix: { n: 1, ok: false, stopped: null, names: [] } })), /tag ko/);
+  assert.doesNotMatch(card(T({ testFix: { n: 1, ok: false, stopped: 'same', names: [] } })), /tag ko/);
+  assert.match(card(T({})), /tag ko/);
+  const v = JSON.parse(JSON.stringify(P.run(`testVerdict(${JSON.stringify(p)}, ${JSON.stringify(T({ testFix: { n: 1, ok: false, stopped: 'same', names: [] } }))})`)));
+  assert.strictEqual(v.k, 'nottask'); assert.match(v.html, /Test rossi, ma non per questa task/); assert.doesNotMatch(v.html, /c-red/);
+  // in inglese
+  P.run("window.MaatI18n.setLang('en')");
+  assert.match(node(T({ testFix: { n: 1, ok: false, stopped: 'same', names: [] } })).html, /red, not the task's fault/);
+});
+
+test('«Quando è fatta»: quattro scelte, dalla sosta prima dell\'unione alla produzione; DEV mancante ⇒ «Imposta…»', () => {
+  const P = panel();
+  const pick = (cur, dep) => P.run(`stopPicker(${JSON.stringify({ repo: '/r', deploy: dep || {} })}, ${JSON.stringify(cur)}, 'data-stop')`);
+  const h = pick('done', { dev: 'x' });
+  for (const k of ['done', 'merge', 'dev', 'prod']) assert.match(h, new RegExp(`data-stop="${k}"`));
+  assert.match(h, /class="on" data-stop="done"/); assert.match(h, /fermati prima dell/);
+  assert.doesNotMatch(pick('done', {}), /Imposta…/, 'ferma prima dell\'unione: DEV non serve');
+  assert.doesNotMatch(pick('merge', {}), /Imposta…/);
+  assert.match(pick('dev', {}), /DEV non impostato · Imposta…/);
+  assert.match(pick(undefined, {}), /class="on" data-stop="dev"/, 'predefinito: unisci e DEV');
 });

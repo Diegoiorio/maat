@@ -92,10 +92,12 @@ function claudeArgs(t) {
 // engine: il motore della task (claude|codex), scelto ora; senza, lo sceglie l'avvio. pair: la prima di due tentativi
 // creati insieme (anche lei riceve la nota della proposta indipendente).
 const ENGINE_IDS = ['claude', 'codex'];
+// dove si ferma una task fatta: prima dell'unione, dopo l'unione, dopo DEV (la produzione chiede sempre)
+const STOPS = ['done', 'merge', 'dev', 'prod'];
 // Correzioni (lib/fix.js): fromCommit parte da quel commit (il codice unito della prova insieme); mergeAfter:
 // [{ id, title }] le task di cui la correzione contiene il codice: si unisce solo dopo di loro (mergeCheck), così non
 // porta in main il loro codice prima del tempo.
-async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null, engine = null, pair = false, fromCommit = null, mergeAfter = null, base = null }) {
+async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null, engine = null, pair = false, fromCommit = null, mergeAfter = null, base = null, stopAt = null }) {
   if (!request || !request.trim()) throw new UserError(L('Scrivi cosa deve cambiare'));
   const repo = await mainWorktree(repoIn);
   await M.ensureExcluded(repo);
@@ -108,6 +110,8 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
     hasSpec: !!spec, depth: DEPTHS.includes(depth) ? depth : null, draftId: draftId || null,
   };
   if (altOf) task.altOf = altOf;
+  // dopo l'unione: fermarsi lì, pubblicare da sola su DEV (predefinito) o arrivare fino alla produzione (con la conferma)
+  if (STOPS.includes(stopAt)) task.stopAt = stopAt;
   if (pair && !altOf) task.pair = true;
   if (ENGINE_IDS.includes(engine)) task.engine = engine;
   if (issue && Number.isInteger(issue.number)) task.issue = { number: issue.number, url: String(issue.url || '') }; // Issue di GitHub d'origine
@@ -310,7 +314,7 @@ function busyText(key, c) {
 }
 async function holdBusy(repo, key, what) {
   const c = await M.claimBusy(repo, key, what);
-  if (!c.ok) throw new UserError(busyText(key, c));
+  if (!c.ok) { const e = new UserError(busyText(key, c)); e.busy = true; throw e; }
   return c;
 }
 // Tiene il ramo principale (chiave «merge») per tutto fn: unione, unioni in sequenza, annullamento. fn riceve merge(id),
@@ -652,6 +656,6 @@ async function setWaiting(repoIn, id, waitForId) {
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { busyText, deployBusyText, restoreTask, forgetTask, UserError, writeStatus, claudeArgs, SPEC_REL, QUESTIONS_NOTE_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, commitPending, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty, taskBase, baseFor, branchExists, localBranches, purgeDir };
+module.exports = { STOPS, busyText, deployBusyText, restoreTask, forgetTask, UserError, writeStatus, claudeArgs, SPEC_REL, QUESTIONS_NOTE_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, commitPending, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty, taskBase, baseFor, branchExists, localBranches, purgeDir };
 // sotto lucchetto (vedi withMainLock): fuori si vede solo la versione protetta
 Object.assign(module.exports, { revertTask: revertTaskLocked, withMainLock });

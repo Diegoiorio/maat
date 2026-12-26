@@ -202,7 +202,9 @@ test('test rossi: correzione automatica a giri finché tornano verdi; stop se il
   await wait(() => said().length === 3, 'nuovo ciclo, giro 1');
   assert.strictEqual(state().n, 1);
   await done();
-  await wait(() => f.shown.some(s => /Claude non ha cambiato il codice dall'ultimo giro/.test(String(s))), 'fermato: codice non cambiato');
+  // Claude non ha cambiato il codice: il guasto non è della task, nessun avviso «guarda tu», si prosegue
+  await wait(() => f.posted.some(m => m.type === 'toast' && /test rossi non per la task/.test(m.text)), 'fermato: non per la task, si prosegue');
+  assert.ok(!f.shown.some(s => /guarda tu/.test(String(s))), 'nessun avviso da guardare');
   assert.strictEqual(said().length, 3, 'nessun altro giro');
   assert.deepStrictEqual([state().stopped, state().n], ['same', 1]);
   // il codice cambia (l'hai toccato tu): riparte da capo

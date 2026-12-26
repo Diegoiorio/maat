@@ -32,7 +32,7 @@
     const how = s.how || q.advice.how;
     const other = hits[0] ? hits[0].task : null;
     clearTimeout(saveTimer);
-    act('specStart', null, { draft: { id: s.id || undefined, kind: s.kind, fields: s.fields, free: s.free, depth: s.depth }, how, depth: s.depth, mode: s.mode, start: other ? s.start : 'go', other, ...(how === 'task' ? attemptsArg(s) : {}) });
+    act('specStart', null, { draft: { id: s.id || undefined, kind: s.kind, fields: s.fields, free: s.free, depth: s.depth }, how, depth: s.depth, mode: s.mode, stopAt: s.stop || 'dev', start: other ? s.start : 'go', other, ...(how === 'task' ? attemptsArg(s) : {}) });
     studio = null; view = how === 'task' ? 'flow' : 'specs'; render();
   }
   function applyTemplate(k) {

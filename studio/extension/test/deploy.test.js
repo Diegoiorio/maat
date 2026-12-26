@@ -46,13 +46,11 @@ test('pubblica su DEV con conferma, poi in produzione solo sullo stesso commit',
     await f.vscode._cmds['maatStudio.open']();
     await f.send({ type: 'ready' });
     const proj = () => last(f).projects.find(p => p.repo === repo);
-    // senza comando: «Pubblica» chiede il comando; vuoto = niente
-    answers.push(cmd);
-    await f.send({ type: 'action', action: 'deploy', project: repo, arg: 'dev' });
+    // il comando si salva dalla finestra «Imposta» (deploySave), non più da una casella di testo
+    await f.send({ type: 'action', action: 'deploySave', project: repo, arg: { env: 'dev', cmd: cmd, url: '' } });
     assert.strictEqual((await S.loadSettings(repo)).deploy.dev, cmd);
     // la produzione prima di DEV: rifiutata, niente gira
-    answers.push('prod-cmd-finto');
-    await f.send({ type: 'action', action: 'deploySetup', project: repo, arg: 'prod' });
+    await f.send({ type: 'action', action: 'deploySave', project: repo, arg: { env: 'prod', cmd: 'prod-cmd-finto', url: '' } });
     await f.send({ type: 'action', action: 'deploy', project: repo, arg: 'prod' });
     assert.ok(f.shown.some(m => /Prima pubblica su DEV/.test(m)), f.shown.join('\n'));
     assert.ok(!fs.existsSync(log));
@@ -80,10 +78,8 @@ test('pubblica su DEV con conferma, poi in produzione solo sullo stesso commit',
     // di nuovo DEV sul commit nuovo, poi la produzione con il comando vero e la conferma
     answers.push('Pubblica su DEV');
     await f.send({ type: 'action', action: 'deploy', project: repo, arg: 'dev' });
-    await f.send({ type: 'action', action: 'deploySetup', project: repo, arg: 'prod' }); // il campo propone il comando attuale
     answers.length = 0;
-    answers.push(cmd);
-    await f.send({ type: 'action', action: 'deploySetup', project: repo, arg: 'prod' });
+    await f.send({ type: 'action', action: 'deploySave', project: repo, arg: { env: 'prod', cmd: cmd, url: '' } });
     // conferma della produzione rifiutata: niente gira
     answers.push(undefined);
     await f.send({ type: 'action', action: 'deploy', project: repo, arg: 'prod' });
@@ -96,8 +92,7 @@ test('pubblica su DEV con conferma, poi in produzione solo sullo stesso commit',
     await f.send({ type: 'ready' });
     assert.strictEqual(proj().tasks.find(x => x.title === 'Coupon').inProd, true);
     // un comando che fallisce: esito non riuscito registrato e detto, mai «Pubblicato»
-    answers.push('node -e "process.exit(3)"');
-    await f.send({ type: 'action', action: 'deploySetup', project: repo, arg: 'dev' });
+    await f.send({ type: 'action', action: 'deploySave', project: repo, arg: { env: 'dev', cmd: 'node -e "process.exit(3)"', url: '' } });
     answers.push('Pubblica su DEV');
     await f.send({ type: 'action', action: 'deploy', project: repo, arg: 'dev' });
     assert.ok(f.shown.some(m => /Pubblicazione su DEV non riuscita \(codice 3\)/.test(m)), f.shown.join('\n'));

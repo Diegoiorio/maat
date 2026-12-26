@@ -82,7 +82,12 @@
   function testStep(p, t) {
     if ((p.running || []).includes(t.id)) return 'run';
     const tv = testVerdict(p, t).k;
-    if (t.st === 'merged') return tv === 'ok' ? 'ok' : tv === 'ko' ? 'ko' : 'skip';
+    if (t.st === 'merged') return tv === 'ok' ? 'ok' : tv === 'ko' ? (testsNotTask(t) ? 'notTask' : 'ko') : 'skip';
+    // il giro test → correzione → test lavora da solo: mai il rosso mentre corregge, né quando il guasto non è della task
+    const tf = t.testFix;
+    if (testsFixing(t)) return 'fixing';
+    if (testsNotTask(t)) return 'notTask';
+    if (tf && tf.n && !tf.ok && tf.stopped === 'max' && t.testState === 'fresh') return 'fixstop';
     if (t.testSkip) return 'skip';
     if (!tv) return 'off';
     if (t.st !== 'done') return tv === 'ko' ? 'ko' : 'todo';
@@ -96,10 +101,13 @@
       case 'run': return gnode('run', '●', L('Test'), L('in corso'), L('I test finali stanno girando: l\'esito arriva qui da solo, con una notifica. Non serve fare niente.'));
       case 'ok': return gnode('done', '✓', L('Test'), cnt ? L('verdi · {0}', cnt) : L('verdi'), L('Test verdi su questo codice. Clic per rifarli.'), live ? run : null);
       case 'ko': return gnode('stop', '✕', L('Test'), r && r.failed ? L('{0} falliti', r.failed) : L('rossi'), live ? byEngine(t, L('Test rossi. Nel pannello a destra: «Chiedi a Claude di correggere» (torna al codice della stessa task, il giro ↺) oppure unisci comunque. Clic per rifarli.')) : L('Era unita con i test rossi.'), live ? run : null);
+      case 'fixing': { const tf = t.testFix, nm = (tf.names || []).length ? ' ' + L('Falliti: {0}.', tf.names.join(', ')) : ''; return gnode('run', '↻', L('Test'), L('Claude corregge · giro {0}', tf.n), byEngine(t, L('Giro {0} di correzione automatica: Claude corregge i test rossi nella stessa task, poi i test ripartono da soli. Non serve fare niente.', tf.n)) + nm); }
+      case 'notTask': return gnode('skip', '≠', L('Test'), L('rossi, non per la task'), byEngine(t, L('Claude ha provato a correggerli e non ha cambiato il codice: il guasto non viene da questa task (per esempio l\'ambiente o un test che fallisce anche senza di lei). La task prosegue verso l\'unione.')) + (live ? ' ' + L('Clic per rifarli.') : ''), live ? run : null);
+      case 'fixstop': return gnode('you', '⚠', L('Test'), L('{0} giri, non risolti', t.testFix.n), L('Ancora rossi dopo {0} giri di correzione automatica: qui serve il tuo sguardo (nel pannello a destra, l\'uscita e i test falliti). Clic per rifarli.', t.testFix.n), run);
       case 'stale': return gnode('you', '↻', L('Test'), L('da rifare'), L('Il codice è cambiato dopo l\'ultima esecuzione. Clic per rifarli adesso.'), run);
       case 'none': return gnode('you', '○', L('Test'), L('da fare'), L('I test finali non sono ancora stati eseguiti su questo codice. Clic per eseguirli; per andare diretto all\'unione c\'è «Salta i test» accanto alla task.'), run);
       case 'skip': return gnode('skip', '↷', L('Test'), L('saltati'), live ? L('Hai scelto di saltare i test finali: la task va diretta all\'unione (l\'arco «senza test»). Clic per eseguirli comunque.') : L('Unita senza test finali verdi.'), live ? run : null);
-      case 'off': return gnode('skip', '–', L('Test'), L('nessun comando'), L('Il progetto non ha un comando dei test: questo passo si salta. Impostalo nella scheda del progetto per avere i test finali qui.'));
+      case 'off': return gnode('skip off', '–', L('Test'), L('nessun comando'), L('Il progetto non ha un comando dei test: questo passo si salta. Clic per impostarlo e avere i test finali qui.'), { act: 'setTestCommand' });
       default: return gnode('todo', '', L('Test'), '', L('Quando la task è fatta, i test finali partono da soli. Clic per saltarli: la task andrà diretta all\'unione (lo puoi ripensare con un altro clic).'), live && t.worktree ? skip : null);
     }
   }
@@ -134,7 +142,7 @@
     const fatta = merged || t.st === 'done' || (free && t.st === 'done');
     let reach = free ? (fatta ? 4 : t.st === 'merged' ? 4 : 1) : Math.min(doneN, 5) - 1;
     if (fatta) reach = 4;
-    if (fatta && (k === 'ok' || (k === 'skip' && merged))) reach = 5;
+    if (fatta && (k === 'ok' || k === 'notTask' || (k === 'skip' && merged))) reach = 5;
     if (merged) reach = 6;
     if (merged && t.inDev) reach = 7;
     if (merged && t.inProd) reach = 8;
@@ -182,8 +190,9 @@
       const warn = x && (x.state === 'uncertain' || x.state === 'interrupted');
       const what = !x ? '' : x.state === 'interrupted' ? L('interrotta: esito sconosciuto') : x.state === 'uncertain' ? (x.timedOut ? L('fermata dopo un\'ora: esito incerto') : L('esito incerto: la cartella è cambiata mentre girava')) : !x.ok ? L('codice {0}', x.code) : x.dirty ? L('con {0} file non in un commit', x.dirty) : x.checked === false ? (env === 'dev' ? L('registrata senza i controlli di adesso: per la produzione ripubblica su DEV') : L('registrata da una versione precedente, senza i controlli di adesso')) : '';
       const tip = x && x.ok ? tipAttr(L('Comando terminato senza errori'), L('Il comando è terminato con codice 0 su questo commit, con la cartella rimasta com\'era. Maat Studio non può verificare che il server giri davvero questa versione: controllalo.')) : '';
-      const st = !d[env] ? `<span class="faint">${L('nessun comando')}</span>` : run && run.env === env ? `<span class="c-blue">${actIcon('run')}${L('in corso da {0}', ago(run.at))}</span>` : x && x.state === 'running' ? `<span class="c-blue">${actIcon('run')}${L('in corso in un\'altra finestra, da {0}', ago(x.at))}</span>` : !x ? `<span class="faint">${L('mai pubblicato')}</span>` : `<span class="${x.ok ? 'c-green' : warn ? 'c-amber' : 'c-red'}"${tip}>${x.ok ? '✓' : warn ? '⚠' : '✕'} <span class="mono">${esc(x.commit.slice(0, 8))}</span>${x.branch ? ` · ${esc(x.branch)}` : ''} · ${ago(x.at)}${what ? ` · ${what}` : ''}</span>`;
-      return `<span class="dpart"><b>${name}</b> ${st} <button class="btn small ghost" data-act="deploySetup" data-arg="${env}"${tipAttr(L('Comando'), d[env] ? d[env] : L('Imposta il comando'))}>⚙</button></span>`;
+      const st = !d[env] ? `<button class="btn small" data-act="deploySetup" data-arg="${env}"${tipAttr(L('Imposta la pubblicazione'), L('Il comando, riconosciuto dai file del progetto, preparato da Claude o scritto a mano.'))}>${L('non impostato · Imposta…')}</button>` : run && run.env === env ? `<span class="c-blue">${actIcon('run')}${L('in corso da {0}', ago(run.at))}</span>` : x && x.state === 'running' ? `<span class="c-blue">${actIcon('run')}${L('in corso in un\'altra finestra, da {0}', ago(x.at))}</span>` : !x ? `<span class="faint">${L('mai pubblicato')}</span>` : `<span class="${x.ok ? 'c-green' : warn ? 'c-amber' : 'c-red'}"${tip}>${x.ok ? '✓' : warn ? '⚠' : '✕'} <span class="mono">${esc(x.commit.slice(0, 8))}</span>${x.branch ? ` · ${esc(x.branch)}` : ''} · ${ago(x.at)}${what ? ` · ${what}` : ''}</span>`;
+      const u = (p.deployUrl || {})[env];
+      return `<span class="dpart"><b>${name}</b> ${st}${u ? ` <button class="btn small ghost" data-act="openDeployUrl" data-arg="${env}"${tipAttr(L('Apri {0}', name), u)}>↗</button>` : ''}${d[env] ? ` <button class="btn small ghost" data-act="deploySetup" data-arg="${env}"${tipAttr(L('Comando'), d[env])}>⚙</button>` : ''}</span>`;
     };
     const tail = run && run.tail ? `<pre class="ttail">${esc(String(run.tail).split(/\r?\n/).slice(-8).join('\n'))}</pre>` : '';
     return `<div class="deploybar small">${one('dev', 'DEV')}${one('prod', L('Produzione'))}${tail}</div>`;
@@ -206,7 +215,8 @@
     if (!f || !f.n) return '';
     const names = f.names && f.names.length ? ' ' + L('Falliti: {0}.', f.names.join(', ')) : '';
     if (f.ok) return ` <span class="tag ok"${tipAttr(L('Correzione automatica dei test'), L('Verdi dopo {0} giri fra correzione e test.', f.n))}>↻ ${f.n}</span>`;
-    if (f.stopped) return ` <span class="tag ko"${tipAttr(L('Correzione automatica fermata'), (f.stopped === 'max' ? L('Ancora rossi dopo {0} giri: guarda tu.', f.n) : byEngine(t, L('Claude non ha cambiato il codice dall\'ultimo giro: guarda tu.'))) + names)}>↻ ${f.n} ■</span>`;
+    if (f.stopped === 'same') return ` <span class="tag"${tipAttr(L('Test rossi, non per la task'), byEngine(t, L('Claude non ha cambiato il codice dall\'ultimo giro: il guasto non viene da questa task, che prosegue.')) + names)}>↻ ${f.n} ≠</span>`;
+    if (f.stopped) return ` <span class="tag warn"${tipAttr(L('Correzione automatica fermata'), L('Ancora rossi dopo {0} giri: guarda tu.', f.n) + names)}>↻ ${f.n} ■</span>`;
     return ` <span class="tag warn"${tipAttr(L('Correzione automatica dei test'), byEngine(t, L('Giro {0}: Claude corregge i test rossi, poi ripartono da soli.', f.n)) + names)}>↻ ${f.n}</span>`;
   }
   function lastTests(t) { return lastTests0(t) + testFixTag(t); }
@@ -216,7 +226,8 @@
     const req = (t.suites || []).filter(x => x.enabled && !x.onDemand);
     if (r && req.length > 1 && t.testState === 'none') { const miss = req.filter(x => x.state !== 'fresh').map(x => x.name); return `<span class="tag warn"${tipAttr(L('Test incompleti'), L('Suite non ancora eseguite su questo codice: {0}.', miss.join(', ')))}>${ICON.test} ${L('{0}/{1} suite', req.length - miss.length, req.length)}</span>`; }
     if (r && t.testState === 'stale') return `<span class="tag warn"${tipAttr(L('Test da rifare'), L('Il codice è cambiato dopo l\'ultima esecuzione ({0}, {1}): quell\'esito non vale più.', r.ok ? L('verdi') : L('rossi'), ago(r.at)))}>${ICON.test} ${L('da rifare')}</span>`;
-    if (r) return `<span class="tag ${r.ok ? 'ok' : 'ko'}"${tipAttr(r.ok ? L('Test verdi') : L('Test rossi'), `${r.command} · ${ago(r.at)} · ${Math.round(r.ms / 1000)} s${r.passed != null ? ` · ${plural(r.passed, L('passato'), L('passati'))}` : ''}${r.failed ? ` · ${plural(r.failed, L('fallito'), L('falliti'))}` : ''}`)}>${ICON.test} ${r.ok ? L('verdi') : L('rossi')}</span>`;
+    const soft = r && !r.ok && (testsFixing(t) || testsNotTask(t));
+    if (r) return `<span class="tag ${r.ok ? 'ok' : soft ? '' : 'ko'}"${tipAttr(r.ok ? L('Test verdi') : L('Test rossi'), `${r.command} · ${ago(r.at)} · ${Math.round(r.ms / 1000)} s${r.passed != null ? ` · ${plural(r.passed, L('passato'), L('passati'))}` : ''}${r.failed ? ` · ${plural(r.failed, L('fallito'), L('falliti'))}` : ''}`)}>${ICON.test} ${r.ok ? L('verdi') : L('rossi')}</span>`;
     if (t.tests && (t.tests.passed != null || t.tests.failed != null)) return `<span class="tag ${t.tests.failed ? 'ko' : 'ok'}"${tipAttr(byEngine(t, L('Test riportati da Claude')), `${L('{0} passati, {1} falliti', t.tests.passed ?? '?', t.tests.failed ?? 0)}${t.tests.note ? ` · ${t.tests.note}` : ''}`)}>${ICON.test} ${t.tests.passed ?? '?'}/${(t.tests.passed || 0) + (t.tests.failed || 0)}</span>`;
     return '';
   }

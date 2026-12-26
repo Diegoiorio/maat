@@ -3,6 +3,36 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.19.0
+
+### Changed (requested by the user, outside the feature freeze)
+- **A finished task goes ahead by itself: it merges and deploys to DEV without waiting for you.** When a task is done
+  and its tests are fine (green on this code, skipped, absent, or red for a reason that is not the task's, see below),
+  Maat Studio merges it into the branch it started from, with the same checks and simulation as «Merge», and then, if
+  a DEV command is set, starts the DEV deployment. Production never starts by itself. Each task chooses where to stop
+  («When finished»: stop before the merge · merge · merge and deploy to DEV, the default · up to production, which is
+  only proposed after DEV and always asks). A conflict with the base branch is handed to Claude in the task, and the
+  tests and the merge start again when it is done. Any other obstacle (staged changes in the main folder, commits the
+  task did not make, a branch open elsewhere) is a notice with the reason and a «Merge…» button, never a blocking
+  dialog. Setting `maatStudio.autoMerge` (on by default). **Note for existing users:** open tasks now merge by
+  themselves when they finish; choose «stop before the merge» on a task, or turn the setting off, to keep merging by
+  hand.
+- **Tests are never shown red while Claude fixes them, nor when the failure is not the task's.** While the automatic
+  fix loop runs, the Tests step shows «Claude is fixing · round N»; when Claude did not change the code (it concluded
+  the failure comes from outside, for example the environment), the step turns grey, «red, not the task's fault», with
+  the reason, and the task moves on towards the merge instead of waiting with a warning. After 5 rounds without
+  success the step is amber, «N rounds, not solved». The task card, the «To do» strip and «Merge all» follow the same
+  rule. A native Claude Code task whose tests turn green after the loop (or are red not because of it) is marked done.
+- **DEV and production can be set up from wherever they show «not set».** The flow, the deploy bar and the task show
+  a «not set · Set up…» button that opens a dialog: commands found in the project files (package.json scripts,
+  Makefile targets, deploy scripts, vercel/netlify/fly/firebase files) with «Use», «Let Claude prepare it» (a task that
+  writes `script/deploy-dev.sh` or `script/deploy-prod.sh` and asks before writing), or the command and an optional
+  address typed by hand, each field explained. With an address, «Open DEV»/«Open production» appear after a deployment.
+  A missing test command is also clickable from the flow.
+
+### Fixed
+- «Skip tests» did not remember the choice (the state was written as an object instead of text).
+
 ## 0.18.11
 
 ### Changed (requested by the user, outside the feature freeze)

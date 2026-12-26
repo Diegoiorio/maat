@@ -1,6 +1,20 @@
 // Traduzioni in inglese (ext): testo italiano esatto, come scritto dentro L(...) → testo inglese.
 (function (root) {
   const d = {
+    // pubblicazione: «fermati a» e DEV automatico dopo l'unione
+    "«{0}»: dopo l'unione si ferma lì.": "“{0}”: after the merge it stops there.",
+    "«{0}»: dopo l'unione la pubblico su DEV da sola.": "“{0}”: after the merge I deploy it to DEV on my own.",
+    "«{0}»: dopo l'unione la pubblico su DEV, poi ti propongo la produzione.": "“{0}”: after the merge I deploy it to DEV, then I offer you production.",
+    "DEV non pubblicato in automatico dopo l'unione: {0}": "DEV not deployed automatically after the merge: {0}",
+    "c'è già una pubblicazione in corso.": "a deploy is already running.",
+    "le task sono unite in «{0}», ma la cartella principale è sul ramo «{1}»: pubblicherei un altro codice.": "the tasks are merged into “{0}”, but the main folder is on branch “{1}”: I would deploy other code.",
+    "nella cartella principale ci sono {0} file tracciati modificati non in un commit, che il comando pubblicherebbe.": "the main folder has {0} modified tracked files not in a commit, which the command would deploy.",
+    "DEV partito da solo dopo l'unione (commit {0})": "DEV started on its own after the merge (commit {0})",
+    "{0} su DEV: quando l'hai controllata, la produzione parte con il tuo clic.": "{0} on DEV: once you have checked it, production starts with your click.",
+    // pubblicazione: dialogo e indirizzo
+    "Il comando va su una riga: per più passi usa uno script.": "The command goes on one line: for several steps use a script.",
+    "L'indirizzo deve iniziare con http:// o https://, oppure lascialo vuoto.": "The address must start with http:// or https://, or leave it empty.",
+    "Apri {0}": "Open {0}",
     // ciclo test → correzione → test
     "Test rossi: correzione automatica, giro {0} di {1}": "Red tests: automatic fix, round {0} of {1}",
     "Test verdi dopo {0} giri di correzione": "Tests green after {0} fix rounds",
@@ -791,6 +805,20 @@
   "La registrazione della pubblicazione su DEV è incompleta o danneggiata: non so che cosa c'è su DEV. Ripubblicalo su DEV, poi la produzione.": "The record of the DEV deploy is incomplete or damaged: I don't know what is on DEV. Deploy it to DEV again, then to production.",
   "Il terminale si è chiuso mentre rispondevo: ho premuto {0} tasti su {1}. La risposta non è completa.": "The terminal closed while I was answering: I pressed {0} of {1} keys. The answer is not complete.",
   "La richiesta è cambiata mentre rispondevo: ho premuto {0} tasti su {1} e mi sono fermato. Completa la risposta nel terminale, guardando che cosa chiede adesso.": "The request changed while I was answering: I pressed {0} of {1} keys and stopped. Finish the answer in the terminal, looking at what it asks now.",
+  " · test rossi, non per la task": " · tests red, not because of the task",
+  "«{0}»: quando è fatta si ferma prima dell'unione; la unisci tu.": "«{0}»: when finished it stops before the merge; you merge it.",
+  "«{0}» non unita da sola: {1}": "«{0}» not merged by itself: {1}",
+  "Conflitto con {0}: chiesto a Claude di risolverlo, poi i test e l'unione ripartono da soli": "Conflict with {0}: Claude was asked to resolve it, then the tests and the merge start again by themselves",
+  "«{0}»: conflitto con {1}, lo risolve Claude; poi i test e l'unione ripartono da soli": "«{0}»: conflict with {1}, Claude resolves it; then the tests and the merge start again by themselves",
+  "porterebbe in «{0}» anche {1} commit che non ha fatto lei.": "it would also bring into «{0}» {1} commits it did not make.",
+  "dopo gli ultimi test il codice o le suite sono cambiati.": "the code or the suites changed after the last tests.",
+  "Unita da sola in {0} ({1}): test rossi, ma non per la task": "Merged by itself into {0} ({1}): tests red, but not because of the task",
+  "Unita da sola in {0} ({1})": "Merged by itself into {0} ({1})",
+  "«{0}» unita da sola in {1}": "«{0}» merged by itself into {1}",
+  "Test rossi non per la task (Claude non ha cambiato il codice): si prosegue verso l'unione": "Tests red not because of the task (Claude did not change the code): moving on towards the merge",
+  "«{0}»: test rossi non per la task (Claude non ha cambiato il codice). Si prosegue.": "«{0}»: tests red not because of the task (Claude did not change the code). Moving on.",
+  "Test rossi, ma non per questa task: Claude non ha cambiato il codice provando a correggerli. ": "Tests red, but not because of this task: Claude did not change the code while trying to fix them. ",
+  "il ramo principale è rimasto occupato (una pubblicazione o un'altra unione) troppo a lungo.": "the main branch stayed busy (a deployment or another merge) for too long.",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

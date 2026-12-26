@@ -24,7 +24,7 @@
         // pronta ma partita da un codice vecchio: aggiornarla dal ramo principale prima di unirla (lib/update-base.js)
         if (t.st === 'done' && t.behind > 0 && t.worktree) out.push({ p, kind: 'behind', pri: 1.2, title: t.title, text: L('{0}: aggiornala prima di unirla', behindText(t.base, t.behind)), task: t.id, btn: L('Aggiorna da {0}', t.base), act: 'updateBase', color: 'amber' });
         if (lastRun && t.st !== 'merged' && t.testState === 'stale' && t.st === 'done') out.push({ p, kind: 'tests', pri: 1.5, title: t.title, text: L('Test da rifare: il codice è cambiato dopo l\'ultima esecuzione ({0}, {1})', lastRun.ok ? L('verdi') : L('rossi'), ago(lastRun.at)), task: t.id, btn: L('Esegui i test'), act: 'runTests', color: 'amber' });
-        else if (lastRun && !lastRun.ok && t.st !== 'merged' && t.testState !== 'stale') out.push({ p, kind: 'tests', pri: 1, title: t.title, text: L('Test rossi {0}', ago(lastRun.at)), task: t.id, btn: L('Dettagli'), color: 'red' });
+        else if (lastRun && !lastRun.ok && t.st !== 'merged' && t.testState !== 'stale' && !testsFixing(t) && !testsNotTask(t)) out.push({ p, kind: 'tests', pri: 1, title: t.title, text: L('Test rossi {0}', ago(lastRun.at)), task: t.id, btn: L('Dettagli'), color: 'red' });
       }
       // conflitti visti in anticipo (foresight.js): prima che una delle due sia unita; si apre la scheda Unioni
       const cOrder = (p.conflicts && p.conflicts.order) || [];

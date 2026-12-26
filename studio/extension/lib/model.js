@@ -741,7 +741,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     const s = status || {};
     const t = {
       id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, sessionTracked: !!r.sessionTracked, mode: r.mode, depth: r.depth || null,
-      hasSpec: !!r.hasSpec, altOf: r.altOf || null, pair: !!r.pair, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, issue: r.issue || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
+      hasSpec: !!r.hasSpec, altOf: r.altOf || null, pair: !!r.pair, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, stopAt: ['done', 'merge', 'dev', 'prod'].includes(r.stopAt) ? r.stopAt : 'dev', issue: r.issue || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
       base: tbase, status, record, alive: alive.has(r.id), aliveElsewhere: elsewhere, waitingFor, files, filesKey, commits, spec,
       behind: wt && !r.merged ? await G.behindCount(r.worktree, tbase).catch(() => 0) : 0, // «Aggiorna dal main» (lib/update-base.js)
       lastUpdate: r.lastUpdate || null,
@@ -839,6 +839,11 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   // d'unione è nella storia del commit pubblicato.
   const dset = settings.deploy && typeof settings.deploy === 'object' ? settings.deploy : {};
   const deploy = { dev: typeof dset.dev === 'string' ? dset.dev : '', prod: typeof dset.prod === 'string' ? dset.prod : '' };
+  // l'indirizzo di ciascun ambiente (facoltativo): «Apri DEV» dopo la pubblicazione e nella barra
+  const uset = settings.deployUrl && typeof settings.deployUrl === 'object' ? settings.deployUrl : {};
+  const deployUrl = Object.fromEntries(['dev', 'prod'].map(e => [e, typeof uset[e] === 'string' && /^https?:\/\/\S+$/.test(uset[e]) ? uset[e] : '']));
+  // i comandi riconosciuti dai file del progetto (lib/deploy-detect.js), da proporre finché uno dei due manca
+  const deployGuess = !deploy.dev || !deploy.prod ? require('./deploy-detect').detect(mainWt) : null;
   const dj = S.readJson(path.join(await S.home(repo), 'deploy.json'), {}) || {};
   // stati: running, interrupted, ok, failed, uncertain (S.deployRecord); solo «ok» fa risultare le task in DEV o in produzione
   const pick = d => { const r = S.deployRecord(d); if (r) r.tail = r.tail.slice(-1500); return r; };
@@ -868,7 +873,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   return {
     repo, name: path.basename(repo), base, tasks, lost, drafts, links, order: ordered.map(t => t.id), sim,
     percent: projectPercent(tasks), events: events.slice(-120), testCommand, testCommandAuto: !settings.testCommand && !(Array.isArray(settings.testSuites) && settings.testSuites.length), testSuites: suites,
-    rules: typeof settings.rules === 'string' ? settings.rules : '', sync, combined, deploy, deployed,
+    rules: typeof settings.rules === 'string' ? settings.rules : '', sync, combined, deploy, deployed, deployUrl, deployGuess,
     // regole proposte dai file del progetto (lib/rules-detect.js), solo finché il progetto non ne ha
     rulesSuggested: typeof settings.rules === 'string' && settings.rules ? '' : require('./rules-detect').suggestCached(mainWt).join('\n'),
   };

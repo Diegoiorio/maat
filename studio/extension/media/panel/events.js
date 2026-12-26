@@ -105,6 +105,7 @@
       const dp = T.closest('[data-depth]'); if (dp) { studio.depth = dp.dataset.depth; studio.depthTouched = true; studioChanged(); return rerenderMain(); }
       const hw = T.closest('[data-how]'); if (hw && !hw.closest('.spec-cta')) { studio.how = hw.dataset.how; if (studio.how === 'brainstorm' && !studio.depthTouched) studio.depth = 'deep'; persist(); return rerenderMain(); }
       const md = T.closest('[data-mode]'); if (md) { studio.mode = md.dataset.mode; persist(); return rerenderMain(); }
+      const sp = T.closest('[data-stop]'); if (sp) { studio.stop = sp.dataset.stop; persist(); return rerenderMain(); }
       const st = T.closest('[data-start]'); if (st) { studio.start = st.dataset.start; persist(); return rerenderMain(); }
       if (attemptsClick(T, studio)) { persist(); return rerenderMain(); }
       const dl = T.closest('[data-del]'); if (dl) { const a = studio.fields.delicate = studio.fields.delicate || []; const i = a.indexOf(dl.dataset.del); if (i >= 0) a.splice(i, 1); else a.push(dl.dataset.del); studioChanged(); return rerenderMain(); }
@@ -159,6 +160,7 @@
     const cp = T.closest('[data-copy]'); if (cp) return send('action', { action: 'copy', project: selProject, arg: { text: cp.dataset.copy } });
     if (T.closest('[data-resume-all]')) return send('action', { action: 'resumeAll', project: '' });
     const dm = T.closest('[data-dmode]'); if (dm) { if (selDraft) { dmode[selDraft] = dm.dataset.dmode; rerenderMain(); } return; }
+    const ds0 = T.closest('[data-dstop]'); if (ds0) { if (selDraft) { dstop[selDraft] = ds0.dataset.dstop; rerenderMain(); } return; }
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }
     if (selDraft && view === 'draft' && (T.closest('[data-attempts]') || T.closest('[data-aeng]'))) { attemptsClick(T, dattempts[selDraft] = dattempts[selDraft] || {}); return rerenderMain(); }
     const sy = T.closest('[data-say-send]'); if (sy) return saySend(sy.dataset.saySend);
@@ -186,6 +188,7 @@
       if (action === 'setEngine') { setupLive = {}; setupError = ''; act('setEngine', null, { engine: a.dataset.engine }, ''); return; }
       if (action === 'welcomeLater') { act('welcomeLater', null, null, ''); view = 'home'; return render(); }
       if (action === 'newSpec') return newStudio(a.dataset.how);
+      if (action === 'deploySetup') return deployDialog(arg, a.dataset.project); // il dialogo della pubblicazione (deploy-setup.js)
       if (action === 'closeStudio') { const id0 = studio && studio.id; studio = null; if (id0) { selDraft = id0; view = 'draft'; } else view = 'specs'; return render(); }
       if (action === 'studioGo') return studioGo();
       if (action === 'editDraft') { const d = draft(id); if (d) editDraft(d); return; }
@@ -196,7 +199,7 @@
       if (action === 'draftAskAnswer') { const p = projOfDraft(id); return act('draftAskAnswer', null, { id, arg: a.dataset.arg || '' }, p.repo); }
       if (action === 'draftReply') { const p = projOfDraft(id); return promptModal(byEngine(draft(id), L('Rispondi a Claude')), L('Arriva nel suo terminale, come se lo scrivessi lì.'), byEngine(draft(id), L('Invia a Claude')), v => act('draftReply', null, { id, text: v }, p.repo)); }
       if (action === 'draftMore') { const p = projOfDraft(id); return promptModal(L('Cosa cambiare nella specifica?'), byEngine(draft(id), L('Claude la riscrive tenendo conto di quello che scrivi.')), byEngine(draft(id), L('Invia a Claude')), v => act('draftSay', null, { id, text: `Rivedi la specifica (${'spec.md'}) così: ${v}` }, p.repo)); }
-      if (action === 'draftToTask') return act('draftToTask', null, { id, depth: ddepth[id] || 'minimal', mode: dmode[id] || defMode(), ...attemptsArg(dattempts[id]) }, projOfDraft(id).repo);
+      if (action === 'draftToTask') return act('draftToTask', null, { id, depth: ddepth[id] || 'minimal', mode: dmode[id] || defMode(), stopAt: dstop[id] || 'dev', ...attemptsArg(dattempts[id]) }, projOfDraft(id).repo);
       if (['draftResume', 'draftTerminal', 'draftOpenSpec', 'draftDelete', 'draftBase'].includes(action)) return act(action, null, { id }, projOfDraft(id).repo);
       if (action === 'openGh') return act('openGh', null, { url: a.dataset.url }, '');
       if (action === 'ghLinks') { const kind = a.dataset.kind === 'draft' ? 'draft' : 'task', pp = kind === 'draft' ? projOfDraft(id) : projOfTask(id); return act('ghLinks', null, { kind, id }, pp && pp.repo); }
