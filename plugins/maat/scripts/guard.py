@@ -24,20 +24,21 @@ OPTS = r"(?:\s+[^;&|\n]*?)?\s"  # anything up to the option, in the same command
 
 RULES = [(re.compile(p, re.I | re.M), why) for p, why in [
     (GIT + r"push\b", "it publishes commits outside this machine"),
-    (GIT + r"reset" + OPTS + r"--hard\b", "it discards uncommitted changes"),
-    (GIT + r"clean" + OPTS + r"(?:-[a-z]*f|--force\b)", "it deletes files git does not track"),
-    # -f also among other short options (-qf), --discard-changes also abbreviated (--disc)
-    (GIT + r"checkout(?:" + OPTS + r"(?:--(?=\s)|\.(?=[\s;&|\"']|$)|(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--force\b))", "it discards uncommitted changes"),
-    (GIT + r"switch" + OPTS + r"(?:(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--force\b|--di\w*)", "it discards uncommitted changes"),
-    # restore touches the files unless it touches only the index: no --staged/-S, or --worktree/-W as well
-    (GIT + r"restore\b(?:(?![^;&|\n]*?\s(?-i:--staged\b|-[a-zA-Z]*S[a-zA-Z]*\b))|(?=[^;&|\n]*?\s(?-i:--worktree\b|-[a-zA-Z]*W[a-zA-Z]*\b)))",
-     "it discards uncommitted changes"),
+    # long options also abbreviated, as git accepts them (--har, --forc); -f also among other short options (-qf, -ff)
+    (GIT + r"reset" + OPTS + r"--ha\w*", "it discards uncommitted changes"),
+    (GIT + r"clean" + OPTS + r"(?:-[a-z]*f|--f\w*)", "it deletes files git does not track"),
+    (GIT + r"checkout(?:" + OPTS + r"(?:--(?=\s)|\.(?=[\s;&|\"']|$)|(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--f\w*))", "it discards uncommitted changes"),
+    # checkout <commit> <file>: two words that are not options put the files back as in that commit, also without --
+    # (not when it creates a branch: checkout -b new start)
+    (GIT + r"checkout(?![^;&|\n]*\s(?-i:-[a-zA-Z]*[bB]\b|--orphan\b))(?:\s+-[^\s;&|]+)*\s+[^\s\-;&|][^\s;&|]*\s+[^\s\-;&|]",
+     "it puts files back as in a commit, discarding their changes"),
+    (GIT + r"switch" + OPTS + r"(?:(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--f\w*|--di\w*)", "it discards uncommitted changes"),
     # every forced form: -D, -d --force, -df, -f (moves a branch), -M and -C (overwrite another branch)
-    (GIT + r"branch" + OPTS + r"(?:(?-i:-[a-zA-Z]*[DMCf][a-zA-Z]*\b)|--force\b)", "it deletes, moves or overwrites a branch without the usual checks"),
+    (GIT + r"branch" + OPTS + r"(?:(?-i:-[a-zA-Z]*[DMCf][a-zA-Z]*\b)|--forc\w*)", "it deletes, moves or overwrites a branch without the usual checks"),
     (GIT + r"(?:(?-i:checkout" + OPTS + r"-[a-zA-Z]*B)|(?-i:switch" + OPTS + r"-[a-zA-Z]*C))\b", "it resets a branch that may already exist"),
     (GIT + r"stash\s+(?:drop|clear)\b", "it deletes saved changes"),
     (GIT + r"(?:rebase|filter-branch|filter-repo)\b", "it rewrites the history"),
-    (GIT + r"worktree\s+remove" + OPTS + r"(?:-f\b|--force\b)", "it deletes a folder with its changes"),
+    (GIT + r"worktree\s+remove" + OPTS + r"(?:(?-i:-[a-zA-Z]*f[a-zA-Z]*\b)|--f\w*)", "it deletes a folder with its changes"),
     (CMD + r"rm(?:\.exe)?" + OPTS + r"(?:-[a-z]*r|--recursive\b)", "it deletes a whole folder"),
     (CMD + r"(?:remove-item|ri|del|rd|rmdir)" + OPTS + r"(?:-r[a-z]*\b|/s\b)", "it deletes a whole folder"),
     (CMD + r"find\s[^;&|\n]*\s-delete\b", "it deletes the files it finds"),
@@ -113,6 +114,24 @@ LONE_MESSAGE = re.compile(r"""\s*(?:[^\s;&|<>"'`$()\\]*/)?git(?:\.exe)?""" r"(?:
                           r"\s+(?:commit|tag|stash|notes|merge)\b(?:" + PLAIN + r"|" + MESSAGE_ARG + r")*", re.I)
 
 
+# git restore touches the files unless it touches only the index. Options count only before -- (after it every word is
+# a file, also "-S.txt") and only as plain words: a quoted or expanded word cannot be read safely, so it asks.
+RESTORE = re.compile(GIT + r"restore\b([^;&|\n]*)", re.I | re.M)
+
+
+def restore_discards(args):
+    """Whether the arguments of a git restore touch the working tree (when unsure: yes)."""
+    staged = worktree = False
+    for word in args.split():
+        if word == "--":
+            break
+        if any(c in word for c in "\"'`$\\"):
+            return True
+        staged = staged or bool(re.fullmatch(r"--st\w*|-[a-zA-Z]*S[a-zA-Z]*", word))
+        worktree = worktree or bool(re.fullmatch(r"--w\w*|-[a-zA-Z]*W[a-zA-Z]*", word))
+    return worktree or not staged
+
+
 def strip_messages(text):
     """The text with the messages replaced by '', if it is a lone git command with messages (see LONE_MESSAGE)."""
     if not LONE_MESSAGE.fullmatch(text):
@@ -135,6 +154,8 @@ def check(command, config):
     for rule, why in RULES:
         if rule.search(text):
             return why + "."
+    if any(restore_discards(m.group(1)) for m in RESTORE.finditer(text)):
+        return "it discards uncommitted changes."
     return None
 
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.2 — guard
+
+- The guard also asks for `git checkout <commit> <file>` without `--` (it puts files back as in that commit), for
+  repeated force (`git worktree remove -ff`) and for long options abbreviated as git accepts them (`--har`, `--forc`,
+  `restore --workt`).
+- `git restore`: options count only before `--` and only as plain words. In 2.2.1 a file name such as
+  `"report -S.txt"`, or `-S` after `--`, was read as «only the index» and the restore passed without asking; 2.2.0
+  asked. A quoted or expanded option makes the guard ask. `git restore -S file` and `--staged file` still do not ask.
+
 ## 2.2.1 — guard
 
 - The guard now also asks for destructive git commands written in other forms: global options with a separate value

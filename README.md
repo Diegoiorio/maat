@@ -91,7 +91,7 @@ decisions taken and the open points. It writes no code; `/maat:change spec.md` s
 From the main folder of the project:
 
 ```bash
-claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.2.1 --scope project
+claude plugin marketplace add https://github.com/Diegoiorio/maat.git#v2.2.2 --scope project
 claude plugin install maat@maat --scope project
 ```
 
@@ -104,7 +104,7 @@ no other configuration, no working folder to set up and no test report format to
 ### Codex (beta)
 
 ```bash
-codex plugin marketplace add Diegoiorio/maat --ref v2.2.1
+codex plugin marketplace add Diegoiorio/maat --ref v2.2.2
 codex plugin add maat@maat
 ```
 

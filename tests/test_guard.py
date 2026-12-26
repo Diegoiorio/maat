@@ -82,6 +82,7 @@ git switch -f main
 git switch --discard-changes main
 git switch -C main origin/main
 git checkout -B main origin/main
+git checkout HEAD file.txt
 git commit -m "msg" && git push
 git commit -m "it's done; git push now"
 git commit -m "$(git push --force)"
@@ -211,6 +212,37 @@ class Rules(unittest.TestCase):
         # the words of a commit message do not ask, but production rules read the whole command
         cfg = {"production": [re.compile(r"prod\.example", re.I)], "ask": [], "allow": []}
         self.assertIsNotNone(guard.check('git commit -m "deploy to prod.example"', cfg))
+
+    def test_destructive_git_variants(self):
+        # files restored from a commit without --, repeated force, abbreviated options git accepts
+        for c in ["git checkout HEAD file.txt", "git checkout HEAD~2 src/a.py b.py", "git checkout main -- a.py",
+                  "git worktree remove -ff task", "git worktree remove --forc task",
+                  "git restore --staged --workt file.txt", "git restore -S --w file.txt",
+                  "git reset --har", "git clean --forc", "git switch --forc main", "git checkout --fo main",
+                  "git branch --forc main HEAD~1"]:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+        for c in ["git checkout main", "git checkout -b feature main", "git checkout -q main",
+                  "git checkout --track origin/x", "git switch -c feature origin/main", "git restore --stag a.py",
+                  "git worktree remove task", "git reset --soft HEAD~1"]:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+
+    def test_restore_filename_is_not_option(self):
+        # options count only before -- and outside quotes: a file name is not --staged
+        for c in ["git restore -- --staged", "git restore -- file.txt -S", "git restore --source HEAD -- file.txt -S",
+                  'git restore -- "report --staged.txt"', 'git restore -- "report -S.txt"',
+                  "git restore 'notes -S.md'", 'git restore "-S"x a.py']:
+            with self.subTest(c=c):
+                self.assertIsNotNone(guard.check(c, EMPTY))
+        for c in ["git restore -S file.txt", "git restore --staged file.txt", "git restore --staged -- a.py",
+                  'git restore --staged -- "report --worktree.txt"', "git restore -S -- -W.txt"]:
+            with self.subTest(c=c):
+                self.assertIsNone(guard.check(c, EMPTY))
+        # production and project rules still come first
+        cfg = {"production": [re.compile(r"prod-db", re.I)], "ask": [re.compile(r"secret", re.I)], "allow": []}
+        self.assertIsNotNone(guard.check("git restore --staged prod-db.sql", cfg))
+        self.assertIsNotNone(guard.check("git restore -S secret.txt", cfg))
 
     def test_message_only_in_a_lone_command(self):
         # quotes cannot be read as every shell does: a message is skipped only when the whole command is one git
