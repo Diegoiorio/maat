@@ -24,7 +24,15 @@
   function testsNotTask(t) { return !!(t && t.testVerdict && t.testVerdict.kind === 'preexisting' && t.testState === 'fresh' && t.lastTest && !t.lastTest.ok); }
   // giro di correzione davvero in corso: Claude al lavoro, la task appena fatta (i test stanno per ripartire) o una task
   // nativa a fine turno. Sessione ferma o altro: il rosso torna a vedersi.
-  function testsFixing(t) { const f = t && t.testFix; return !!(f && f.n && !f.ok && !f.stopped && (t.st === 'run' || t.st === 'done' || (t.st === 'you' && t.status && t.status.native && !t.ask))); }
+  // «Claude corregge» solo mentre Claude lavora: a task di nuovo fatta il giro è finito e si aspettano i test (testStep: fixwait)
+  // (ciclo 4) anche appena aperto il giro, prima che Claude cominci (stato non ancora riscritto dopo la richiesta): non
+  // «Claude ha finito la correzione», al più per 10 minuti
+  function fixJustAsked(t) { const f = t.testFix; return t.st === 'done' && !!f.at && !(Number(t.statusAt) > f.at) && !(t.lastTest && t.lastTest.at > f.at) && Date.now() - f.at < 600000; }
+  function testsFixing(t) { const f = t && t.testFix; return !!(f && f.n && !f.ok && !f.stopped && (t.st === 'run' || (t.st === 'you' && t.status && t.status.native && !t.ask) || fixJustAsked(t))); }
+  // giro di correzione finito (task di nuovo fatta) con i test non ancora ripartiti: l'esito rosso è di prima della correzione
+  function testsFixWait(t) { const f = t && t.testFix; return !!(f && f.n && !f.ok && !f.stopped && t.st === 'done' && !(f.at && t.lastTest && t.lastTest.at > f.at) && !fixJustAsked(t)); }
+  // Claude ha finito (task fatta) e nell'ultimo messaggio ti chiede qualcosa (finisce con «?»): il testo, o ''
+  function doneAsk(t) { const lv = t && t.st === 'done' && t.live; return lv && lv.endTurn && /\?\s*$/.test(String(lv.lastSayEnd || lv.lastSay || '')) ? String(lv.lastSay || lv.lastSayEnd) : ''; }
   function testVerdict(p, t) {
     const has = (p.testSuites || []).some(x => x.enabled && !x.onDemand) || !!p.testCommand;
     // per suite: una suite richiesta rossa su questo codice rende rossa la task anche se un'altra non è ancora stata
@@ -54,21 +62,27 @@
     const p = projOfTask(t.id);
     const nq = t.st === 'you' ? Math.max(1, t.questions.length) : 0;
     const tabs = [['summary', L('Riepilogo')], ...((t.alts || []).length ? [['compare', `⇄ ${L('Confronto')} <span class="count">${t.alts.length + 1}</span>`]] : []), ...(t.live ? [['live', `${L('Dal vivo')}${t.st === 'run' && Date.now() - t.live.lastAt < 90000 ? ' <span class="pulse on"></span>' : ''}`]] : []), ['questions', `${L('Domande')}${nq ? ` <span class="badge amber">${nq}</span>` : ''}`], ['spec', L('Specifica')], ['files', `${L('File')} <span class="count">${t.files.length}</span>${t.risk && t.risk.first ? ` <span class="badge risk"${tipAttr(L('Rischio delle modifiche'), t.risk.first === 1 ? L('Da guardare per primo: 1 file') : L('Da guardare per primi: {0} file', t.risk.first))}>⚑ ${t.risk.first}</span>` : ''}`], ['timeline', L('scheda\u0004Cronologia')], ['history', L('Storia')]];
-    if (dtab === 'questions' && t.st !== 'you') dtab = 'summary';
+    // la scheda scelta resta quella dell'utente: se adesso non c'è (domanda già risposta, «Dal vivo» letto a vuoto per un
+    // momento) si mostra il riepilogo, ma senza dimenticare la scelta: quando torna, si torna lì
+    let tab = dtab;
+    if (tab === 'questions' && t.st !== 'you') tab = 'summary';
     let body = '', DT; // DT: le schede in vista e il menu «Altro ▾» (mode.js)
-    if (dtab === 'live' && !t.live) dtab = 'summary';
-    if (dtab === 'compare' && !(t.alts || []).length) dtab = 'summary';
-    if (dtab === 'questions') body = answerForm('task', t);
-    else if (dtab === 'live') body = liveTab(p, t);
-    else if (dtab === 'compare') body = compareView(p, t);
-    else if (dtab === 'spec') body = `<div class="sdh"><h2 class="hx grow">${t.hasSpec ? L('Specifica') : L('Richiesta')}</h2>${t.hasSpec ? `<button class="btn small" data-act="openSpec" data-id="${esc(t.id)}">${L('Apri nell\'editor')}</button>` : ''}</div><div class="md small-md">${t.hasSpec || t.spec ? MD.render(t.spec || t.request) : `<p>${esc(t.request)}</p>`}</div>`;
-    else if (dtab === 'files') body = filesTab(p, t);
-    else if (dtab === 'timeline') body = timelineTab(p, t);
-    else if (dtab === 'history') body = historyTab(t);
-    else body = adviceBox(taskAdvice(p, t)) + summaryTab(p, t); // il consiglio del momento (advice.js)
-    return `<div class="dhead">${ring(prog(t).pct, 54, 5, t.st === 'done' || t.st === 'merged' ? 'var(--green)' : t.st === 'you' ? 'var(--amber)' : t.st === 'stop' ? 'var(--red)' : undefined)}<div class="grow"><div class="small" style="color:var(--${STCOLOR[ds(t)]})">${stateLine(t)}</div><h2 class="dtitle">${tchip(t, 'lg')}${esc(t.title)}</h2><div class="faint small mono ell"${tipAttr(L('Ramo'), '', t.worktree || '')}>${esc(t.branch)}</div>${t.worktree ? `<div class="fpath"><span class="mono faint small ell"${tipAttr(L('Cartella della task'), '', t.worktree)}>${esc(t.worktree)}</span>${folderBtns(p.repo, t.id, t.worktree)}</div>` : ''}${ghLine('task', t, p)}</div></div>
-      <div class="dtabs">${(DT = detailTabs(tabs, t)).shown.map(([k, l]) => `<button class="${dtab === k ? 'on' : ''}" data-dtab="${k}" ${k === 'questions' && t.st !== 'you' ? 'disabled' : ''}>${l}</button>`).join('')}${DT.more}${helpBtn(DTAB_HELP[dtab] || 'detail', 'hq-tabs')}</div>
-      <div class="dbody dbody-${esc(dtab)}">${body}</div>`;
+    if (tab === 'live' && !t.live) tab = 'summary';
+    if (tab === 'compare' && !(t.alts || []).length) tab = 'summary';
+    if (tab === 'questions') body = answerForm('task', t);
+    else if (tab === 'live') body = liveTab(p, t);
+    else if (tab === 'compare') body = compareView(p, t);
+    else if (tab === 'spec') body = `<div class="sdh"><h2 class="hx grow">${t.hasSpec ? L('Specifica') : L('Richiesta')}</h2>${t.hasSpec ? `<button class="btn small" data-act="openSpec" data-id="${esc(t.id)}">${L('Apri nell\'editor')}</button>` : ''}</div><div class="md small-md">${t.hasSpec || t.spec ? MD.render(t.spec || t.request) : `<p>${esc(t.request)}</p>`}</div>`;
+    else if (tab === 'files') body = filesTab(p, t);
+    else if (tab === 'timeline') body = timelineTab(p, t);
+    else if (tab === 'history') body = historyTab(t);
+    else { const adv = taskAdvice(p, t); body = (t.st === 'done' && adv && /^tred:/.test(adv.id || '') ? '' : adviceBox(adv)) + summaryTab(p, t); } // il consiglio del momento (advice.js); quello dei test rossi no su una task fatta: il riquadro qui sotto dice lo stesso con i pulsanti
+    // una task fatta ma non unita: la testata dice a che punto è (test rossi, si unirà da sola, tocca a te), lo stesso
+    // stato del pallino «Unione»; il cerchio resta verde solo quando non c'è niente da fare o da aspettare
+    const hm = t.st === 'done' ? mergeState(p, t) : null, hcol = hm && hm.label ? ({ hold: 'amber', you: 'amber', auto: 'blue', merging: 'blue', after: 'violet' })[hm.k] : null;
+    return `<div class="dhead">${ring(prog(t).pct, 54, 5, hcol ? `var(--${hcol})` : t.st === 'done' || t.st === 'merged' ? 'var(--green)' : t.st === 'you' ? 'var(--amber)' : t.st === 'stop' ? 'var(--red)' : undefined)}<div class="grow"><div class="small" style="color:var(--${hcol || STCOLOR[ds(t)]})">${hcol ? `${esc(L('Fatta'))} · ${esc(hm.label)}` : stateLine(t)}</div><h2 class="dtitle">${tchip(t, 'lg')}${esc(t.title)}</h2><div class="faint small mono ell"${tipAttr(L('Ramo'), '', t.worktree || '')}>${esc(t.branch)}</div>${t.worktree ? `<div class="fpath"><span class="mono faint small ell"${tipAttr(L('Cartella della task'), '', t.worktree)}>${esc(t.worktree)}</span>${folderBtns(p.repo, t.id, t.worktree)}</div>` : ''}${ghLine('task', t, p)}</div></div>
+      <div class="dtabs">${(DT = detailTabs(tabs, t)).shown.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-dtab="${k}" ${k === 'questions' && t.st !== 'you' ? 'disabled' : ''}>${l}</button>`).join('')}${DT.more}${helpBtn(DTAB_HELP[tab] || 'detail', 'hq-tabs')}</div>
+      <div class="dbody dbody-${esc(tab)}">${body}</div>`;
   }
   // Issue di GitHub d'origine e pull request collegate (task e bozze). Le PR si chiedono a GitHub solo col clic.
   const PRSTATE = { open: ['aperta', 'green'], merged: ['unita', 'violet'], closed: ['chiusa', 'red'] };
@@ -119,12 +133,13 @@
       // da rifare o mai eseguiti → esegui, verdi → unisci. «Unisci» resta, ma non in evidenza se i test non sono verdi.
       const tv = testVerdict(p, t), choose = t.altState === 'choose', mt = mergeTarget(p, t), into = esc(mt.base);
       const border = choose ? 'rgba(57,197,207,.55)' : tv.k === 'ko' ? 'rgba(248,81,73,.6)' : tv.k === 'ok' || !tv.k ? 'rgba(63,185,80,.5)' : 'rgba(210,153,34,.7)';
-      const head = choose ? L('Da scegliere.') : tv.k === 'ko' ? L('Fatta, ma i test sono rossi.') : tv.k === 'stale' ? L('Fatta, ma i test sono da rifare.') : tv.k === 'none' ? L('Fatta: mancano i test.') : tv.k === 'nottask' ? L('Fatta: test rossi, ma non per questa task.') : L('Fatta.');
-      const btns = choose ? `<span class="muted small">${L('È una di {0} proposte per la stessa richiesta: confrontale qui sotto e scegline una.', t.alts.length + 1)}</span>`
+      const ms = mergeState(p, t), waitNow = ms.k === 'auto' || ms.k === 'merging' || (ms.k === 'hold' && !ms.fix && !ms.runTests);
+      const head = choose ? L('Da scegliere.') : ms.k === 'merging' ? L('Fatta: si sta unendo.') : ms.k === 'auto' ? L('Fatta: si unirà da sola.') : tv.k === 'ko' ? L('Fatta, ma i test sono rossi.') : tv.k === 'stale' ? L('Fatta, ma i test sono da rifare.') : tv.k === 'none' ? L('Fatta: mancano i test.') : tv.k === 'nottask' ? L('Fatta: test rossi, ma non per questa task.') : L('Fatta.');
+      const btns = waitNow ? mergeCtas(p, t, ms) : choose ? `<span class="muted small">${L('È una di {0} proposte per la stessa richiesta: confrontale qui sotto e scegline una.', t.alts.length + 1)}</span>`
         : tv.k === 'ko' ? `${fixTestsBtn(t, t.lastTest).replace('class="btn small fixbtn"', 'class="btn small primary fixbtn"')}<button class="btn small" data-act="showOutput">${L('Mostra l\'uscita')}</button><button class="btn small" data-act="runTests" data-id="${esc(t.id)}">${L('Rifai i test')}</button><button class="btn small" data-act="merge" data-id="${esc(t.id)}"${tipAttr(L('Unisci comunque'), L('I test di questo codice sono rossi: la conferma lo ricorda prima di unire.'))}>${L('Unisci comunque in «{0}»…', into)}</button>`
         : tv.k === 'stale' || tv.k === 'none' ? `<button class="btn small primary" data-act="runTests" data-id="${esc(t.id)}">${ICON.test} ${L('Esegui i test')}</button><button class="btn small" data-act="merge" data-id="${esc(t.id)}">${L('Unisci in «{0}»…', into)}</button>`
         : `<button class="btn small primary" data-act="merge" data-id="${esc(t.id)}">${L('Unisci in «{0}»…', into)}</button>`;
-      const where = choose ? '' : `<div class="small" style="margin-top:4px">${L('Si unisce in')} <b class="mono">${into}</b>${mt.after.length ? ` · <span class="c-violet">${L('solo dopo «{0}»: è nata dal suo ramo', esc(mt.after.join('», «')))}</span>` : ''}</div>`;
+      const where = choose ? '' : `<div class="small" style="margin-top:4px">${L('Si unisce in')} <b class="mono">${into}</b>${mt.after.length ? ` · <span class="c-violet">${L('solo dopo «{0}»: è nata dal suo ramo', esc(mt.after.join('», «')))}</span>` : ''}</div>${ms.why && ms.k !== 'after' ? `<div class="small mwhy ms-${ms.k}" style="margin-top:4px"><b>${esc(L('Non ancora unita.'))}</b> ${esc(ms.why)} <span class="muted">${esc(ms.advice)}</span></div>` : ''}${doneAsk(t) ? `<div class="lastsay"><span class="faint small">${byEngine(t, L('Claude ti ha scritto dopo aver finito'))}</span><div class="md small-md">${MD.render(doneAsk(t))}</div><div class="muted small" style="margin-top:4px">${L('Unire si può anche da qui: «Unisci in…» fa il commit e l\'unione, con la conferma. Rispondi a Claude solo se vuoi che lo faccia lui o se ti chiede altro.')}</div><div class="btnrow" style="margin-top:6px"><button class="btn small" data-act="taskReply" data-id="${esc(t.id)}">${byEngine(t, L('Rispondi a Claude'))}</button></div></div>` : ''}`;
       box = `<div class="info" style="border-color:${border}"><b>${head}</b>${where}${tv.html}${sim ? `<div class="small" style="margin-top:4px">${L('Simulazione su {0}:', esc(t.base))} <span class="${sim.kind === 'ok' ? 'ok' : 'ko'}">${esc(sim.text)}</span>${sim.files ? ` ${L('in')} <span class="mono">${sim.files.map(esc).join(', ')}</span>` : ''}${sim.kind === 'ok' ? ` <span class="faint">· ${L('git non vede conflitti; non dice se il codice funziona')}</span>` : ''}</div>` : ''}<div class="btnrow" style="margin-top:8px">${btns}</div></div>`;
     } else if (t.st === 'block') {
       box = `<div class="info" style="border-color:rgba(176,131,240,.5)"><b>${L('In attesa.')}</b> ${L('Parte da sola quando «{0}» è unita.', esc(t.waitingForTitle))}<div class="btnrow" style="margin-top:8px"><button class="btn small" data-act="unwait" data-id="${esc(t.id)}"${tipAttr(L('Non aspettare più'), L('La task parte subito dal ramo principale com\'è adesso.'))}>${L('Non aspettare più')}</button></div></div>`;

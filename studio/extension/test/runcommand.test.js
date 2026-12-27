@@ -59,7 +59,7 @@ test('conteggio dei test: l\'uscita vera di node --test, reporter TAP e spec, co
     assert.deepStrictEqual(S.summarizeTests(out), { passed: 6, failed: 1 }, `${process.version} ${rep}:\n${out.slice(-800)}`);
   }
   // i formati di sempre, su una riga
-  assert.deepStrictEqual(S.summarizeTests('  3 passing (5ms)\n  1 failing\n'), { passed: 3, failed: 1 }, 'mocha');
+  assert.deepStrictEqual(S.summarizeTests('  3 passing (5ms)\n  1 failing\n'), { passed: 3, failed: 1, unnamed: 1 }, 'mocha');
   assert.deepStrictEqual(S.summarizeTests(' Tests  1 failed | 3 passed (4)'), { passed: 3, failed: 1 }, 'vitest');
   assert.deepStrictEqual(S.summarizeTests('test result: ok. 3 passed; 0 failed; 0 ignored'), { passed: 3, failed: 0 }, 'cargo');
 });

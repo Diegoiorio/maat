@@ -57,10 +57,12 @@ async function combineAndTest(repo, base, tasks, command, { onData, keep = false
     return res;
   }
   const cur = m.commit;
-  const dir = path.join(os.tmpdir(), `maat-studio-insieme-${crypto.randomBytes(5).toString('hex')}`);
-  await G.git(repo, ['worktree', 'add', '--detach', '-q', dir, cur]);
+  // il pid nel nome: se la finestra si chiude a metà, la pulizia (cleanStale) sa che nessuno la usa più
+  const dir = path.join(os.tmpdir(), `maat-studio-insieme-${process.pid}-${crypto.randomBytes(5).toString('hex')}`);
+  active.add(path.normalize(dir));
   let r;
   try {
+    await G.git(repo, ['worktree', 'add', '--detach', '-q', dir, cur]);
     for (const d of DEP_DIRS) {
       const src = path.join(repo, d), dst = path.join(dir, d);
       if (fs.existsSync(src) && !fs.existsSync(dst)) { try { fs.symlinkSync(src, dst, process.platform === 'win32' ? 'junction' : 'dir'); } catch { /* senza: i test diranno */ } }
@@ -69,25 +71,28 @@ async function combineAndTest(repo, base, tasks, command, { onData, keep = false
     for (const s of suites) {
       if (suites.length > 1 && onData) onData(`\n── ${s.name}: ${s.command}\n`);
       const x = await S.runCommand(dir, s.command, { onData });
-      done.push({ ...x, ...S.summarizeTests(x.tail), name: s.name });
+      done.push({ ...x, ...S.countsOf(x), name: s.name });
     }
     if (done.length === 1) r = done[0];
     else {
       const sum = k => done.every(x => x[k] != null) ? done.reduce((n, x) => n + x[k], 0) : null;
       const bad = done.find(x => !x.ok);
-      r = { ok: !bad, code: bad ? bad.code : 0, ms: done.reduce((n, x) => n + x.ms, 0), at: Date.now(), command, passed: sum('passed'), failed: sum('failed'), tail: done.map(x => `── ${x.name}\n${x.tail.slice(-3000)}`).join('\n') };
+      r = { ok: !bad, code: bad ? bad.code : 0, ms: done.reduce((n, x) => n + x.ms, 0), at: Date.now(), command, passed: sum('passed'), failed: sum('failed'), ...(done.some(x => x.errors != null) ? { errors: done.reduce((n, x) => n + (x.errors || 0), 0) } : {}), tail: done.map(x => `── ${x.name}\n${x.tail.slice(-3000)}`).join('\n') };
     }
     // i nomi dei falliti dalla stessa uscita da cui viene il loro numero, prima di tagliarla: la coda salvata da sola
     // potrebbe averne persi, e il confronto (lib/attribution.js) diventerebbe «incerto»
     const FX = require('./fix');
-    r.suites = done.map(x => ({ name: x.name, ok: x.ok, code: x.code, ms: x.ms, passed: x.passed, failed: x.failed, names: x.ok ? [] : FX.failedTestNames(String(x.tail || ''), Infinity), tail: String(x.tail || '').slice(-6000) }));
+    r.suites = done.map(x => ({ name: x.name, ok: x.ok, code: x.code, ms: x.ms, passed: x.passed, failed: x.failed, ...(x.errors != null ? { errors: x.errors } : {}), ...(x.unnamed ? { unnamed: x.unnamed } : {}), ...(x.timedOut ? { timedOut: true } : {}), ...(x.truncated ? { truncated: true } : {}), ...(Array.isArray(x.names) && x.namesFull ? { names: x.ok ? [] : x.names, namesFull: true } : { names: x.ok ? [] : FX.failedTestNames(String(x.tail || ''), Infinity) }), ...(x.sigs && typeof x.sigs === 'object' ? { sigs: x.ok ? {} : x.sigs, sigsFull: !!x.sigsFull } : {}), tail: String(x.tail || '').slice(-6000) }));
   } finally {
     // il collegamento alle dipendenze si toglie prima, così la rimozione non tocca le cartelle vere
     for (const d of DEP_DIRS) { const dst = path.join(dir, d); try { if (fs.lstatSync(dst).isSymbolicLink()) fs.unlinkSync(dst); } catch { /* non c'era */ } }
     if (!keep) await G.git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true });
+    active.delete(path.normalize(dir));
   }
   const mergedTree = await G.out(repo, ['rev-parse', `${cur}^{tree}`]).catch(() => null);
-  const res = { ...r, ...(suites.length === 1 ? S.summarizeTests(r.tail) : {}), tail: r.tail.slice(-6000), key, config, baseSha, merged: cur, mergedTree, tasks: tasks.map((x, i) => ({ id: x.id, title: x.title, tree: parts[i].tree })), dir: keep ? dir : undefined };
+  // counts: v5 = numeri contati su tutta l'uscita, errori di pytest fra i falliti; v9 = con le firme dei fallimenti
+  // (MAAT-01). Le prove salvate prima non si riusano (attribution.js integrate)
+  const res = { ...r, ...(suites.length === 1 ? S.countsOf(r) : {}), counts: 'v9', tail: r.tail.slice(-6000), key, config, baseSha, merged: cur, mergedTree, tasks: tasks.map((x, i) => ({ id: x.id, title: x.title, tree: parts[i].tree })), dir: keep ? dir : undefined };
   if (dest) S.writeJson(dest, res);
   return res;
 }
@@ -104,4 +109,57 @@ async function combinedState(repo, base, tasks, suites = null) {
   catch { return { state: 'stale', why: 'code', last }; }
 }
 
-module.exports = { mergeSnapshots, combineAndTest, combinedState, lastCombined, combinedKey, DEP_DIRS };
+// ---------- cartelle temporanee rimaste (MAAT-02) ----------
+// Le prove (qui) e le unioni su un ramo non aperto (actions.mergeTaskNow) lavorano in cartelle temporanee registrate
+// come worktree; se VS Code si chiude o va in crash a metà, restano: la cartella, con i collegamenti alle dipendenze, e
+// la voce in .git/worktrees. Si tolgono all'avvio (e a ogni nuovo progetto aperto): solo quelle di Maat Studio, nella
+// cartella temporanea del sistema, il cui processo non c'è più (il pid nel nome; un'altra finestra viva tiene le sue).
+// Quelle senza pid (prima della 0.19.4) dopo un giorno. Prima si staccano i collegamenti alle dipendenze, così la
+// rimozione non tocca mai le cartelle vere; poi git worktree prune. → le cartelle tolte.
+const active = new Set();
+const TEMP_RE = /^maat-(?:studio-insieme|unione)-(?:(\d+)-)?[\w]+$/;
+const OLD_MS = 24 * 3600 * 1000;
+function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+function unlinkDeps(dir) {
+  for (const d of DEP_DIRS) { const dst = path.join(dir, d); try { if (fs.lstatSync(dst).isSymbolicLink()) fs.unlinkSync(dst); } catch { /* non c'era */ } }
+}
+function isOrphan(dir) {
+  const m = TEMP_RE.exec(path.basename(dir));
+  if (!m || active.has(path.normalize(dir))) return false;
+  const tmp = [os.tmpdir()]; try { tmp.push(fs.realpathSync(os.tmpdir())); } catch { /* come è */ }
+  const parent = path.normalize(path.dirname(dir)).toLowerCase();
+  if (!tmp.some(x => path.normalize(x).toLowerCase() === parent)) return false;
+  // di questo processo: in uso (le prove e le unioni la tolgono sempre alla fine, anche con un errore)
+  if (m[1]) return Number(m[1]) !== process.pid && !pidAlive(Number(m[1]));
+  try { return Date.now() - fs.statSync(dir).mtimeMs > OLD_MS; } catch { return true; } // sparita: la voce si pota
+}
+// La voce git (.git/worktrees/<id>) di UNA cartella temporanea già tolta: solo quella il cui gitdir punta a lei.
+async function dropAdmin(repo, dir) {
+  try {
+    const common = path.resolve(repo, await G.out(repo, ['rev-parse', '--git-common-dir']));
+    const base = path.join(common, 'worktrees');
+    const norm = x => { const r = path.resolve(String(x || '').trim()); return process.platform === 'win32' ? r.toLowerCase() : r; };
+    for (const id of fs.existsSync(base) ? fs.readdirSync(base) : []) {
+      let gd = '';
+      try { gd = fs.readFileSync(path.join(base, id, 'gitdir'), 'utf8'); } catch { continue; }
+      if (norm(path.dirname(gd.trim())) === norm(dir) && !fs.existsSync(dir)) fs.rmSync(path.join(base, id), { recursive: true, force: true });
+    }
+  } catch { /* resta: la prossima volta */ }
+}
+async function cleanStale(repo) {
+  const gone = [];
+  const wts = await G.worktrees(repo).catch(() => []);
+  for (const w of wts.slice(1)) {
+    if (!isOrphan(w.path)) continue;
+    unlinkDeps(w.path);
+    await G.git(repo, ['worktree', 'remove', '--force', w.path], { allowFail: true });
+    if (fs.existsSync(w.path)) { unlinkDeps(w.path); try { fs.rmSync(w.path, { recursive: true, force: true }); } catch { /* resta: la prossima volta */ } }
+    gone.push(w.path);
+    await dropAdmin(repo, w.path);
+  }
+  // mai «git worktree prune» su tutto il repository: toglierebbe anche la voce di una task la cui cartella in questo
+  // momento non si vede (disco non montato, percorso dell'altro sistema), che poi git non riconoscerebbe più
+  return gone;
+}
+
+module.exports = { mergeSnapshots, combineAndTest, combinedState, lastCombined, combinedKey, DEP_DIRS, cleanStale };

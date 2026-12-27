@@ -45,7 +45,8 @@
       if (selDraft && gone(selDraft)) { selDraft = null; if (view === 'draft') view = 'specs'; }
       // una scelta che arriva a fine operazione (soft) non porta via da quello che si sta facendo: lo Studio aperto o un
       // campo in cui si scrive; la voce nuova è comunque nella barra laterale. Le scelte dei gesti valgono sempre.
-      if (m.select && !(m.select.soft && (view === 'studio' || typing()))) {
+      // né chi, dopo averla lanciata, è passato ad altro (un clic o un tasto nel pannello): lì la vista non cambia da sola
+      if (m.select && !(m.select.soft && (view === 'studio' || typing() || movedOn()))) {
         if (m.select.project) selProject = m.select.project;
         if (m.select.task !== undefined) selTask = m.select.task;
         if (m.select.draft !== undefined) { selDraft = m.select.draft; if (selDraft) view = 'draft'; }

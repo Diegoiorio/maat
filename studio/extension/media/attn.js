@@ -18,6 +18,7 @@
           continue;
         }
         if (t.st === 'you' || t.view === 'wait') out.push({ kind: 'question', task: t.id, repo: p.repo });
+        else if (t.view === 'unsure' && t.st === 'run') out.push({ kind: 'idle', task: t.id, repo: p.repo }); // come la casella (inbox.js)
         else if (t.idleMin) out.push({ kind: 'idle', task: t.id, repo: p.repo });
         else if (t.st === 'stop') out.push({ kind: 'stop', task: t.id, repo: p.repo });
         else if (t.st === 'done') out.push({ kind: 'merge', task: t.id, repo: p.repo });

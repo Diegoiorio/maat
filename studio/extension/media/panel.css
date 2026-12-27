@@ -56,6 +56,7 @@ button:disabled { opacity: .5; cursor: default; }
 .c-cyan { color: var(--cyan); }
 .dot.s-block { background: var(--violet); }
 .dot.s-stop { background: var(--red); }
+.dot.s-unsure { background: transparent; border: 1px dashed var(--amber); box-sizing: border-box; }
 .dot.s-merged { background: color-mix(in srgb, var(--green) 65%, var(--bg)); }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(76,154,255,.55); } 70% { box-shadow: 0 0 0 7px rgba(76,154,255,0); } 100% { box-shadow: 0 0 0 0 rgba(76,154,255,0); } }
 

@@ -354,15 +354,30 @@ function liveExtras(t) {
   // corso» per sempre, e la domanda scritta nel terminale non arriverebbe mai al pannello.
   const asks = L && L.endTurn && /\?\s*$/.test(String(L.lastSayEnd || L.lastSay || '').replace(/[\s*_`»"')\]…]+$/g, ''));
   const hk = t.askHook, idleAfter = hk && hk.type === 'idle_prompt' && L && L.lastAt && hk.at >= L.lastAt - 1000;
-  const stale = bg.length && bg.every(x => x.at && Date.now() - x.at > BG_STALE_MS);
-  // comandi tutti vecchi e nessuna attività nella conversazione da altrettanto: un compito finito arriverebbe come avviso
-  // (una riga nuova), quindi non c'è più niente da aspettare, anche senza l'idle_prompt di Claude Code
+  // attivo verificato: partito da poco, oppure il file dove Claude Code scrive la sua uscita è cambiato da poco
+  const alive = x => (x.at && Date.now() - x.at <= BG_STALE_MS) || outFresh(x.out);
+  const stale = bg.length && !bg.some(alive);
+  // comandi senza prova di vita e nessuna attività nella conversazione da altrettanto: l'avviso di fine forse si è perso,
+  // ma l'età non prova che siano finiti. Stato non verificabile (bgUnknown): né «al lavoro» per sempre, né un falso «tocca
+  // a te». Se invece Claude Code dice che aspetta un tuo messaggio (idle_prompt), o Claude ha chiuso con una domanda, tocca a te.
   const quiet = L && L.lastAt && Date.now() - L.lastAt > BG_STALE_MS;
-  t.bgWait = t.st === 'run' && t.alive && L && L.endTurn && bg.length && !asks && !(stale && (idleAfter || quiet)) ? bg : null;
+  const live = t.st === 'run' && t.alive && L && L.endTurn && bg.length;
+  // idle_prompt con comandi partiti da molto vince anche se il loro file d'uscita si muove ancora (un server di sviluppo
+  // che scrive log per ore): Claude ha finito il turno e Claude Code dice che aspetta te
+  const old = bg.length && !bg.some(x => x.at && Date.now() - x.at <= BG_STALE_MS);
+  t.bgWait = live && !asks && !(old && idleAfter) && !(stale && quiet) ? bg : null;
+  t.bgUnknown = live && stale && !t.bgWait ? bg : null;
   if (t.bgWait) {
     const first = bg[0], min = first.at ? Math.floor((Date.now() - first.at) / 60000) : 0;
     t.now = bg.length > 1 ? L_('Aspetta {0} comandi in background; riparte da solo quando finiscono', bg.length) : min >= 1 ? L_('Aspetta un comando in background: {0} (da {1} min); riparte da solo quando finisce', first.text, min) : L_('Aspetta un comando in background: {0}; riparte da solo quando finisce', first.text);
     t.idleMin = 0; t.doing = first.kind || 'run';
+  }
+  // non verificabile e nessun altro motivo per cui tocca a te: lo si dice, senza rotella e senza «ferma da troppo»
+  const unsure = t.bgUnknown && !asks && !idleAfter;
+  if (unsure) {
+    const min = Math.floor((Date.now() - (L.lastAt || Date.now())) / 60000);
+    t.now = L_('Stato dei comandi in background non verificabile: nessun avviso di fine e nessuna attività da {0} min. Guarda il terminale.', min);
+    t.idleMin = 0; t.doing = null;
   }
   // arrivato = un tuo messaggio preso da Claude Code dopo l'invio (sessions.js userAt), non un'attività qualunque: una
   // notifica automatica o il lavoro su un comando in background non dicono che la riga mandata è partita. Trascritto
@@ -370,7 +385,7 @@ function liveExtras(t) {
   const readable = L && L.format !== 'unknown' && 'userAt' in L;
   const gotAt = readable ? (L.userAt || 0) : (lastAt || 0);
   t.notSent = !!(t.st === 'run' && t.alive && answered && gotAt < answered && now - answered > NOTSENT_MS);
-  t.waitsYou = t.st === 'run' && t.alive && !t.notSent && !t.bgWait && L && L.endTurn && L.lastAt && now - L.lastAt > ENDED_MS && (!answered || L.lastAt >= answered) && !(act && act.at > L.lastAt) ? String(L.lastSay || '') : null;
+  t.waitsYou = t.st === 'run' && t.alive && !t.notSent && !t.bgWait && !unsure && L && L.endTurn && L.lastAt && now - L.lastAt > ENDED_MS && (!answered || L.lastAt >= answered) && !(act && act.at > L.lastAt) ? String(L.lastSay || '') : null;
   t.ask = askOf(t, run, lastAt, now);
   // fermo e in attesa per un motivo preciso: hai detto «No» o premuto Esc (interrupted), errore dell'API o limite d'uso;
   // oppure l'aggancio Notification «idle_prompt» (Claude aspetta da un minuto) senza un altro motivo già detto
@@ -395,7 +410,7 @@ function draftExtras(d, dir) {
   const h = hookInfo(dir);
   const x = { st: 'run', alive: true, mode: 'draft', engine: d.engine || 'claude', todo: [], phase: [], status: d.status || {}, live: d.live, activity: h.activity, askHook: h.ask, preHook: h.pre || null, askDone: h.askDone, now: null };
   liveExtras(x);
-  for (const k of ['idleMin', 'thinkMin', 'now', 'doing', 'running', 'ask', 'halt', 'bgWait', 'notSent', 'waitsYou', 'askMaybe']) d[k] = x[k];
+  for (const k of ['idleMin', 'thinkMin', 'now', 'doing', 'running', 'ask', 'halt', 'bgWait', 'bgUnknown', 'notSent', 'waitsYou', 'askMaybe']) d[k] = x[k];
   d.view = viewOf(x);
 }
 // La sessione di confronto delle proposte, letta come una bozza: dal trascritto che il suo aggancio SessionStart ha
@@ -417,6 +432,8 @@ function viewOf(t) {
   if (t.st !== 'run') return t.st;
   if (t.aliveElsewhere && !t.alive) return 'elsewhere';
   if (t.ask || t.halt || t.notSent || (t.waitsYou !== null && t.waitsYou !== undefined) || t.notStarted) return 'wait';
+  // comandi in background di cui non si sa se sono finiti (nessun avviso, nessuna attività): né al lavoro né «tocca a te»
+  if (t.bgUnknown && !t.bgWait) return 'unsure';
   if (t.idleMin) return 'idle';
   if (t.bgWait) return 'bg';
   if (t.thinkMin) return 'think';
@@ -473,6 +490,12 @@ function pendingDialog(t) {
   return p.tool === 'AskUserQuestion' ? { kind: 'question', at: p.at, questions: p.questions, id: p.id } : { kind: 'plan', at: p.at, plan: p.plan || '', id: p.id };
 }
 const BG_STALE_MS = 20 * 60 * 1000;
+// il file d'uscita di un comando in background cambiato negli ultimi BG_STALE_MS: il comando scrive, quindi è vivo.
+// Un file che manca o non si legge non prova niente (né vivo né finito).
+function outFresh(file) {
+  if (!file || typeof file !== 'string') return false;
+  try { return Date.now() - fs.statSync(file).mtimeMs <= BG_STALE_MS; } catch { return false; }
+}
 function askOf(t, run, lastAt, now) {
   if (t.st === 'done' || !t.alive) return null;
   const dlg = pendingDialog(t);
@@ -752,6 +775,8 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
     const t = {
       id: r.id, title: r.title, request: r.request, branch: r.branch, worktree: r.worktree, created: r.created, sessionTracked: !!r.sessionTracked, mode: r.mode, depth: r.depth || null,
       hasSpec: !!r.hasSpec, altOf: r.altOf || null, pair: !!r.pair, draftId: r.draftId || null, startedFrom: r.startedFrom || null, mergedAt: r.mergedAt || null, mergeCommit: r.mergeCommit || null, engine: r.engine || null, stopAt: ['done', 'merge', 'dev', 'prod'].includes(r.stopAt) ? r.stopAt : 'dev', issue: r.issue || null, reverted: !!r.reverted, revertedAt: r.revertedAt || null,
+      // statusAt (ciclo 4): l'ora dell'ultimo stato, per il pannello (status.mtime non arriva al pannello)
+      statusAt: status ? (Date.parse(status.updated) || Number(status.mtime) || 0) : 0,
       base: tbase, status, record, alive: alive.has(r.id), aliveElsewhere: elsewhere, waitingFor, files, filesKey, commits, spec,
       behind: wt && !r.merged ? await G.behindCount(r.worktree, tbase).catch(() => 0) : 0, // «Aggiorna dal main» (lib/update-base.js)
       lastUpdate: r.lastUpdate || null,
@@ -763,7 +788,7 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       questions: S.questionsOf(status),
       testRuns: await S.testRuns(repo, r.id),
       // il ciclo test → correzione → test (extension.js finishTests): giri fatti e test falliti dell'ultimo giro
-      testFix: (() => { if (!wt || r.merged) return null; const j = S.readJson(path.join(r.worktree, '.maat', 'studio', 'test-fix.json'), null); return j && typeof j === 'object' && Number(j.n) > 0 ? { n: Number(j.n), ok: !!j.ok, stopped: typeof j.stopped === 'string' ? j.stopped : null, names: Array.isArray(j.names) ? j.names.slice(0, 8).map(String) : [] } : null; })(),
+      testFix: (() => { if (!wt || r.merged) return null; const j = S.readJson(path.join(r.worktree, '.maat', 'studio', 'test-fix.json'), null); return j && typeof j === 'object' && Number(j.n) > 0 ? { n: Number(j.n), at: Number(j.at) || 0, ok: !!j.ok, stopped: typeof j.stopped === 'string' ? j.stopped : null, names: Array.isArray(j.names) ? j.names.slice(0, 8).map(String) : [] } : null; })(),
       ...(() => { const h = wt && !r.merged ? hookInfo(r.worktree) : { session: null, activity: null }; return { activity: h.activity, askHook: h.ask || null, preHook: h.pre || null, askDone: h.askDone || null, sessionId: r.sessionId || (wt && !r.merged && h.session && /^[\w-]{8,80}$/.test(String(h.session.session_id || '')) ? h.session.session_id : null), live: wt && !r.merged ? safeLive(r.worktree, r.sessionId || null, h.session && h.session.transcript_path) : null }; })(),
       ...(() => { if (r.engine !== 'codex' || !wt || r.merged) return {}; const lv = codexLive(r.worktree); return { live: lv, sessionId: lv && lv.id ? lv.id : null }; })(),
       ...d,
@@ -779,6 +804,8 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
       const v = S.readJson(path.join(r.worktree, '.maat', 'studio', 'test-verdict.json'), null);
       if (!v || typeof v !== 'object' || !['preexisting', 'new', 'uncertain'].includes(v.kind)) return null;
       if (!(v.tree === sv.current || (sv.equiv && sv.equiv.has(v.tree))) || v.config !== S.suitesKey(S.requiredSuites(suites)) || v.into !== tbase) return null;
+      const req = S.requiredSuites(suites);
+      if (!verdictRunsMatch(v, req, req.map(s => (t.testRuns || []).filter(x => (x.suite || S.DEFAULT_SUITE) === s.name && !x.targeted).slice(-1)[0]))) return null;
       return { kind: v.kind, into: v.into, baseSha: typeof v.baseSha === 'string' ? v.baseSha : null, fresh: Array.isArray(v.fresh) ? v.fresh.slice(0, 8).map(String) : [], at: Number(v.at) || 0 };
     })();
     // i nomi dei test falliti, per dirli nel riquadro della task (non solo «rossi»)
@@ -916,6 +943,20 @@ async function taskTestState(wt, suites, runs, frozen = false) {
   }
   return { ...S.suitesState(suites, runs, current, false, equiv), current, equiv };
 }
+// Un verdetto sui test rossi (lib/attribution.js) vale solo per le corse che ha confrontato: last = l'ultima corsa completa di
+// ogni suite richiesta, nello stesso ordine di req. Una corsa dopo (anche di una sola suite) ha un esito che il
+// confronto non ha visto; i verdetti scritti senza l'elenco delle corse (prima della 0.19.4) non valgono più.
+function verdictRunsMatch(v, req, last) {
+  if (!v) return false;
+  // verdetto scritto da una versione di prima (senza runs): non vale più. Era calcolato guardando solo i nomi (nessun
+  // controllo su falliti, passati, uscita o taglio): i test si rifanno e il confronto si ripete con le regole di adesso
+  // (D8). Mai un'unione automatica su un verdetto vecchio.
+  if (!Array.isArray(v.runs)) return false;
+  // MAAT-01: verdetto di prima della v9 (stesso nome = stesso rosso, senza confrontare l'errore): non vale più, si rifà
+  if (v.v !== 'v9') return false;
+  if (!v.runs.length) return false;
+  return req.every((s, i) => last[i] && v.runs.some(x => x && x.name === s.name && x.at === last[i].at));
+}
 // Le suite del progetto come sono adesso nelle impostazioni (per riverificare subito prima di unire).
 async function suitesNow(repo) {
   const wts = await G.worktrees(repo).catch(() => []);
@@ -972,5 +1013,5 @@ function predictOverlap(request, tasks) {
 module.exports = {
   viewOf, _liveExtras: liveExtras, _draftExtras: draftExtras, _hookInfo: hookInfo,
   STEPS, loadRegistry, saveRegistry, takeDamaged, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder, skipWaiting,
-  simulate, snapshotCommit, collectProject, taskTestState, suitesNow, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, doneAt, outOfPlan,
+  simulate, snapshotCommit, collectProject, taskTestState, suitesNow, verdictRunsMatch, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, doneAt, outOfPlan,
 };

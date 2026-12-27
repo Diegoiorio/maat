@@ -5,7 +5,8 @@ require('./lang-it');
 // Avanzamento in autonomia (l'utente: «deve correggere automaticamente da solo i test non funzionati e portare avanti la
 // task in assoluta autonomia… per me automaticamente mergia e manda su dev»): una task fatta con i test a posto si
 // unisce da sola nel suo ramo di partenza e poi parte DEV, salvo che la task si fermi prima («Quando è fatta»). I test
-// rossi su cui Claude non cambia il codice non sono della task: si prosegue, con la nota. Ogni ostacolo è un avviso con il
+// rossi sono «non della task» solo se il confronto con il ramo di unione lo prova (gli stessi test, e non peggio): si
+// prosegue, con la nota; che Claude non cambi il codice non lo prova (stop motivato). Ogni ostacolo è un avviso con il
 // pulsante per farlo a mano, mai una finestra che blocca; la produzione non parte mai da sola.
 const test = require('node:test');
 const assert = require('node:assert');

@@ -14,6 +14,10 @@ const { L, LE } = require('../media/i18n');
 
 const AFTER_SAY_MS = () => Number(process.env.MAAT_STUDIO_CP_QUIET_MS || 30000); // un messaggio dal pannello ha già il suo punto: l'aggancio del prompt subito dopo non ne fa un altro
 const PROMPT_FRESH_MS = 60000; // un prompt.json più vecchio di così, visto per la prima volta, è di prima: nessun punto
+// I tentativi del punto di un turno partito da solo (checkpointBefore auto) e la pausa fra l'uno e l'altro.
+const AUTO_TRIES = () => Math.max(1, Math.floor(Number(process.env.MAAT_STUDIO_CP_TRIES)) || 3);
+const AUTO_RETRY_MS = () => Math.max(0, Number(process.env.MAAT_STUDIO_CP_RETRY_MS || 2000));
+const AUTO_LOCK_MS = 15000;
 
 function create({ vscode, post, busy, alive, starting = () => false, out, findTask, baseScheme, UserError }) {
   const lastCp = new Map();     // task → ora dell'ultimo punto salvato da questa finestra
@@ -27,9 +31,15 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
   // non ha una cartella viva (niente da salvare). Se non riesce lo chiede: «Riprova», «Procedi senza punto» o «Annulla»
   // (anche chiudendo la finestra): allora false, e chi chiama non avvia il turno. ask: false (il turno è già partito,
   // per esempio dall'aggancio del prompt): niente domanda, solo il registro.
-  async function checkpointBefore(t, reason, label = '', { ask = true, lockMs } = {}) {
+  // auto: true (MAAT-03) — un turno che parte da solo (ripresa dopo il riavvio, giro di correzione dei test, richiesta
+  // dell'unione automatica): nessuna finestra, si ritenta qualche volta a breve distanza (un guasto passeggero: git
+  // occupato, un'altra finestra che salva un punto); se non riesce, { outcome: 'failed' } e chi chiama NON manda
+  // all'agente istruzioni che cambiano il codice, ma lo dice con un avviso non modale (extension.js holdForCheckpoint).
+  async function checkpointBefore(t, reason, label = '', { ask = true, lockMs, auto = false } = {}) {
     if (!live(t)) return null;
-    for (;;) {
+    const tries = auto ? AUTO_TRIES() : 1;
+    if (auto) { ask = false; if (!lockMs && !process.env.MAAT_STUDIO_CP_LOCK_MS) lockMs = AUTO_LOCK_MS; } // ogni tentativo aspetta il lucchetto al più così, non un minuto
+    for (let n = 1; ; n++) {
       try {
         const r = await CP.create(t.worktree, t.id, { reason, label: oneLine(label), ...(lockMs ? { lockMs } : {}) });
         // solo i punti nati dal pannello (avvio, ripresa, messaggio): per un po' l'aggancio del prompt che segue è lo stesso turno
@@ -37,7 +47,8 @@ function create({ vscode, post, busy, alive, starting = () => false, out, findTa
         return { ...r, outcome: r.created ? 'created' : 'same' };
       } catch (e) {
         out.appendLine(L('Punto di ripristino non salvato per «{0}»: {1}', t.title, e.message));
-        if (!ask) return { outcome: 'failed', error: e };
+        if (!ask && n < tries) { await new Promise(r => setTimeout(r, AUTO_RETRY_MS())); continue; }
+        if (!ask) { if (reason !== 'late' && reason !== 'prompt') lastTree.delete(t.id); return { outcome: 'failed', error: e, tries: n }; }
         const B_RETRY = L('Riprova'), B_SKIP = L('Procedi senza punto'), B_CANCEL = { title: L('Annulla'), isCloseAffordance: true };
         const pick = await vscode.window.showWarningMessage(L('Non riesco a salvare il punto di ripristino di «{0}» prima del turno dell\'agente: {1}', t.title, e.message),
           { modal: true, detail: L('Senza il punto, quello che l\'agente cambia in questo turno non si potrà annullare con «Torna a questo punto». «Annulla»: il messaggio non parte.') }, B_RETRY, B_SKIP, B_CANCEL);

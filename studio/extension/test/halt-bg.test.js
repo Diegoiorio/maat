@@ -161,7 +161,9 @@ test('avviso di fine come allegato, TaskStop, avviso doppio: i comandi finiti no
   assert.strictEqual(t.bgWait, null, 'niente «aspetta i comandi»');
   assert.strictEqual(t.doing, 'wait', 'tocca a te');
 });
-test('comandi vecchi e conversazione ferma da altrettanto: tocca a te anche senza idle_prompt; recenti: aspetta ancora', () => {
+// 0.19.4: l'età da sola non prova che il comando sia finito. Prima qui si diceva «tocca a te»; ora lo stato è «non
+// verificabile» (bgUnknown), né al lavoro né una falsa attesa della tua risposta (test/bg-evidence.test.js).
+test('comandi vecchi e conversazione ferma da altrettanto: non si aspettano più, stato non verificabile; recenti: aspetta ancora', () => {
   const bgLine = s => [
     asst(s, [{ type: 'tool_use', id: 'ty' + s, name: 'Bash', input: { command: 'npx vitest run', description: 'Suite', run_in_background: true } }]),
     user(s - 1, [{ type: 'tool_result', tool_use_id: 'ty' + s, content: `Command running in background with ID: y${s}. Output is being written to: /tmp/x` }]),
@@ -169,6 +171,8 @@ test('comandi vecchi e conversazione ferma da altrettanto: tocca a te anche senz
   let L = session([...bgLine(4 * 3600), asst(3 * 3600, [{ type: 'text', text: 'Fatto il riepilogo.' }], 'end_turn')]);
   let t = task(L); M._liveExtras(t);
   assert.strictEqual(t.bgWait, null, 'avviso di fine perso: dopo 20 minuti di silenzio non si aspetta più');
+  assert.ok(t.bgUnknown, 'ma non è provato che sia finito: stato non verificabile');
+  assert.strictEqual(t.waitsYou, null, 'nessun falso «tocca a te»');
   L = session([...bgLine(4 * 3600), asst(60, [{ type: 'text', text: 'Fatto il riepilogo.' }], 'end_turn')]);
   t = task(L); M._liveExtras(t);
   assert.ok(t.bgWait, 'comando vecchio ma conversazione viva da poco, senza idle_prompt: aspetta ancora');

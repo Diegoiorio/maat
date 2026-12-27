@@ -17,11 +17,12 @@
     'Registro di una pagina in .maat/. Pronta da unire.',
   ];
   const SHORT = { run: 'in corso', you: 'aspetta te', stop: 'ferma', block: 'in attesa' };
-  const STLABEL = { run: 'Claude sta lavorando', you: 'Aspetta te', done: 'Fatta', block: 'In attesa di un\'altra task', stop: 'Ferma', merged: 'Unita', choose: 'Proposta da scegliere', superseded: 'Superata, da scartare' };
-  const STCOLOR = { run: 'blue', you: 'amber', done: 'green', block: 'violet', stop: 'red', merged: 'green', choose: 'cyan', superseded: 'muted' };
-  // Stato da mostrare: le proposte fatte sono «da scegliere», non «fatte»; le sessioni senza attività sono ferme.
-  const ds = t => t.altState === 'superseded' ? 'superseded' : t.altState === 'choose' && t.st === 'done' ? 'choose' : t.idleMin && t.st === 'run' ? 'stop' : t.view === 'wait' ? 'you' : t.st;
-  const STICON = { done: '✓', run: '●', you: '!', stop: '✕', block: '❙❙', todo: '', merged: '✓' };
+  const STLABEL = { run: 'Claude sta lavorando', you: 'Aspetta te', done: 'Fatta', block: 'In attesa di un\'altra task', stop: 'Ferma', merged: 'Unita', choose: 'Proposta da scegliere', superseded: 'Superata, da scartare', unsure: 'Stato dei comandi in background non verificabile' };
+  const STCOLOR = { run: 'blue', you: 'amber', done: 'green', block: 'violet', stop: 'red', merged: 'green', choose: 'cyan', superseded: 'muted', unsure: 'amber' };
+  // Stato da mostrare: le proposte fatte sono «da scegliere», non «fatte»; le sessioni senza attività sono ferme; i comandi
+  // in background di cui non si sa se sono finiti (lib/model.js viewOf «unsure») non sono né «al lavoro» né «aspetta te».
+  const ds = t => t.altState === 'superseded' ? 'superseded' : t.altState === 'choose' && t.st === 'done' ? 'choose' : t.idleMin && t.st === 'run' ? 'stop' : t.view === 'wait' ? 'you' : t.view === 'unsure' && t.st === 'run' ? 'unsure' : t.st;
+  const STICON = { done: '✓', run: '●', you: '!', stop: '✕', block: '❙❙', todo: '', merged: '✓', unsure: '?' };
   const DSTATE = { draft: ['Bozza', 'faint'], run: ['Claude ci lavora', 'blue'], you: ['Domande per te', 'amber'], stop: ['Ferma', 'red'], ready: ['Specifica pronta', 'green'], task: ['Diventata task', 'green'] };
   const DEPTH = {
     minimal: ['Minima', 'Solo le domande senza cui non si capisce cosa vuoi. Per richieste già chiare.'],
@@ -194,7 +195,16 @@
   const send = (type, payload) => vscode.postMessage({ type, ...payload });
   // Parla invece di scrivere: porta nel terminale della sessione, dove funziona il microfono di Claude Code (/voice).
   const micBtn = (kind, id, label) => `<button class="btn small mic" data-voice="${kind}:${esc(id)}"${tipAttr(L('Parla con Claude'), L('Apre la sessione di Claude con il cursore pronto: tieni premuto Spazio e parla, rilascia e premi Invio. È il microfono di Claude Code (/voice); se è spento, Maat Studio offre di accenderlo.'))}>${ICON.mic}${label ? ' ' + label : ''}</button>`;
+  // l'ultima azione mandata all'estensione e l'ultimo gesto (clic o tasto) nel pannello: una scelta che arriva a fine
+  // operazione non porta via chi nel frattempo è andato altrove (messages.js, movedOn)
+  // Conta solo un clic che ha davvero cambiato pagina, task o scheda, entro 15 minuti dall'azione: i tasti (frecce, PagSu)
+  // e i clic che non spostano niente non bloccano, e i comandi dall'editor (senza azione recente) navigano come prima.
+  let actAt = 0, gestureAt = 0, actNav = '';
+  const selSig = () => `${view}|${selProject}|${selTask}|${selDraft}|${dtab}`;
+  if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', () => { gestureAt = Date.now(); }, true);
+  const movedOn = () => gestureAt - actAt > 1500 && Date.now() - actAt < 15 * 60000 && selSig() !== actNav;
   const act = (action, id, arg, project) => {
+    actAt = Date.now(); actNav = selSig();
     if (action === 'runTests' && projects().some(p => (p.running || []).includes(id))) return toast(L('I test di questa task stanno già girando: aspetta l\'esito.'));
     if (LONG_ACTS.has(action)) { const k = `${action}|${id || (arg && typeof arg === 'object' && arg.id) || ''}`; if (inflightKeys().includes(k)) return; clickedNow.set(k, Date.now()); markBusyAll(); }
     send('action', { action, project: project || (proj() && proj().repo), id, arg });
@@ -257,6 +267,7 @@
     // ridisegno e ripartirebbero dalla cima: si annota dove erano e si rimettono lì (stessa classe, stesso ordine)
     const sc = el.querySelectorAll ? [...el.querySelectorAll(SCROLLERS)].map((x, i) => [x.className, i, x.scrollTop, x.scrollLeft]).filter(s => s[2] || s[3]) : [];
     el.innerHTML = html; el.__h = html;
+    restoreDetails(el);
     if (sc.length) { const now = [...el.querySelectorAll(SCROLLERS)]; for (const [cls, i, top, left] of sc) { const x = now[i]; if (x && x.className === cls) { x.scrollTop = top; x.scrollLeft = left; } } }
     nameIconButtons(el);
     markBusy(el);
@@ -319,7 +330,32 @@
       <div class="muted small" style="margin-top:4px">${L('Non serve fare niente: alla fine arriva l\'esito qui e una notifica.')}</div>
       <div class="btnrow" style="margin-top:6px"><button class="btn small" data-act="showOutput">${L('Mostra l\'uscita completa')}</button></div></div>`;
   }
-  const SCROLLERS = '.seditor, .sside, .dleft, .dright, .studio, .dview, .scrolly, .fspec, .helpl, .helpt';
+  const SCROLLERS = '.seditor, .sside, .dleft, .dright, .studio, .dview, .scrolly, .fspec, .helpl, .helpt, details[open] > pre';
+  // I riquadri apribili (<details>: «Ultime righe dell'uscita», «Registro», «Inviati di recente»…) rinascono a ogni
+  // ridisegno, e un ridisegno arriva anche solo perché «3 min fa» diventa «4 min fa»: si richiudevano da soli dopo circa
+  // un minuto. Si ricorda la scelta fatta con un clic sul titolo (zona, task, titolo senza numeri, posizione) e la si
+  // rimette dopo ogni ridisegno; i riquadri mai toccati restano come li disegna la vista.
+  const detOpen = new Map();
+  function detKey(d, zone) {
+    const s = d.querySelector ? d.querySelector('summary') : null;
+    const name = String((s && s.textContent) || '').replace(/[\d.,:]+/g, '#').replace(/\s+/g, ' ').trim();
+    const own = d.closest && d.closest('[data-task]'), tid = own ? own.dataset.task : (zone.id === 'detail' || (zone.id === 'main' && view === 'task') ? selTask || '' : '');
+    const same = [...zone.querySelectorAll('details')].filter(x => { const o = x.closest('[data-task]'); return (o ? o.dataset.task : tid) === tid && String((x.querySelector('summary') || {}).textContent || '').replace(/[\d.,:]+/g, '#').replace(/\s+/g, ' ').trim() === name; });
+    // con il progetto (revisione E): senza, una sezione aperta nel Flusso di un progetto si apriva in quello di un altro
+    return `${zone.id}|${tid ? '' : selProject}|${tid}|${name}|${same.indexOf(d)}`;
+  }
+  function restoreDetails(el) {
+    if (!detOpen.size || !el.querySelectorAll) return;
+    for (const d of el.querySelectorAll('details')) { const k = detKey(d, el); if (detOpen.has(k) && d.open !== detOpen.get(k)) d.open = detOpen.get(k); }
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => {
+    const s = e.target && e.target.closest && e.target.closest('summary'), d = s && s.parentElement;
+    const zone = d && d.tagName === 'DETAILS' && d.closest('#main, #detail, #side, #head');
+    if (!zone) return;
+    const k = detKey(d, zone);
+    // il clic apre o chiude dopo questo gestore: si legge lo stato al giro dopo
+    setTimeout(() => { detOpen.delete(k); detOpen.set(k, d.open); if (detOpen.size > 300) detOpen.delete(detOpen.keys().next().value); }, 0);
+  }, true);
   // Un pulsante con solo un simbolo (✎ ⇄ × ↻…) non ha un nome per chi usa un lettore di schermo: prende il titolo del suo
   // suggerimento. Quelli con un testo o un aria-label restano come sono.
   function nameIconButtons(el) {

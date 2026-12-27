@@ -182,14 +182,55 @@ async function agentMarks(wt, taskId) {
   }
   return out;
 }
+// gli strumenti avviati (PreToolUse) dopo l'ora at e non ancora finiti (PostToolUse toglie il file). Ciclo 4: uno
+// strumento rifiutato o interrotto lascia il file: conta al più 30 minuti, e non conta se l'agente ha continuato a fare
+// altro per più di 6 minuti dopo averlo avviato
+const PRE_MAX_MS = 30 * 60 * 1000;
+function preAfter(wt, at) {
+  let act = 0; try { act = Number(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', 'activity.json'), 'utf8')).at) || 0; } catch { /* nessuna attività */ }
+  try {
+    const dir = path.join(wt, '.maat', 'studio', 'pre');
+    const ls = fs.lstatSync(dir);
+    if (!ls.isDirectory() || ls.isSymbolicLink()) return false;
+    for (const n of fs.readdirSync(dir)) {
+      if (!/^[\w-]{1,100}\.json$/.test(n)) continue;
+      try { const s = fs.lstatSync(path.join(dir, n)); if (s.isFile() && s.mtimeMs >= at && Date.now() - s.mtimeMs <= PRE_MAX_MS && !(act - s.mtimeMs > IDLE_MS)) return true; } catch { /* sparito */ }
+    }
+  } catch { /* nessuno strumento in corso */ }
+  return false;
+}
 async function sessionWorking(wt, taskId) {
   const st = M.readStatus(wt);
   const marks = await agentMarks(wt, taskId);
   if (!marks.length) return false;
   // un turno appena avviato da Maat Studio (avvio, o ripresa con un messaggio: segno con turn): finché lo stato non
   // viene riscritto dopo, è ancora quello di prima («tocca a te»), ma l'agente sta per lavorare
-  const statusAt = st ? Date.parse(st.updated) || 0 : 0;
+  // MAAT-10 (0.19.4): uno stato senza «updated» (scritto a mano o da versioni di prima) vale per l'ora del file, non per
+  // «mai»: prima un segno di turno qualunque, anche di prima dello stato, risultava «al lavoro»
+  const statusAt = st ? Date.parse(st.updated) || Number(st.mtime) || 0 : 0;
   if (marks.some(j => j.turn && j.at > statusAt && Date.now() - j.at <= IDLE_MS)) return true;
+  // revisione D (0.19.4): un messaggio scritto nel terminale dopo l'ultimo stato (l'aggancio del messaggio scrive
+  // prompt.json) rimette l'agente al lavoro anche se lo stato dice ancora «fatta»: nessuno lo riscrive fino a fine turno
+  // ciclo 3: nessun limite fisso di 90 s (un turno lungo senza segni per un minuto e mezzo veniva unito a metà). Dopo il
+  // messaggio l'agente è al lavoro finché lo stato non viene riscritto, oppure finché non passano 6 minuti dall'ultimo
+  // segno di vita: il messaggio, l'attività, uno strumento avviato e non ancora finito (pre/<id>.json, al più un'ora,
+  // come nel modello). Una risposta breve tiene la task ferma fino a 6 minuti: è il lato prudente
+  let pm = 0; try { pm = fs.statSync(path.join(wt, '.maat', 'studio', 'prompt.json')).mtimeMs; } catch { /* nessun messaggio */ }
+  if (pm > statusAt) {
+    let act = 0; try { act = Number(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', 'activity.json'), 'utf8')).at) || 0; } catch { /* nessuna attività */ }
+    if (Date.now() - Math.max(pm, act) <= IDLE_MS) return true;
+    if (preAfter(wt, pm)) return true;
+  }
+  // ciclo 4: uno strumento avviato dopo l'ultimo stato e non ancora finito (l'agente ha scritto «fatta» e continua nello
+  // stesso turno): al lavoro. Lo strumento che scrive lo stato comincia prima di scriverlo, quindi non conta
+  if (statusAt && preAfter(wt, statusAt + 1000)) return true;
+  // ciclo 5: uno strumento finito più di 10 s dopo l'ultimo stato (l'agente ha scritto «fatta» e continua a leggere o a
+  // cercare: Read, Grep e simili non lasciano un segno pre/): al lavoro fino a 6 minuti dall'ultimo. Lo strumento che
+  // scrive lo stato finisce subito dopo averlo scritto, quindi non conta
+  if (st && st.state !== 'running' && statusAt) {
+    let act = 0; try { act = Number(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', 'activity.json'), 'utf8')).at) || 0; } catch { /* nessuna attività */ }
+    if (act > statusAt + 10000 && Date.now() - act <= IDLE_MS) return true;
+  }
   if (!st || st.state !== 'running') return false;
   const times = [statusAt];
   try { times.push(Number(JSON.parse(fs.readFileSync(path.join(wt, '.maat', 'studio', 'activity.json'), 'utf8')).at) || 0); } catch { /* nessuna attività */ }

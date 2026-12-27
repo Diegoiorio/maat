@@ -155,7 +155,7 @@ test('estensione: le scelte di fine operazione sono morbide, il modello dice qua
   assert.match(src, /launchClaude\(t, \{ resume: true, focus: true \}\)/);
   assert.match(src, /launchDraft\(p, d, \{ resume: true, focus: true \}\)/);
   // anche dopo la scelta della sessione di Codex (riprendi o nuova)
-  assert.match(src, /resume: s => launchClaude\(t, \{ resume: true, say, settle, focus \}\), fresh: \(\) => \{ if \(settle\) settle\(null\); return launchClaude\(t, \{ focus \}\); \}/);
+  assert.match(src, /resume: s => launchClaude\(t, \{ resume: true, say, settle, focus, cpAuto, noCp \}\), fresh: \(\) => \{ if \(settle\) settle\(null\); return launchClaude\(t, \{ focus \}\); \}/);
   assert.match(src, /return launchDraft\(p, d, \{ focus: later\.focus \}\); \}/);
   // un messaggio consegnato al terminale già aperto (risposte, «Invia»), secondi dopo il clic: il terminale si vede ma
   // la tastiera resta nel pannello
@@ -379,7 +379,8 @@ test('pallino «Unione» dopo «Fatta»: dice in quale ramo e dopo quale task si
   assert.deepStrictEqual(JSON.parse(P.run('JSON.stringify(mergeTarget(__p, __a))')), { base: 'develop', after: [] });
   assert.deepStrictEqual(JSON.parse(P.run('JSON.stringify(mergeTarget(__p, __b))')), { base: 'develop', after: ['Prima'] });
   const na = P.run('mergeNode(__p, __a, 5)'), nb = P.run('mergeNode(__p, __b, 5)');
-  assert.match(na, /node merge ready/); assert.match(na, /in «develop»/);
+  // senza test né altro da aspettare, con l'unione automatica accesa: «si unirà da sola», non il verde di unita
+  assert.match(na, /node merge wait/); assert.match(na, /in «develop»/);
   assert.match(nb, /node merge block/); assert.match(nb, /dopo «Prima»/);
   a.st = 'merged';
   assert.deepStrictEqual(JSON.parse(P.run('JSON.stringify(mergeTarget(__p, __b))')).after, [], 'unita la prima, la seconda non aspetta più');
@@ -427,7 +428,7 @@ test('Flusso a grafo: test finali, salto, giro di correzione, unione, DEV e prod
   h = track(); assert.match(h, /arc loop on/); assert.match(h, /↺ ×1/); assert.match(h, /node stop clk" data-act="runTests" data-id="t"/); assert.match(h, /2 falliti/);
   // verdi: linea verde fino a Test, Unione pronta
   Object.assign(t, { lastTest: { ok: true, passed: 7, failed: 0, at: 2 } });
-  h = track(); assert.match(h, /node done clk" data-act="runTests"/); assert.match(h, /verdi · 7/); assert.match(h, /node merge ready/);
+  h = track(); assert.match(h, /node done clk" data-act="runTests"/); assert.match(h, /verdi · 7/); assert.match(h, /node merge wait/);
   assert.match(h, /class="fill" style="left:5\.56%;width:55\.56%"/, 'verde da Piano fino a Test');
   // saltati: arco «senza test» acceso, «Salta i test» sparisce dai pulsanti
   Object.assign(t, { testSkip: true, lastTest: null, testState: 'none' });

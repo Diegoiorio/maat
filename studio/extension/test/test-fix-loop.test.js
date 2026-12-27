@@ -81,8 +81,9 @@ test('scheda: ↻ con il numero di giri; verdi, in corso e fermato si distinguon
 });
 
 // L'utente: «non deve essere rosso… vederlo rosso e bloccato lì finché non intervengo». Il nodo Test del flusso: mentre
-// Claude corregge è «in corso»; fermato perché il codice non cambia è grigio «non per la task» e la linea prosegue;
-// troppi giri è ambra «guarda tu». Il rosso resta solo per i test rossi senza giro di correzione.
+// Claude corregge è «in corso»; «non per la task» (grigio, la linea prosegue) solo dal confronto con il ramo di unione;
+// fermato perché il codice non cambia, o dopo troppi giri, è ambra «guarda tu». Il rosso resta solo per i test rossi
+// senza giro di correzione.
 test('nodo Test: mai rosso durante il giro di correzione né per un guasto che non è della task', () => {
   const P = panel();
   const p = { repo: '/r', testCommand: 'npm test', testSuites: [], running: [] };

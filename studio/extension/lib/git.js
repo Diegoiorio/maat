@@ -183,12 +183,16 @@ async function tempCommit(repo, tree, parents) {
 // resto ed esce con 1: si accetta solo se gli errori sono quelli di file non indicizzabili. Restituisce le cartelle
 // rimaste fuori (per dirlo), [] se nessuna.
 const UNINDEXABLE = /^error: (?:'(.+)' does not have a commit checked out|unable to index file '(.+)')$/;
+// righe che git per Windows aggiunge per lo stesso file non leggibile (un «nul», nome riservato di Windows, creato da
+// una redirezione «> nul» in bash): accompagnano «unable to index file», non sono un errore a sé
+// (solo per i nomi riservati: per un file vero, letto mentre cambia, le stesse righe sono un errore e fermano tutto)
+const UNINDEXABLE_COMPANION = /^error: (?:short read while indexing (?:.*\/)?(?:nul|con|prn|aux|com\d|lpt\d)(?:\.[^/]*)?|(?:.*\/)?(?:nul|con|prn|aux|com\d|lpt\d)(?:\.[^/]*)?: failed to insert into database)$/i;
 async function addAll(wt, pathspec = [], env) {
   const r = await git(wt, ['add', '-A', '--ignore-errors', ...(pathspec.length ? ['--', ...pathspec] : [])], { env, allowFail: true });
   if (r.code === 0) return [];
   const lines = String(r.stderr || '').split('\n').map(s => s.trim()).filter(s => s && !/^warning:/i.test(s) && !/^hint:/i.test(s));
   const skipped = new Set();
-  for (const l of lines) { const m = UNINDEXABLE.exec(l); if (!m) { const e = new Error(`git add: ${String(r.stderr || '').trim()}`); e.code = r.code; throw e; } skipped.add((m[1] || m[2]).replace(/\/$/, '')); }
+  for (const l of lines) { if (UNINDEXABLE_COMPANION.test(l)) continue; const m = UNINDEXABLE.exec(l); if (!m) { const e = new Error(`git add: ${String(r.stderr || '').trim()}`); e.code = r.code; throw e; } skipped.add((m[1] || m[2]).replace(/\/$/, '')); }
   if (r.code !== 1) { const e = new Error(`git add: ${String(r.stderr || '').trim()}`); e.code = r.code; throw e; }
   return [...skipped];
 }
@@ -209,6 +213,15 @@ async function contentTree(wt) {
     await git(wt, ['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--', '.maat'], { env });
     return await out(wt, ['write-tree'], { env });
   } finally { try { fs.unlinkSync(tmp); } catch { /* già tolto */ } }
+}
+
+// Il contenuto di un commit con la stessa misura di contentTree: il suo albero senza .maat/ (lo stato che Maat scrive, che
+// un commit della task può aver preso). Serve a confrontare un commit unito con il codice provato (MAAT-02, MAAT-05).
+async function contentOf(repo, commit) {
+  const ls = (await git(repo, ['ls-tree', '-z', commit])).stdout.split('\0').filter(Boolean);
+  const keep = ls.filter(e => e.slice(e.indexOf('\t') + 1) !== '.maat');
+  if (keep.length === ls.length) return out(repo, ['rev-parse', `${commit}^{tree}`]);
+  return out(repo, ['mktree', '-z'], { input: keep.map(e => e + '\0').join('') });
 }
 
 // Cosa è cambiato fra due impronte: [{ status, file }] (A aggiunto, M modificato, D tolto…).
@@ -299,4 +312,26 @@ async function behindCount(worktree, base) {
   return r.code === 0 ? Number(r.stdout.trim()) || 0 : 0;
 }
 
-module.exports = { cleanRemoteUrl, remoteWebUrl, chosenBase, aheadOfBase, foreignCommits, git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, addAll, treeChanges, revParse, lineStats, commits, trackedFiles, syncState, behindCount };
+// Il file .git di un worktree creato da git per Windows dice «gitdir: C:/…/.git/worktrees/x»: il git di WSL, dove girano
+// spesso i test (anche quelli lanciati dall'agente), non trova quel percorso e ogni comando git nella cartella fallisce
+// («not a git repository»; uno script che chiede a git se un file è tracciato dà rosso senza colpa della task). Con un
+// percorso relativo («gitdir: ../repo/.git/worktrees/x») vale per tutti e due. Solo su Windows (o con always, per i
+// test), solo se la cartella di git esiste ed è sullo stesso disco; le altre informazioni di git non si toccano.
+function relativeGitFile(wt, { always = false } = {}) {
+  if (process.platform !== 'win32' && !always) return false;
+  const fs = require('fs');
+  try {
+    const f = path.join(wt, '.git');
+    if (!fs.lstatSync(f).isFile()) return false;
+    const m = /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(fs.readFileSync(f, 'utf8'));
+    if (!m || !(path.isAbsolute(m[1]) || /^[A-Za-z]:[\\/]/.test(m[1]))) return false;
+    const abs = path.resolve(m[1]), here = path.resolve(wt);
+    if (path.parse(abs).root.toLowerCase() !== path.parse(here).root.toLowerCase() || !fs.existsSync(abs)) return false;
+    // git per Windows crea il file nascosto: aprirlo «da zero» (w) dà EPERM, in modifica (r+) no. Prima si scrive, poi si
+    // taglia: il file non è mai vuoto (un git che lo legge in quell'istante, o un arresto, non trova un .git vuoto)
+    const fd = fs.openSync(f, 'r+');
+    try { const b = Buffer.from(`gitdir: ${path.relative(here, abs).split(path.sep).join('/')}\n`); fs.writeSync(fd, b, 0, b.length, 0); fs.ftruncateSync(fd, b.length); } finally { fs.closeSync(fd); }
+    return true;
+  } catch { return false; }
+}
+module.exports = { relativeGitFile, cleanRemoteUrl, remoteWebUrl, chosenBase, aheadOfBase, foreignCommits, git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, addAll, treeChanges, revParse, lineStats, commits, trackedFiles, syncState, behindCount, contentOf };

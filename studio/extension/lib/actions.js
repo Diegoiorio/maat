@@ -66,6 +66,7 @@ function writeQuestionsNote(wt) {
 async function addWorktree(repo, task, startPoint) {
   const wt = uniqueDir(repo, task.branch.replace(/^maat\//, ''));
   await G.git(repo, ['worktree', 'add', '-b', task.branch, wt, startPoint]);
+  G.relativeGitFile(wt); // leggibile anche dal git di WSL
   // I registri già presenti al checkout sono di altre task (entrati in git con le loro unioni).
   task.preRecords = M.recordNames(wt);
   writeStatus(wt, initialStatus(task.mode, task.depth));
@@ -339,7 +340,11 @@ async function mergeIdentity(repo, commit) {
   const m = new RegExp(`^${TASK_TRAILER}: (\\S+)\\s*$`, 'm').exec(msg);
   return { subject: msg.split('\n')[0].trim(), taskId: m ? m[1] : null };
 }
-async function mergeTaskNow(repoIn, id, { into = null } = {}) {
+// expectTree, expectBase (facoltativi, MAAT-02/05): l'unione automatica unisce solo il codice che ha provato. Dopo il
+// commit delle modifiche della task, il contenuto della sua cima (senza .maat/) deve essere expectTree e il ramo di
+// destinazione essere ancora a expectBase; altrimenti non si unisce niente (UserError con stale, e moving se è cambiata la
+// task). Si unisce la cima letta e controllata (il suo sha), non il nome del ramo, che potrebbe spostarsi nel frattempo.
+async function mergeTaskNow(repoIn, id, { into = null, expectTree = null, expectBase = null } = {}) {
   const c = await mergeCheck(repoIn, id, { into });
   if (c.problems.length) throw new UserError(c.problems.join(' '));
   const { task: t, repo: mainRepo, base } = c;
@@ -347,18 +352,19 @@ async function mergeTaskNow(repoIn, id, { into = null } = {}) {
   // ancora dov'era (update-ref con il valore atteso). La cartella principale non si tocca.
   let repo = mainRepo, tmp = null;
   if (c.where === 'aside') {
-    tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'maat-unione-'));
+    // il pid nel nome: rimasta per un crash a metà, la toglie combine.cleanStale all'avvio successivo
+    tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), `maat-unione-${process.pid}-`));
     fs.rmdirSync(tmp); // git worktree add vuole creare la cartella lui
     await G.git(mainRepo, ['worktree', 'add', '--detach', '-q', tmp, `refs/heads/${base}`]);
     repo = tmp;
   }
   try {
-    return await mergeIn(c, repo, mainRepo, base, t, id, tmp);
+    return await mergeIn(c, repo, mainRepo, base, t, id, tmp, { expectTree, expectBase });
   } finally {
     if (tmp) { await G.git(mainRepo, ['worktree', 'remove', '--force', tmp], { allowFail: true }); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* resta in .git, non disturba */ } await G.git(mainRepo, ['worktree', 'prune'], { allowFail: true }); }
   }
 }
-async function mergeIn(c, repo, mainRepo, base, t, id, tmp) {
+async function mergeIn(c, repo, mainRepo, base, t, id, tmp, { expectTree = null, expectBase = null } = {}) {
   const refs = t.issue ? ['-m', `Refs #${t.issue.number}`] : []; // collega l'Issue di GitHub senza chiuderla
   // il motivo detto da git o dall'aggancio (stderr prima), senza le righe di servizio di git
   const lastLine = r => {
@@ -376,10 +382,13 @@ async function mergeIn(c, repo, mainRepo, base, t, id, tmp) {
   // non porta niente (già contenuta), git non crea commit e non si registra niente da annullare.
   const before = await G.revParse(repo, 'HEAD');
   const tip = await G.revParse(repo, t.branch);
+  const stale = (msg, why) => { const e = new UserError(msg); e.stale = true; e[why] = true; return e; };
+  if (expectBase && before !== expectBase) throw stale(L('Il ramo «{0}» si è spostato dopo la prova di «{1}»: non unisco un codice che non ho provato.', base, t.title), 'baseMoved');
+  if (expectTree && (await G.contentOf(repo, tip).catch(() => null)) !== expectTree) throw stale(L('Il codice di «{0}» è cambiato dopo la prova: non unisco un codice che non ho provato.', t.title), 'moving');
   // Un'unione rifiutata (aggancio commit-msg del repository, conflitto non previsto) lascerebbe il ramo principale a metà
   // unione, con MERGE_HEAD e i file della task nell'indice: ogni operazione dopo verrebbe rifiutata. Se HEAD non si è
   // mosso, si torna a com'era con «merge --abort» (solo l'unione appena iniziata da qui) e lo si dice.
-  const mr = await G.git(repo, ['merge', '--no-ff', '-m', `Maat: ${t.title}`, ...refs, '-m', `${TASK_TRAILER}: ${id}`, t.branch], { allowFail: true });
+  const mr = await G.git(repo, ['merge', '--no-ff', '-m', `Maat: ${t.title}`, ...refs, '-m', `${TASK_TRAILER}: ${id}`, tip], { allowFail: true });
   if (mr.code !== 0) {
     const now = await G.revParse(repo, 'HEAD').catch(() => null);
     const mh = await G.git(repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { allowFail: true });
@@ -420,7 +429,7 @@ async function mergeIn(c, repo, mainRepo, base, t, id, tmp) {
   r.mergeBase = mb; r.mergedTip = tip; r.emptyMerge = !own;
   await saveAfterGit(repo, reg, L('Unione di «{0}»', t.title), commit);
   await S.logEvent(repo, { type: 'merged', task: id, title: t.title, ...LE('Unita in {0}', base) });
-  return { base, commit };
+  return { base, commit, before };
 }
 
 // Dopo un'operazione git riuscita il registro va salvato: se un'altra finestra lo tiene bloccato si riprova (di solito
@@ -585,6 +594,7 @@ async function restoreTask(repoIn, id) {
     if (!(await branchExists(repo, t.branch))) throw new UserError(L('Il ramo {0} non c\'è più: la cartella non si può ricreare. Togli la task dalla lista.', t.branch));
     await G.git(repo, ['worktree', 'prune'], { allowFail: true });
     await G.git(repo, ['worktree', 'add', t.worktree, t.branch]);
+    G.relativeGitFile(t.worktree);
     await S.logEvent(repo, { type: 'restored', task: id, title: t.title, ...LE('Cartella ricreata dal ramo {0}', t.branch) });
     return { worktree: t.worktree, branch: t.branch };
   } finally { c.release(); }

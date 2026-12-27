@@ -241,8 +241,20 @@ function stopTree(child) {
 function runCommand(dir, command, { timeoutMs = 20 * 60 * 1000, onData, env: extra = {} } = {}) {
   return new Promise(resolve => {
     const started = Date.now();
-    let tail = '';
-    const keep = s => { tail = (tail + s).slice(-12000); if (onData) { try { onData(s); } catch { /* chi ascolta non ferma i test */ } } };
+    let tail = '', size = 0; // size: quanto è uscito in tutto; oltre la coda tenuta l'uscita è tagliata (truncated)
+    // i riepiloghi si contano su tutta l'uscita, riga per riga, non sulla coda: in un monorepo con molti log quelli dei
+    // primi pacchetti escono dalla coda, e le somme parziali sembrerebbero uguali con e senza un fallito nuovo
+    // D10: anche i nomi dei test rossi si raccolgono su tutta l'uscita (la coda può averne persi); namesFull dice che
+    // l'elenco è completo (nessuna riga saltata, nessun limite superato)
+    const acc = { passed: null, failed: null }; let pend = '';
+    const FXN = require('./fix'); const names = new Set(); let namesFull = true;
+    // MAAT-01: anche le firme dei fallimenti (tipo e messaggio dell'errore, atteso e ricevuto) su tutta l'uscita, con la
+    // cartella di lavoro normalizzata: la stessa uscita in un'altra cartella ha la stessa firma
+    const sig = FXN.sigParser({ dir });
+    // una riga lunghissima non è un nome di test: non si esamina (D11), ma se comincia come un nome l'elenco non è completo
+    const line = l => { addSummary(acc, l); sig.line(l); if (l.length > 1000) { if (/^\s*(?:not ok|FAIL|FAILED|ERROR|---|●|✖|×|✗|✕)/.test(l)) namesFull = false; return; } if (names.size < 5000) { for (const n of FXN.failedTestNames(l, Infinity)) names.add(n); } else namesFull = false; };
+    const lines = s => { pend += s; const parts = pend.split(/\r?\n/); pend = parts.pop(); if (pend.length > 4096) { pend = ''; namesFull = false; sig.lost(); } for (const l of parts) line(l); };
+    const keep = s => { size += s.length; tail = (tail + s).slice(-12000); lines(s); if (onData) { try { onData(s); } catch { /* chi ascolta non ferma i test */ } } };
     let child;
     try { child = spawn(command, { cwd: dir, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], // niente tastiera: un comando che chiede qualcosa riceve «fine input» invece di aspettare 20 minuti
        detached: process.platform !== 'win32', env: { ...process.env, CI: '1', FORCE_COLOR: '0', ...extra } }); }
@@ -252,19 +264,73 @@ function runCommand(dir, command, { timeoutMs = 20 * 60 * 1000, onData, env: ext
     child.stdout.on('data', b => keep(b.toString()));
     child.stderr.on('data', b => keep(b.toString()));
     child.on('error', e => keep(`\n${e.message}\n`));
-    child.on('close', code => { clearTimeout(timer); resolve({ code, ok: code === 0 && !timedOut, ms: Date.now() - started, tail: tail.replace(/\x1b\[[0-9;]*m/g, ''), command, at: Date.now(), ...(timedOut ? { timedOut: true } : {}) }); });
+    child.on('close', code => { clearTimeout(timer); line(pend); const sg = sig.done(); const nl = [...names]; resolve({ code, ok: code === 0 && !timedOut, ...withErrors(acc), names: nl, namesFull, sigs: code === 0 ? {} : FXN.resolveSigs(nl, sg), sigsFull: sg.full, ms: Date.now() - started, tail: tail.replace(/\x1b\[[0-9;]*m/g, ''), command, at: Date.now(), ...(timedOut ? { timedOut: true } : {}), ...(size > 12000 ? { truncated: true } : {}) }); });
   });
 }
 
-// Riassunto dell'uscita: numeri di test passati e falliti, se si riconoscono.
-function summarizeTests(tail) {
-  const t = String(tail || '');
-  const pick = re => { const m = [...t.matchAll(re)].pop(); return m ? Number(m[1]) : null; };
-  // numero e parola sulla stessa riga ([ \t]): nel TAP di node «1..2» e «ok 5» della riga dopo non sono «2 passati»
-  const passed = pick(/(\d+)[ \t]+(?:passed|passing|pass(?:ati)?|ok)\b/gi) ?? pick(/\bpass\s+(\d+)/gi) ?? pick(/Tests:\s+(?:\d+\s+failed,\s+)?(\d+)\s+passed/gi);
-  const failed = pick(/(\d+)[ \t]+(?:failed|failing|fail(?:iti)?)\b/gi) ?? pick(/\bfail\s+(\d+)/gi);
-  return { passed, failed };
+// Riassunto dell'uscita: numeri di test passati e falliti, se si riconoscono. Conta solo le righe che hanno la forma di
+// un riepilogo del runner, per intero: jest e vitest («Tests: 3 failed, 10 passed, 13 total», «Tests  1 failed | 3
+// passed (4)»), pytest («==== 12 passed, 1 failed in 3.2s ====», anche senza «=»), mocha («40 passing (2s)»), node
+// --test («# pass 14», «ℹ pass 14»), cargo («test result: ok. 3 passed; 0 failed; …»), anche dietro il prefisso del
+// pacchetto (pnpm -r, turbo: «packages/a: », «@r/a:test: »). Un log o un messaggio dei test («GET /x 200 OK», «login
+// attempt 1 failed») non è un riepilogo e non conta. Con più riepiloghi (monorepo, cargo con più crate) i numeri si
+// sommano: le somme non dipendono dall'ordine in cui i pacchetti finiscono, e un pacchetto che non arriva al riepilogo
+// abbassa i passati invece di sparire. Le righe per file, istantanee e pacchetti di jest e vitest non sono test.
+const SUM_WORD = '(?:passed|passing|pass|passati|failed|failing|fail|falliti|pending|skipped|todo|total|ignored|errors?|warnings?|deselected|xfailed|xpassed|rerun|flaky|measured|filtered out|tests completed)';
+const SUM_ITEM = `\\d+ ${SUM_WORD}`;
+// prefissi dei pacchetti: «packages/a: », «@r/a:test: », «packages/a test: » (pnpm -r), «[@s/a]: » (yarn workspaces)
+// (E15) solo forme di pacchetto: un percorso o uno scope («packages/a», «@r/a», anche con « test» di pnpm), «nome:compito»
+// di turbo, «[…]» di yarn; una parola qualunque («Sync: 2 failed», un log) non è un prefisso
+const SUM_PREFIX = '(?:(?:\\[[^\\]\\s]+\\]|[\\w.-]*[/@][\\w@./-]*(?::[\\w-]+)?(?: [\\w-]+)?|[\\w.-]+:[\\w-]+): ?)*';
+const SUM_LINE = [
+  // conteggi soli, con «Tests» davanti (jest, vitest) o niente (pytest -q, mocha, pnpm), durata facoltativa in coda
+  // (D10) niente spazi facoltativi uno accanto all'altro: ogni gruppo in coda comincia con almeno uno spazio e un testo
+  new RegExp(`^${SUM_PREFIX}(?:Tests:? |(?:ok|FAILED) \\| )?${SUM_ITEM}(?: ?[,|;] ?${SUM_ITEM})*(?: (?:\\([^()]*\\)|in [\\d.]+m?s))*$`, 'i'),
+  // pytest: la stessa riga tra «=»
+  new RegExp(`^${SUM_PREFIX}=+ ${SUM_ITEM}(?:,? ${SUM_ITEM})*(?: in [\\d.]+m?s(?: \\([^()]*\\))?)? =+$`, 'i'),
+  // node --test
+  new RegExp(`^${SUM_PREFIX}(?:#|ℹ) (?:pass|fail) \\d+$`, 'i'),
+  // cargo
+  new RegExp(`^${SUM_PREFIX}test result: \\w+\\. ${SUM_ITEM}(?:; ${SUM_ITEM})*(?:; finished in [\\d.]+m?s)?$`, 'i'),
+];
+const EXCLUDED = new RegExp(`^${SUM_PREFIX}(?:Test Suites:|Test Files\\b|Snapshots:)`, 'i');
+const UNNAMED = new RegExp(`^${SUM_PREFIX}(?:test result:|ok \\||FAILED \\||\\d+ tests completed)`, 'i');
+const LONE_FAILED = new RegExp(`^${SUM_PREFIX}\\d+ failed(?: \\([^()]*\\))?$`, 'i');
+function addSummary(acc, raw) {
+  // spazi compressi: le espressioni qui sotto lavorano su uno spazio solo tra le parole (tempo lineare)
+  const l = String(raw || '').replace(/\x1b\[[0-9;]*m/g, '').replace(/[ \t]+/g, ' ').trim();
+  // il riepilogo di pytest-sugar («Results (0.23s):», poi «4 passed», «1 failed» uno per riga) finisce alla prima riga vuota
+  if (!l) { acc.sugar = false; return; }
+  if (/(?:^|: ?)Results \(\d+(?:\.\d+)? ?m?s\):$/.test(l)) { acc.sugar = true; return; }
+  // (E14) anche dietro un prefisso di pacchetto: «@r/a:test: Test Suites: 1 failed» non conta
+  if (l.length > 300 || EXCLUDED.test(l)) return;
+  // D14: vitest, errori non gestiti («Errors  1 error»): la corsa fallisce senza un test rosso col suo nome
+  const ve = new RegExp(`^${SUM_PREFIX}Errors (\\d+) errors?(?: \\([^()]*\\))?$`, 'i').exec(l);
+  if (ve) { if (Number(ve[1])) acc.unnamed = (acc.unnamed || 0) + Number(ve[1]); return; }
+  if (!SUM_LINE.some(re => re.test(l))) return;
+  // D13: falliti di un runner di cui non si leggono i nomi (mocha «N failing», bun «N fail», cargo, deno, gradle, una riga
+  // «N failed» da sola come quella di playwright): l'elenco dei nomi non li copre mai, qualunque altro nome ci sia
+  // (D14) dopo qualunque prefisso di pacchetto, anche quello con lo spazio di pnpm -r («packages/e2e test: »)
+  const unnamedLine = UNNAMED.test(l) || (!acc.sugar && LONE_FAILED.test(l));
+  // pytest «1 error» (setup o teardown di una fixture, raccolta) è un test rosso come «1 failed» (D9)
+  for (const m of l.matchAll(/(\d+) (passed|passing|pass(?:ati)?|failed|failing|fail(?:iti)?|errors?)\b|\b(pass|fail) (\d+)$/gi)) {
+    const n = Number(m[1] || m[4]), w = (m[2] || m[3]).toLowerCase();
+    // gli errori di pytest a parte (E10): lo stesso test può fallire e avere anche il teardown in errore (due righe, un nome)
+    if (w.startsWith('pass')) acc.passed = (acc.passed || 0) + n; else if (w.startsWith('error')) acc.errors = (acc.errors || 0) + n; else {
+      acc.failed = (acc.failed || 0) + n;
+      if (n && (unnamedLine || w === 'failing' || (w === 'fail' && !m[3]))) acc.unnamed = (acc.unnamed || 0) + n;
+    }
+  }
 }
+function summarizeTests(tail) {
+  const acc = { passed: null, failed: null };
+  for (const l of String(tail || '').split(/\r?\n/)) addSummary(acc, l);
+  return withErrors(acc);
+}
+// I numeri di una corsa: quelli contati da runCommand su tutta l'uscita se ci sono, altrimenti dalla coda (esiti salvati
+// da versioni precedenti, o costruiti senza runCommand).
+const withErrors = a => ({ passed: a.passed, failed: a.failed, ...(a.errors != null ? { errors: a.errors } : {}), ...(a.unnamed ? { unnamed: a.unnamed } : {}) });
+const countsOf = r => r && 'passed' in r && 'failed' in r ? withErrors(r) : summarizeTests((r || {}).tail);
 
 // Vale ancora l'esito dei test? Sì solo se la cartella della task ha esattamente il contenuto che è stato provato
 // (impronta di prima, o quella di dopo se i test hanno solo aggiunto file). Le corse senza impronta non valgono più.
@@ -584,7 +650,7 @@ module.exports = {
   isTestArtifact, deployRecord, DEPLOY_V,
   withFileLock, updateJson, pidAlive,
   compareRel, compareFile, compareHooksDir, comparePrompt, readCompare,
-  home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, testState, combinedKey, suiteKey, suitesKey, configOk, testRuns, saveTestRun,
+  home, logEvent, readEvents, loadSettings, saveSettings, detectTestCommand, testCandidates, runCommand, summarizeTests, countsOf, testState, combinedKey, suiteKey, suitesKey, configOk, testRuns, saveTestRun,
   SUITE_KINDS, DEFAULT_SUITE, testSuites, requiredSuites, suitesState, suiteFromCandidate,
   suiteCandidates: root => testCandidates(root, 3, 600, true).map(suiteFromCandidate),
   listDrafts, getDraft, saveDraft, deleteDraft, draftWorkDir, draftState, questionsOf, answersMarkdown, writeAnswers, answersDelivered, clearAnswers, markAnswered, writeJson, readJson, newId,

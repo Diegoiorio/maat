@@ -183,7 +183,7 @@ test('test rossi: correzione automatica a giri finché tornano verdi; stop se il
   assert.ok(f.posted.some(m => m.type === 'toast' && /giro 1 di 5/.test(m.text)), 'il giro si dice');
   assert.strictEqual(count(f, /^Test rossi per «Ciclo»/), 0, 'nessuna X rossa da guardare: corregge da solo');
   await E.refresh();
-  assert.deepStrictEqual(last(f).projects[0].tasks.find(x => x.id === A.id).testFix, { n: 1, ok: false, stopped: null, names: ['applica lo sconto 0'] }, 'sulla scheda');
+  { const { at, ...tf } = last(f).projects[0].tasks.find(x => x.id === A.id).testFix; assert.ok(at > 0, 'il giro dice quando è partito'); assert.deepStrictEqual(tf, { n: 1, ok: false, stopped: null, names: ['applica lo sconto 0'] }, 'sulla scheda'); }
   // Claude cambia il codice ma è ancora rosso: giro 2
   fs.writeFileSync(path.join(A.worktree, 't.js'), RED(1));
   await done();
@@ -195,7 +195,7 @@ test('test rossi: correzione automatica a giri finché tornano verdi; stop se il
   await wait(() => f.posted.some(m => m.type === 'toast' && /Test verdi dopo 2 giri di correzione/.test(m.text)), 'verdi dopo 2 giri');
   assert.deepStrictEqual([state().n, state().ok], [2, true]);
   await E.refresh();
-  assert.deepStrictEqual(last(f).projects[0].tasks.find(x => x.id === A.id).testFix, { n: 2, ok: true, stopped: null, names: [] });
+  { const { at, ...tf } = last(f).projects[0].tasks.find(x => x.id === A.id).testFix; assert.ok(at > 0); assert.deepStrictEqual(tf, { n: 2, ok: true, stopped: null, names: [] }); }
   // di nuovo rosso: si riparte dal giro 1; Claude non cambia nulla → si ferma e lo dice
   fs.writeFileSync(path.join(A.worktree, 't.js'), RED(2));
   await done();

@@ -130,7 +130,7 @@ test('Guida: argomenti completi, ogni vista e ogni scheda della task ha il suo Â
   const chrome = fs.readFileSync(path.join(ROOT, 'media', 'panel', 'chrome.js'), 'utf8');
   assert.strictEqual((chrome.match(/helpBtn\(VIEW_HELP\[view\][^)]*'hq-view'\)/g) || []).length, 2, 'le due intestazioni');
   assert.strictEqual((chrome.match(/\$\{guideBtn\(\)\}/g) || []).length, 2);
-  assert.match(fs.readFileSync(path.join(ROOT, 'media', 'panel', 'task.js'), 'utf8'), /helpBtn\(DTAB_HELP\[dtab\]/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'media', 'panel', 'task.js'), 'utf8'), /helpBtn\(DTAB_HELP\[(?:dtab|tab)\]/);
 });
 
 test('Guida: legenda di stati, fasi, simboli e badge; comando e apertura da fuori', () => {

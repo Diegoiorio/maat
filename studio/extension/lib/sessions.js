@@ -61,6 +61,9 @@ function emptyState(file) {
     context: 0, model: null, started: null, lastAt: null, tools: 0, turns: 0,
     edited: new Set(), feed: [], todos: null, lastSay: null, errors: 0, waitingUser: false,
     bgPending: new Map(), bg: new Map(), // comandi e agenti lanciati in background: in partenza (id dello strumento) e in corso (id del compito)
+    stopping: new Map(), // stop chiesti e senza esito: id dello strumento → id del compito da fermare
+    early: new Map(), // esiti letti prima della loro chiamata (righe fuori ordine): id dello strumento → esito
+    gone: new Set(), // compiti provati finiti (avviso di fine, stop riuscito): un esito d'avvio letto dopo non li rimette in corso
     open: new Map(), // strumenti partiti e senza esito (più agenti in parallelo: ognuno finché non arriva il suo)
     modelTurn: false, // l'ultima riga è un esito o un messaggio: tocca al modello (ragiona, scrive una risposta lunga)
   };
@@ -121,17 +124,45 @@ const SYS_MSG = /<(task|bash|agent)-notification>|<agent-message\b|^Another Clau
 // Un avviso di fine (compito in background, resoconto di un agente): il compito non è più in corso (per id del compito
 // o dello strumento che l'ha lanciato) e una riga leggibile nel diario. Lo stesso avviso può arrivare due volte (come
 // allegato e come messaggio): la riga una volta sola.
+// Fine solo con una prova (bgEnded): lo stato dichiarato in <status>, oppure, negli avvisi senza stato, un testo che dice
+// che è finito. Uno stato intermedio o sconosciuto lascia il compito in corso. Il resoconto di un agente
+// (<agent-message from="…">) è la sua consegna: chiude l'agente che l'ha mandato.
+const BG_END = /^(completed?|failed|failure|killed|stopped|errored|error|cancell?ed|aborted|terminated|exited|done|finished|succeeded|success|timed?[_ -]?out)$/;
+// Difensivo: non è verificato che Claude Code scriva questi stati in un avviso; se ne scrive uno, il compito non è finito.
+const BG_MID = /^(running|started|starting|pending|queued|in[_ -]?progress|progress|active|waiting)$/;
+const BG_END_TXT = /\b(completed|finished|failed|killed|stopped|terminated|cancell?ed|exited|exit code)\b/i;
+function bgEnded(txt) {
+  if (/<agent-message\b/.test(txt) && !/<(task|bash|agent)-notification>/.test(txt)) return { end: true, status: 'delivered' };
+  const s = (txt.match(/<status>\s*([^<]*?)\s*<\/status>/i) || [])[1];
+  if (s !== undefined) { const v = s.toLowerCase(); return { end: BG_END.test(v), status: BG_END.test(v) ? 'end' : BG_MID.test(v) ? 'mid' : `?${v.slice(0, 30)}` }; }
+  const sum = (txt.match(/<summary>([\s\S]*?)<\/summary>/) || [])[1] || '';
+  // un evento di un monitor (Claude Code 2.1.358: <summary>Monitor event: "…"</summary> con <event>, senza stato) è un
+  // passaggio intermedio del compito, anche se il suo testo dice «failed» o «exit code»
+  if (/<event>/.test(txt) || /^\s*Monitor event:/.test(sum)) return { end: false, status: 'event' };
+  return BG_END_TXT.test(sum) ? { end: true, status: 'end' } : { end: false, status: '?' };
+}
+// un compito provato finito: tolto, e ricordato (un esito d'avvio letto dopo, fuori ordine, non lo rimette in corso)
+function bgGone(st, id) {
+  st.bg.delete(id); st.bgPending.delete(id);
+  const g = st.gone || (st.gone = new Set());
+  g.add(id); if (g.size > 200) g.delete(g.values().next().value);
+}
 function bgDone(st, at, txt) {
   const ids = [];
   for (const m of txt.matchAll(/<(?:task-id|shell-id|bash-id|tool-use-id)>\s*([^<\s]+)\s*</g)) ids.push(m[1]);
   for (const m of txt.matchAll(/from="([^"]+)"/g)) ids.push(m[1]);
-  for (const id of ids) { st.bg.delete(id); st.bgPending.delete(id); }
-  const key = ids[0] ? `id:${ids[0]}` : `txt:${txt.slice(0, 200)}`;
+  const ev = bgEnded(txt);
+  if (ev.end) for (const id of ids) bgGone(st, id);
+  // la riga del diario una volta per compito e per stato: «in corso» e poi «finito» sono due righe, lo stesso avviso
+  // arrivato due volte (allegato e messaggio) una. Senza una fine, eventi diversi dello stesso compito (un monitor) sono
+  // righe diverse: conta anche il riassunto
+  const sum0 = ev.end ? '' : `:${((txt.match(/<summary>([\s\S]*?)<\/summary>/) || [])[1] || '').slice(0, 160)}`;
+  const key = ids[0] ? `id:${ids[0]}:${ev.status}${sum0}` : `txt:${txt.slice(0, 200)}`;
   if (!st.bgSeen) st.bgSeen = new Set();
   if (st.bgSeen.has(key)) return;
   st.bgSeen.add(key); if (st.bgSeen.size > 200) st.bgSeen.delete(st.bgSeen.values().next().value);
   const sum = (txt.match(/<summary>([\s\S]*?)<\/summary>/) || [])[1];
-  push(st, { at, kind: 'note', verb: L('Avviso'), text: clip(sum || (/agent-message|Another Claude session/.test(txt) ? L('Un agente ha consegnato il suo resoconto') : L('Un compito in background è finito')), 200) });
+  push(st, { at, kind: 'note', verb: L('Avviso'), text: clip(sum || (/agent-message|Another Claude session/.test(txt) ? L('Un agente ha consegnato il suo resoconto') : ev.end ? L('Un compito in background è finito') : L('Avviso da un compito in background (non dice che è finito)')), 200) });
 }
 // il testo di un contenuto di messaggio: una stringa o i blocchi di testo
 function textOf(c) { return typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text || '').join(' ') : ''; }
@@ -141,6 +172,39 @@ function newFormat(v) {
   if (!m) return false;
   const [a, b, c] = m.slice(1).map(Number);
   return a > 2 || (a === 2 && (b > 1 || (b === 1 && c >= 358)));
+}
+
+function resultText(c) { return typeof c.content === 'string' ? c.content : Array.isArray(c.content) ? c.content.map(x => (x && x.text) || '').join(' ') : ''; }
+const STOP_GONE = /\b(is not running|not running|no longer running|already (completed|finished|stopped|killed|exited|terminated)|no (?:background )?(?:shell|task|process|job) (?:found|with (?:id|ID))|(?:shell|task|process) (?:not found|does not exist)|no such (?:shell|task|process))\b/i;
+// L'esito di uno strumento che riguarda i compiti in background; true se era di uno stop o di un avvio in background.
+// - stop: riuscito → il compito è finito; fallito → resta in corso, salvo che l'errore dica che il compito non gira più
+//   (già finito). Un esito ripetuto o tardivo non cambia niente: il legame si usa una volta, e un compito già tolto
+//   (dall'avviso di fine) non torna.
+// - avvio: l'esito immediato porta l'id del compito, che l'avviso di fine nominerà; un compito già provato finito
+//   (avviso letto prima, fuori ordine) non torna in corso.
+function settle(st, c) {
+  let hit = false;
+  const stopK = st.stopping && st.stopping.get(c.tool_use_id);
+  if (stopK) {
+    hit = true;
+    st.stopping.delete(c.tool_use_id);
+    if (!c.is_error || STOP_GONE.test(resultText(c))) bgGone(st, stopK);
+  }
+  const b = st.bgPending.get(c.tool_use_id);
+  if (b) {
+    hit = true;
+    st.bgPending.delete(c.tool_use_id);
+    const out = resultText(c);
+    const id = (out.match(/\bID:\s*([\w-]+)/) || out.match(/agentId:\s*([\w-]+)/) || [])[1];
+    // il file dove Claude Code scrive l'uscita del comando: se cresce, il comando è vivo (model.js). Dopo il percorso
+    // può seguire, sulla stessa riga, «. You will be notified…»: ci si ferma al primo punto seguito da spazio
+    const file = (out.match(/Output is being written to:\s*(.+?)(?:\.\s|\.?[ \t]*$)/m) || [])[1];
+    if (file && path.isAbsolute(file)) b.out = file;
+    const gone = st.gone && (st.gone.has(id || '') || st.gone.has(c.tool_use_id));
+    if (!c.is_error && !gone) st.bg.set(id || c.tool_use_id, b);
+    if (st.bg.size > 20) st.bg.delete(st.bg.keys().next().value);
+  }
+  return hit;
 }
 
 function absorb(st, cwd, j) {
@@ -185,7 +249,13 @@ function absorb(st, cwd, j) {
   // pannello diceva «aspetta N comandi in background» anche a turno finito, con Claude che aspettava te.
   if (j.type === 'attachment') {
     const a = j.attachment || {}, txt = typeof a.prompt === 'string' ? a.prompt : '';
-    if (!j.isSidechain && a.type === 'queued_command' && /<task-notification>/.test(txt)) bgDone(st, at, txt);
+    // L'avviso consegnato a Claude lo fa ripartire (come l'avviso scritto come messaggio, più sotto): il turno di prima
+    // non dice più che aspetta te. Nel formato 2.1.35x la chiamata che segue si scrive solo dopo il permesso: senza
+    // questo, un permesso chiesto subito dopo restava nascosto dietro «aspetta un comando in background».
+    if (!j.isSidechain && a.type === 'queued_command' && /<task-notification>/.test(txt)) {
+      bgDone(st, at, txt);
+      st.waitingUser = false; st.modelTurn = true; st.halt = null;
+    }
     return;
   }
   if (j.type === 'assistant' && j.message) {
@@ -219,10 +289,17 @@ function absorb(st, cwd, j) {
         }
         if (it.kind === 'edit' && it.file) st.edited.add(it.file);
         push(st, { at, ...it });
-        if (c.id) { st.running = { id: c.id, at, kind: it.kind, verb: it.verb, text: it.text || '', ...askOf(c, it) }; st.open.set(c.id, st.running); if (st.open.size > 30) st.open.delete(st.open.keys().next().value); } // in corso finché non arriva il suo esito
+        // l'esito di questa chiamata già letto (righe fuori ordine): lo strumento è finito, non resta aperto
+        const early = c.id && st.early && st.early.get(c.id);
+        if (c.id && !early) { st.running = { id: c.id, at, kind: it.kind, verb: it.verb, text: it.text || '', ...askOf(c, it) }; st.open.set(c.id, st.running); if (st.open.size > 30) st.open.delete(st.open.keys().next().value); } // in corso finché non arriva il suo esito
         if (c.id && (c.input || {}).run_in_background) st.bgPending.set(c.id, { at, kind: it.kind, text: it.text || '' });
-        // un compito in background fermato da Claude (TaskStop, KillShell): non è più in corso
-        if (/^(TaskStop|KillShell|KillBash)$/.test(c.name || '')) { const k = (c.input || {}).task_id || (c.input || {}).shell_id || (c.input || {}).bash_id; if (k) st.bg.delete(String(k)); }
+        // Claude chiede di fermare un compito in background (TaskStop, KillShell, KillBash): la richiesta non prova niente,
+        // conta il suo esito (settle, legato per id dello strumento e del compito)
+        if (c.id && /^(TaskStop|KillShell|KillBash)$/.test(c.name || '')) {
+          const k = (c.input || {}).task_id || (c.input || {}).shell_id || (c.input || {}).bash_id;
+          if (k) { const s = st.stopping || (st.stopping = new Map()); s.set(c.id, String(k)); if (s.size > 30) s.delete(s.keys().next().value); }
+        }
+        if (early) { st.early.delete(c.id); settle(st, early); }
       } else if (c.type === 'text' && c.text && c.text.trim()) {
         st.lastSay = clip(c.text, 400);
         st.lastSayEnd = String(c.text || '').trim().slice(-200); // la fine: una domanda in fondo a un messaggio lungo
@@ -258,13 +335,12 @@ function absorb(st, cwd, j) {
       st.open.delete(c.tool_use_id);
       // finito uno strumento: in corso resta l'ultimo ancora aperto (un altro agente lanciato insieme)
       if (st.running && c.tool_use_id === st.running.id) st.running = st.open.size ? [...st.open.values()].pop() : null;
-      const b = st.bgPending.get(c.tool_use_id);
-      if (b) { // partito in background: l'esito immediato porta l'id del compito, che l'avviso di fine nominerà
-        st.bgPending.delete(c.tool_use_id);
-        const out = typeof c.content === 'string' ? c.content : Array.isArray(c.content) ? c.content.map(x => (x && x.text) || '').join(' ') : '';
-        const id = (out.match(/\bID:\s*([\w-]+)/) || out.match(/agentId:\s*([\w-]+)/) || [])[1];
-        if (!c.is_error) st.bg.set(id || c.tool_use_id, b);
-        if (st.bg.size > 20) st.bg.delete(st.bg.keys().next().value);
+      // l'esito di uno stop o di un avvio in background; letto prima della sua chiamata (fuori ordine), si tiene da parte
+      // e vale quando la chiamata arriva
+      if (!settle(st, c) && typeof c.tool_use_id === 'string') {
+        const e = st.early || (st.early = new Map());
+        e.set(c.tool_use_id, { tool_use_id: c.tool_use_id, is_error: !!c.is_error, content: resultText(c).slice(0, 4000) });
+        if (e.size > 40) e.delete(e.keys().next().value);
       }
     }
   }

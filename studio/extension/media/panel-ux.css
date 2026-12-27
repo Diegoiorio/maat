@@ -164,6 +164,20 @@
 .node.merge .c { border-style: dashed; }
 .node.merge.ready .c { border-style: solid; border-color: var(--green); color: var(--green); background: rgba(63,185,80,.10); }
 .node.merge.block .c { border-color: var(--violet); }
+/* pronta ma non unita: «si unirà da sola» (blu, tratteggio), «tocca a te» (ambra), «non ancora» (grigio); il ✓ verde è solo dell'unita */
+.node.merge.wait .c { border-color: var(--blue); color: var(--blue); background: rgba(76,154,255,.08); }
+.node.merge.wait .sl { color: var(--blue); }
+.node.merge.can .c { border-style: solid; border-color: var(--amber); color: var(--amber); background: rgba(227,160,8,.12); }
+.node.merge.can .lbl, .node.merge.can .sl { color: var(--amber); font-weight: 600; }
+.node.merge.hold .c { color: var(--muted); }
+.mwait { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 10px; color: var(--blue); background: rgba(76,154,255,.10); margin-right: 6px; }
+.mwhy.ms-auto b, .mwhy.ms-merging b { color: var(--blue); }
+.mwhy.ms-you b { color: var(--amber); }
+/* la task aspetta una tua risposta: si vede nella corsia del Flusso, non solo nel dettaglio */
+.waitbox { margin: 6px 0 2px; padding: 6px 8px; border: 1px solid rgba(227,160,8,.6); border-radius: 6px; background: rgba(227,160,8,.10); }
+.waitbox b { color: var(--amber); }
+.waitbox .wsay { margin-top: 3px; }
+.waitbox .btnrow { margin-top: 6px; }
 .node.merge .sl { font-weight: 500; font-size: 10px; color: var(--muted); }
 .track.free { grid-template-columns: repeat(6, 1fr); }
 .track.free::before { display: none; }

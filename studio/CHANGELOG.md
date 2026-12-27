@@ -3,6 +3,302 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.19.4
+
+### Changed
+- **"Ready" is no longer shown like "merged".** The Merge step of a task that is done but not merged yet used to be
+  green with ⇥ even while its tests were still running. It now says who will merge it and why it has not happened
+  yet: "will merge by itself" (blue ◔: tests running, being fixed, branch busy, about to start), "your turn" (amber:
+  the task stops at Done, automatic merge is off, it was already done before VS Code was opened, or it was not merged by
+  itself, with the reason) or "not yet" (red tests, tests to run again after a fix, or tests not run on this code).
+  Running a single suite does not promise an automatic merge: all the tests are needed (the targeted phase of a full run
+  does, since all the tests follow). Right after Claude is asked to fix red tests, the task shows as being fixed, not as
+  «tests to run again». Under the task there is a clear choice: "Wait: it will merge by
+  itself (recommended)" or "Merge now…", or first "Have Claude fix it" / "Run the tests". The green ✓ is only for a
+  merged task.
+- **A task waiting for your reply is visible in the Flow.** When Claude ends its turn and writes to you in the
+  terminal, the task card used to show only its last command; it now says "Claude is waiting for your reply" with
+  the start of the message and a "Read and reply" button.
+- **One story for a done task with red tests.** The header said "Done" with a green 100% ring, a tip on top and
+  the task box repeated the same advice, and the Tests step kept saying "Claude is fixing · round 1" after Claude had
+  finished. Now the header says "Done · red tests, your call" (amber ring), the duplicate tip is gone, the box says
+  that nobody is fixing them and what to choose; "Claude is fixing" shows only while Claude works, then "to run again
+  after the fix". Every tooltip of the Tests step says whether the last run finished, how it went and when. If a fix
+  round ends without a new run (for example the task marked done after a reply), the tests run again once.
+- **A question Claude asks after finishing is shown in the Flow and in the summary**, with "Read and reply" and a
+  reminder that "Merge into…" commits and merges from the panel.
+
+### Fixed
+- **The tests are no longer run again on unchanged code right after a fix round opens.** When the tests of a task
+  were red because of the task, Maat Studio asked Claude to fix them and, a moment later, before Claude had started,
+  took the task (still «done») for a fix round already closed and ran the same tests again; when Claude then finished,
+  its run found «The tests are already running». A fix round now counts as closed only when the task's state is written
+  again after the request.
+- **Restore points no longer fail on a file named `nul`.** A `> nul` redirect run in bash creates a file Git for
+  Windows cannot read; Maat already skipped unreadable files, but the two extra error lines Git writes for it
+  ("short read while indexing", "failed to insert into database") made the whole restore point fail. They are now
+  recognised as part of the same skipped file when the file has a name Windows reserves (`nul`, `con`, `aux`, `com1`…);
+  for any other file, or any other error, the restore point still stops with the error.
+- **Task worktrees work with Git in WSL too.** Created by Git for Windows, their `.git` file pointed to `C:/…`, a
+  path WSL does not have: tests run in WSL that ask Git something (for example whether a file is tracked) failed
+  through no fault of the task. The `.git` file now holds a relative path, valid for both; existing worktrees are
+  converted once per session.
+- **Open sections no longer close by themselves.** "Last lines of output", "Record" and the other collapsible sections
+  were rebuilt closed at every refresh, which happens at least once a minute ("3 min ago" becoming "4 min ago"). The
+  panel now remembers the sections you open or close, per task, and where you scrolled in the output.
+- **The panel no longer moves you elsewhere by itself.** The task detail tab you chose is kept when it briefly
+  disappears ("Live" read empty for a moment) and comes back when it returns; and the view chosen at the end of an
+  operation (a task just created) no longer replaces the page if you clicked elsewhere in the meantime.
+- **A red test counts as "already there" only if it fails the same way.** The same failing test name on the target
+  branch is no longer enough: each failing test now has a diagnostic signature (error type and message, expected and
+  received values, error code) read from the runner's output — pytest `E` lines, jest `●` blocks, vitest `FAIL … >`
+  blocks, the YAML block of TAP / node --test, indented lines of spec reporters, go `--- FAIL:` — collected over the
+  whole output, not only the part kept for display. Only what changes without changing the meaning is normalised:
+  colours, durations, dates and times, the working folder, the random part of temporary folders (for example
+  pytest's `pytest-41`), line and column numbers, stack and
+  code-frame lines, hexadecimal addresses. A test that fails with the task for a different error than on the target
+  branch counts as the task's (automatic fix rounds, Claude is told both errors); if the error cannot be compared (the
+  runner prints no details, the output was cut, a limit was exceeded, two pytest tests share a name), the result is
+  «cannot tell», never «already there», so the task is not merged or deployed by itself. go package lines with a
+  duration (`FAIL	example.com/shop	0.012s`) are now the same package on both sides.
+- **Reference runs are not reused for too long or across machines.** A saved run of the target branch is valid for
+  at most 7 days and only for the same operating system and Node.js major version; runs, comparisons and integration
+  checks saved by earlier versions (without signatures) are made again once.
+- **An automatic merge checks again, right before merging, that it is still allowed.** The integration proof can take
+  minutes; until now the stop point, the «Automatic merge» setting, skipped tests and the task's state were looked at
+  only when it started, so choosing «Stop at: done» during the proof did not stop the merge. Now, under the main and
+  task locks and just before the merge, Maat Studio reads them again from the real source: the task registry on disk
+  (also when another VS Code window changed it), the current setting, the skipped-tests file and the task's state (back
+  to work, a message you typed in its terminal, or its agent starting or working from any window). If something no longer allows the merge, the task is not
+  merged, without an error warning: one line in the event log says why. Nothing stays blocked: a later legitimate
+  request (stop point set back, automatic merge turned on again, the task done again) evaluates everything from
+  scratch, and a task is never merged twice. No request is sent to the agent (conflict, incompatibility) for a merge
+  that is no longer allowed. DEV after an automatic merge uses the stop point and the DEV command saved now: «Stop at:
+  merge» chosen in the meantime does not publish, «Up to DEV» chosen in the meantime does, a removed command does not run.
+  After a message typed in the agent's terminal, the agent counts as working until its state is written again, or until
+  6 minutes pass without any sign of life (the message, the agent's activity, a tool started and not yet finished), so
+  a long turn that keeps using tools is not merged halfway through; a turn that only thinks for more than 6 minutes can
+  still be. A short reply keeps the task waiting for up to 6 minutes, and in those minutes going back to a restore point
+  is refused as «the agent is working». A tool the agent starts after writing «done» and has not finished yet (the agent
+  went on in the same turn) also counts as working, and so does a tool finished more than 10 seconds after «done» (the
+  agent goes on reading or searching), for up to 6 minutes after the last one. A tool that was refused or interrupted
+  leaves no end mark: it counts for at most 30 minutes, and not at all once the agent has gone on doing other things for
+  more than 6 minutes.
+- **A DEV command whose environment cannot be determined is confirmed before it is saved.** Until now it was saved and
+  a warning came afterwards. Now a specific question comes first («Save for DEV»), saying it would run by itself after
+  every automatic merge; closing it saves nothing and keeps the previous configuration as it was. The confirmation is
+  remembered for that command and what it runs: no question at publication time or when saving the same command again;
+  a different command, or a script that changed, is asked about again. Commands saved by earlier versions keep
+  publishing as before unless they point to production (see below). The command is never run to find out.
+- **Deploy commands that work in a subfolder are followed there.** `cd apps/web && …` (also `pushd`/`popd`, and
+  `cd "$(dirname "$0")/.."` inside a script), `npm run X -w apps/web` (`--workspace`, `--prefix`), `pnpm --filter X`
+  (`-F`, `-C`, `--dir`), `yarn workspace X` (`--cwd`), `bun --cwd X` and `make -C X` (also `-f`) read the
+  `package.json`, Makefile and scripts of that folder, as long as it is inside the project. A folder that cannot be known
+  without running anything (a variable, a path outside the project, a wildcard filter, all workspaces) makes the command
+  «environment cannot be determined», so it is confirmed before saving. Commands without folders keep the same
+  fingerprint as before.
+- **`echo … > file` in a deploy script counts.** A message that writes to a file (`>`, `>>`, `tee`, also `printf`), such
+  as `echo "DEPLOY_HOST=prod.example.com" > .deploy.env`, is configuration read by the next step: it now counts in the
+  environment detection and in the fingerprint. Messages to the screen or to nothing (`>&2`, `2>&1`, `> /dev/null`) or
+  with a `>` inside the quotes are still just messages.
+- **Scripts outside the project written with `~` or a variable are no longer saved for DEV without a question.**
+  `bash ~/deploy.sh`, `bash "$HOME/deploy.sh"`, `${HOME}/x.sh` or `$DIR/x.sh` were not recognized as scripts at all, so a
+  DEV command running one was saved with no question, while `/opt/deploy.sh` and `../x.sh` already counted as «environment
+  cannot be determined». Now any script reference starting with `~` or containing a variable is treated the same way,
+  even when its name says DEV (`~/deploy-dev.sh`): what it does cannot be read, so it is confirmed before saving. The file
+  is never read. A script next to the current one (`"$(dirname "$0")/notify.sh"`) is followed inside the project, and
+  remote copy targets (`$HOST:/srv/app.js`) and environment loaders (`. ~/.nvm/nvm.sh`, conda, sdkman, rvm, pyenv, a virtualenv's
+  `activate`) are not flagged.
+- **Deploy commands are checked more carefully before DEV starts by itself.** A script that starts with
+  `cd "$(git rev-parse --show-toplevel)"` (also unquoted or with backticks) is followed from the project root, instead of
+  counting as «a folder that cannot be followed». A command whose own name says DEV, with no sign of production, is not
+  made ambiguous by a subfolder of the project it cannot pin down; it still is when the code it runs cannot be read:
+  outside the project, a package that cannot be found, every package (`pnpm -r`, `npm --workspaces`), or a script or make
+  target missing in the folder the command points to (`npm run deploy:dev -w apps/web`, `make -C sub deploy`), even when
+  one with that name exists at the project root. What runs implicitly is read too and counts in the fingerprint: npm's
+  `pre`/`post` scripts of the script it runs, files a Makefile includes (`include deploy.mk`), the pattern rule that
+  matches a target (`deploy-%:`), and the project modules a node or Python deploy script imports (`require("./target")`,
+  `import "./target.js"` written for `target.ts`, a folder with its `package.json`, `from .settings import HOST`,
+  `import os, settings`, `from pkg import targets`). A module never makes a command look like production on its own: one
+  that mentions production (a map of DEV and production targets, `NODE_ENV === 'production'`) asks for confirmation
+  when saved, unless the command's own name says DEV and the module also lists DEV. A make
+  target asked on the command line with no rule, or an import computed at run time (`require("./targets/" + env)`), is
+  code that cannot be read; a prerequisite with no rule is a file (`requirements.txt`, `dist/app.js`), and order-only
+  prerequisites, `::` rules and optional includes of generated files (`-include $(DEPS)`) no longer raise false alarms;
+  `include $(wildcard config/*.conf)` reads the files it finds, and a project script with no extension (`./publish dev`)
+  is read too. An import that cannot be found is
+  listed instead of being skipped silently. The saved fingerprint records the version of the detection rules: when
+  the rules change, a command that still looks safe is updated silently, while one that may now deploy to production
+  does not start by itself and the warning says so truthfully (the rules changed, save the command again to confirm it).
+  A DEV command saved by 0.19.3 or earlier has no fingerprint and was never checked: if it points to production (for
+  example `--prod`), DEV no longer starts by itself after a merge and the warning says the command was never checked;
+  otherwise, even when its environment cannot be determined, DEV starts as before with no new question, and the
+  fingerprint of what it runs is recorded on that first use, so a production step added later is caught.
+- **DEV no longer starts by itself after a merge that changes what the deploy depends on.** Recognising production from
+  the text of scripts cannot cover every case, so after an automatic merge DEV also looks at the files changed since the
+  last successful DEV deploy (a failed one does not reset it; with none, since before all the consecutive merges made by
+  Maat Studio, so «Merge all» counts every task): if one of them is read by the deploy command (its script, Makefile and
+  the files it includes, files it loads with `source`, the modules it imports, a `package.json` beyond its dependencies,
+  version and description) or is
+  a deploy file at the top of the project or of a package (`packages/x/`, `apps/x/`, `services/x/`) — Makefile, `*.mk`,
+  Dockerfile, compose files, `.env*` except `.env.example`/`.sample`/`.template`/`.test`, `.npmrc`, platform and
+  monorepo configuration such as `vercel.json`, `fly.toml`, `turbo.json`, `deno.json`, `Pulumi.*.yaml`, Capistrano and
+  Kamal configuration (`Capfile`, `config/deploy*`, `.kamal/`), CI workflows (`.github/workflows`, `.gitlab-ci.yml`,
+  `.circleci`, `.buildkite`), the folders `scripts/`, `bin/`, `deploy/`,
+  `infra/` and similar — a notice names the files, with «Publish to DEV…»
+  (which keeps the production proposal for tasks going there), and the event log records it. The stop lasts until a DEV
+  deploy from Maat Studio succeeds (in practice one you start: until then the changed files stay in the comparison), so
+  after the next merges DEV does not start by itself, and the notice says so. Application code (for
+  example `src/components/charts/` or `src/deploy.test.ts`) does not count. Commands that run tasks defined elsewhere
+  (`turbo`, `nx`, `lerna`, `deno task`, `pulumi`, `rake`, `cap`, `kamal`…, also behind `npx`, `pnpm`, `yarn` (also `yarn run`), `npm exec`, `env`, `time`, `nice`, `xargs`, `command -p`,
+  `bundle exec` (with `--gemfile` before or after `exec`), `poetry run` and `uv run` (also with options before `run`), `cross-env`, `sudo`, a `bin/` binstub or make's `@` and `-`, with their options and a
+  version such as `turbo@2`) count as code that cannot be read and are confirmed when saved; with `turbo`, `nx` and
+  `lerna`, a change to the scripts of a package's `package.json` (or its `config`, `main`, `bin`, and its `name` and `packageManager` when the file is
+  renamed or updated rather than added; not files under `fixtures/`),
+  or to an nx `project.json`, also stops DEV. A file loaded with `source` counts for this check, but its content does not
+  decide the environment. A Makefile variable given on make's command line (`make deploy CONFIG=config/stage.mk`, also passed on to nested
+  makes, also inside a path such as `include config/$(ENV).mk`, where a variable set once in the Makefile counts too and
+  `override` wins) is followed as make does, and so is a target written on several lines (`deploy-dev: ENV=dev` then
+  `deploy-dev: deploy`: the variable counts for the environment and the fingerprint), a recipe after `;` on the target
+  line, a rule naming several targets (`upload sync:`), a recipe line continued after `\`, and every recipe of a target defined more than once (make runs the last one, or all of them with `::`; with
+  included files the order is not tracked, so all of them count). With `turbo`, `nx` or `lerna`, a `package.json` anywhere in the project counts, also
+  outside the workspace folders, so a `packageManager` bump (for example from Renovate) stops DEV too. A Makefile with
+  more than 200 included files, or whose includes depend on more than 20 different sets of command-line variables, counts as code
+  that cannot be read, and so does a command that reaches more than 200 scripts and targets, a `$(wildcard …)` that
+  finds more than 50 files, more than 20 calls of npm, pnpm, yarn, bun or make in one step, or more than 20 packages
+  in one `--filter` call. Make variables are passed on as make does in the common forms (after `MAKEFLAGS=` or
+  `env -u MAKEFLAGS` a nested make still gets them from the environment, where its Makefile does not set them or sets
+  them with `?=`; after `env -i` it does not get them); `unset MAKEFLAGS` in an earlier step, `MAKEOVERRIDES =` inside a Makefile, `make -e` and
+  `CONFIG:=…` on the command line are not followed, nor is an optional `-include` whose name holds a variable set from
+  another variable, `.RECIPEPREFIX` or `env -S "…"`; a script started as `python -m tools.publish` or `node tools/publish`
+  (no extension) is not added to the files this check compares. A Makefile is read up to its first 64 KB: a deploy target
+  further down is no longer proposed, and saving it asks for confirmation. Words such as `live` or `prod` inside an option
+  or a path (`--no-live-reload`, `dist/prod/`) count as a sign of production, so a DEV command containing them asks for
+  confirmation and, if it was saved with 0.19.3, no longer starts by itself until it is saved again. What the detection and this check still cannot see: the code those runners execute (the source files
+  behind the package scripts that turbo, nx or lerna run, a `Rakefile`, a `fabfile`, Pulumi or CDK code) unless it is one
+  of the deploy files above, runners started from inside JavaScript or Python code (`execSync("turbo …")`), data files a
+  script reads at run time (`readFileSync`,
+  `source` of a file with no fixed name), modules imported by package name (`@acme/config`), and anything outside the
+  project; if your DEV command can reach production through those, turn off automatic DEV.
+- **An automatic DEV deploy waiting for a busy branch checks the stop point again on every retry.** It used to retry for
+  up to 20 minutes with the stop point read once: a task switched to «Stop at: merge» (or «Done») while waiting was
+  still deployed. Each retry now reads the stop point from the task registry, as the first attempt does, and does not
+  start if no merged task goes to DEV any more (one line in the event log); the saved command is read again too.
+- **Red tests count as "already there" only if the task does not make them worse.** The same failing test names on
+  the target branch are no longer enough: if, with the task, a suite stops early (less than half the tests passed),
+  fails more times (for example the same parametrised test), exits differently, times out, cannot run (command not
+  found, killed, out of memory) or its output was cut without a count, the task is not merged by itself. A smaller
+  drop in passed tests, with the same failures, may be tests the task removed or skipped: it is reported as «cannot
+  tell» with the reason, never blamed on the task; a failing test that is new with the task still counts as the task's.
+  Passed counts are compared only when the task contains the target branch's code (otherwise other tasks may have added
+  tests there), except a collapse, which is always «cannot tell». Only lines shaped like a test runner's summary count
+  (jest, vitest, pytest, mocha, node --test, cargo, deno, gradle, also behind a package prefix of pnpm, turbo or yarn), so request logs such as `GET /x 200
+  OK` or messages such as `attempt 1 failed` or `Sync: 2 failed` no longer change the numbers (a package prefix is a path or
+  scope such as `packages/a` or `@r/a`, turbo's `name:task` or yarn's `[…]`, never a plain word). When one output holds several summaries (a
+  monorepo, one count per package) their numbers are added up over the whole output, not only over the part kept for
+  display, on both sides of the comparison, and compared in any order (reference runs saved by earlier versions are
+  run again once); per-file and snapshot lines of jest and vitest are not counted. In doubt the result is «cannot tell», never «already there». A suite that only got worse
+  goes to the automatic fix rounds, and Claude is told how it got worse; a run that cannot be compared stops with the
+  reason. Comparison results are tied to the exact test runs they compared: running a single suite again afterwards
+  invalidates them. Results saved by earlier versions (which looked at names only) are not trusted: before an automatic
+  merge the comparison is made again by itself on the saved runs, with these rules and without asking the agent; if
+  those runs were cut, or the comparison made again blames the task, the tests run again by themselves (with automatic
+  tests on), so a failure caused by the task goes to the automatic fix rounds. pytest `ERROR` results (a fixture
+  that fails in setup or teardown, a collection error) count as failing tests, by number and by name (each error has its own
+  name, so the names must cover failures plus errors); names with spaces or ` - ` inside the parameters
+  (`test_p[hello world]`) are read whole, and long names are compared whole, not cut to 150 characters. When both sides have a summary (also one with errors only), a count the
+  runner leaves out (pytest does not print «0 passed») counts as 0. The names of failing tests are also collected over the whole output: with a
+  cut output and names found only in the part kept, the result is «cannot tell». The list of names counts as complete
+  only if it names at least as many distinct tests as the summary counts failures: the same failure printed on several
+  lines (vitest `× suite > A` and `FAIL file > suite > A`, jest `✕ A` and `● suite › A`, a file line such as
+  `FAIL src/a.test.js`; a test title with spaces, such as `GET /users works`, is a test) counts once, so a
+  new failure without a recognisable name (mocha next to vitest) is never taken for one already there. Failures counted
+  by a runner whose test names Maat Studio cannot read (Python's unittest and Django's `manage.py test`, which
+  print only `FAILED (failures=N)`, mocha `N failing`, bun, cargo, deno, gradle, a lone `N failed`
+  line such as playwright's, also behind a package prefix) and vitest's unhandled errors (`Errors  1 error`) always
+  make the list incomplete (pytest-sugar's `Results` block is pytest's, with names), whatever other names the output holds (a failing
+  node:test `describe`, an eslint `✖ 1 problem` line, which is no longer taken for a test); very long lines (over 1,000
+  characters) are not read for names, and if one looks like a failing test the result is «cannot tell» too. Reading
+  names and summaries takes linear time, so a huge output cannot stall the comparison.
+- **After «Merge» or «Merge all», DEV starts by itself only on tested code.** When the target branch had moved after
+  the task's tests, the merged commit is now tested (in a temporary folder) before DEV: green, or red only with
+  failures already there before the merge, and DEV starts with no confirmation; otherwise a notice with «Publish to
+  DEV…». When the merged code is exactly what was tested (the task alone, or the green «Test together»), nothing is
+  run again.
+- **The automatic merge merges exactly the tested commit.** After saving the task's changes, Maat Studio checks that the
+  task's content and the target branch are still those of the test and merges that exact commit, not whatever the
+  branch points to at that moment; otherwise the tests run again by themselves and the merge is retried (with
+  automatic tests off, it stops and says so). The check before DEV now compares the merged content with the tested one
+  in every case, and after «Merge» DEV starts by itself only if the latest test runs are still green. Merged commits
+  that DEV refused are remembered across VS Code restarts.
+- **Temporary folders left by a window closed mid-run are removed.** Checks and merges into a branch that is not open
+  use temporary git worktrees; if VS Code closed or crashed meanwhile, they stayed registered. At startup Maat Studio
+  removes those whose window is gone (never the real dependency folders they link to) together with their own git
+  entry, and nothing else: entries of task folders that are only temporarily missing are kept.
+- **«Merge all» checks for commits the task did not make**, like «Merge» and the automatic merge: it stops at that
+  task, also when git does not answer. «Merge» checks them again right before merging, so commits that arrive while
+  you confirm are not merged silently.
+- **Turns started by themselves never change code without a restore point.** The automatic resume after a VS Code
+  restart, the automatic test-fix rounds and the requests made by the automatic merge (conflicts, incompatibility
+  with the moved branch) now retry the restore point a few times without any dialog. If it still cannot be saved, no
+  instruction that makes the agent change code is sent: the resumed session is reopened without the «continue» line,
+  the fix request is not delivered, and a non-modal warning explains why, with «Retry» and «Continue without a
+  point». The resume is no longer reported as a normal success, and the reason shown is the restore point, not «session
+  closed». Before, a failed restore point was ignored on resume, and the fix rounds could open a modal dialog in the
+  middle of an automatic flow. Manual actions keep the usual question (Retry / Proceed without a point / Cancel).
+  Only those requests count as automatic: your own messages sent while an automatic merge evaluates the task (an answer,
+  «Say», comments, «Ask Claude to resolve») keep the usual question too, and a restore point that failed is never taken
+  as saved, by any caller.
+- **Deploy suggestions look at what the command does, not only at its name.** A script such as
+  `"deploy": "npx vercel --prod --yes"` is no longer suggested for DEV; a script named for DEV or staging whose body
+  publishes to production (`--prod`, `--production`, `production`, a `prod` target) is marked «looks like production»,
+  never as a safe DEV command; a production-named script that targets staging or preview is marked too. Saving for DEV
+  a command that points to production asks for a specific confirmation once, at setup, and after that DEV keeps
+  deploying automatically. The check follows what the command runs (`npm run X`, `make X` and its prerequisites, script
+  files), also inside build steps that deploy (`make build deploy ENV=production`, `mvn package deploy -Pproduction`)
+  and in hosts such as `deploy@prod.example.com` or `prod-eu`; comments, `echo` lines and build-only variables
+  (`NODE_ENV=production`, `RAILS_ENV=production`) no longer make an ordinary DEV script look like production. If what a
+  saved DEV command runs changes later and now points to production, or may point to it (a production step added to a
+  script that only mentioned DEV), DEV does not start by itself: a notice explains
+  it, with «Publish to DEV…»; save it again to confirm. Comments, `echo` steps and spacing do not count as a change (a command after an `echo` on the same line does, and so
+  does a command run inside an `echo`, such as `$(…)`, while the message text around it does not; an `echo` whose output
+  is piped into a command counts whole). A
+  script that contains production commands needs this confirmation even when it receives a DEV argument
+  (`deploy.sh dev`): the argument may only choose how to build. A script with both DEV and production branches gets a
+  warning at save, and after any change to it DEV no longer starts by itself until you save it again. Settings saved by
+  earlier versions are untouched and keep working, except a DEV command that points to production (see «Deploy commands
+  are checked more carefully»).
+
+- **A background command leaves the list only with proof that it ended.** Stopping it (TaskStop, KillShell, KillBash)
+  counts when the stop succeeds, not when Claude asks for it: a failed stop leaves the command running in the panel,
+  unless the error says it was no longer running. Completion notices count for the status they declare: completed,
+  failed, killed, stopped and similar remove the command; an intermediate or unknown status leaves it; old notices
+  without a status count only if their text says the command finished.
+- **Background commands: results read out of order.** A stop result written in the transcript before the stop
+  request, or a launch result written before its call, now counts when the call arrives: a successful stop removes the
+  command, a failed one keeps it, a launch still lists the command. A command whose completion notice was read before
+  its launch result does not come back as running.
+- **Monitor events do not end a background task.** Notices without a status that are events of a monitor (`Monitor
+  event: …` with an `<event>` tag, the form found in Claude Code 2.1.358) leave the task running even when their text says "failed" or "exit
+  code"; different events of the same task each get their own line in the diary, the same notice received twice still one.
+- **A permission asked right after a completion notice reaches the panel.** When a background command's completion
+  notice is delivered to Claude as an attachment, Claude starts working again: the previous end of turn no longer
+  counts. Before, with another command still in the background, a permission asked right after (Claude Code 2.1.35x
+  writes the call only once it is allowed) was hidden behind "waiting for a background command".
+- **Old background commands are no longer shown as «your turn».** When commands have been listed for more than 20
+  minutes with no completion notice and the conversation is quiet, the panel says «state of the background commands
+  cannot be verified» instead of a false «waiting for you» or an endless «working». A command whose output file keeps
+  changing still counts as running, unless the commands were started more than 20 minutes ago and Claude Code says it
+  waits for your input (a dev server writing logs no longer hides «waiting for you»). A real question from Claude still
+  reaches the panel as before. The «cannot be verified» state is listed in the inbox and counted the same way for
+  drafts. A failed stop whose error says the command no longer exists («No shell found…») removes it. No extra AI
+  calls.
+
+### Tests
+- «Skip tests» on a done task with red tests: verified with real repositories that it advances by itself to the
+  chosen stop (merge and DEV once, merge only, or stays before the merge), that nothing happens with automatic merge
+  off, that git safety checks still stop it, and that the skip is recorded and never shown as a passed test run.
+
 ## 0.19.3
 
 ### Changed

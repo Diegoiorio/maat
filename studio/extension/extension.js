@@ -75,6 +75,7 @@ const lastSt = new Map();    // ultimo stato visto, per le notifiche
 const seenOverlaps = new Map(); // per progetto: sovrapposizioni vere già segnalate
 const idleWarned = new Set(); // task già segnalate come ferme
 const runningTests = new Set();
+const gitFileFixed = new Set(), fixRerun = new Set(), doneTestsQueued = new Set();
 // I test in corso visti dal pannello (repo|task → ora d'inizio, suite che gira, ultime righe dell'uscita): così la scheda
 // della task e il Flusso dicono che girano, cosa e da quanto, invece di non mostrare niente.
 const testLive = new Map();
@@ -154,7 +155,8 @@ async function warnOverlaps(p) {
           const term = alive(newer.id);
           if (!term) { vscode.window.showInformationMessage(byEng(newer, L('La sessione di «{0}» è chiusa: riprendila per avvisare Claude.', newer.title))); return; }
           const note = `Nota da Maat Studio: anche la task «${older.title}» (ramo ${older.branch}) sta modificando ${files}. Tieni le modifiche a questi file piccole e mirate, così l'unione resta semplice.`;
-          if ((await TLH.checkpointBefore(newer, 'say', note)) === false) return; // il punto del turno, prima dell'invio
+          const cp0 = await TLH.checkpointBefore(newer, 'say', note); // il punto del turno, prima dell'invio
+          if (cp0 === false || (cp0 && cp0.outcome === 'failed')) return; // MAAT-03: un esito «failed» non vale come punto
           sayLine(term, note); TLH.noteSent(newer, note); watchDelivery(newer.id, newer.worktree, newer.title, newer.engine || currentEngine()); // inviato dal pannello: il punto c'è già
           await S.logEvent(p.repo, { type: 'answer', task: newer.id, title: newer.title, ...LE('Avvisato: file in comune con «{0}»', older.title) });
         } else if (b2 === B_MERGES) await refresh({ select: { project: p.repo, view: 'merge' } });
@@ -482,7 +484,9 @@ function launchClaude(t, o = {}) {
 }
 // focus: il terminale l'ha chiesto l'utente e prende la tastiera; gli altri avvii (da soli o secondi dopo un clic) no
 // auto: ripresa partita da sola (dopo un riavvio): nessuna finestra che aspetta una risposta; un ostacolo la salta
-async function launchClaudeNow(t, { resume = false, say = null, settle = null, focus = false, auto = false } = {}) {
+// cpAuto: la riga è una richiesta automatica (deliverToAgent auto): il punto si ritenta senza finestre e, se non c'è,
+// nessuna ripresa con la riga (cpHeld dice perché). noCp: «Continua senza punto», la scelta esplicita: nessun punto.
+async function launchClaudeNow(t, { resume = false, say = null, settle = null, focus = false, auto = false, cpAuto = false, noCp = false } = {}) {
   if (t.engine && READY[t.engine] === false && auto) { out.appendLine(L('Ripresa di «{0}» non riuscita: {1}', t.title, L('il motore non è pronto'))); if (settle) settle(null); return null; }
   if (t.engine && READY[t.engine] === false) { engineGate(t.engine, `«${t.title}»`, t.worktree || ''); if (settle) settle(null); return null; }
   // ogni task resta con il motore con cui è nata: una sessione di Claude non si riprende con Codex, né il contrario
@@ -522,17 +526,28 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null, f
     const store = t.worktree ? CX.taskStore(t.worktree) : null;
     cxId = store ? codexResumeId(t.worktree, { store }) : null;
     if (!cxId) {
-      chooseCodexSession(`«${t.title}»`, t.worktree, { store }, { resume: s => launchClaude(t, { resume: true, say, settle, focus }), fresh: () => { if (settle) settle(null); return launchClaude(t, { focus }); }, cancel: () => { if (settle) settle(null); } });
+      chooseCodexSession(`«${t.title}»`, t.worktree, { store }, { resume: s => launchClaude(t, { resume: true, say, settle, focus, cpAuto, noCp }), fresh: () => { if (settle) settle(null); return launchClaude(t, { focus }); }, cancel: () => { if (settle) settle(null); } });
       return null;
     }
   }
   // un turno che parte (avvio, o ripresa con un messaggio): il segno prima del punto, così un ritorno a un punto (anche
   // da un'altra finestra) non riscrive i file finché lo stato non dice che il turno è finito (lib/checkpoints.js)
-  const turn = !!t.worktree && (!resume || !!say);
+  let turn = !!t.worktree && (!resume || !!say);
   if (turn) await CP.markAgent(t.worktree, t.id, true, { turn });
   const unmark = () => { if (turn && !alive(t.id)) CP.markAgent(t.worktree, t.id, false); };
   // punto di ripristino del turno; non riuscito e «Annulla»: nessun turno (né terminale né ripresa)
-  if (t.worktree && (await TLH.checkpointBefore(t, resume ? 'resume' : 'start', say || (resume ? '' : t.title), { ask: !auto })) === false) { unmark(); if (settle) settle(null); return null; }
+  // MAAT-03: un avvio partito da solo (auto, cpAuto) non apre finestre e ritenta; un esito «failed» non vale come punto.
+  // Ripresa dopo il riavvio: la sessione si riapre SENZA la riga «continua» (riaperta e basta l'agente non cambia
+  // niente) e un avviso non modale offre «Riprova» / «Continua senza punto». Una richiesta automatica: non parte.
+  let held = null;
+  if (t.worktree && !noCp) {
+    const cp = await TLH.checkpointBefore(t, resume ? 'resume' : 'start', say || (resume ? '' : t.title), auto || cpAuto ? { auto: true } : {});
+    if (cp === false) { unmark(); if (settle) settle(null); return null; }
+    if (cp && cp.outcome === 'failed' && turn) {
+      if (auto && resume && say) { held = { line: say, error: cp.error }; say = null; unmark(); turn = false; }
+      else { unmark(); cpHeld.set(t.id, { line: say || '', error: cp.error, at: Date.now() }); if (settle) settle(null); return null; }
+    }
+  } else if (t.worktree && turn) out.appendLine(L('«{0}»: turno senza punto di ripristino, per tua scelta.', t.title));
   const again = alive(t.id); // aperto nel frattempo (per esempio dall'elenco dei terminali)
   if (again) { if (turn) CP.markAgent(t.worktree, t.id, true); again.show(!focus); if (settle) settle(null); return again; }
   if (id === 'codex' && !resume && t.worktree) CX.markStart(CX.taskStore(t.worktree));
@@ -554,8 +569,32 @@ async function launchClaudeNow(t, { resume = false, say = null, settle = null, f
   if (id === 'claude' && !resume && sid) await A.setSession(t.worktree || t.repo || '', t.id, sid).catch(e => out.appendLine(e.message));
   // il segno «agente aperto» per le altre finestre: un ritorno a un punto non parte mentre lavora (lib/checkpoints.js)
   if (t.worktree) { agentMarks.set(t.id, t.worktree); CP.markAgent(t.worktree, t.id, true, { turn }); }
+  if (held) holdForCheckpoint(t, held.line, held.error, { resumed: true });
   if (settle) settle(say && resume ? term : null);
   return term;
+}
+// MAAT-03: una richiesta automatica che farebbe cambiare il codice all'agente, ferma perché il punto di ripristino del
+// turno non si è salvato (dopo i ritentativi). Mai una finestra modale: un avviso con «Riprova» (di nuovo il punto,
+// poi la riga) e «Continua senza punto» (la scelta esplicita di sempre). cpHeld: il motivo, per chi chiama
+// deliverToAgent (non «sessione chiusa»). after: che cosa fare quando la riga arriva da uno dei due pulsanti.
+const cpHeld = new Map(); // task → { line, error, at, resumed }
+function holdForCheckpoint(t, line, error, { resumed = false, after = null } = {}) {
+  const why = (error && error.message) || String(error || '');
+  cpHeld.set(t.id, { line, error, at: Date.now(), resumed });
+  const B_RETRY = L('Riprova'), B_GO = L('Continua senza punto');
+  const msg = resumed
+    ? L('«{0}»: sessione riaperta dopo il riavvio, ma senza «continua»: il punto di ripristino non si è salvato ({1}). L\'agente aspetta: senza il punto, quello che cambierebbe non si potrebbe annullare.', t.title, why)
+    : L('«{0}»: richiesta automatica non inviata all\'agente, perché il punto di ripristino non si è salvato ({1}). Senza il punto, quello che cambierebbe non si potrebbe annullare.', t.title, why);
+  out.appendLine(msg);
+  post({ type: 'toast', text: resumed ? L('«{0}»: riaperta senza «continua» (punto di ripristino non salvato)', t.title) : L('«{0}»: richiesta non inviata, punto di ripristino non salvato', t.title), ms: 9000 });
+  const pr = findTask(t.repo, t.id).p;
+  if (pr) S.logEvent(pr.repo, { type: 'checkpoint', task: t.id, title: t.title, ...LE('Punto di ripristino non salvato: richiesta automatica ferma ({0})', why) }).catch(() => {});
+  Promise.resolve(vscode.window.showWarningMessage(msg, B_RETRY, B_GO)).then(async b => {
+    if (b !== B_RETRY && b !== B_GO) return;
+    const how = await deliverToAgent(t, line, b === B_RETRY ? { auto: true, after } : { noCp: true });
+    if (how && after) await after(how);
+    else if (how) await refresh();
+  }).catch(showError);
 }
 const agentMarks = new Map(); // task → worktree dei terminali di agenti aperti da questa finestra
 // Una sessione avviata con un messaggio (nuova, o ripresa con una riga) che dopo NOTSTART_MS non ha scritto niente nel
@@ -1530,7 +1569,7 @@ async function doRefresh({ simulate = false, select = null } = {}) {
       const p = await M.collectProject(repo, { alive: live, simulateMerges: doSim, prev });
       for (const s of started) {
         const t = p.tasks.find(x => x.id === s.id);
-        if (t) launchClaude(t).then(term => { if (term) vscode.window.showInformationMessage(L('«{0}» è partita: la task che aspettava è stata unita.', t.title)); else vscode.window.showWarningMessage(L('«{0}» è pronta (la task che aspettava è stata unita), ma l\'agente non è partito: avvialo con «Riprendi».', t.title)); }).catch(e => out.appendLine(e.message));
+        if (t) launchClaude(t, { cpAuto: true }).then(term => { if (term) vscode.window.showInformationMessage(L('«{0}» è partita: la task che aspettava è stata unita.', t.title)); else vscode.window.showWarningMessage(cpHeld.has(t.id) ? L('«{0}» è pronta (la task che aspettava è stata unita), ma non è partita: il punto di ripristino non si è salvato. Avviala con «Riprendi».', t.title) : L('«{0}» è pronta (la task che aspettava è stata unita), ma l\'agente non è partito: avvialo con «Riprendi».', t.title)); }).catch(e => out.appendLine(e.message));
       }
       if (!doSim && prev) p.sim = prev.sim;
       for (const t of p.tasks) { startWatch(t, t.id); if (!t.alive && agentExits.has(t.id)) t.exit = agentExits.get(t.id); }
@@ -1550,8 +1589,31 @@ async function doRefresh({ simulate = false, select = null } = {}) {
       const elsewhere = await M.busyElsewhere(p.repo);
       p.running = [...new Set([...[...runningTests].filter(k => k.startsWith(p.repo + '|')).map(k => k.split('|')[1]), ...elsewhere.filter(k => k.startsWith('test-')).map(k => k.slice(5)), ...elsewhere.filter(k => k === 'insieme')])];
       p.mergingElsewhere = elsewhere.includes('merge');
+      p.autoMerge = autoMergeView(p);
+      // i worktree creati dalle versioni di prima: il file .git diventa relativo una volta per sessione (git.js)
+      for (const t of p.tasks || []) if (t.worktree && !t.merged && !gitFileFixed.has(t.worktree)) { gitFileFixed.add(t.worktree); G.relativeGitFile(t.worktree); }
+      // giro di correzione dei test chiuso da Claude (task di nuovo fatta) senza che i test siano ripartiti (per esempio
+      // segnata fatta dopo una risposta, senza il passaggio «al lavoro → fatta» visto qui): si rifanno, una volta per giro.
+      // Il giro decide poi da lì (codice non cambiato ⇒ fermo con il motivo, non «Claude corregge» per sempre).
+      for (const t of p.tasks || []) {
+        const tf = t.testFix, k = `${p.repo}|${t.id}`;
+        if (t.st !== 'done' || !t.worktree || t.merged || !tf || tf.ok || tf.stopped || !tf.at || (t.lastTest && t.lastTest.at > tf.at)) continue;
+        // ciclo 3: chiuso da Claude vuol dire stato riscritto dopo l'apertura del giro. Appena aperto, la task è ancora «fatta»
+        // (Claude non ha ancora cominciato): i test si rifacevano sullo stesso codice e la corsa vera, a fine correzione,
+        // trovava «I test sono già in corso». Senza l'ora dello stato non si rifanno da soli (il pannello offre il pulsante)
+        { const st = t.status || {}; const stAt = Date.parse(st.updated) || Number(st.mtime) || 0; if (!(stAt > tf.at)) continue; }
+        if (!hasTests(p) || t.testSkip || runningTests.has(k) || fixRerun.has(`${k}|${tf.at}`) || (p.running || []).includes(t.id)) continue;
+        // revisione E (ciclo 2: track gira prima e lastSt è già aggiornato): i test appena avviati dal passaggio «al
+        // lavoro → fatta» (track) non si avviano una seconda volta, che dava «I test sono già in corso»
+        if (doneTestsQueued.delete(k)) { fixRerun.add(`${k}|${tf.at}`); continue; } // e non più per questo giro
+        const cfg = vscode.workspace.getConfiguration('maatStudio');
+        if (!cfg.get('autoTests', true) || !cfg.get('autoFixTests', true)) continue;
+        fixRerun.add(`${k}|${tf.at}`);
+        setTimeout(() => runTests(p, t, null, { auto: true }).catch(e => out.appendLine(L('Test automatici: {0}', e.message))), 0);
+      }
+      for (const q of [...doneTestsQueued]) if (q.startsWith(`${p.repo}|`)) doneTestsQueued.delete(q); // valgono solo per questo giro
       p.deploying = deployLive.has(p.repo) ? (({ env, at, tail }) => ({ env, at, tail: testTail(tail) }))(deployLive.get(p.repo)) : null;
-      p.testLive = Object.fromEntries([...testLive].filter(([k]) => k.startsWith(p.repo + '|')).map(([k, v]) => [k.slice(p.repo.length + 1), { at: v.at, suiteAt: v.suiteAt, label: v.label, targeted: v.targeted, n: v.n, of: v.of, tail: testTail(v.tail) }]));
+      p.testLive = Object.fromEntries([...testLive].filter(([k]) => k.startsWith(p.repo + '|')).map(([k, v]) => [k.slice(p.repo.length + 1), { at: v.at, suiteAt: v.suiteAt, label: v.label, targeted: v.targeted, partial: !!v.partial, n: v.n, of: v.of, tail: testTail(v.tail) }]));
       p.env = await envChecks(p).catch(e => { out.appendLine(L('Controllo dell\'ambiente: {0}', e.message)); return []; });
       projects.push(p);
     } catch (e) {
@@ -1575,6 +1637,8 @@ async function doRefresh({ simulate = false, select = null } = {}) {
   if (marks) marks.update();
   const first = firstRefresh;
   firstRefresh = false;
+  // MAAT-02: le cartelle temporanee di prove e unioni rimaste da una finestra chiusa a metà, una volta per progetto
+  for (const p of projects) if (p.repo && !tempCleaned.has(p.repo)) { tempCleaned.add(p.repo); C.cleanStale(p.repo).then(g => { if (g.length) out.appendLine(L('Tolte {0} cartelle temporanee rimaste da una prova o un\'unione interrotta.', g.length)); }).catch(e => out.appendLine(e.message)); }
   await sweepAuto().catch(e => out.appendLine(e.message));
   flushAutoMerge();
   if (first) setTimeout(() => autoResume().catch(showError), 0);
@@ -1612,8 +1676,12 @@ async function autoResume() {
     try { const lv = SE.read(t.worktree, { sessionId: t.sessionId }); if (lv && lv.lastAt && Date.now() - lv.lastAt < RESUME_LIVE_MS) { out.appendLine(L('Ripresa di «{0}» non riuscita: {1}', t.title, L('la conversazione è ancora attiva'))); continue; } } catch { /* trascritto illeggibile: si riprende */ }
     try {
       // al lavoro quando VS Code si è chiuso: un messaggio perché continui (riaperta e basta, resterebbe ferma al prompt)
+      cpHeld.delete(t.id);
       const term = await launchClaude(t, { resume: true, auto: true, say: mark.working ? L('VS Code si è riavviato mentre lavoravi: continua da dove eri rimasto.') : null });
       if (!term) continue;
+      // MAAT-03: riaperta, ma il «continua» è fermo perché il punto di ripristino non si è salvato (lo dice l'avviso)
+      const h = cpHeld.get(t.id);
+      if (h && h.resumed) { await S.logEvent(p.repo, { type: 'resumed', task: t.id, title: t.title, ...LE('Sessione riaperta dopo il riavvio di VS Code, senza «continua»: punto di ripristino non salvato') }); continue; }
       done.push(t);
       await S.logEvent(p.repo, { type: 'resumed', task: t.id, title: t.title, ...LE('Sessione ripresa da sola dopo il riavvio di VS Code') });
     } catch (e) { out.appendLine(L('Ripresa di «{0}» non riuscita: {1}', t.title, e.message)); }
@@ -1664,7 +1732,7 @@ async function track(p) {
       const t = p.tasks.find(x => x.id === it.key);
       const fresh = t && ((t.testState === 'fresh' && t.lastTest && t.lastTest.ok) || testsNotTask(t));
       if (t && t.worktree) markPending(t);
-      if (t && t.worktree && hasTests(p) && !t.testSkip && !fresh && vscode.workspace.getConfiguration('maatStudio').get('autoTests', true)) setTimeout(() => runTests(p, t, null, { auto: true }).catch(e => out.appendLine(L('Test automatici: {0}', e.message))), 0);
+      if (t && t.worktree && hasTests(p) && !t.testSkip && !fresh && vscode.workspace.getConfiguration('maatStudio').get('autoTests', true) && doneTestsQueued.add(`${p.repo}|${t.id}`)) setTimeout(() => runTests(p, t, null, { auto: true }).catch(e => out.appendLine(L('Test automatici: {0}', e.message))), 0);
       else if (t && t.worktree) autoQueue.add(`${p.repo}\n${t.id}`);
     }
     // Conflitto passato a Claude dall'unione automatica: alla fine del suo turno la task torna fatta, e con lei i test e
@@ -1744,7 +1812,7 @@ async function combineTest(repo, only = null) {
   finally { runningTests.delete(k); claim.release(); }
   const conflict = r.stoppedAt && r.conflicts && r.conflicts.length;
   await S.logEvent(p.repo, { type: 'tests', title: 'Prova insieme', ok: !!r.ok, ...(conflict ? LE('Prova insieme: conflitto unendo «{0}»', r.stoppedAt.title) : LE('Prova insieme di {0} task: test {1}{2}{3}', ready.length, r.ok ? LK('verdi') : LK('rossi'), r.passed != null ? LK(' · {0} passati', r.passed) : '', r.failed ? LK(' · {0} falliti', r.failed) : '')) });
-  out.appendLine(L('─── Prova insieme: {0}', conflict ? L('conflitto unendo «{0}» ({1})', r.stoppedAt.title, r.conflicts.join(', ')) : r.ok ? L('verdi') : L('rossi (uscita {0})', r.code)));
+  out.appendLine(L('─── Prova insieme: {0}', conflict ? L('conflitto unendo «{0}» ({1})', r.stoppedAt.title, r.conflicts.join(', ')) : r.ok ? L('verdi') : r.code == null ? L('rossi') : L('rossi (uscita {0})', r.code)));
   if (conflict) vscode.window.showWarningMessage(L('Prova insieme: unendo «{0}» dopo le altre c\'è un conflitto in {1}.', r.stoppedAt.title, r.conflicts.join(', ')));
   else if (!r.ok) vscode.window.showWarningMessage(L('Insieme i test sono rossi, anche se git non vede conflitti: {0} si pestano i piedi.', ready.map(t => `«${t.title}»`).join(', ')), L('Mostra l\'uscita')).then(b => { if (b) out.show(true); });
   else post({ type: 'toast', text: L('Insieme: test verdi ({0} task)', ready.length) });
@@ -1798,7 +1866,8 @@ async function mergeAll(repo, { tested = false, together = false } = {}) {
   }
   if (needTogether && !waived) return; // senza prova insieme verde si unisce solo dopo la deroga esplicita
   const done = [];
-  let stale = false, lastMerged = null;
+  let stale = false, lastMerged = null, lastBase = null;
+  const befores = new Map(); // ramo → la sua cima prima della prima unione di questa sequenza (MAAT-02)
   // il ramo principale resta preso per tutta la sequenza: nessun'altra unione o annullamento si infila in mezzo.
   // Le riverifiche finali (prova insieme, esito di ogni task) si fanno qui dentro, sotto i lucchetti dell'unione.
   await A.withMainLock(p.repo, 'all', async ({ merge }) => {
@@ -1818,8 +1887,16 @@ async function mergeAll(repo, { tested = false, together = false } = {}) {
         break;
       }
       // riverifica dell'esito dentro anche il lucchetto della task: i suoi test non possono ripartire nel frattempo
-      const check = hasTests(p) && t.worktree && fresh(t) ? async () => (await testsStillFresh(p, t)) ? null : L('Mi sono fermato a «{0}»: dopo gli ultimi test il codice o le suite sono cambiati, quell\'esito non vale più.', t.title) : null;
-      try { const rr = await busy(L('Unisco «{0}»…', t.title), () => merge(t.id, check)); if (rr && rr.commit) lastMerged = rr.commit; } catch (e) {
+      // MAAT-05: anche i commit estranei (come «Unisci» e l'unione automatica): una verifica non riuscita non vale «nessuno»
+      const check = async () => {
+        if (hasTests(p) && t.worktree && fresh(t) && !(await testsStillFresh(p, t))) return L('Mi sono fermato a «{0}»: dopo gli ultimi test il codice o le suite sono cambiati, quell\'esito non vale più.', t.title);
+        if (!t.branch) return null;
+        const fc = await G.foreignCommits(p.repo, c.base, t.branch).catch(() => null);
+        if (fc == null) return L('Mi sono fermato a «{0}»: non sono riuscito a verificare se porterebbe in «{1}» commit che non ha fatto lei (git non ha risposto). Riprova, o uniscila da sola con «Unisci».', t.title, c.base);
+        if (fc > 0) return L('Mi sono fermato a «{0}»: porterebbe in «{1}» anche {2} commit che non ha fatto lei. Uniscila da sola con «Unisci», che li mostra.', t.title, c.base, fc);
+        return null;
+      };
+      try { const rr = await busy(L('Unisco «{0}»…', t.title), () => merge(t.id, check)); if (rr && rr.commit) { lastMerged = rr.commit; lastBase = rr.base; if (!befores.has(rr.base)) befores.set(rr.base, rr.before); } } catch (e) {
         if (!e.stale) throw e;
         vscode.window.showWarningMessage(e.message + (done.length ? L(' Unite: {0}.', done.map(x => x.title).join(', ')) : ''));
         break;
@@ -1834,8 +1911,16 @@ async function mergeAll(repo, { tested = false, together = false } = {}) {
   // unioni confermate da te: l'ultimo commit unito va su DEV da solo solo se i test coprono ogni task unita (verdi,
   // rossi già presenti sul ramo, o saltati) e la prova insieme non è stata saltata in deroga (come per «Unisci»)
   const covered = !hasTests(p) || (!(needTogether && waived) && done.every(t => t.testSkip || (fresh(t) && lastOf(t) && (lastOf(t).ok || testsNotTask(t)))));
-  if (covered) validateHead(p.repo, lastMerged);
-  afterMergeDeploy(p.repo, done).catch(showError);
+  // MAAT-02: con i test, l'ultimo commit unito deve avere il contenuto provato (dalla prova insieme, o dai test della sola
+  // task unita); altrimenti le suite si rifanno sul commit unito prima di DEV. Test saltati per scelta: come prima.
+  if (covered && hasTests(p) && !done.some(t => t.testSkip)) {
+    const before = befores.get(lastBase) || null;
+    const known = done.length === 1 ? await testedTrees(p, done[0], before) : togetherOk && cb.last && cb.last.merged ? [await G.contentOf(p.repo, cb.last.merged).catch(() => null)].filter(Boolean) : [];
+    deployAfterManual(p, done, lastMerged, before, known).catch(showError);
+  } else {
+    if (covered) validateHead(p.repo, lastMerged);
+    afterMergeDeploy(p.repo, done).catch(showError);
+  }
   const B_CLEAN = L('Togli worktree e rami');
   // l'avviso non si aspetta: il pulsante «Unisci tutte» si libera subito, anche se l'avviso finisce fra le notifiche
   Promise.resolve(vscode.window.showInformationMessage(L('Unite: {0}.', done.map(t => `«${t.title}» → ${t.base}`).join(', ')), B_CLEAN, L('Più tardi'))).then(async next => {
@@ -1902,8 +1987,8 @@ function updateStatusBar() {
   // lo stesso stato del pannello (model.js viewOf): una task «al lavoro» che aspetta te conta fra quelle che aspettano te
   const V = t => t.view || t.st;
   const you = all.filter(t => V(t) === 'you' || V(t) === 'wait').length + drafts.filter(d => d.st === 'you' || d.view === 'wait').length;
-  const idle = all.filter(t => V(t) === 'idle').length;
-  const run = all.filter(t => ['run', 'bg', 'think', 'elsewhere'].includes(V(t))).length + drafts.filter(d => d.st === 'run' && d.view !== 'wait' && d.view !== 'idle').length;
+  const idle = all.filter(t => V(t) === 'idle' || V(t) === 'unsure').length + drafts.filter(d => d.st === 'run' && (d.view === 'idle' || d.view === 'unsure')).length; // ferme, o stato non verificabile: da guardare
+  const run = all.filter(t => ['run', 'bg', 'think', 'elsewhere'].includes(V(t))).length + drafts.filter(d => d.st === 'run' && !['wait', 'idle', 'unsure'].includes(d.view)).length;
   const active = all.filter(t => t.st !== 'merged');
   const pct = M.projectPercent(all); // la stessa media del pannello (senza le task non misurabili)
   statusItem.text = `$(layers) Maat${pct !== null ? ` ${pct}%` : ''}${run ? ` $(sync~spin) ${run}` : ''}${you ? ` $(bell-dot) ${you}` : ''}${idle ? ` $(warning) ${idle}` : ''}`;
@@ -2546,14 +2631,7 @@ async function doAction(m) {
     case 'keepAlt': return keepAlt(p, t);
     case 'cmpBoth': return compareBoth(p, t, m.arg);
     case 'compare': return compareAlts(p, t);
-    case 'askResolve': {
-      const term = alive(t.id);
-      const text = `Porta dentro questo ramo le modifiche di ${t.base} (git merge ${t.base}), risolvi i conflitti tenendo il comportamento di entrambe le parti, poi rifai i test.`;
-      void term;
-      // nel terminale aperto o riprendendo la sessione; non arrivato (sessione sparita, scelta annullata): lo si dice
-      if (!await deliverToAgent(t, text)) throw new A.UserError(byEng(t, L('Il terminale di Claude è chiuso: riprendi la task, poi riprova.')));
-      return;
-    }
+    case 'askResolve': return askResolve(t);
     case 'remove': return doRemove(p, t);
     case 'waitFor': {
       const others = p.tasks.filter(x => x.id !== t.id && x.st !== 'merged');
@@ -2571,7 +2649,8 @@ async function doAction(m) {
       // settle: chiamata con il terminale a cui la riga è arrivata, anche dopo la scelta della sessione di Codex
       if (!alive(t.id)) { await launchClaude(t, { resume: true, say: ask, settle: x => { if (x) { mark(); watchDelivery(t.id, t.worktree, t.title, eng); safeRefresh(); } } }); return refresh(); }
       const term = alive(t.id);
-      if ((await TLH.checkpointBefore(t, 'say', '/maat:review')) === false) return refresh();
+      const cp0 = await TLH.checkpointBefore(t, 'say', '/maat:review');
+      if (cp0 === false || (cp0 && cp0.outcome === 'failed')) return refresh(); // MAAT-03: «failed» non vale come punto
       mark(); sayLine(term, ask); TLH.noteSent(t, ask); watchDelivery(t.id, t.worktree, t.title, eng);
       return refresh();
     }
@@ -3000,16 +3079,20 @@ async function fixInTask(p, t, r, { auto = 0, verdict = null } = {}) {
   const tail = oneLine(FX.usefulTail(r.tail, 14)).slice(-900);
   const line = oneLine(L('I test di questa task sono rossi ({0}), comando «{1}».', count, r.command || '')
     + (names.length ? ' ' + L('Falliti: {0}.', names.slice(0, 8).join(', ')) : '')
-    + (verdict && verdict.kind === 'new' ? ' ' + L('Su {0}, senza questa task, questi test passano: il guasto nasce dalle sue modifiche.', verdict.into) : '')
+    + (verdict && verdict.kind === 'new' ? ' ' + (verdict.worse ? L('Su {0}, senza questa task, gli stessi test falliscono ma la suite sta meglio (più test passati, meno falliti): il peggioramento nasce dalle sue modifiche.', verdict.into) : L('Su {0}, senza questa task, questi test passano: il guasto nasce dalle sue modifiche.', verdict.into)) : '')
     + (tail ? ' ' + L('Ultime righe dell\'uscita: {0}', tail) : '')
     + ' ' + L('Trova la causa e correggila qui, con la modifica più piccola possibile. Se sei certo che il guasto non dipende da questa task, non cambiare codice: spiegalo e fermati (allora la task non si unisce da sola). Poi rifai i test.')
     + ' ' + L('Il comando dei test lo decide Maat Studio, non i file del progetto: se un test va escluso, dillo, e lo cambia chi usa il pannello.')).slice(0, 2400);
-  const how = await deliverToAgent(t, line);
-  if (!how) { post({ type: 'toast', text: L('Richiesta di correzione non inviata: la sessione non è ripartita.'), ms: 7000 }); await refresh(); return false; }
-  backToWork(t, byEng(t, L('Claude corregge i test rossi ({0})', count)));
-  await S.logEvent(p.repo, { type: 'fix', task: t.id, title: t.title, ...LE('Correzione dei test chiesta nella stessa task: {0}', count) });
-  post({ type: 'toast', text: auto ? byEng(t, L('Test rossi: Claude li corregge nella stessa task «{0}» (giro {1} di {2}). Quando ha finito i test ripartono da soli.', t.title, auto, FX.TEST_FIX_MAX)) : byEng(t, L('Chiesto a Claude, nella stessa task «{0}», di correggere i test rossi. Lo vedi al lavoro nella scheda; poi rifai i test.', t.title)), ms: 8000 });
-  await refresh();
+  const sent = async () => {
+    backToWork(t, byEng(t, L('Claude corregge i test rossi ({0})', count)));
+    await S.logEvent(p.repo, { type: 'fix', task: t.id, title: t.title, ...LE('Correzione dei test chiesta nella stessa task: {0}', count) });
+    post({ type: 'toast', text: auto ? byEng(t, L('Test rossi: Claude li corregge nella stessa task «{0}» (giro {1} di {2}). Quando ha finito i test ripartono da soli.', t.title, auto, FX.TEST_FIX_MAX)) : byEng(t, L('Chiesto a Claude, nella stessa task «{0}», di correggere i test rossi. Lo vedi al lavoro nella scheda; poi rifai i test.', t.title)), ms: 8000 });
+    await refresh();
+  };
+  // il giro automatico: senza il punto di ripristino la richiesta non parte e lo dice l'avviso (MAAT-03), con il motivo
+  const how = await deliverToAgent(t, line, auto ? { auto: true, after: sent } : {});
+  if (!how) { if (!cpHeld.has(t.id)) post({ type: 'toast', text: L('Richiesta di correzione non inviata: la sessione non è ripartita.'), ms: 7000 }); await refresh(); return false; }
+  await sent();
   return true;
 }
 // Test rossi della prova insieme: l'esito salvato, con la coda intera. La correzione parte dall'unione delle task
@@ -3204,18 +3287,59 @@ async function deploySave(repo, env, cmd, url) {
   if (/[\r\n]/.test(c) || c.length > 2000) throw new A.UserError(L('Il comando va su una riga: per più passi usa uno script.'));
   if (u && (!/^https?:\/\/\S+$/.test(u) || u.length > 500)) throw new A.UserError(L('L\'indirizzo deve iniziare con http:// o https://, oppure lascialo vuoto.'));
   const s = await S.loadSettings(p.repo);
+  // STUDIO-05 / MAAT-06: che cosa dice il comando di DEV (testo e, se è uno script del progetto, quello che fa; mai
+  // eseguito). DEV parte da solo dopo ogni unione: un comando che indica solo la produzione si salva per DEV soltanto
+  // con una conferma specifica, qui, una volta (ricordata per quel comando: nessuna domanda alle pubblicazioni né a un
+  // nuovo salvataggio uguale). Le impostazioni scritte da versioni di prima (senza questo segno) non si toccano e
+  // continuano a pubblicare come prima, salvo un comando che indica la produzione (devCheck, J1).
+  // MAAT-06 (0.19.4): anche un comando di cui non si capisce l'ambiente («ambiguous»: un nome generico, indicazioni di
+  // tutti e due, una cartella che non si può seguire) chiede una conferma PRIMA di essere salvato, non un avviso dopo:
+  // annullata, niente si salva (resta la configurazione di prima); confermata, DEV parte da solo come per ogni comando.
+  // La conferma vale per quel comando e per quello che fa eseguire adesso (deployAck.devAmbiguous: testo e impronta):
+  // nessuna domanda alle pubblicazioni né a un nuovo salvataggio uguale; un comando diverso, o uno script che nel
+  // frattempo è cambiato, si rivaluta. Il comando già salvato, con la stessa impronta (o da una versione senza
+  // impronta), si risalva senza domande: continua come prima.
+  let risk = null, info = null;
+  if (c && env === 'dev') {
+    try { const wt = (await G.worktrees(p.repo).catch(() => []))[0]; info = require('./lib/deploy-detect').devRiskInfo(wt ? wt.path : p.repo, c); risk = info.risk; } catch { /* niente da dire */ }
+    if (risk === 'prod' && (s.deployAck || {}).dev !== c) {
+      const B_SAVE = L('Salva per DEV');
+      const b = await vscode.window.showWarningMessage(L('«{0}» sembra pubblicare in PRODUZIONE, non su DEV.', c), { modal: true, detail: L('Il comando (o lo script che esegue) contiene un\'indicazione di produzione, per esempio --prod o production. Salvato per DEV, partirebbe da solo dopo ogni unione automatica. Salvalo per DEV solo se sei sicuro che pubblica nell\'ambiente di prova. Lo chiedo solo ora, non alle pubblicazioni.') }, B_SAVE);
+      if (b !== B_SAVE) { post({ type: 'toast', text: L('Pubblicazione su DEV: comando non salvato'), ms: 6000 }); return refresh(); }
+      s.deployAck = { ...(s.deployAck || {}), dev: c };
+      await S.logEvent(p.repo, { type: 'deploy', env: 'dev', ...LE('Comando di DEV con indicazioni di produzione salvato con la tua conferma: {0}', c) }).catch(() => {});
+    }
+    if (risk === 'ambiguous' && !ambiguousKnown(s, c, info)) {
+      const B_SAVE = L('Salva per DEV');
+      const why = info && Array.isArray(info.unresolved) && info.unresolved.length ? L('Non riesco a seguire, senza eseguirlo, dove lavora: {0}.', info.unresolved.slice(0, 3).join(' · ')) + ' ' : '';
+      const b = await vscode.window.showWarningMessage(L('«{0}»: il nome non dice se pubblica su DEV o in produzione (ambiente non determinabile).', c), { modal: true, detail: why + L('Salvato per DEV, partirebbe da solo dopo ogni unione automatica. Salvalo solo se sei sicuro che pubblica nell\'ambiente di prova: lo chiedo solo ora, non alle pubblicazioni; se il comando o quello che esegue cambia, lo richiedo. Non lo eseguo per capirlo.') }, B_SAVE);
+      if (b !== B_SAVE) { post({ type: 'toast', text: L('Pubblicazione su DEV: comando non salvato'), ms: 6000 }); return refresh(); }
+      s.deployAck = { ...(s.deployAck || {}), devAmbiguous: { cmd: c, key: (info && info.key) || null } };
+      await S.logEvent(p.repo, { type: 'deploy', env: 'dev', ...LE('Comando di DEV dall\'ambiente non determinabile salvato con la tua conferma: {0}', c) }).catch(() => {});
+    }
+  }
   s.deploy = { ...(s.deploy || {}), [env]: c };
   s.deployUrl = { ...(s.deployUrl || {}), [env]: c ? u : '' };
+  // l'impronta di quello che il comando di DEV fa eseguire, com'era quando l'hai salvato (afterMergeDeploy)
+  // (revisione E: con la versione delle regole di riconoscimento che l'hanno calcolata, devCheck)
+  if (env === 'dev') { const dc = { ...(s.deployCheck || {}) }; if (c && info && info.key) dc.dev = { cmd: c, key: info.key, risk: info.risk || null, rules: require('./lib/deploy-detect').RULES }; else if (c) dc.dev = { cmd: c, key: null, risk: null }; /* D9: riconoscimento non riuscito: impronta vuota, così devDrift ricontrolla ogni volta */ else delete dc.dev; s.deployCheck = dc; }
   await S.saveSettings(p.repo, s);
   post({ type: 'toast', text: c ? L('Pubblicazione {0}: comando salvato', env === 'prod' ? L('in produzione') : L('su DEV')) : L('Pubblicazione {0}: comando tolto', env === 'prod' ? L('in produzione') : L('su DEV')) });
-  // STUDIO-05: un comando riconosciuto da un nome generico non dice l'ambiente. Lo si dice una volta, al salvataggio
-  // (niente conferme alle pubblicazioni dopo); il comando non si esegue per capirlo.
-  if (c && env === 'dev') {
-    let amb = false;
-    try { const wt = (await G.worktrees(p.repo).catch(() => []))[0]; amb = ((require('./lib/deploy-detect').detect(wt ? wt.path : p.repo).dev) || []).some(x => x.cmd === c && x.ambiguous); } catch { /* niente da dire */ }
-    if (amb) vscode.window.showWarningMessage(L('«{0}»: il nome non dice se pubblica su DEV o in produzione (ambiente non determinabile). Salvato per DEV, dove parte da solo dopo ogni unione: controlla che non pubblichi in produzione.', c));
-  }
   return refresh();
+}
+// MAAT-06: un comando di DEV ambiguo già accettato così com'è: confermato con questa impronta, oppure è il comando già
+// salvato e quello che esegue non è cambiato (o è stato salvato da una versione senza impronta: continua come prima).
+// Un riconoscimento non riuscito (impronta null) non vale come «uguale».
+function ambiguousKnown(s, c, info) {
+  const key = info && info.key, ack = ((s || {}).deployAck || {}).devAmbiguous, chk = ((s || {}).deployCheck || {}).dev;
+  if (ack && ack.cmd === c && key && ack.key === key) return true;
+  if (((s || {}).deploy || {}).dev !== c) return false;
+  // impostazioni di una versione di prima (nessuna impronta): un ambiguo che pubblicava già si risalva senza domande (MAAT-06)
+  if (!chk) return true;
+  // revisione E: un'impronta salvata con le regole di prima come «niente da dire» non vale come accettato: con le regole
+  // nuove è ambiguo (per esempio «bash ~/deploy.sh»), e risalvarlo chiede la conferma
+  const known = Number(chk.rules) >= require('./lib/deploy-detect').RULES || chk.risk === 'ambiguous' || chk.risk === 'prod';
+  return chk.cmd === c && !!key && chk.key === key && known;
 }
 // «Fallo preparare a Claude»: una task con la richiesta di lib/deploy-detect.js; lo script che scrive, una volta unito,
 // si riconosce nel dialogo.
@@ -3235,11 +3359,160 @@ async function deployHide(repo, id) {
 // comando di DEV, la pubblicazione su DEV parte da sola, senza conferma: le stesse regole del pulsante, e se qualcosa non
 // torna (cartella su un altro ramo, file non in un commit, un'altra in corso) non parte e lo dice. La produzione mai da
 // sola: per le task «fino alla produzione», dopo un DEV riuscito, un avviso con il pulsante (che chiede conferma).
+// Il comando di DEV salvato con la sua impronta (deploySave) che adesso, per quello che fa eseguire, indica la produzione
+// con un'impronta diversa da quella salvata: non parte da solo. Si guarda prima di partire (afterMergeDeploy) e di nuovo
+// sotto il lucchetto (deployRun automatico: un nuovo tentativo dopo un'attesa vede lo script com'è in quel momento).
+// → false (parte), 'changed' (quello che esegue è cambiato e potrebbe pubblicare in produzione), 'rules' (impronta salvata
+// con regole di riconoscimento di prima: non si sa se è cambiato lo script o solo le regole, e adesso potrebbe pubblicare in
+// produzione). Le stringhe sono vere come prima: chi controlla solo «c'è deriva» non cambia.
+function devDrift(s, dir) { return devCheck(s, dir).drift; }
+// Revisione E (0.19.4): l'impronta salvata porta la versione delle regole (deployCheck.dev.rules, lib/deploy-detect
+// RULES). Salvata da una versione di prima (senza numero, o con uno più vecchio), la sola impronta diversa non conta come
+// deriva: si ricalcola e, se adesso non c'è rischio (o è lo stesso di allora con la stessa impronta), l'impronta si
+// aggiorna in silenzio (upgrade: afterMergeDeploy la scrive); se adesso potrebbe pubblicare in produzione, DEV non parte
+// da solo, con il motivo vero (drift 'rules'): le regole sono cambiate, va salvato di nuovo per confermarlo.
+const RISK_RANK = { prod: 2, ambiguous: 1 };
+function devCheck(s, dir) {
+  const chk = ((s || {}).deployCheck || {}).dev;
+  const cmd = ((s || {}).deploy || {}).dev;
+  const dd = require('./lib/deploy-detect');
+  // J1 (cicli 3 e 4): nessuna impronta (salvato con la 0.19.3 o prima, o scritto a mano nelle impostazioni): il comando non
+  // è mai stato controllato. Se indica la produzione non parte da solo. Altrimenti (anche ambiguo: un nome generico) pubblica
+  // come prima, come chiedono le impostazioni di una versione di prima (MAAT-06), e l'impronta di quello che esegue adesso
+  // si scrive in silenzio, con il suo rischio: da lì un passo di produzione aggiunto dopo (da una task) cambia l'impronta e
+  // DEV non parte da solo (D8)
+  if (!chk) {
+    if (typeof cmd !== 'string' || !cmd.trim()) return { drift: false };
+    let info; try { info = dd.devRiskInfo(dir, cmd); } catch { return { drift: 'unchecked' }; }
+    if (info.risk === 'prod') return { drift: 'unchecked' };
+    return { drift: false, upgrade: { cmd, key: info.key, risk: info.risk || null, rules: dd.RULES, was: null } };
+  }
+  // comando cambiato a mano nelle impostazioni (senza passare da «Pubblicazione»): mai controllato, parte da solo solo se
+  // non indica la produzione
+  if (chk.cmd !== cmd) { try { const r = dd.devRiskInfo(dir, cmd).risk; return { drift: r === 'prod' || r === 'ambiguous' ? 'changed' : false }; } catch { return { drift: 'changed' }; } }
+  let info;
+  try { info = dd.devRiskInfo(dir, chk.cmd); } catch { return { drift: 'changed' }; }
+  const risky = info.risk === 'prod' || info.risk === 'ambiguous';
+  if (!(Number(chk.rules) >= dd.RULES) && chk.key) {
+    const same = info.key === chk.key;
+    // con le regole nuove il rischio è peggiorato (per esempio uno script fuori dal progetto, che prima non si vedeva)
+    const worse = (RISK_RANK[info.risk] || 0) > (RISK_RANK[chk.risk] || 0);
+    if (risky && (!same || worse)) return { drift: 'rules' };
+    return { drift: false, upgrade: { cmd: chk.cmd, key: info.key, risk: info.risk || null, rules: dd.RULES, was: chk.key } };
+  }
+  // l'impronta non cambia per commenti, echo e spazi; cambia per tutto il resto. Un comando che indica la produzione e fa
+  // eseguire qualcosa di diverso da quello che hai salvato (o confermato) si risalva prima di ripartire da solo
+  // D6: anche quando il rischio peggiora rispetto al salvataggio (niente → ambiguo: è comparso un passo di produzione in
+  // uno script che parlava solo di DEV)
+  // D8: e quando era già ambiguo e cambia restando ambiguo (uno script con rami per DEV e per la produzione)
+  return { drift: info.key !== chk.key && risky ? 'changed' : false };
+}
+// l'impronta di una versione di prima aggiornata in silenzio (devCheck): solo se nel frattempo nessuno l'ha cambiata
+async function devCheckUpgrade(repo, up) {
+  if (!up) return;
+  const s = await S.loadSettings(repo).catch(() => null);
+  const chk = s && (s.deployCheck || {}).dev;
+  // J1: was null = non c'era nessuna impronta, e non deve esserci comparsa nel frattempo
+  if (!s || (up.was === null ? chk : (!chk || chk.cmd !== up.cmd || chk.key !== up.was)) || (s.deploy || {}).dev !== up.cmd) return;
+  s.deployCheck = { ...(s.deployCheck || {}), dev: { cmd: up.cmd, key: up.key, risk: up.risk, rules: up.rules } };
+  await S.saveSettings(repo, s);
+}
+// MAAT-10: il punto di arrivo di adesso, dal registro sul disco (cambiato durante la prova o l'unione, anche da un'altra
+// finestra); se non si legge, quello che si sapeva
+async function stopNow(repo, t) {
+  const reg = await M.loadRegistry(repo).catch(() => null);
+  const r = reg && reg.tasks.find(x => x.id === t.id);
+  return (r ? r.stopAt : t.stopAt) || 'dev';
+}
 async function afterMergeDeploy(repo, merged) {
   const p = findProject(repo); if (!p) return;
+  // MAAT-10: il punto di arrivo e il comando di DEV di adesso, non quelli di quando l'unione è partita: «fermati
+  // all'unione» scelto nel frattempo non pubblica; «fino a DEV» scelto nel frattempo sì; un comando tolto non parte
+  const now = [];
+  for (const t of merged || []) now.push({ ...t, stopAt: await stopNow(repo, t) });
+  const want = now.filter(t => ['dev', 'prod'].includes(t.stopAt || 'dev'));
+  const s0 = await S.loadSettings(p.repo).catch(() => null);
+  const devCmd = s0 ? ((s0.deploy || {}).dev || '') : ((p.deploy || {}).dev || '');
+  if (!want.length || !devCmd) return;
+  // MAAT-06: il comando di DEV salvato con la sua impronta (da questa versione) che adesso indica la produzione con uno
+  // script cambiato dopo il salvataggio (o dopo la tua conferma): non parte da solo. Lo si dice, con la pubblicazione a
+  // mano (che chiede conferma). Le impostazioni di prima, senza impronta, pubblicano come prima se il comando non indica la
+  // produzione; l'impronta si registra al primo uso (devCheck, J1).
+  try {
+    const s = await S.loadSettings(p.repo), chk = (s.deployCheck || {}).dev;
+    const wt = (await G.worktrees(p.repo).catch(() => []))[0];
+    const dc = devCheck(s, wt ? wt.path : p.repo);
+    if (dc.drift) {
+      const B_DEV = L('Pubblica su DEV…');
+      if (dc.drift === 'unchecked') {
+        await S.logEvent(p.repo, { type: 'deploy', env: 'dev', ...LE('DEV non partito da solo: il comando non è mai stato controllato e potrebbe indicare la produzione ({0}); va salvato di nuovo', devCmd) }).catch(() => {});
+        vscode.window.showWarningMessage(L('DEV non parte da solo: «{0}» non è mai stato controllato (salvato con una versione di Maat Studio di prima, o scritto a mano nelle impostazioni) e potrebbe pubblicare in PRODUZIONE. Controllalo: se è giusto, salvalo di nuovo in «Pubblicazione», oppure pubblica a mano.', devCmd.length > 200 ? devCmd.slice(0, 200) + '…' : devCmd), B_DEV).then(b => { if (b === B_DEV) deployRun(p.repo, 'dev').catch(showError); });
+        return;
+      }
+      if (dc.drift === 'rules') {
+        // revisione E: salvato con le regole di riconoscimento di una versione di prima; non si sa se è cambiato lo script
+        await S.logEvent(p.repo, { type: 'deploy', env: 'dev', ...LE('DEV non partito da solo: con le regole di riconoscimento nuove il comando potrebbe indicare la produzione ({0}); va salvato di nuovo', chk.cmd) }).catch(() => {});
+        vscode.window.showWarningMessage(L('DEV non parte da solo: Maat Studio riconosce i comandi con regole cambiate, e con quelle nuove «{0}» potrebbe pubblicare in PRODUZIONE. L\'avevi salvato con le regole di prima: controllalo e, se è giusto, salvalo di nuovo in «Pubblicazione» per confermarlo, oppure pubblica a mano.', chk.cmd), B_DEV).then(b => { if (b === B_DEV) deployRun(p.repo, 'dev').catch(showError); });
+        return;
+      }
+      await S.logEvent(p.repo, { type: 'deploy', env: 'dev', ...LE('DEV non partito da solo: lo script del comando è cambiato e potrebbe indicare la produzione ({0})', chk.cmd) }).catch(() => {});
+      vscode.window.showWarningMessage(L('DEV non parte da solo: «{0}» potrebbe pubblicare in PRODUZIONE (quello che esegue è cambiato dopo che l\'hai salvato). Controllalo: se è giusto, salvalo di nuovo in «Pubblicazione», oppure pubblica a mano.', chk.cmd), B_DEV).then(b => { if (b === B_DEV) deployRun(p.repo, 'dev').catch(showError); });
+      return;
+    }
+    if (dc.upgrade) await devCheckUpgrade(p.repo, dc.upgrade).catch(() => {});
+  } catch { /* impostazioni non leggibili: come prima */ }
+  // revisione D: le task (id e punto di arrivo) vanno a deployRun, che le rilegge dal registro a ogni nuovo tentativo
+  return deployRun(repo, 'dev', { auto: true, bases: [...new Set(want.map(t => t.base).filter(Boolean))], toProd: want.filter(t => t.stopAt === 'prod').map(t => t.title), tasks: want.map(t => ({ id: t.id, title: t.title, base: t.base, stopAt: t.stopAt })) });
+}
+// I contenuti che i test di una task hanno provato (impronte dell'ultima corsa completa di ogni suite, prima e dopo gli
+// artefatti): verdi, o rossi già presenti sul ramo com'era prima dell'unione (before). Vuoto = nessuna prova da riusare.
+async function testedTrees(p, t, before) {
+  if (!t || t.testState !== 'fresh' || !t.lastTest) return [];
+  // rossi «già presenti» in un commit che DEV ha rifiutato: non valgono (refusedHeads)
+  if (!t.lastTest.ok && !(testsNotTask(t) && t.testVerdict && t.testVerdict.baseSha && t.testVerdict.baseSha === before && !isRefused(p.repo, before))) return [];
+  const runs = await S.testRuns(p.repo, t.id).catch(() => []);
+  const last = S.requiredSuites(p.testSuites || []).map(s => runs.filter(x => (x.suite || S.DEFAULT_SUITE) === s.name && !x.targeted).slice(-1)[0]);
+  // l'esito letto prima della conferma era verde: valgono solo corse ancora verdi (una rifatta nel frattempo e rossa no)
+  if (t.lastTest.ok && last.some(r => r && !r.ok)) return [];
+  return last.flatMap(r => r ? [r.tree, r.treeAfter].filter(Boolean) : []);
+}
+// MAAT-02: dopo un'unione confermata da te («Unisci», «Unisci tutte») DEV parte da solo solo se il commit unito ha un
+// contenuto provato: lo stesso dei test (o della prova insieme) che l'hanno coperto (known), oppure le suite rifatte qui
+// sul commit unito, in una cartella temporanea, verdi o rosse solo dei rossi già presenti prima dell'unione e non
+// aggravati. Nessuna conferma in più: se la prova non regge, un avviso con «Pubblica su DEV…» (a mano, con la sua conferma).
+// Commit uniti che DEV ha rifiutato (rossi non provati): mai riferimento dei «rossi già presenti» per l'unione dopo,
+// che altrimenti porterebbe su DEV proprio il guasto appena rifiutato. Solo verdi, sopra di loro.
+// Ricordati anche dopo un riavvio di VS Code (stato globale dell'estensione, gli ultimi 100 per progetto).
+const REFUSED_KEY = 'maatStudio.refusedHeads';
+const refusedHeads = new Map(); // repo → Set di commit
+const refusedSaved = repo => { try { const all = (ctx && ctx.globalState.get(REFUSED_KEY, {})) || {}; return Array.isArray(all[repo]) ? all[repo] : []; } catch { return []; } };
+const isRefused = (repo, c) => !!c && (!!(refusedHeads.get(repo) || new Set()).has(c) || refusedSaved(repo).includes(c));
+function refuseHead(repo, c) {
+  if (!c) return;
+  const s = refusedHeads.get(repo) || new Set(); s.add(c); refusedHeads.set(repo, s);
+  try { if (ctx) { const all = { ...(ctx.globalState.get(REFUSED_KEY, {}) || {}) }; all[repo] = [...new Set([...(Array.isArray(all[repo]) ? all[repo] : []), c])].slice(-100); Promise.resolve(ctx.globalState.update(REFUSED_KEY, all)).catch(() => {}); } } catch { /* resta in memoria */ }
+}
+async function deployAfterManual(p, merged, commit, before, known) {
   const want = (merged || []).filter(t => ['dev', 'prod'].includes(t.stopAt || 'dev'));
-  if (!want.length || !(p.deploy || {}).dev) return;
-  return deployRun(repo, 'dev', { auto: true, bases: [...new Set(want.map(t => t.base).filter(Boolean))], toProd: want.filter(t => t.stopAt === 'prod').map(t => t.title) });
+  if (!commit || !want.length || !(p.deploy || {}).dev) return;
+  const short = commit.slice(0, 8);
+  let ok = false;
+  try {
+    const content = await G.contentOf(p.repo, commit);
+    if ((known || []).includes(content)) ok = true;
+    else {
+      out.appendLine('\n' + L('─── Prova del commit unito ({0}) prima di DEV: non è il codice provato dai test, rifaccio le suite lì', short));
+      const v = await ATR.verifyCommit(p.repo, commit, before, S.requiredSuites(await M.suitesNow(p.repo)), { onData: s => out.append(s) });
+      ok = v.ok && (v.kind === 'green' || !isRefused(p.repo, before));
+      if (v.ok && !ok) out.appendLine(L('─── I rossi del commit unito c\'erano già nel commit di prima, che però DEV aveva rifiutato: non valgono come già presenti.'));
+      await S.logEvent(p.repo, { type: 'tests', ok, ...LE('Prova del commit unito {0} prima di DEV: {1}', short, v.kind === 'green' ? LK('verde') : v.ok ? LK('rossa solo dei rossi già presenti') : v.kind === 'new' ? LK('{0} falliscono solo dopo l\'unione', (v.fresh || []).length) : LK('non confrontabile')) });
+      if (!ok) out.appendLine(L('─── Prova del commit unito: {0}', v.kind === 'new' ? L('falliscono solo dopo l\'unione: {0}', (v.fresh || []).slice(0, 8).join(', ')) : L('non confrontabile') + (v.why && v.why.length ? ` (${v.why.join(' · ')})` : '')));
+    }
+  } catch (e) { out.appendLine(L('Prova del commit unito non riuscita: {0}', e.message)); ok = false; }
+  if (ok) { validateHead(p.repo, commit); return afterMergeDeploy(p.repo, merged); }
+  refuseHead(p.repo, commit);
+  const B_DEV = L('Pubblica su DEV…'), B_OUT = L('Mostra l\'uscita');
+  vscode.window.showWarningMessage(L('Unione fatta, ma il commit unito ({0}) non ha superato i test: DEV non parte da solo.', short), B_DEV, B_OUT).then(b => { if (b === B_DEV) return deployRun(p.repo, 'dev'); if (b === B_OUT) out.show(true); }).then(undefined, showError);
 }
 // Test rossi «non per la task» (STUDIO-01): solo se gli stessi test, nelle stesse suite, falliscono anche sul ramo di
 // destinazione senza la task (prova di riferimento, lib/attribution.js), per il codice, le suite e il ramo di adesso
@@ -3252,23 +3525,32 @@ const verdictFile = t => path.join(t.worktree, '.maat', 'studio', 'test-verdict.
 async function attributeRed(p, t, entries, tree) {
   const req = S.requiredSuites(p.testSuites || []);
   const into = t.base || p.base;
-  const rec = { kind: 'uncertain', fresh: [], tree, config: S.suitesKey(req), into, baseSha: null, baseTree: null, at: Date.now() };
+  // runs: quale corsa di ogni suite è stata confrontata. Una corsa dopo (anche di una suite sola, «Esegui questa suite»)
+  // porta un esito che il confronto non ha visto: il verdetto non vale più (verdictStillValid, model.js)
+  // v: 'v9' = confronto anche delle firme dei fallimenti (MAAT-01)
+  const rec = { v: 'v9', kind: 'uncertain', fresh: [], tree, config: S.suitesKey(req), into, baseSha: null, baseTree: null, at: Date.now(), runs: entries.filter(e => e.at).map(e => ({ name: e.name, at: e.at })) };
   if (tree && into && req.length && req.every(s => entries.some(e => e.name === s.name))) {
     out.appendLine('\n' + L('─── Di chi sono i test rossi di «{0}»: le stesse suite su {1}, senza la task', t.title, into));
     try {
       const b = await ATR.baseline(p.repo, into, req, { onData: s => out.append(s) });
       if (b.cached) out.appendLine(L('(prova di riferimento già fatta su questo contenuto di {0})', into));
-      Object.assign(rec, { baseSha: b.sha, baseTree: b.tree }, ATR.classify(entries.map(e => ({ ...e, failed: S.summarizeTests(e.tail || '').failed })), b.suites));
+      // il numero dei test passati si confronta solo se la task contiene il commit di riferimento (altrimenti il ramo può
+      // averne di nuovi, arrivati con altre task)
+      let sameBase = false;
+      try { sameBase = !!(t.worktree && b.sha) && (await G.git(t.worktree, ['merge-base', '--is-ancestor', b.sha, 'HEAD'], { allowFail: true })).code === 0; } catch { /* non si sa: non si confronta */ }
+      Object.assign(rec, { baseSha: b.sha, baseTree: b.tree }, ATR.classify(entries.map(e => 'passed' in e && 'failed' in e ? e : { ...S.summarizeTests(e.tail || ''), ...e, ...(e.truncated ? { partialCounts: true } : {}) }), b.suites, { sameBase }));
     } catch (e) { out.appendLine(L('Prova di riferimento non riuscita: {0}', e.message)); }
   }
   try { S.writeMeta(verdictFile(t), JSON.stringify(rec)); } catch (e) { out.appendLine(e.message); }
   const what = rec.kind === 'preexisting' ? LK('falliscono anche su {0} senza la task', into) : rec.kind === 'new' ? LK('{0} falliscono solo con la task', rec.fresh.length) : LK('non confrontabili con {0}', into);
   await S.logEvent(p.repo, { type: 'tests', task: t.id, title: t.title, ...LE('Test rossi: {0}', what) });
   out.appendLine(L('─── Esito del confronto: {0}', rec.kind === 'preexisting' ? L('gli stessi test falliscono anche su {0}: non sono della task', into) : rec.kind === 'new' ? L('falliscono solo con la task: {0}', rec.fresh.slice(0, 8).join(', ')) : L('non confrontabili (manca la prova su {0}, o i nomi dei test falliti)', into)));
+  if (Array.isArray(rec.why) && rec.why.length) out.appendLine(L('─── Motivo: {0}', rec.why.join(' · ')));
   return rec;
 }
 // Il verdetto salvato vale ancora, adesso, sul disco? Stesso codice dell'ultima corsa di ogni suite richiesta, suite e
-// ramo di unione come ora. Per la riverifica sotto i lucchetti, subito prima di unire.
+// ramo di unione come ora, e le corse confrontate ancora le ultime di ogni suite (MAAT-01: una corsa dopo, anche di una
+// suite sola, ha un esito che il confronto non ha visto). Per la riverifica sotto i lucchetti, subito prima di unire.
 async function verdictStillValid(p, t) {
   try {
     const v = S.readJson(verdictFile(t), null);
@@ -3277,7 +3559,7 @@ async function verdictStillValid(p, t) {
     if (v.config !== S.suitesKey(req) || v.into !== t.base) return false;
     const runs = await S.testRuns(p.repo, t.id);
     const last = req.map(s => runs.filter(x => (x.suite || S.DEFAULT_SUITE) === s.name && !x.targeted).slice(-1)[0]);
-    return last.every(Boolean) && last.some(r => r.tree === v.tree);
+    return last.every(Boolean) && last.some(r => r.tree === v.tree) && M.verdictRunsMatch(v, req, last);
   } catch { return false; }
 }
 // Una task nativa non torna «fatta» da sola: la si segna fatta (poi l'unione), dallo stato di adesso sul disco, mai
@@ -3345,6 +3627,70 @@ async function sweepAuto() {
     }
   }
 }
+// D8: un verdetto scritto da una versione di prima (senza runs) non vale più, ma le corse salvate sì: il confronto con il
+// ramo si rifà da solo con le regole di adesso (deterministico, senza l'agente), una volta per verdetto. I numeri delle
+// corse salvate prima (senza counts v4) non si usano: si ricontano dalla coda salvata, e una coda piena (tagliata) rende
+// il confronto incerto.
+const legacyRedone = new Set();
+async function redoLegacyVerdict(p, t) {
+  if (!hasTests(p) || t.testSkip || t.testState !== 'fresh' || !t.lastTest || t.lastTest.ok || !t.worktree) return null;
+  let v; try { v = JSON.parse(fs.readFileSync(verdictFile(t), 'utf8')); } catch { return null; }
+  // MAAT-01: anche un verdetto con le corse ma di prima della v9 (confronto dei soli nomi, senza l'errore) si rifà
+  if (!v || (Array.isArray(v.runs) && v.v === 'v9')) return null;
+  const k = `${t.id}\n${v.at}`; if (legacyRedone.has(k)) return null; legacyRedone.add(k);
+  const req = S.requiredSuites(p.testSuites || []);
+  const last = req.map(s => (t.testRuns || []).filter(x => (x.suite || S.DEFAULT_SUITE) === s.name && !x.targeted).slice(-1)[0]);
+  if (!req.length || !last.every(Boolean)) return null;
+  let cut = false;
+  const entries = last.map((r, i) => {
+    const tail = String(r.tail || '');
+    if (r.counts !== 'v9' && !r.ok && (r.truncated || tail.length >= 5900)) cut = true;
+    const e = { name: req[i].name, ok: !!r.ok, tail, code: r.code, at: r.at, ...(r.timedOut ? { timedOut: true } : {}), ...(r.truncated || tail.length >= 5900 ? { truncated: true } : {}) };
+    // v8 e v9: i conteggi e i nomi completi (senza, un fallito senza nome sparisce dal confronto e il rosso sembra
+    // «già presente»); v9 anche le firme dei fallimenti (MAAT-01). Le firme delle corse v8 si rileggono dalla coda.
+    return r.counts === 'v8' || r.counts === 'v9' ? { ...e, passed: r.passed ?? null, failed: r.failed ?? null, ...(typeof r.errors === 'number' ? { errors: r.errors } : {}), ...(r.unnamed ? { unnamed: r.unnamed } : {}), ...(Array.isArray(r.names) && r.namesFull ? { names: r.ok ? [] : r.names, namesFull: true } : {}), ...(r.counts === 'v9' && r.sigs && typeof r.sigs === 'object' ? { sigs: r.sigs, sigsFull: !!r.sigsFull } : {}) } : e;
+  });
+  const rec = await attributeRed(p, t, entries, last.map(r => r.tree).find(Boolean) || null);
+  return rec ? { ...rec, legacyCut: cut } : rec;
+}
+// Per il pannello: l'unione automatica è accesa? sta provando o riprovando una task? perché si è fermata l'ultima volta?
+// Il pallino «Unione» ne ricava «si unirà da sola» o «tocca a te», con il motivo (flow.js, mergeState).
+function autoMergeView(p) {
+  const cfg = vscode.workspace.getConfiguration('maatStudio'), mine = new Set((p.tasks || []).map(t => t.id));
+  // pending (ciclo 2): le task in coda per l'unione automatica (auto-pending.json); le altre fatte non partono da sole
+  const pending = (p.tasks || []).filter(t => t.st === 'done' && t.worktree && !t.merged && fs.existsSync(pendFile(t))).map(t => t.id);
+  return { on: cfg.get('autoMerge', true) !== false, tests: cfg.get('autoTests', true) !== false, pending, merging: [...autoMerging].filter(id => mine.has(id)), retry: [...retryWait].filter(id => mine.has(id)), later: [...autoSeen].filter(([id, s]) => mine.has(id) && s.transient && (s.n || 0) < SWEEP_TRANSIENT_MAX).map(([id]) => id), warned: Object.fromEntries([...autoWarned].filter(([id]) => mine.has(id))) };
+}
+// MAAT-10: le condizioni che autorizzano l'unione automatica, rilette dalla fonte vera e non dalla copia del pannello
+// (che può essere di qualche secondo prima, o di un'altra finestra): la configurazione di adesso, il registro sul disco
+// (unita, tolta, «fermati a» = «fatta», in attesa di un'altra task, proposta alternativa), il file dei test saltati, lo
+// stato della task (tornata al lavoro, l'agente in avvio o al lavoro da qualunque finestra). Annullare l'unione da sola
+// non ha un comando a parte: si fa proprio così (punto di arrivo «fatta», unione automatica spenta, «Fai i test»,
+// «Riprendi»). Restituisce null (autorizzata) o il motivo (LK). withTests: com'era quando la prova è partita.
+// i rifiuti di autoMergeRevoked che passano da soli (l'agente finisce il turno, il registro torna leggibile)
+const AUTO_TRANSIENT = new Set(['il registro delle task non si legge', 'l\'agente della task sta ripartendo', 'l\'agente della task è al lavoro', 'la task è tornata al lavoro', 'la task non è più fatta']);
+async function autoMergeRevoked(p, t, withTests) {
+  if (!vscode.workspace.getConfiguration('maatStudio').get('autoMerge', true)) return LK('l\'unione automatica è stata spenta');
+  const reg = await M.loadRegistry(p.repo).catch(() => null);
+  if (!reg) return LK('il registro delle task non si legge');
+  const r = reg.tasks.find(x => x.id === t.id);
+  if (!r) return LK('la task è stata tolta');
+  if (r.merged) return LK('la task è già stata unita');
+  if ((r.stopAt || 'dev') === 'done') return LK('il punto di arrivo adesso è «fatta»: la unisci tu');
+  if (r.waitingFor && reg.tasks.some(x => x.id === r.waitingFor && !x.merged)) return LK('adesso aspetta che sia unita un\'altra task');
+  const root = r.altOf || r.id;
+  if (reg.tasks.some(x => x.id !== r.id && (x.altOf || x.id) === root && (x.merged || (x.worktree && fs.existsSync(x.worktree))))) return LK('è una proposta alternativa: si sceglie a mano');
+  if (!withTests && hasTests(p) && !fs.existsSync(path.join(t.worktree, '.maat', 'studio', 'skip-tests.json'))) return LK('i test non sono più saltati');
+  if (launching.has(t.id)) return LK('l\'agente della task sta ripartendo');
+  const st = M.readStatus(t.worktree);
+  let rec = null;
+  try { if (t.record && fs.statSync(t.record).mtimeMs >= (Number((st || {}).reopened) || 0)) rec = t.record; } catch { /* registro sparito */ }
+  if (M.derivePhases({ status: st, record: rec, alive: true, waitingFor: null, merged: false }).st !== 'done') return LK('la task è tornata al lavoro');
+  if (await CP.sessionWorking(t.worktree, t.id).catch(() => false)) return LK('l\'agente della task è al lavoro');
+  const cur = findTask(p.repo, t.id).t;
+  if (cur && (cur.st !== 'done' || cur.altState)) return LK('la task non è più fatta');
+  return null;
+}
 async function autoMerge(repo, id, { verifyTry = 0 } = {}) {
   if (!vscode.workspace.getConfiguration('maatStudio').get('autoMerge', true)) return false;
   const { p, t } = findTask(repo, id);
@@ -3352,18 +3698,47 @@ async function autoMerge(repo, id, { verifyTry = 0 } = {}) {
   // le proposte alternative (da scegliere, o superate da quella unita) non si uniscono mai da sole
   if ((t.stopAt || 'dev') === 'done' || t.altState) return false;
   const withTests = hasTests(p) && !t.testSkip;
+  // MAAT-10: già qui dalla fonte vera (un'altra finestra può aver cambiato il punto di arrivo): niente prova per niente
+  // revisione E: un rifiuto di adesso (l'agente al lavoro, il registro che non si legge, la task in avvio) è spesso
+  // temporaneo: si dimentica il tentativo, così il giro successivo (sweepAuto) riprova invece di saltarla per sempre
+  // (ciclo 2: solo per i motivi che passano da soli; gli altri cambiano la chiave di sweepAuto quando cambiano: punto di
+  // arrivo, test saltati, ramo principale; ritentarli a ogni aggiornamento era solo lavoro inutile)
+  { const w = await autoMergeRevoked(p, t, withTests); if (w) { if (AUTO_TRANSIENT.has(w.k)) autoSeen.delete(t.id); return false; } }
+  if (withTests && !testsNotTask(t)) {
+    const rec = await redoLegacyVerdict(p, t).catch(() => null);
+    if (rec) t.testVerdict = rec;
+    // E9: incerto solo perché la corsa salvata dalla versione di prima era tagliata: con i test automatici si rifanno
+    // (una volta: il verdetto nuovo ha le sue corse), poi si riprova l'unione. E12: lo stesso se il confronto rifatto dà
+    // la colpa alla task: la corsa nuova passa da finishTests, che avvia i giri di correzione come per ogni rosso nuovo.
+    if (rec && (rec.kind === 'new' || (rec.kind === 'uncertain' && rec.legacyCut)) && vscode.workspace.getConfiguration('maatStudio').get('autoTests', true)) {
+      runTests(p, t, null, { auto: true }).then(() => autoMerge(p.repo, t.id)).catch(showError);
+      return false;
+    }
+  }
   const notTask = withTests && testsNotTask(t);
   const green = withTests && t.testState === 'fresh' && t.lastTest && t.lastTest.ok;
   if (withTests && !green && !notTask) return false;
   autoMerging.add(t.id);
   const B_MERGE = L('Unisci…');
   const into = t.base;
+  // MAAT-10: non più autorizzata (una tua scelta durante la prova): niente unione, nessun avviso d'errore, una riga nel
+  // registro degli eventi; nessun blocco: i conti dei ritentativi si azzerano e la prossima richiesta (setStop, «Fai i
+  // test», l'unione automatica riaccesa, la task di nuovo fatta) rivaluta tutto da capo
+  const quiet = async why => {
+    autoRetry.delete(t.id); treeRetry.delete(t.id); resolvePending.delete(t.id); autoSeen.delete(t.id); autoWarned.delete(t.id);
+    out.appendLine(L('─── «{0}» non unita da sola: {1}', t.title, I.renderMsg(why)));
+    await S.logEvent(p.repo, { type: 'autostop', task: t.id, title: t.title, ...LE('Unione automatica non fatta: {0}', why) }).catch(() => {});
+    return false;
+  };
   const stop = async (msg, { transient = false } = {}) => {
     resolvePending.delete(t.id); autoRetry.delete(t.id);
     const seen = autoSeen.get(t.id); if (seen) { seen.transient = transient; seen.at = Date.now(); }
     // unita nel frattempo (un'altra finestra): niente da dire
     const reg = await M.loadRegistry(p.repo).catch(() => null);
     if (reg && (reg.tasks.find(x => x.id === t.id) || {}).merged) return false;
+    // MAAT-10: non più autorizzata nel frattempo (una tua scelta): l'ostacolo non conta, nessun avviso
+    const w = await autoMergeRevoked(p, t, withTests).catch(() => null);
+    if (w) return quiet(w);
     // lo stesso motivo una volta sola: la rivalutazione non ripete l'avviso
     if (autoWarned.get(t.id) === msg) return false;
     autoWarned.set(t.id, msg);
@@ -3382,7 +3757,15 @@ async function autoMerge(repo, id, { verifyTry = 0 } = {}) {
     const n = (treeRetry.get(t.id) || 0) + 1;
     if (n > TREE_RETRY_MAX) { treeRetry.delete(t.id); return stop(L('il codice della task ha continuato a cambiare durante la prova d\'integrazione: qualcosa scrive nella sua cartella?'), { transient: true }); }
     treeRetry.set(t.id, n); retryWait.add(t.id);
-    setTimeout(() => { retryWait.delete(t.id); autoMerge(p.repo, t.id).catch(showError); }, AUTO_RETRY_MS);
+    // con i test: il codice nuovo va provato prima (i test di prima non valgono più), poi si riprova l'unione; con i test
+    // automatici spenti lo si dice invece di restare fermi in silenzio
+    const auto = withTests && vscode.workspace.getConfiguration('maatStudio').get('autoTests', true);
+    if (withTests && !auto) { treeRetry.delete(t.id); retryWait.delete(t.id); return stop(L('il codice della task è cambiato dopo i test: rifai i test per unirla.')); }
+    setTimeout(() => {
+      retryWait.delete(t.id);
+      const cur = findTask(p.repo, t.id).t;
+      (auto && cur && cur.worktree && !cur.merged ? runTests(p, cur, null, { auto: true }).then(() => autoMerge(p.repo, t.id)) : autoMerge(p.repo, t.id)).catch(showError);
+    }, AUTO_RETRY_MS);
     return false;
   };
   // C) unita al ramo di adesso i test falliscono per colpa dell'unione: il ramo non si tocca, Claude adatta la task
@@ -3390,9 +3773,12 @@ async function autoMerge(repo, id, { verifyTry = 0 } = {}) {
     const n = integTries.get(t.id) || 0;
     const list = fresh.slice(0, 8).join(', ');
     if (n >= 2) return stop(L('unita a {0} così com\'è adesso i test falliscono ({1}), anche dopo {2} tentativi di Claude di adattarla.', into, list || L('rossi'), n));
+    // MAAT-10: nessuna richiesta all'agente per un'unione che nel frattempo non è più autorizzata
+    const w = await autoMergeRevoked(p, t, withTests).catch(() => null);
+    if (w) return quiet(w);
     const text = oneLine(L('Unendo questa task a {0} così com\'è adesso i test falliscono{1}, mentre la task da sola è a posto. Porta dentro questo ramo le modifiche di {0} (git merge {0}), correggi l\'incompatibilità tenendo il comportamento di entrambe le parti, poi rifai i test.', into, list ? `: ${list}` : ''));
     integTries.set(t.id, n + 1); resolvePending.add(t.id);
-    if (!await deliverToAgent(t, text)) { integTries.set(t.id, n); return stop(byEng(t, L('unita a {0} i test falliscono, e non sono riuscito a passarlo a Claude (sessione chiusa).', into))); }
+    if (!await deliverToAgent(t, text, { auto: true })) { integTries.set(t.id, n); return stop(cpHeld.has(t.id) ? L('unita a {0} i test falliscono, e la richiesta di adattarla non è partita: il punto di ripristino non si è salvato.', into) : byEng(t, L('unita a {0} i test falliscono, e non sono riuscito a passarlo a Claude (sessione chiusa).', into))); }
     backToWork(t, byEng(t, L('Claude adatta la task a {0}', into)));
     await S.logEvent(p.repo, { type: 'testfix', task: t.id, title: t.title, ...LE('Unita a {0} i test falliscono: chiesto a Claude di adattarla (tentativo {1} di 2)', into, n + 1) });
     post({ type: 'toast', text: byEng(t, L('«{0}»: unita a {1} i test falliscono; la adatta Claude, poi i test e l\'unione ripartono da soli', t.title, into)), ms: 7000 });
@@ -3404,8 +3790,10 @@ async function autoMerge(repo, id, { verifyTry = 0 } = {}) {
     if (c.problems.length) {
       // conflitto: lo risolve Claude nella task, una volta per codice; alla fine del suo lavoro i test ripartono
       if (c.conflicts && c.conflicts.length && (resolveTries.get(t.id) || 0) < 2) {
+        const w = await autoMergeRevoked(p, t, withTests).catch(() => null); // MAAT-10
+        if (w) return quiet(w);
         resolveTries.set(t.id, (resolveTries.get(t.id) || 0) + 1); resolvePending.add(t.id);
-        try { await onMessage({ type: 'action', action: 'askResolve', project: p.repo, id: t.id }); } catch (e) { return stop(c.problems.join(' ')); }
+        try { await askResolve(t, { auto: true }); } catch (e) { return stop(c.problems.join(' ')); }
         await S.logEvent(p.repo, { type: 'testfix', task: t.id, title: t.title, ...LE('Conflitto con {0}: chiesto a Claude di risolverlo, poi i test e l\'unione ripartono da soli', into) });
         post({ type: 'toast', text: byEng(t, L('«{0}»: conflitto con {1}, lo risolve Claude; poi i test e l\'unione ripartono da soli', t.title, into)), ms: 6000 });
         return false;
@@ -3443,7 +3831,7 @@ async function autoMerge(repo, id, { verifyTry = 0 } = {}) {
           const cl = ATR.classify(ATR.suitesOf(res), b.suites);
           if (cl.kind !== 'preexisting') return incompatible(cl.fresh);
         }
-        proof = { kind: 'B', targetSha, mergedTree: res.mergedTree };
+        proof = { kind: 'B', targetSha, mergedTree: res.mergedTree, mergedContent: res.merged ? await G.contentOf(p.repo, res.merged).catch(() => null) : null };
         await S.logEvent(p.repo, { type: 'tests', task: t.id, title: t.title, ...LE('Prova d\'integrazione con {0}: {1}', into, res.ok ? LK('verde') : LK('rossa solo dei rossi già presenti in {0}', into)) });
       }
       // cambiato durante la prova (o mentre si prendeva l'istantanea): la prova non copre il codice di adesso, si rifà
@@ -3451,9 +3839,14 @@ async function autoMerge(repo, id, { verifyTry = 0 } = {}) {
       proof.taskTree = tree0;
       proof.config = S.suitesKey(req);
     }
-    // sotto i lucchetti, subito prima di unire: niente è cambiato da quando si è provato
-    let moved = false;
+    // sotto i lucchetti, subito prima di unire: niente è cambiato da quando si è provato, e l'unione è ancora autorizzata
+    // (MAAT-10: rilette dalla fonte vera, la prova può essere durata minuti). PUNTO DI NON RITORNO: quando check torna
+    // null parte mergeTaskNow, sotto gli stessi lucchetti; da lì l'unione va fino in fondo e un cambio arrivato dopo non
+    // la ferma. Il punto di arrivo conta ancora per DEV: afterMergeDeploy lo rilegge dal registro, con il comando di adesso.
+    let moved = false, revoked = null;
     const check = async () => {
+      revoked = await autoMergeRevoked(p, t, withTests);
+      if (revoked) return I.renderMsg(revoked);
       if (withTests) {
         const ts = await testsNow(p, t);
         if (!ts.fresh) return L('dopo gli ultimi test il codice o le suite sono cambiati.');
@@ -3469,15 +3862,22 @@ async function autoMerge(repo, id, { verifyTry = 0 } = {}) {
       return null;
     };
     let r;
-    try { r = await A.mergeTask(p.repo, t.id, check, { into }); } catch (e) { return e.busy || moved ? later() : stop(e.message); }
+    // MAAT-05: si unisce esattamente il codice provato, sul ramo com'era alla prova (controllato dopo il commit delle
+    // modifiche della task, sotto gli stessi lucchetti): se qualcosa è cambiato fra la riverifica e l'unione, niente
+    if (await autoMergeRevoked(p, t, withTests).then(w => (revoked = w))) return quiet(revoked); // prima di prendere i lucchetti
+    try { r = await A.mergeTask(p.repo, t.id, check, withTests ? { into, expectTree: proof.taskTree, expectBase: proof.targetSha } : { into }); } catch (e) { return revoked ? quiet(revoked) : e.moving ? moving() : e.busy || moved || e.baseMoved ? later() : stop(e.message); }
     resolveTries.delete(t.id); resolvePending.delete(t.id); autoRetry.delete(t.id); integTries.delete(t.id); autoWarned.delete(t.id); treeRetry.delete(t.id);
     // DEV pubblica solo il codice provato: il commit unito deve avere il contenuto della prova
     let devOk = !withTests;
     if (withTests && r.commit) {
-      const tree = await G.out(p.repo, ['rev-parse', `${r.commit}^{tree}`]).catch(() => null);
-      const want = proof.kind === 'B' ? proof.mergedTree : await G.out(p.repo, ['rev-parse', `${r.commit}^2^{tree}`]).catch(() => null);
+      // il contenuto (senza .maat/) del commit unito contro quello provato: il codice della task (A) o l'unione provata (B)
+      const tree = await G.contentOf(p.repo, r.commit).catch(() => null);
+      const want = proof.kind === 'B' ? proof.mergedContent : proof.taskTree;
       devOk = !!tree && tree === want;
       if (!devOk) out.appendLine(L('─── Il commit unito ({0}) non ha il contenuto provato: DEV non parte da solo.', r.commit.slice(0, 8)));
+      // rossi «già presenti» in un commit che DEV aveva rifiutato: non bastano per pubblicare questo
+      if (devOk && !green && isRefused(p.repo, proof.targetSha)) { devOk = false; out.appendLine(L('─── I rossi del commit unito c\'erano già nel commit di prima, che però DEV aveva rifiutato: non valgono come già presenti.')); }
+      if (!devOk) refuseHead(p.repo, r.commit);
     }
     if (devOk) validateHead(p.repo, r.commit);
     const how = proof && proof.kind === 'B' ? LK(' · provata insieme a {0}', r.base) : '';
@@ -3485,23 +3885,124 @@ async function autoMerge(repo, id, { verifyTry = 0 } = {}) {
     if (green) celebrate([t]);
     post({ type: 'toast', text: L('«{0}» unita da sola in {1}', t.title, r.base), ms: 6000 });
     if (devOk) afterMergeDeploy(p.repo, [{ ...t, base: r.base }]).catch(showError);
-    else if (['dev', 'prod'].includes(t.stopAt || 'dev') && (p.deploy || {}).dev) vscode.window.showWarningMessage(L('«{0}» unita in {1}, ma il commit unito non ha esattamente il codice provato: DEV non parte da solo.', t.title, r.base), L('Pubblica su DEV…')).then(b => { if (b) deployRun(p.repo, 'dev').catch(showError); });
+    else if (['dev', 'prod'].includes(await stopNow(p.repo, t)) && (p.deploy || {}).dev) vscode.window.showWarningMessage(L('«{0}» unita in {1}, ma il commit unito non ha esattamente il codice provato: DEV non parte da solo.', t.title, r.base), L('Pubblica su DEV…')).then(b => { if (b) deployRun(p.repo, 'dev').catch(showError); });
     await refresh();
     return true;
   } catch (e) { return stop(e.message, { transient: true }); } finally { autoMerging.delete(t.id); }
 }
 // Le regole della pubblicazione: lib/deploy.js (le stesse del pannello).
 const { deployTree, sameTree, treeChange, deployBlock, treeProblem } = require('./lib/deploy');
-async function deployRun(repo, env, { auto = false, bases = [], toProd = [], tries = 0 } = {}) {
+// Ciclo 5: i file cambiati dall'ultima pubblicazione su DEV riuscita (o, senza, dall'unione: Maat unisce con --no-ff) che
+// la pubblicazione usa: quelli letti dal riconoscimento (deploy-detect devRiskInfo: script, Makefile, moduli importati;
+// package.json solo se cambiano gli script) e i file e le cartelle di rilascio (deploySurface). { err } = non si sa.
+// revisione del ciclo 6: da dove confrontare. Un blocco della guardia resta finché DEV non riesce (devGuard.since:
+// l'unione dopo non lo riapre), poi l'ultima DEV riuscita (anche se dopo ne è fallita una: devOk); senza, prima di tutte
+// le unioni di Maat consecutive che portano a head («Unisci tutte» ne fa più d'una prima di DEV), al più 200; head non
+// unito da Maat: il commit prima. null = non si sa
+async function deployBase(dir, djPath, head) {
+  const dj = S.readJson(djPath, {}) || {};
+  const d = S.deployRecord(dj.dev);
+  for (const c of [dj.devGuard && dj.devGuard.since, d && d.ok ? d.commit : null, dj.devOk]) {
+    if (typeof c !== 'string' || !/^[0-9a-f]{7,40}$/i.test(c)) continue;
+    const a = await G.git(dir, ['merge-base', '--is-ancestor', c, head], { allowFail: true });
+    if (a.code === 0) return c;
+  }
+  const lg = await G.git(dir, ['log', '--first-parent', '-n', '200', '--format=%H %P%x1f%B%x1e', head], { allowFail: true });
+  if (lg.code !== 0) return null;
+  let base = null;
+  const recs = String(lg.stdout || '').split('\x1e').map(s => s.replace(/^\s+/, '')).filter(Boolean);
+  for (let i = 0; i < recs.length; i++) {
+    const [hdr, body = ''] = recs[i].split('\x1f'); const [h, p1, p2] = hdr.trim().split(/\s+/);
+    const maat = !!p2 && /^Maat-Task: \S+\s*$/m.test(body);
+    if (!maat) { base = i === 0 ? p1 : h; break; }
+    base = p1;
+  }
+  return base || null;
+}
+// revisione del ciclo 7: un DEV automatico fermato per un altro motivo (ramo, commit non convalidato, cartella sporca)
+// ricorda da dove confrontare, come la guardia: l'unione dopo vede anche le modifiche di questa
+async function rememberGuard(dir, djPath, head) {
+  try {
+    const dj = S.readJson(djPath, {}) || {};
+    if (dj.devGuard && dj.devGuard.since) return;
+    const base = await deployBase(dir, djPath, head);
+    if (base) S.updateJson(djPath, {}, x => { if (!x.devGuard) x.devGuard = { since: base, at: Date.now() }; return x; });
+  } catch { /* il prossimo confronto riparte dall'ultima DEV riuscita */ }
+}
+async function deployTouched(dir, cmd, djPath, head) {
+  const DD = require('./lib/deploy-detect');
+  const base = await deployBase(dir, djPath, head);
+  if (!base) return { err: true, files: [] };
+  const r = await G.git(dir, ['diff', '--name-only', '--no-renames', '-z', base, head, '--'], { allowFail: true });
+  if (r.code !== 0) return { err: true, files: [] };
+  const changed = String(r.stdout || '').split('\0').filter(Boolean);
+  if (!changed.length) return { files: [], base };
+  let info = null; try { info = DD.devRiskInfo(dir, cmd); } catch { /* riconoscimento non riuscito: restano i file di rilascio */ }
+  // Windows e macOS: maiuscole indifferenti (lo script «Publish-Dev.sh» è il file publish-dev.sh)
+  const fold = process.platform === 'linux' ? x => x : x => x.toLowerCase();
+  const read = new Set(((info && info.files) || []).map(fold));
+  // revisione del ciclo 7: turbo, nx e lerna eseguono gli script dei pacchetti, che il riconoscimento non legge: ogni
+  // package.json (e project.json di nx) cambiato oltre le dipendenze conta
+  // revisione del ciclo 8: dal campo dedicato (info.ws), non dai motivi troncati a 5; per questi package.json contano solo
+  // gli script (e la configurazione di nx e dei workspace), non exports o type; project.json solo con nx e non nel codice
+  const ws = info && Array.isArray(info.ws) ? info.ws : [];
+  const hit = [];
+  for (const f of changed) {
+    const k = fold(f);
+    // un sottomodulo cambiato: il diff dà la sua cartella, non i file
+    const under = [...read].some(r => r.startsWith(k + '/')) || DD.deploySurface(f + '/x');
+    // revisione del ciclo 9: i package.json di prova (fixtures) non sono pacchetti che il runner esegue; revisione del
+    // ciclo 10: tests/e2e o src/x possono essere pacchetti veri del workspace, contano
+    const inCode = /(^|\/)(?:fixtures|__fixtures__|node_modules)\//.test(f);
+    if (/(^|\/)package\.json$/.test(f)) { const own = read.has(k) || DD.deploySurface(f); if ((own || (ws.length && !inCode)) && await pkgScriptsChanged(dir, base, head, f, own ? null : WS_KEYS)) hit.push(f); continue; }
+    // revisione del ciclo 9: le librerie nx si chiamano anche libs/data, libs/assets: fuori solo il codice e le prove
+    const nxProject = ws.includes('nx') && /(^|\/)project\.json$/.test(f) && !inCode; // revisione del ciclo 11: come i package.json
+    if (read.has(k) || DD.deploySurface(f) || under || nxProject) hit.push(f);
+  }
+  return { files: hit, base };
+}
+// un package.json cambiato fra due commit in qualcosa che non sia solo dipendenze, versione o descrizione (script,
+// publishConfig, config, workspaces…: revisione del ciclo 6); assente da una parte o illeggibile: cambiato
+const PKG_INERT = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'peerDependenciesMeta', 'overrides', 'resolutions', 'pnpm', 'engines', 'jest', 'eslintConfig', 'prettier', 'browserslist', 'lint-staged', 'version', 'description', 'keywords', 'author', 'contributors', 'license', 'homepage', 'bugs', 'repository', 'funding'];
+// revisione del ciclo 9: anche config (arriva agli script come $npm_package_config_*), main e bin («node .»)
+// revisione del ciclo 10: anche name (sceglie il bersaglio di --filter) e packageManager
+const WS_KEYS = ['scripts', 'nx', 'workspaces', 'config', 'main', 'bin', 'name', 'packageManager'];
+async function pkgScriptsChanged(dir, a, b, f, only = null) {
+  // revisione del ciclo 9: con only, un package.json assente da una parte vale {} (uno nuovo senza script non conta)
+  // revisione del ciclo 10: name e packageManager contano solo se il file c'è da tutte e due le parti (un pacchetto
+  // rinominato cambia il bersaglio di --filter; uno nuovo che ha solo il nome no)
+  const raw = async rev => { const r = await G.git(dir, ['show', `${rev}:${f}`], { allowFail: true }); if (r.code !== 0) return null; try { const j = JSON.parse(r.stdout); return j && typeof j === 'object' ? j : `?${rev}`; } catch { return `?${rev}`; } };
+  const ja = await raw(a), jb = await raw(b);
+  if (!only && (ja == null || jb == null)) return true;
+  const keys = only && (ja == null || jb == null) ? only.filter(k => k !== 'name' && k !== 'packageManager') : only;
+  const pick = j => { if (j == null) return '{}'; if (typeof j === 'string') return j; const o = {}; for (const k of Object.keys(j).sort()) if (keys ? keys.includes(k) : !PKG_INERT.includes(k)) o[k] = j[k]; return JSON.stringify(o); };
+  return pick(ja) !== pick(jb);
+}
+async function deployRun(repo, env, { auto = false, bases = [], toProd = [], tries = 0, tasks = null } = {}) {
   const p = findProject(repo); if (!p) return;
-  const cmd = (p.deploy || {})[env];
+  // Revisione D (0.19.4): un nuovo tentativo automatico (il ramo era occupato) rilegge dal registro il punto di arrivo delle
+  // task unite, come afterMergeDeploy: «fermati all'unione» o «fatta» scelti durante l'attesa non pubblicano; «fino alla
+  // produzione» tolto non propone più la produzione. Il comando si rilegge comunque qui sotto (sNow).
+  if (auto && tries > 0 && Array.isArray(tasks) && tasks.length) {
+    const now = [];
+    for (const t of tasks) now.push({ ...t, stopAt: await stopNow(repo, t) });
+    const want = now.filter(t => ['dev', 'prod'].includes(t.stopAt));
+    if (!want.length) { await S.logEvent(p.repo, { type: 'deploy', env, ...LE('DEV non partito da solo: durante l\'attesa il punto di arrivo delle task unite è cambiato, nessuna arriva più a DEV') }).catch(() => {}); return; }
+    tasks = want;
+    bases = [...new Set(want.map(t => t.base).filter(Boolean))];
+    toProd = want.filter(t => t.stopAt === 'prod').map(t => t.title);
+  }
+  // MAAT-10: quella automatica usa il comando salvato adesso (anche da un'altra finestra), non la copia del pannello
+  const sNow = auto ? await S.loadSettings(p.repo).catch(() => null) : null;
+  const cmd = sNow ? (typeof (sNow.deploy || {})[env] === 'string' ? sNow.deploy[env].trim() : '') : (p.deploy || {})[env];
   if (!cmd) return auto ? undefined : deploySetup(repo, env);
   const B_MANUAL = L('Pubblica su DEV…');
   // automatica (dopo un'unione): ogni ostacolo è un avviso con il pulsante per farla a mano, mai una finestra che blocca
   const why0 = msg => L('DEV non pubblicato in automatico dopo l\'unione: {0}', msg);
-  const stop = msg => { if (auto) vscode.window.showWarningMessage(why0(msg), B_MANUAL).then(b => { if (b === B_MANUAL) deployRun(repo, 'dev').catch(showError); }); else vscode.window.showWarningMessage(msg, { modal: true }); };
+  // revisione del ciclo 6: la pubblicazione a mano porta con sé le task «fino alla produzione» (la proposta dopo DEV)
+  const stop = msg => { if (auto) vscode.window.showWarningMessage(why0(msg), B_MANUAL).then(b => { if (b === B_MANUAL) deployRun(repo, 'dev', { toProd }).catch(showError); }); else vscode.window.showWarningMessage(msg, { modal: true }); };
   // automatica e il ramo occupato (un'altra pubblicazione, un'unione): si riprova da soli, poi l'avviso
-  const retry = () => { if (!auto || tries >= AUTO_RETRY_MAX) return false; setTimeout(() => deployRun(repo, env, { auto, bases, toProd, tries: tries + 1 }).catch(showError), AUTO_RETRY_MS); return true; };
+  const retry = () => { if (!auto || tries >= AUTO_RETRY_MAX) return false; setTimeout(() => deployRun(repo, env, { auto, bases, toProd, tries: tries + 1, tasks }).catch(showError), AUTO_RETRY_MS); return true; };
   if (deployLive.has(p.repo)) { if (retry()) return; if (auto) stop(L('c\'è già una pubblicazione in corso.')); else post({ type: 'toast', text: L('Una pubblicazione di questo progetto è già in corso') }); return; }
   const ENV = env === 'prod' ? L('in produzione') : L('su DEV');
   const wt = (await G.worktrees(p.repo).catch(() => []))[0];
@@ -3511,11 +4012,23 @@ async function deployRun(repo, env, { auto = false, bases = [], toProd = [], tri
   const shown = await deployTree(dir);
   if (treeProblem(shown)) return stop(treeProblem(shown));
   const head = shown.head, branch = shown.branch, short = head.slice(0, 8);
+  const stopG = async msg => { if (auto && env === 'dev') await rememberGuard(dir, djPath, head); return stop(msg); };
   const block = deployBlock(env, shown, S.readJson(djPath, {}) || {}, deployLive.has(p.repo));
-  if (block) return stop(block);
-  if (auto && bases.length && !bases.includes(branch)) return stop(L('le task sono unite in «{0}», ma la cartella principale è sul ramo «{1}»: pubblicherei un altro codice.', bases.join('», «'), branch));
-  if (auto && !isValidated(p.repo, head)) return stop(L('il ramo principale è al commit {0}, che non è quello unito e provato da Maat Studio: non lo pubblico da solo.', short));
-  if (auto && shown.dirty.length) return stop(L('nella cartella principale ci sono {0} file tracciati modificati non in un commit, che il comando pubblicherebbe.', shown.dirty.length));
+  if (block) return stopG(block);
+  if (auto && bases.length && !bases.includes(branch)) return stopG(L('le task sono unite in «{0}», ma la cartella principale è sul ramo «{1}»: pubblicherei un altro codice.', bases.join('», «'), branch));
+  if (auto && !isValidated(p.repo, head)) return stopG(L('il ramo principale è al commit {0}, che non è quello unito e provato da Maat Studio: non lo pubblico da solo.', short));
+  if (auto && shown.dirty.length) return stopG(L('nella cartella principale ci sono {0} file tracciati modificati non in un commit, che il comando pubblicherebbe.', shown.dirty.length));
+  // ciclo 5 (chiusa per difetto): le modifiche unite toccano un file da cui la pubblicazione dipende (letto dal
+  // riconoscimento, o un file o una cartella di rilascio): il riconoscimento non basta, DEV non parte da solo
+  if (auto && env === 'dev') {
+    const tc = await deployTouched(dir, cmd, djPath, head);
+    if (tc.err || tc.files.length) {
+      if (tc.base) { try { S.updateJson(djPath, {}, dj => { dj.devGuard = { since: tc.base, at: Date.now() }; return dj; }); } catch { /* il prossimo confronto riparte dall'ultima DEV riuscita */ } }
+      const list = tc.err ? '' : tc.files.slice(0, 4).map(f => f.length > 80 ? '…' + f.slice(-79) : f).join(', ') + (tc.files.length > 4 ? L(' e altri {0}', tc.files.length - 4) : '');
+      await S.logEvent(p.repo, { type: 'deploy', env, ...(tc.err ? LE('DEV non partito da solo: non riesco a vedere quali file ha cambiato l\'unione') : LE('DEV non partito da solo: le modifiche unite toccano file da cui dipende la pubblicazione ({0})', list)) }).catch(() => {});
+      return stop(tc.err ? L('non riesco a vedere quali file ha cambiato l\'unione: controlla e pubblica a mano.') : L('le modifiche unite toccano file da cui dipende la pubblicazione ({0}): controllale e pubblica a mano. Finché una pubblicazione su DEV da Maat Studio non riesce, dopo le prossime unioni DEV non partirà da solo.', list));
+    }
+  }
   const dirtyNote = shown.dirty.length ? '\n' + L('Attenzione: nella cartella principale ci sono {0} file modificati e non salvati in un commit. Se il comando copia i file, pubblica anche quelli; lo segno, e questa versione non potrà andare in produzione.', shown.dirty.length) : '';
   const check = '\n' + L('Dopo la conferma ricontrollo commit, ramo, file e comando: se qualcosa è cambiato non parto.');
   if (env === 'prod') {
@@ -3539,9 +4052,13 @@ async function deployRun(repo, env, { auto = false, bases = [], toProd = [], tri
     const now = await deployTree(dir);
     const s2 = await S.loadSettings(p.repo).catch(() => null);
     const cmd2 = s2 && s2.deploy && typeof s2.deploy[env] === 'string' ? s2.deploy[env].trim() : '';
+    const drift = auto && env === 'dev' ? devDrift(s2, dir) : false;
     const why = treeProblem(now) ? treeProblem(now)
       : !sameTree(shown, now) ? L('Da quando hai chiesto la pubblicazione la cartella principale è cambiata ({0}): non parto. Riprova per vedere che cosa pubblicherei adesso.', treeChange(shown, now))
       : cmd2 !== cmd ? L('Il comando di pubblicazione è cambiato mentre confermavi: non parto. Riprova per vedere quello nuovo.')
+      : drift === 'unchecked' ? L('il comando di DEV non è mai stato controllato (salvato con una versione di prima, o scritto a mano) e potrebbe pubblicare in PRODUZIONE: non parto da solo. Se è giusto, salvalo di nuovo in «Pubblicazione», oppure pubblica a mano.')
+      : drift === 'rules' ? L('con le regole di riconoscimento nuove il comando di DEV potrebbe pubblicare in PRODUZIONE (l\'avevi salvato con quelle di prima): non parto da solo. Se è giusto, salvalo di nuovo in «Pubblicazione» per confermarlo, oppure pubblica a mano.')
+      : drift ? L('quello che esegue il comando di DEV è cambiato e potrebbe pubblicare in PRODUZIONE: non parto da solo. Se è giusto, salvalo di nuovo in «Pubblicazione», oppure pubblica a mano.')
       : deployBlock(env, now, S.readJson(djPath, {}) || {}, deployLive.has(p.repo));
     if (why) return stop(why);
     // la voce «in corso» va scritta prima di partire: se la finestra si chiude a metà, resta «interrotta», mai l'esito
@@ -3564,8 +4081,10 @@ async function deployRun(repo, env, { auto = false, bases = [], toProd = [], tri
     const state = r.timedOut ? 'uncertain' : !r.ok ? 'failed' : moved ? 'uncertain' : 'ok';
     rec = { v: S.DEPLOY_V, commit: head, branch, at: Date.now(), started, state, ok: state === 'ok', code: r.code, ms: r.ms, command: cmd, tail: String(r.tail || '').slice(-4000), ...(r.timedOut ? { timedOut: true } : {}), dirty: now.dirty.length, ...(moved && !r.timedOut ? { why: treeChange(now, after) } : {}) };
     // l'esito si scrive comunque: una voce rimasta «in corso» con il pid di questa finestra bloccherebbe le prossime
-    try { S.updateJson(djPath, {}, dj => { dj[env] = rec; return dj; }); } catch (e) {
-      try { const dj = S.readJson(djPath, {}) || {}; dj[env] = rec; S.writeJson(djPath, dj); } catch (e2) { out.appendLine(L('Esito della pubblicazione non registrato: {0}', e2.message)); }
+    // ciclo 6: una DEV riuscita (anche a mano) chiude il blocco della guardia e resta il punto da cui confrontare
+    const put = dj => { dj[env] = rec; if (env === 'dev' && rec.state === 'ok') { dj.devOk = head; delete dj.devGuard; } return dj; };
+    try { S.updateJson(djPath, {}, put); } catch (e) {
+      try { S.writeJson(djPath, put(S.readJson(djPath, {}) || {})); } catch (e2) { out.appendLine(L('Esito della pubblicazione non registrato: {0}', e2.message)); }
     }
   } finally { lock.release(); }
   if (auto) await S.logEvent(p.repo, { type: 'deploy', env, commit: head, ...LE('DEV partito da solo dopo l\'unione (commit {0})', short) });
@@ -3586,6 +4105,7 @@ async function deployRun(repo, env, { auto = false, bases = [], toProd = [], tri
   }
   return refresh();
 }
+const tempCleaned = new Set();
 let refreshSoon = null;
 function throttledRefresh() { if (refreshSoon) return; refreshSoon = setTimeout(() => { refreshSoon = null; refresh().catch(() => {}); }, 1500); }
 
@@ -3607,7 +4127,11 @@ async function runTests(p, t, only = null, { auto = false, force = false } = {})
     post({ type: 'toast', text, ms: 6000 }); return;
   }
   runningTests.add(k);
-  testLive.set(k, { at: Date.now(), suiteAt: Date.now(), label: L('Preparo i test…'), targeted: false, n: 0, of: list.length, tail: '' });
+  // partial (ciclo 4): una sola suite lanciata a parte (only) non porta all'unione né rifà il confronto con main (MAAT-01,
+  // merge-proof), anche se è l'unica: la stessa regola qui (il pannello) e in finishTests (revisione del ciclo 7). La fase
+  // mirata di una corsa completa no
+  const partial = !!only;
+  testLive.set(k, { at: Date.now(), suiteAt: Date.now(), label: L('Preparo i test…'), targeted: false, partial, n: 0, of: list.length, tail: '' });
   await refresh(); // subito: i pulsanti «Esegui i test» del pannello si spengono prima del calcolo dei test mirati
   // test mirati (lib/targeted.js): prima solo quelli collegati ai file cambiati, poi tutti. L'esito che vale è quello di tutti.
   const tplan = !force && vscode.workspace.getConfiguration('maatStudio').get('targetedTests', true) !== false
@@ -3654,7 +4178,7 @@ async function runTests(p, t, only = null, { auto = false, force = false } = {})
     const okAll = results.every(x => x.r.ok);
     post({ type: 'toast', text: L('Tutti: {0} in {1} s', okAll ? L('verdi') : L('rossi'), Math.round(results.reduce((n, x) => n + (x.r.ms || 0), 0) / 1000)), ms: 5000 });
   }
-  return finishTests(p, t, results, { auto, multi, quiet: tphase.length > 0, partial: !!only });
+  return finishTests(p, t, results, { auto, multi, quiet: tphase.length > 0, partial });
 
   // Una corsa: tutta la suite (targeted null) o solo i test mirati. Ogni esito porta l'impronta del codice provato.
   async function runOne(s, targeted) {
@@ -3683,12 +4207,12 @@ async function runTests(p, t, only = null, { auto = false, force = false } = {})
         if (!sourceChanged.length) treeAfter = after;
         else out.appendLine(L('─── Attenzione: durante i test sono cambiati dei file del sorgente ({0}): l\'esito non vale, i test vanno rifatti.', sourceChanged.slice(0, 5).join(', ')) + ' ' + L('Se sono file prodotti dai test, aggiungili al .gitignore del progetto.'));
       } else artifacts = [...known].slice(0, 500);
-      const sum = S.summarizeTests(r.tail);
+      const sum = S.countsOf(r);
       // una corsa mirata porta targeted: non vale mai come esito della suite se è verde (S.suitesState)
       const tg = targeted ? { targeted: true, targetedFiles: targeted.files.slice(0, 200), runner: targeted.runner } : {};
-      await S.saveTestRun(p.repo, t.id, { ...r, ...sum, tail: r.tail.slice(-6000), tree, treeAfter, artifacts, sourceChanged, config: S.suiteKey(s), suite: s.name, ...tg });
+      await S.saveTestRun(p.repo, t.id, { ...r, ...sum, counts: 'v9', tail: r.tail.slice(-6000), tree, treeAfter, artifacts, sourceChanged, config: S.suiteKey(s), suite: s.name, ...tg });
       await S.logEvent(p.repo, { type: 'tests', task: t.id, title: t.title, ok: r.ok, ...LE('Test {0}{1}{2}{3}{4} · {5} s', targeted ? LK('mirati ({0} file) ', targeted.files.length) : '', multi ? `«${s.name}» ` : '', r.ok ? LK('verdi') : LK('rossi'), sum.passed != null ? LK(' · {0} passati', sum.passed) : '', sum.failed ? LK(' · {0} falliti', sum.failed) : '', Math.round(r.ms / 1000)) });
-      out.appendLine(L('─── Esito: {0} in {1} s', r.ok ? L('verdi') : L('rossi (uscita {0})', r.code), Math.round(r.ms / 1000)));
+      out.appendLine(L('─── Esito: {0} in {1} s', r.ok ? L('verdi') : r.code == null ? (r.timedOut ? L('rossi (tempo scaduto)') : L('rossi')) : L('rossi (uscita {0})', r.code), Math.round(r.ms / 1000)));
       return { s, r, tree };
     }
   }
@@ -3713,6 +4237,14 @@ async function autoFixTests(p, t, results, onRed, B_OUT, B_FIX, verdict = null) 
   if (!native && (t.testSkip || !vscode.workspace.getConfiguration('maatStudio').get('autoTests', true))) return null;
   const bad = results.filter(x => !x.r.ok);
   const first = bad[0] || results[0];
+  // incerto perché con la task passano meno test (forse ne ha tolti o saltati): chiedere a Claude di correggere i rossi
+  // non serve (sono gli stessi del ramo). Stop col motivo, senza giri.
+  if (bad.length && verdict && verdict.kind === 'uncertain' && verdict.removed) {
+    const into = verdict.into || t.base;
+    await S.logEvent(p.repo, { type: 'testfix', task: t.id, title: t.title, ...LE('Correzione automatica dei test non avviata: {0}', LK('con la task passano meno test che su {0}', into)) });
+    vscode.window.showWarningMessage(L('«{0}»: gli stessi test rossi ci sono anche su {1}, ma con la task ne passano meno ({2}): forse ne ha tolti o saltati. Non la unisco da sola e non chiedo correzioni a Claude: guarda tu.', t.title, into, (verdict.why || []).join(' · ')), B_OUT, B_FIX).then(onRed);
+    return 'stop';
+  }
   // stesso worktree per tutte le suite: l'impronta del codice è una sola, qualunque sia il numero di suite
   const tree = results.map(x => x.tree).find(Boolean) || '';
   const prev = S.readJson(f, null);
@@ -3734,7 +4266,10 @@ async function autoFixTests(p, t, results, onRed, B_OUT, B_FIX, verdict = null) 
   // con la task, o non si sono potuti confrontare. Stop motivato, niente unione da sola.
   if (nx.action === 'stopSame') {
     const into = (verdict && verdict.into) || t.base;
-    const why = verdict && verdict.kind === 'new'
+    // worse c'è solo senza nomi nuovi (attribution.js): nessun controllo sul testo, che è nella lingua del momento (E12)
+    const why = verdict && verdict.kind === 'new' && verdict.worse
+      ? byEng(t, L('«{0}»: Claude non ha cambiato il codice, e con la task la suite va peggio che su {1}: {2}. Non la unisco da sola: guarda tu.', t.title, into, verdict.fresh.slice(0, 5).join(', ')))
+      : verdict && verdict.kind === 'new'
       ? byEng(t, L('«{0}»: Claude non ha cambiato il codice, ma questi test falliscono solo con la task (su {1} passano): {2}. Non la unisco da sola: guarda tu.', t.title, into, verdict.fresh.slice(0, 5).join(', ')))
       : byEng(t, L('«{0}»: Claude non ha cambiato il codice e non ho potuto confrontare i test rossi con {1}. Non la unisco da sola: guarda tu.', t.title, into));
     await S.logEvent(p.repo, { type: 'testfix', task: t.id, title: t.title, ...LE('Correzione automatica dei test fermata: {0}', LK('Claude non ha cambiato il codice, test rossi non presenti su {0}', into)) });
@@ -3768,7 +4303,9 @@ async function finishTests(p, t, results, { auto = false, multi = false, quiet =
   let verdict = null;
   if (!partial && t.worktree && !t.merged) {
     if (!bad.length) { try { S.removeMeta(verdictFile(t)); } catch { /* non c'era */ } }
-    else if (hasTests(p) && t.st !== 'run' && !t.ask) verdict = await attributeRed(p, t, results.map(x => ({ name: x.s.name, ok: !!x.r.ok, tail: String(x.r.tail || '') })), results.map(x => x.tree).find(Boolean) || null);
+    else if (hasTests(p) && t.st !== 'run' && !t.ask) verdict = await attributeRed(p, t, results.map(x => ({ name: x.s.name, ok: !!x.r.ok, tail: String(x.r.tail || ''), code: x.r.code, at: x.r.at, ...S.countsOf(x.r), ...(Array.isArray(x.r.names) && x.r.namesFull ? { names: x.r.ok ? [] : x.r.names, namesFull: true } : {}), // D7, D10: numeri e nomi di tutta l'uscita, come per il riferimento
+       ...(x.r.sigs && typeof x.r.sigs === 'object' ? { sigs: x.r.sigs, sigsFull: !!x.r.sigsFull } : {}), // MAAT-01: e le firme dei fallimenti
+       ...(x.r.timedOut ? { timedOut: true } : {}), ...(x.r.truncated ? { truncated: true } : {}) })), results.map(x => x.tree).find(Boolean) || null);
   }
   if (verdict && verdict.kind === 'preexisting') {
     try { S.removeMeta(path.join(t.worktree, '.maat', 'studio', 'test-fix.json')); } catch { /* non c'era */ }
@@ -3915,13 +4452,28 @@ function claudeSessionGone(t) {
 // Code con il suo id, Codex con la sua sessione certa o quella scelta) con la riga come primo messaggio.
 // Risolve con 'terminal' | 'resume' quando la riga è arrivata al terminale; null se non è partita: scelta annullata,
 // «Nuova sessione» (che la riga non la riceve), motore non pronto, sessione non trovata. Errori: rifiuta.
-function deliverToAgent(t, line, { answers = false } = {}) {
+// auto (MAAT-03): una richiesta partita da sola (giro di correzione dei test; anche ogni richiesta fatta mentre l'unione
+// automatica valuta la task: conflitti, incompatibilità). Il punto del turno si ritenta senza finestre modali; se non
+// c'è, la riga non parte: avviso non modale con «Riprova» / «Continua senza punto» (holdForCheckpoint), null, e
+// cpHeld dice il motivo a chi chiama. after: che cosa fare se la riga arriva più tardi da quei pulsanti.
+// noCp: «Continua senza punto», la scelta esplicita: nessun punto.
+// MAAT-03: auto lo dice solo chi chiama (il giro di correzione, le richieste dell'unione automatica): un messaggio tuo
+// (risposta, «say», commenti, conflitto chiesto a mano) mentre l'unione automatica valuta la stessa task resta tuo, con
+// la sua domanda se il punto non si salva (prima ogni consegna durante l'unione automatica valeva come automatica).
+function deliverToAgent(t, line, { answers = false, auto = false, noCp = false, after = null } = {}) {
+  auto = !noCp && auto;
+  cpHeld.delete(t.id);
   return new Promise((resolve, reject) => {
     let over = false;
     const end = (v, e) => { if (over) return; over = true; if (e) reject(e); else resolve(v); };
     (async () => {
       if (alive(t.id)) {
-        if ((await TLH.checkpointBefore(t, 'say', line)) === false) { end(null); return; } // il punto del turno, prima dell'invio; «Annulla»: non parte
+        if (noCp) out.appendLine(L('«{0}»: turno senza punto di ripristino, per tua scelta.', t.title));
+        else {
+          const cp = await TLH.checkpointBefore(t, 'say', line, auto ? { auto: true } : {});
+          if (cp === false) { end(null); return; } // il punto del turno, prima dell'invio; «Annulla»: non parte
+          if (cp && cp.outcome === 'failed') { holdForCheckpoint(t, line, cp.error, { after }); end(null); return; }
+        }
         const term = alive(t.id);
         if (!term) { end(null); return; } // chiuso nel frattempo
         // si vede, ma la tastiera resta dov'è (l'invio arriva secondi dopo il clic, dopo il punto di ripristino)
@@ -3943,9 +4495,19 @@ function deliverToAgent(t, line, { answers = false } = {}) {
         end(null);
         return;
       }
-      await launchClaude(t, { resume: true, say: line, settle: x => end(x ? 'resume' : null) });
+      await launchClaude(t, { resume: true, say: line, cpAuto: auto, noCp, settle: x => {
+        // ripresa non fatta perché il punto non c'è (launchClaudeNow l'ha segnato in cpHeld): l'avviso con i pulsanti
+        if (!x && auto && cpHeld.has(t.id)) holdForCheckpoint(t, line, cpHeld.get(t.id).error, { after });
+        end(x ? 'resume' : null);
+      } });
     })().catch(e => end(null, e));
   });
+}
+// «Chiedi a Claude di risolvere» i conflitti con il ramo: nel terminale aperto o riprendendo la sessione; non arrivato
+// (sessione sparita, scelta annullata, punto non salvato) lo si dice. auto: la chiede l'unione automatica (MAAT-03).
+async function askResolve(t, { auto = false } = {}) {
+  const text = `Porta dentro questo ramo le modifiche di ${t.base} (git merge ${t.base}), risolvi i conflitti tenendo il comportamento di entrambe le parti, poi rifai i test.`;
+  if (!await deliverToAgent(t, text, auto ? { auto: true } : {})) throw new A.UserError(cpHeld.has(t.id) ? L('richiesta non inviata all\'agente: il punto di ripristino non si è salvato.') : byEng(t, L('Il terminale di Claude è chiuso: riprendi la task, poi riprova.')));
 }
 // Tutti i commenti da inviare in un messaggio solo: il testo completo va in un file del worktree, nel terminale una riga
 // che lo indica (come per le risposte alle domande). Presi «in consegna» in un colpo (un secondo clic o un'altra
@@ -4006,6 +4568,8 @@ async function doMerge(p, t, extra = '', into = null) {
   }
   // commit che la task non ha fatto (un merge di un altro ramo dentro la sua cartella): unendo finirebbero nel ramo principale
   const foreign = t.branch && into ? await G.foreignCommits(p.repo, into, t.branch).catch(() => null) : 0;
+  // la punta del ramo vista quando hai confermato: con commit estranei accettati, la conferma vale solo per quelli
+  const tip0 = t.branch && foreign ? await G.revParse(p.repo, `refs/heads/${t.branch}`).catch(() => null) : null;
   // verifica non riuscita (git non ha risposto): non vale «nessun commit estraneo», lo si dice e decidi tu
   if (foreign == null) {
     const B_GO = L('Unisci comunque');
@@ -4049,7 +4613,17 @@ async function doMerge(p, t, extra = '', into = null) {
   if (!ok) return;
   // l'unione si fida di un esito «di questo codice»: lo si riverifica sotto i lucchetti dell'unione, subito prima di
   // unire (codice e suite possono essere cambiati, anche mentre la conferma era aperta)
-  const check = hasTests(p) && t.worktree && t.testState === 'fresh' ? async () => (await testsStillFresh(p, t)) ? null : L('Non unisco «{0}»: dopo gli ultimi test il codice o le suite sono cambiati, quell\'esito non vale più. Rifai i test.', t.title) : null;
+  // MAAT-05: anche i commit estranei si riverificano lì: quello che hai accettato vale per i commit di allora, non per
+  // altri arrivati mentre la conferma era aperta (né per una verifica che adesso non riesce)
+  const check = async () => {
+    if (hasTests(p) && t.worktree && t.testState === 'fresh' && !(await testsStillFresh(p, t))) return L('Non unisco «{0}»: dopo gli ultimi test il codice o le suite sono cambiati, quell\'esito non vale più. Rifai i test.', t.title);
+    if (!t.branch) return null;
+    const f2 = await G.foreignCommits(p.repo, into, t.branch).catch(() => null);
+    if (f2 == null && foreign != null) return L('Non unisco «{0}»: non sono riuscito a riverificare i commit che non ha fatto lei (git non ha risposto). Riprova tra poco.', t.title);
+    if (foreign && f2 && tip0 && (await G.revParse(p.repo, `refs/heads/${t.branch}`).catch(() => null)) !== tip0) return L('Non unisco «{0}»: mentre confermavi il suo ramo è cambiato, e i commit che non ha fatto lei potrebbero non essere quelli che hai visto. Riprova per vederli.', t.title);
+    if (f2 != null && f2 > (foreign || 0)) return L('Non unisco «{0}»: mentre confermavi sono arrivati nel suo ramo commit che non ha fatto lei ({1}). Riprova per vederli.', t.title, f2);
+    return null;
+  };
   let r;
   try { r = await busy(L('Unisco…'), () => A.mergeTask(p.repo, t.id, check, { into })); } catch (e) {
     if (!e.stale) throw e;
@@ -4062,8 +4636,13 @@ async function doMerge(p, t, extra = '', into = null) {
   // unione confermata da te: il commit unito va su DEV da solo solo se i test lo coprono (verdi, rossi già presenti sul
   // ramo, o test non configurati/saltati); dopo l'avviso «test rossi» DEV non parte da solo
   const covered = !hasTests(p) || t.testSkip || (t.testState === 'fresh' && t.lastTest && (t.lastTest.ok || testsNotTask(t)));
-  if (covered) validateHead(p.repo, r.commit);
-  afterMergeDeploy(p.repo, [{ ...t, base: r.base }]).catch(showError);
+  // MAAT-02: con i test, il commit unito deve avere il contenuto provato (il ramo può essere andato avanti dopo i test
+  // della task): altrimenti le suite si rifanno sul commit unito prima di DEV (deployAfterManual)
+  if (covered && hasTests(p) && !t.testSkip) deployAfterManual(p, [{ ...t, base: r.base }], r.commit, r.before, await testedTrees(p, t, r.before)).catch(showError);
+  else {
+    if (covered) validateHead(p.repo, r.commit);
+    afterMergeDeploy(p.repo, [{ ...t, base: r.base }]).catch(showError);
+  }
   const term = terminals.get(t.id);
   const B_CLEAN = L('Togli worktree e ramo');
   // non si aspetta l'avviso (il pulsante «Unisci» resterebbe «in corso» finché non rispondi)
@@ -4196,9 +4775,9 @@ class TreeProvider {
   changed() { this.ev.fire(); }
   getTreeItem(e) { return e; }
   getChildren(el) {
-    const COLOR = { run: 'charts.blue', you: 'charts.yellow', wait: 'charts.yellow', idle: 'charts.red', bg: 'charts.blue', think: 'charts.yellow', elsewhere: 'charts.blue', done: 'charts.green', block: 'charts.purple', stop: 'charts.red', merged: 'charts.green', draft: 'descriptionForeground', ready: 'charts.green', task: 'charts.green' };
-    const ICON = { run: 'sync~spin', you: 'bell-dot', wait: 'bell-dot', idle: 'warning', bg: 'clock', think: 'sync~spin', elsewhere: 'multiple-windows', done: 'pass-filled', block: 'debug-pause', stop: 'error', merged: 'git-merge', draft: 'edit', ready: 'checklist', task: 'arrow-right' };
-    const LABEL = { run: L('al lavoro'), you: L('Aspetta te'), wait: L('Aspetta te'), idle: L('ferma da troppo?'), bg: L('aspetta un comando in background'), think: L('ragiona a lungo'), elsewhere: L('in un\'altra finestra'), done: L('Fatta'), block: L('In attesa'), stop: L('Ferma'), merged: L('Unita') };
+    const COLOR = { run: 'charts.blue', you: 'charts.yellow', wait: 'charts.yellow', idle: 'charts.red', bg: 'charts.blue', unsure: 'charts.orange', think: 'charts.yellow', elsewhere: 'charts.blue', done: 'charts.green', block: 'charts.purple', stop: 'charts.red', merged: 'charts.green', draft: 'descriptionForeground', ready: 'charts.green', task: 'charts.green' };
+    const ICON = { run: 'sync~spin', you: 'bell-dot', wait: 'bell-dot', idle: 'warning', bg: 'clock', unsure: 'question', think: 'sync~spin', elsewhere: 'multiple-windows', done: 'pass-filled', block: 'debug-pause', stop: 'error', merged: 'git-merge', draft: 'edit', ready: 'checklist', task: 'arrow-right' };
+    const LABEL = { run: L('al lavoro'), you: L('Aspetta te'), wait: L('Aspetta te'), idle: L('ferma da troppo?'), bg: L('aspetta un comando in background'), unsure: L('stato dei comandi in background non verificabile'), think: L('ragiona a lungo'), elsewhere: L('in un\'altra finestra'), done: L('Fatta'), block: L('In attesa'), stop: L('Ferma'), merged: L('Unita') };
     const DLABEL = { draft: L('bozza'), run: byEng(null, L('Claude ci lavora')), you: L('domande per te'), stop: L('ferma'), ready: L('specifica pronta'), task: L('diventata task') };
     const PH = [L('Piano'), L('Codice e test'), L('Revisione'), L('Prova reale'), L('Fatta')];
     if (!el) {
@@ -4248,7 +4827,7 @@ class TreeProvider {
     const drafts = (p.drafts || []).filter(d => d.st !== 'task').map(d => {
       const it = new vscode.TreeItem(draftTitle(d), vscode.TreeItemCollapsibleState.None);
       // al lavoro solo in apparenza (permesso nel terminale, fermo) o ferma da troppo: come le task (lib/model.js draftExtras)
-      const dv = d.st === 'run' && (d.view === 'wait' || d.view === 'idle') ? d.view : d.st;
+      const dv = d.st === 'run' && ['wait', 'idle', 'unsure'].includes(d.view) ? d.view : d.st;
       it.description = L('specifica · {0}', (dv === d.st ? DLABEL[d.st] : LABEL[dv]) || '');
       it.iconPath = new vscode.ThemeIcon(ICON[dv] || 'edit', new vscode.ThemeColor(COLOR[dv] || 'descriptionForeground'));
       it.command = { command: 'maatStudio.open', title: L('Apri'), arguments: [{ project: p.repo, draft: d.id, view: 'specs' }] };
@@ -4350,4 +4929,4 @@ const RESUME_DELAY_MS = Number(process.env.MAAT_STUDIO_RESUME_DELAY_MS) || 4000,
 // chiusura di VS Code (anche «Reload Window»): il segno per riprendere da sole le sessioni ancora aperte
 function deactivate() { try { noteResumable(); } catch { /* niente segno: si riprende a mano */ } }
 
-module.exports = { activate, deactivate, _voice: { writeVoiceFiles, micArgs, hookOutput }, _hooks: { nativeHooks }, _askKeys: askKeys, _askCheck: askCheck, _swapClaude: s => swapClaude(s) };
+module.exports = { activate, deactivate, _voice: { writeVoiceFiles, micArgs, hookOutput }, _hooks: { nativeHooks }, _askKeys: askKeys, _askCheck: askCheck, _swapClaude: s => swapClaude(s), _deployTouched: (...a) => deployTouched(...a), _rememberGuard: (...a) => rememberGuard(...a) };

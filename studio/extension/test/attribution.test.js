@@ -6,7 +6,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const AT = require('../lib/attribution');
 
-const out = (...names) => names.map(n => `✖ ${n} (2ms)`).join('\n') + `\n# fail ${names.length}\n`;
+// (MAAT-01) ogni rosso con il suo errore, come lo stampa il reporter spec di node: senza, lo stesso nome non basta più
+const out = (...names) => names.map(n => `✖ ${n} (2ms)\n  Error: fallito`).join('\n') + `\n# fail ${names.length}\n`;
 const S = (ok, tail = '', failed) => ({ name: 'default', ok, tail, ...(failed != null ? { failed } : {}) });
 
 test('verdi; rossi anche senza la task (stessi test) ⇒ preesistenti; un test in più ⇒ nuovi', () => {
@@ -44,9 +45,10 @@ test('nomi tutti, oltre il limite mostrato sulla scheda', () => {
 
 // i nomi presi dall'uscita intera (combine.js) valgono più della coda tagliata: niente «incerto» per una coda lunga
 test('nomi salvati prima del taglio: confrontabili anche se la coda ne ha persi', () => {
-  const cut = { name: 'default', ok: false, tail: out('b'), failed: 2, names: ['a', 'b'] };
+  // (MAAT-01) nomi e firme raccolti sull'uscita intera (runCommand), la coda ne ha persi
+  const cut = { name: 'default', ok: false, tail: out('b'), failed: 2, names: ['a', 'b'], sigs: require('../lib/fix').failureSignatures(out('a', 'b'), ['a', 'b']), sigsFull: true };
   assert.deepStrictEqual(AT.namesOf(cut), ['a', 'b']);
   assert.strictEqual(AT.classify([{ name: 'default', ok: false, tail: out('a', 'b') }], [cut]).kind, 'preexisting');
   assert.deepStrictEqual(AT.suitesOf({ suites: [cut] })[0].names, ['a', 'b'], 'suitesOf li passa');
-  assert.strictEqual(AT.classify([{ name: 'default', ok: false, tail: out('a', 'b') }], [{ ...cut, names: undefined }]).kind, 'uncertain', 'senza: coda tagliata = incerto');
+  assert.strictEqual(AT.classify([{ name: 'default', ok: false, tail: out('a', 'b') }], [{ ...cut, names: undefined, sigs: undefined }]).kind, 'uncertain', 'senza: coda tagliata = incerto');
 });

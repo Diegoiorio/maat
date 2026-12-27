@@ -826,6 +826,8 @@
     "Avviso": "Notice",
     "Un agente ha consegnato il suo resoconto": "An agent delivered its report",
     "Un compito in background è finito": "A background task finished",
+    "Avviso da un compito in background (non dice che è finito)": "Notice from a background task (it does not say it finished)",
+    "Stato dei comandi in background non verificabile: nessun avviso di fine e nessuna attività da {0} min. Guarda il terminale.": "State of the background commands cannot be verified: no completion notice and no activity for {0} min. Check the terminal.",
     "Interrotto: aspetta che tu gli dica come continuare": "Interrupted: waiting for you to say how to continue",
     "Fermo: limite d'uso raggiunto": "Stopped: usage limit reached",
     "Fermo per un errore: {0}": "Stopped because of an error: {0}",
