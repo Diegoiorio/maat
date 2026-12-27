@@ -34,7 +34,8 @@ jobs:
   extension-macos:
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: macos-latest
-    timeout-minutes: 15
+    # the macOS runner is slower: with the 0.19.4 suite (about 1,100 tests) 480 s were no longer enough
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -45,7 +46,7 @@ jobs:
         run: for f in extension.js lib/*.js media/*.js; do node --check "$f"; done
       - name: Tests (extension and install.sh)
         working-directory: studio/extension
-        run: bash ../tools/ci-tests.sh 480
+        run: bash ../tools/ci-tests.sh 780
   install-windows:
     runs-on: windows-latest
     timeout-minutes: 12
