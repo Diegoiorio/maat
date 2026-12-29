@@ -6,6 +6,7 @@ const G = require('./git');
 const M = require('./model');
 const S = require('./studio');
 const QN = require('./questions');
+const AT = require('./attach');
 const { L, LE } = require('../media/i18n');
 
 class UserError extends Error {}
@@ -50,6 +51,7 @@ function initialStatus(mode, depth) {
 
 // La specifica della task, dentro il suo worktree e fuori da git (.maat/studio/ è escluso).
 const SPEC_REL = '.maat/studio/spec.md';
+const ATTACH_REL = '.maat/studio/attachments'; // gli allegati della specifica, nel worktree
 function writeSpec(wt, spec) {
   const p = path.join(wt, ...SPEC_REL.split('/'));
   S.writeMeta(p, spec.endsWith('\n') ? spec : spec + '\n');
@@ -70,8 +72,12 @@ async function addWorktree(repo, task, startPoint) {
   // I registri già presenti al checkout sono di altre task (entrati in git con le loro unioni).
   task.preRecords = M.recordNames(wt);
   writeStatus(wt, initialStatus(task.mode, task.depth));
+  // Gli allegati della specifica (screenshot, file): copiati nel worktree, fuori da git, e elencati in fondo alla
+  // specifica con i percorsi di questa cartella. Un file sparito nel frattempo si salta.
+  const att = task.hasSpec && task.attachDir ? AT.copyAll(task.attachDir, path.join(wt, ...ATTACH_REL.split('/'))) : [];
   if (task.hasSpec) {
-    const spec = task.altOf || task.pair ? `${task.request.trimEnd()}\n\n## Nota di Maat Studio\n\n${ALT_NOTE}\n` : task.request;
+    let spec = task.altOf || task.pair ? `${task.request.trimEnd()}\n\n## Nota di Maat Studio\n\n${ALT_NOTE}\n` : task.request;
+    if (att.length) spec = `${AT.stripSection(spec).trimEnd()}\n\n${AT.section(ATTACH_REL, att)}`;
     // con Maat le domande del piano compaiono nel pannello: l'istruzione su come scriverle spiegate (lib/questions.js)
     writeSpec(wt, task.mode === 'free' ? spec : QN.withNote(spec));
   } else if (task.mode !== 'free') writeQuestionsNote(wt);
@@ -98,7 +104,7 @@ const STOPS = ['done', 'merge', 'dev', 'prod'];
 // Correzioni (lib/fix.js): fromCommit parte da quel commit (il codice unito della prova insieme); mergeAfter:
 // [{ id, title }] le task di cui la correzione contiene il codice: si unisce solo dopo di loro (mergeCheck), così non
 // porta in main il loro codice prima del tempo.
-async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null, engine = null, pair = false, fromCommit = null, mergeAfter = null, base = null, stopAt = null }) {
+async function createTask(repoIn, { request, mode = 'change', title, fromTaskId = null, waitForId = null, spec = false, depth = null, draftId = null, altOf = null, issue = null, engine = null, pair = false, fromCommit = null, mergeAfter = null, base = null, stopAt = null, attachDir = null }) {
   if (!request || !request.trim()) throw new UserError(L('Scrivi cosa deve cambiare'));
   const repo = await mainWorktree(repoIn);
   await M.ensureExcluded(repo);
@@ -111,6 +117,10 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
     hasSpec: !!spec, depth: DEPTHS.includes(depth) ? depth : null, draftId: draftId || null,
   };
   if (altOf) task.altOf = altOf;
+  // la cartella da cui copiare gli allegati quando nasce il worktree (subito, o quando la task in attesa parte)
+  if (spec && attachDir && AT.list(attachDir).length) {
+    task.attachDir = String(attachDir);
+  }
   // dopo l'unione: fermarsi lì, pubblicare da sola su DEV (predefinito) o arrivare fino alla produzione (con la conferma)
   if (STOPS.includes(stopAt)) task.stopAt = stopAt;
   if (pair && !altOf) task.pair = true;
@@ -139,6 +149,9 @@ async function createTask(repoIn, { request, mode = 'change', title, fromTaskId 
     }
     task.worktree = await addWorktree(repo, task, start);
   }
+  // in attesa il worktree nasce più tardi: intanto la bozza (o il modulo della modifica) può sparire. Una copia sua,
+  // fatta qui, dopo i controlli che possono fermare la creazione; si toglie quando la task parte (startReady).
+  if (task.attachDir && !task.worktree) { const own = ownAttachDir(repo, task.id); AT.copyAll(task.attachDir, own); task.attachDir = own; }
   reg.tasks.push(task);
   await M.saveRegistry(repo, reg);
   await S.logEvent(repo, { type: 'created', task: task.id, title: task.title, ...(task.waitingFor ? LE('Creata, in attesa di un\'altra task') : LE('Creata: worktree e ramo pronti')) });
@@ -158,7 +171,14 @@ async function createAlternative(repoIn, id, { engine = null } = {}) {
   const n = reg.tasks.filter(t => t.id === root || t.altOf === root).length + 1;
   const base = o.title.replace(/ · proposta \d+$/, '');
   const rootTask = reg.tasks.find(t => t.id === root) || o;
-  return createTask(repo, { request: o.request, mode: o.mode, title: `${base} · proposta ${n}`, spec: o.hasSpec, depth: o.depth, altOf: root, engine, base: rootTask.base && await branchExists(repo, rootTask.base) ? rootTask.base : null });
+  return createTask(repo, { request: o.request, mode: o.mode, title: `${base} · proposta ${n}`, spec: o.hasSpec, depth: o.depth, altOf: root, engine, attachDir: attachSource(o), base: rootTask.base && await branchExists(repo, rootTask.base) ? rootTask.base : null });
+}
+
+function ownAttachDir(repo, id) { return path.join(repo, '.maat', 'studio', 'task-attachments', String(id)); }
+// Gli allegati di una task per un'altra proposta: quelli già copiati nel suo worktree, altrimenti la cartella d'origine.
+function attachSource(o) {
+  const own = o.worktree ? path.join(o.worktree, ...ATTACH_REL.split('/')) : null;
+  return own && AT.list(own).length ? own : o.attachDir || null;
 }
 
 // Due tentativi a confronto: la stessa richiesta in due task create insieme, ognuna con il suo motore (engines[0] e
@@ -185,6 +205,7 @@ async function startReady(repoIn) {
       const ex = await G.git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${t.branch}`], { allowFail: true });
       if (ex.code === 0) t.branch = await uniqueBranch(repo, M.slug(t.title), new Set(reg.tasks.filter(x => x !== t && !x.merged).map(x => x.branch)));
       t.worktree = await addWorktree(repo, t, t.base && await branchExists(repo, t.base) ? t.base : await G.mainBranch(repo));
+      if (t.attachDir && path.resolve(t.attachDir) === path.resolve(ownAttachDir(repo, t.id))) { try { AT.clear(t.attachDir); } catch { /* resta */ } t.attachDir = path.join(t.worktree, ...ATTACH_REL.split('/')); }
     } catch (e) {
       t.startError = e.message; // la task resta in attesa con il motivo; le altre partono lo stesso
       continue;
@@ -618,6 +639,7 @@ async function forgetTask(repoIn, id) {
     const reg = await M.loadRegistry(repo);
     const t = reg.tasks.find(x => x.id === id);
     if (!t) throw new UserError(L('La task non esiste più'));
+    try { AT.clear(ownAttachDir(repo, id)); } catch { /* resta */ }
     // una cartella rimasta vuota (git ha tolto la copia di lavoro, ma un terminale aperto lì la tiene su Windows) vale
     // come assente: la si toglie se si può (rmdir cancella solo una cartella vuota), altrimenti resta e basta
     if (t.worktree && fs.existsSync(t.worktree)) {
@@ -673,6 +695,6 @@ async function setWaiting(repoIn, id, waitForId) {
   await M.saveRegistry(repo, reg);
 }
 
-module.exports = { STOPS, busyText, deployBusyText, restoreTask, forgetTask, UserError, writeStatus, claudeArgs, SPEC_REL, QUESTIONS_NOTE_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, commitPending, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty, taskBase, baseFor, branchExists, localBranches, purgeDir };
+module.exports = { STOPS, busyText, deployBusyText, restoreTask, forgetTask, UserError, writeStatus, claudeArgs, SPEC_REL, ATTACH_REL, QUESTIONS_NOTE_REL, DEPTHS, ALT_NOTE, ENGINE_IDS, createTask, createAlternative, createAttempts, startReady, mergeCheck, mergeTask, revertTask, commitPending, removeTask, setEngine, setSession, setWaiting, mainWorktree, isDirty, taskBase, baseFor, branchExists, localBranches, purgeDir };
 // sotto lucchetto (vedi withMainLock): fuori si vede solo la versione protetta
 Object.assign(module.exports, { revertTask: revertTaskLocked, withMainLock });

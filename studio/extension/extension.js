@@ -46,6 +46,7 @@ const Q = require('./media/specq');
 const QN = require('./lib/questions');
 const SHQ = require('./lib/shq'); // percorsi fra apostrofi negli script degli agganci
 const PR = require('./lib/proc'); // programmi .cmd di Windows senza cmd.exe in mezzo
+const ATC = require('./lib/attach'); // allegati di specifiche e modifiche, sotto .maat/ (fuori da git)
 const I = require('./media/i18n');
 const L = I.L, LE = I.LE, LK = I.LK;
 // Lingua dell'interfaccia: inglese (predefinita) o italiano, dall'impostazione maatStudio.language.
@@ -1947,6 +1948,8 @@ async function openReport(repo) {
 // dice con il percorso: dentro può esserci lavoro, e cancellarla è una scelta dell'utente.
 async function removeTaskUI(repo, id, opts) {
   const r = await A.removeTask(repo, id, opts);
+  // la task non c'è più: anche gli allegati di una modifica che non è mai partita (quelle unite restano nel registro)
+  try { const mw = await A.mainWorktree(repo); if (!(await M.loadRegistry(mw)).tasks.some(x => x.id === id)) { ATC.clear(changeStagingDir(mw, id)); ATC.clear(path.join(mw, '.maat', 'studio', 'task-attachments', id)); } } catch (e) { out.appendLine(e.message); }
   if (r && r.leftover && r.backup) {
     // resti tenuti aperti da un programma (di solito il terminale appena chiuso): si riprova per qualche secondo
     let left = r.leftover;
@@ -2062,6 +2065,7 @@ function html(webview) {
 <script nonce="${nonce}" src="${u('panel/foresight.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/flow.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/specs.js')}"></script>
+<script nonce="${nonce}" src="${u('panel/attach.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/questions.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/task.js')}"></script>
 <script nonce="${nonce}" src="${u('panel/compare.js')}"></script>
@@ -2343,14 +2347,17 @@ async function onMessage(m) {
     post({ type: 'files', project: p.repo, files: c.files });
     return;
   }
+  if (ATTACH_MSGS.has(m.type)) return onAttach(m);
   if (m.type === 'saveDraft') {
     const p = findProject(m.project);
     if (!p) return;
     // Si fonde con quella salvata: il pannello non conosce i campi della sessione (sessionId, taskId…).
+    if (m.draft && !m.draft.id && m.tmp && tmpDrafts.has(m.tmp)) m.draft.id = tmpDrafts.get(m.tmp); // già nata con un allegato
     const prevD = m.draft && m.draft.id ? await S.getDraft(p.repo, m.draft.id) : null;
     const d = await S.saveDraft(p.repo, { ...(prevD || {}), ...m.draft });
     const at = Date.now(); // dopo la scrittura: un modello letto dopo quest'ora contiene la bozza
     post({ type: 'draftSaved', id: d.id, tmp: m.tmp, at });
+    rememberTmp(m.tmp, d.id);
     if (m.refresh) await refresh();
     return;
   }
@@ -2364,7 +2371,7 @@ async function onMessage(m) {
 }
 // Le operazioni lunghe o da non ripetere: finché una gira, lo stesso pulsante (stessa azione, stessa task o bozza) è spento
 // nel pannello (media/panel/core.js markBusy) e un secondo clic arrivato comunque non la rilancia.
-const LONG_ACTIONS = new Set(['createTask', 'draftToTask', 'alt', 'merge', 'mergeAll', 'revert', 'remove', 'keepAlt', 'review', 'secondReview', 'openPr', 'gitPush', 'gitPull', 'askAnswer', 'draftAskAnswer', 'reviewAskAnswer', 'compareAskAnswer', 'taskEnter', 'draftEnter', 'resume', 'resumeAll', 'compare', 'answer', 'draftReply', 'draftSay', 'answers', 'askResolve', 'fixTests', 'runSuite', 'combineTest', 'updateBase', 'deploy', 'deploySetup', 'lostRestore', 'lostForget']);
+const LONG_ACTIONS = new Set(['askChange', 'createTask', 'draftToTask', 'alt', 'merge', 'mergeAll', 'revert', 'remove', 'keepAlt', 'review', 'secondReview', 'openPr', 'gitPush', 'gitPull', 'askAnswer', 'draftAskAnswer', 'reviewAskAnswer', 'compareAskAnswer', 'taskEnter', 'draftEnter', 'resume', 'resumeAll', 'compare', 'answer', 'draftReply', 'draftSay', 'answers', 'askResolve', 'fixTests', 'runSuite', 'combineTest', 'updateBase', 'deploy', 'deploySetup', 'lostRestore', 'lostForget']);
 const inflight = new Map();
 const inflightKey = m => `${m.action}|${(m.id || (m.arg && typeof m.arg === 'object' && m.arg.id) || '').toString().slice(0, 200)}`;
 function postInflight() { model.inflight = [...inflight.keys()]; post({ type: 'inflight', keys: model.inflight }); }
@@ -2589,6 +2596,7 @@ async function doAction(m) {
       post({ type: 'toast', text: byEng(t, L('Risposta inviata a Claude')) });
       return refresh();
     }
+    case 'askChange': return askChange(p, t, a);
     case 'say': {
       if (!await deliverToAgent(t, oneLine(a.text))) { post({ type: 'toast', text: L('Messaggio non inviato: la sessione non è ripartita.'), ms: 7000 }); return refresh(); }
       backToWork(t, 'Al lavoro sul tuo messaggio');
@@ -2725,6 +2733,7 @@ async function specStart(repo, a) {
   if (!p) throw new A.UserError(L('Progetto non trovato'));
   const depth = A.DEPTHS.includes(a.depth) ? a.depth : 'medium';
   let draftIn = { ...a.draft, depth };
+  if (!draftIn.id && a.tmp && tmpDrafts.has(String(a.tmp))) draftIn.id = tmpDrafts.get(String(a.tmp)); // nata con un allegato
   // l'Issue di GitHub d'origine resta della bozza anche se il pannello non la rimanda
   const prevD = draftIn.id ? await S.getDraft(p.repo, draftIn.id) : null;
   const issue = draftIn.issue || (prevD && prevD.issue) || null;
@@ -2739,7 +2748,8 @@ async function specStart(repo, a) {
   if (a.how === 'task') {
     const md = Q.compose(draftIn, { rules });
     const d = await S.saveDraft(p.repo, { ...draftIn, how: 'task' });
-    const created = await startTask(p.repo, { request: md, title: Q.titleOf(draftIn), spec: true, mode: a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode(), depth, draftId: d.id, issue, ...startOpts(a) }, false);
+    rememberTmp(a.tmp, d.id);
+    const created = await startTask(p.repo, { request: md, title: Q.titleOf(draftIn), spec: true, mode: a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode(), depth, draftId: d.id, issue, attachDir: draftAttachDir(p.repo, d.id), ...startOpts(a) }, false);
     if (!created) return refresh(); // annullata (ramo di partenza)
     await S.saveDraft(p.repo, { ...d, taskId: created.id });
     await S.logEvent(p.repo, { type: 'spec', draft: d.id, task: created.id, title: created.title, ...LE('Specifica scritta da te: task avviata') });
@@ -2748,9 +2758,10 @@ async function specStart(repo, a) {
   const mode = a.how === 'brainstorm' ? 'brainstorm' : 'questions';
   await M.ensureExcluded(p.repo);
   const d = await S.saveDraft(p.repo, { ...draftIn, session: true, how: mode, started: Date.now(), sessionId: crypto.randomUUID(), engine: currentEngine() });
+  rememberTmp(a.tmp, d.id);
   const dir = S.draftWorkDir(p.repo, d.id);
   // con l'istruzione su come scrivere le domande (lib/questions.js): dubbio, scelte e cosa comportano, la consigliata
-  S.writeMeta(path.join(dir, 'brief.md'), QN.withNote(Q.compose(d, { depth, mode, rules })));
+  S.writeMeta(path.join(dir, 'brief.md'), QN.withNote(draftBriefAttachments(Q.compose(d, { depth, mode, rules }), p.repo, d.id)));
   S.removeMeta(path.join(dir, 'spec.md')); S.clearAnswers(path.join(dir, 'answers.md'));
   S.writeJson(path.join(dir, 'status.json'), a.voice
     ? { step: 'read', state: 'you', note: 'Racconta a voce a Claude cosa vuoi, nel terminale', depth, mode }
@@ -2787,11 +2798,130 @@ async function draftToTask(repo, a) {
     if ((await A.localBranches(p.repo)).all.includes(d.startBase)) base = d.startBase;
     else post({ type: 'toast', text: L('Il ramo «{0}» scelto per questa specifica non c\'è più: parto dal ramo principale del progetto.', d.startBase), ms: 8000 });
   }
-  const created = await startTask(p.repo, { request: d.spec, title: title.trim().slice(0, 80), spec: true, mode: a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode(), depth: A.DEPTHS.includes(a.depth) ? a.depth : 'minimal', draftId: d.id, issue: d.issue || null, ...startOpts(a), ...(base ? { base } : {}) }, false);
+  const created = await startTask(p.repo, { request: d.spec, title: title.trim().slice(0, 80), spec: true, mode: a.mode === 'free' || a.mode === 'change' ? a.mode : taskMode(), depth: A.DEPTHS.includes(a.depth) ? a.depth : 'minimal', draftId: d.id, issue: d.issue || null, attachDir: draftAttachDir(p.repo, d.id), ...startOpts(a), ...(base ? { base } : {}) }, false);
   if (!created) return refresh(); // annullata (ramo di partenza)
   await S.saveDraft(p.repo, { ...(await S.getDraft(p.repo, d.id)), taskId: created.id });
   const t = alive('d:' + d.id); if (t) { t.dispose(); terminals.delete('d:' + d.id); }
   await S.logEvent(p.repo, { type: 'spec', draft: d.id, task: created.id, title: created.title, ...LE('La specifica è diventata una task') });
+  return refresh({ select: { project: p.repo, task: created.id, view: 'flow', soft: true } });
+}
+
+// ---------------- allegati (lib/attach.js) ----------------
+// Screenshot e file per Claude: incollati, trascinati o scelti nel pannello. Due ambiti: la bozza di specifica (la sua
+// cartella di lavoro) e la modifica chiesta dopo la prova (una cartella d'attesa per task, finché la richiesta non parte).
+const ATTACH_MSGS = new Set(['attach', 'attachUris', 'attachPick', 'attachRemove', 'attachList']);
+const SAFE_ID = /^[\w-]{1,80}$/;
+// Una specifica nuova ha solo un id provvisorio del pannello (tmp): il primo salvataggio, automatico o con un allegato,
+// crea la bozza; gli altri usano quella (senza, salvataggio e allegato arrivati insieme facevano due bozze).
+const tmpDrafts = new Map();
+function rememberTmp(tmp, id) { if (!tmp || !id) return; tmpDrafts.set(String(tmp), id); if (tmpDrafts.size > 50) tmpDrafts.delete(tmpDrafts.keys().next().value); }
+function draftAttachDir(repo, id) { return path.join(S.draftWorkDir(repo, id), 'attachments'); }
+function changeStagingDir(repo, taskId) {
+  if (!SAFE_ID.test(String(taskId || ''))) throw new A.UserError(L('La task non esiste più'));
+  return path.join(repo, '.maat', 'studio', 'change-staging', String(taskId));
+}
+// create: una specifica nuova (senza id) diventa bozza adesso, per avere la sua cartella; senza, nessun ambito.
+async function attachScope(m, create) {
+  const p = findProject(m.project);
+  if (!p) throw new A.UserError(L('Progetto non trovato'));
+  const sc = m.scope && typeof m.scope === 'object' ? m.scope : {};
+  if (sc.kind === 'draft') {
+    const id0 = SAFE_ID.test(String(sc.id || '')) ? sc.id : sc.tmp && tmpDrafts.get(String(sc.tmp));
+    let d = id0 ? await S.getDraft(p.repo, id0) : null;
+    if (!d) {
+      if (!create) return { p, scope: { kind: 'draft', id: null, tmp: sc.tmp || null }, dir: null };
+      await M.ensureExcluded(p.repo);
+      const dr = sc.draft && typeof sc.draft === 'object' ? sc.draft : {};
+      d = await S.saveDraft(p.repo, { kind: dr.kind, fields: dr.fields, free: dr.free, depth: dr.depth });
+      rememberTmp(sc.tmp, d.id);
+      post({ type: 'draftSaved', id: d.id, tmp: sc.tmp, at: Date.now() });
+      refresh().catch(e => out.appendLine(e.message));
+    }
+    return { p, scope: { kind: 'draft', id: d.id, tmp: sc.tmp || null }, dir: draftAttachDir(p.repo, d.id) };
+  }
+  if (sc.kind === 'change') {
+    const { t } = findTask(p.repo, sc.task);
+    if (!t) throw new A.UserError(L('La task non esiste più'));
+    await M.ensureExcluded(p.repo);
+    return { p, t, scope: { kind: 'change', task: t.id }, dir: changeStagingDir(p.repo, t.id) };
+  }
+  throw new A.UserError(L('Allegato non riconosciuto.'));
+}
+async function onAttach(m) {
+  // «Scegli file…»: prima la scelta; una specifica nuova diventa bozza solo se un file è stato scelto
+  const picked = m.type === 'attachPick' ? (await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFiles: true, canSelectFolders: false, openLabel: L('Allega') })) || [] : null;
+  const x = await attachScope(m, m.type === 'attach' || m.type === 'attachUris' || (picked && picked.length > 0));
+  const added = [], errs = [];
+  const put = fn => { try { added.push(fn()); } catch (e) { errs.push(e.code === 'EATTACH' || e.code === 'EUNSAFEMETA' ? e.message : L('Allegato non salvato: {0}', e.message)); } };
+  if (x.dir) {
+    if (m.type === 'attach') {
+      for (const f of (Array.isArray(m.files) ? m.files : []).slice(0, ATC.MAX_COUNT)) put(() => ATC.add(x.dir, f && f.name, Buffer.from(String((f && f.data) || ''), 'base64')));
+    } else if (m.type === 'attachUris') {
+      for (const u of (Array.isArray(m.uris) ? m.uris : []).slice(0, ATC.MAX_COUNT)) {
+        let uri; try { uri = vscode.Uri.parse(String(u), true); } catch { continue; }
+        if (uri.scheme === 'file') put(() => ATC.addFile(x.dir, uri.fsPath));
+      }
+    } else if (m.type === 'attachPick') {
+      for (const uri of picked) put(() => ATC.addFile(x.dir, uri.fsPath));
+    } else if (m.type === 'attachRemove') ATC.remove(x.dir, String(m.name || ''));
+  }
+  if (errs.length) post({ type: 'toast', text: errs.join(' '), ms: 8000 });
+  post({ type: 'attachments', project: x.p.repo, scope: x.scope, list: x.dir ? ATC.listWithThumbs(x.dir) : [], added, ref: m.ref || null });
+}
+// Nella richiesta delle domande o del brainstorming: gli allegati con i percorsi della cartella di lavoro di Claude (la
+// cartella principale del progetto). La task li riceve poi copiati nel suo worktree (lib/actions.js addWorktree).
+function draftBriefAttachments(md, repo, id) {
+  const names = ATC.list(draftAttachDir(repo, id)).map(x => x.name);
+  if (!names.length) return md;
+  return `${md.trimEnd()}\n\n${ATC.section(`.maat/studio/drafts/${id}/attachments`, names)}\nNella specifica che scrivi cita gli allegati per nome, senza ricopiare questo elenco: Maat Studio li copia nella task con i percorsi giusti.\n`;
+}
+
+// ---------------- «Chiedi una modifica», dopo la prova a mano ----------------
+// Task non ancora unita: la richiesta (testo e allegati in .maat/studio/changes/<n>.md e <n>/) va all'agente della stessa
+// task, nel suo terminale o riaprendo la sua sessione, e la task torna al lavoro; i test tornano da rifare da soli
+// quando il codice cambia, poi test e unione come sempre. Task già unita (o senza worktree): nasce una task nuova dal
+// ramo in cui è stata unita, con la richiesta di allora come contesto. Se la richiesta non parte, testo e allegati
+// restano nel modulo del pannello (il pannello lo svuota solo con «changeSent»).
+const clipText = (s, n) => { s = String(s || ''); return s.length <= n ? s : s.slice(0, n - 1).trimEnd() + '…'; };
+function nextChangeNo(dir) {
+  let n = 0;
+  try { for (const f of fs.readdirSync(dir)) { const k = /^(\d+)\.md$/.exec(f); if (k) n = Math.max(n, Number(k[1])); } } catch { /* nessuna ancora */ }
+  return n + 1;
+}
+async function askChange(p, t, a) {
+  const text = String(a.text || '').replace(/\r\n/g, '\n').trim();
+  if (!text) throw new A.UserError(L('Scrivi che cosa va cambiato.'));
+  const stage = changeStagingDir(p.repo, t.id);
+  const atts = ATC.list(stage).map(x => x.name);
+  if (t.st === 'merged' || t.merged || !t.worktree || !fs.existsSync(t.worktree)) return changeAsTask(p, t, text, stage, atts);
+  const dir = path.join(t.worktree, '.maat', 'studio', 'changes'), n = nextChangeNo(dir), rel = `.maat/studio/changes/${n}`;
+  const names = atts.length ? ATC.copyAll(stage, path.join(dir, String(n))) : [];
+  const doc = [`# Modifica ${n} dopo la prova a mano`, '', `Task: «${t.title}». Chi ha provato il lavoro chiede questa modifica:`, '', text, '', ATC.section(rel, names)].join('\n').trimEnd() + '\n';
+  S.writeMeta(path.join(dir, `${n}.md`), doc);
+  const line = `Ho provato a mano quello che hai fatto e serve una modifica: leggi ${rel}.md${names.length ? ' (e gli allegati che elenca)' : ''}, applicala in questa task e rifai i test.${t.mode !== 'free' ? ' Alla fine aggiorna il registro di Maat della task, come a fine percorso.' : ''}`;
+  let sent = null;
+  try { sent = await deliverToAgent(t, line); } finally {
+    if (!sent) { try { S.removeMeta(path.join(dir, `${n}.md`)); S.removeMeta(path.join(dir, String(n)), { recursive: true }); } catch { /* resta: la prossima prende il numero dopo */ } }
+  }
+  if (!sent) { post({ type: 'toast', text: L('La modifica non è partita: la sessione non è ripartita. Testo e allegati restano nel modulo.'), ms: 8000 }); return refresh(); }
+  backToWork(t, 'Al lavoro sulla modifica chiesta dopo la prova');
+  try { ATC.clear(stage); } catch (e) { out.appendLine(e.message); }
+  await S.logEvent(p.repo, { type: 'change', task: t.id, title: t.title, ...LE('Modifica chiesta dopo la prova: {0}', clipText(oneLine(text), 160)) });
+  post({ type: 'changeSent', project: p.repo, task: t.id });
+  post({ type: 'toast', text: byEng(t, L('Modifica inviata a Claude: la task torna al lavoro, poi test e unione come sempre.')), ms: 6000 });
+  return refresh();
+}
+async function changeAsTask(p, t, text, stage, atts) {
+  const base = t.base && (await A.localBranches(p.repo)).all.includes(t.base) ? t.base : null;
+  const title = clipText(L('Modifica: {0}', t.title), 80);
+  const was = clipText(String(t.request || '').trim(), 3000).split('\n').map(x => `> ${x}`).join('\n');
+  const md = [`# ${title}`, '', text, '', '## Contesto', '',
+    `Questa richiesta cambia il lavoro della task «${t.title}», già unita${t.base ? ` in \`${t.base}\`` : ''}${t.mergeCommit ? ` (commit ${String(t.mergeCommit).slice(0, 10)})` : ''}: chi l'ha provata a mano chiede la modifica qui sopra. La richiesta di allora era:`, '', was, ''].join('\n');
+  const created = await startTask(p.repo, { request: md, title, spec: true, mode: t.mode === 'free' || t.mode === 'change' ? t.mode : taskMode(), depth: 'minimal', attachDir: atts.length ? stage : null, ...(base ? { base } : {}) }, false);
+  if (!created) return refresh(); // annullata
+  try { ATC.clear(stage); } catch (e) { out.appendLine(e.message); }
+  await S.logEvent(p.repo, { type: 'change', task: created.id, title: created.title, ...LE('Modifica chiesta dopo la prova di «{0}», già unita: task nuova', t.title) });
+  post({ type: 'changeSent', project: p.repo, task: t.id });
   return refresh({ select: { project: p.repo, task: created.id, view: 'flow', soft: true } });
 }
 

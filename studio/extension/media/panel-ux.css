@@ -217,3 +217,18 @@
 .track.g.free .node.merge { grid-column: auto; }
 .node.todo { margin: 0; } /* .todo è anche la lista dei passi (panel.css): il suo margine abbassava i pallini «da fare» */
 .info.run.think { border-color: rgba(210,153,34,.6); }
+/* allegati (attach.js): zona sotto i campi dello Studio e nel riquadro «Chiedi una modifica» */
+.attz { margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; background: var(--bg2); }
+.atth { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.attl { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.att { position: relative; display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 4px 24px 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12px; }
+.att.img { flex-direction: column; align-items: stretch; width: 120px; padding: 4px; }
+.att img { display: block; width: 100%; height: 72px; object-fit: cover; border-radius: 5px; background: var(--bg3); }
+.att .attname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att .atticon { font-size: 15px; }
+.att .x { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; line-height: 16px; padding: 0; border: none; border-radius: 50%; background: var(--bg3); color: var(--text); cursor: pointer; }
+.att .x:hover { background: color-mix(in srgb, var(--red) 40%, var(--bg3)); }
+.attdrop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.seditor.att-over, .chform.att-over { outline: 2px dashed var(--blue); outline-offset: 2px; border-radius: 10px; }
+.chform { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.chform textarea { width: 100%; box-sizing: border-box; margin-top: 4px; resize: vertical; }

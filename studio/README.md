@@ -61,6 +61,10 @@ glossary, shortcuts and common problems, with search.
   (fewer tabs); the switch in the header turns on **Full**.
 - **Task details**: phase, tests, changed files (⚑ the ones to look at first), history with restore points, replay,
   and the comparison when there are several proposals.
+- **Attachments**: a spec can carry screenshots and files for the agent (paste with Ctrl+V, "Choose files…", or drag
+  them while holding Shift). They stay out of git.
+- **Ask for a change**: after you try a done task, tell the agent what to change, with screenshots, in the same task;
+  an already merged task gets a new one.
 - **Colours**: blue the agent is working, yellow your turn, red stopped, green ready or done, cyan to choose among
   proposals. The full legend is in the Help.
 - **In VS Code**: a coloured bar next to lines a task is changing, a CodeLens where two tasks touch the same code, a

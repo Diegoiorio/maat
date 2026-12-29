@@ -1852,6 +1852,24 @@
     "Claude ti ha scritto dopo aver finito": "Claude wrote to you after finishing",
     "Unire si può anche da qui: «Unisci in…» fa il commit e l'unione, con la conferma. Rispondi a Claude solo se vuoi che lo faccia lui o se ti chiede altro.": "You can also merge from here: “Merge into…” commits and merges, after confirmation. Reply to Claude only if you want it to do it or it asks something else.",
     "Era già fatta prima che si aprisse VS Code: l'unione automatica non la riprende da sola.": "It was already done before VS Code opened: automatic merge does not pick it up by itself.",
+    // allegati e «Chiedi una modifica» (0.20.0)
+    "Togli l'allegato": "Remove the attachment",
+    "Allegati": "Attachments",
+    "Screenshot e file per Claude: li riceve con la richiesta e li apre (le immagini le vede). Restano fuori da git: non entrano nei commit. Trascinando un file su un campo o su un criterio, nel testo compare anche «(allegato: nome)».": "Screenshots and files for Claude: it gets them with the request and opens them (it can see images). They stay out of git: they never go into commits. Dropping a file on a field or a criterion also adds «(attachment: name)» to the text.",
+    "Scegli file…": "Choose files…",
+    "oppure incolla uno screenshot (Ctrl+V) o trascina qui i file tenendo premuto Maiusc": "or paste a screenshot (Ctrl+V) or drag files here while holding Shift",
+    "allegato": "attachment",
+    "Hai provato e vuoi cambiare qualcosa: è già unita, quindi nasce una task nuova dal ramo in cui è entrata, con questa richiesta come contesto.": "You tried it and want to change something: it is already merged, so a new task starts from the branch it went into, with this request as context.",
+    "Hai provato e vuoi cambiare qualcosa: scrivi cosa (anche con screenshot) e Claude lo fa in questa stessa task. Poi test e unione come sempre.": "You tried it and want to change something: write what (screenshots too) and Claude does it in this same task. Then tests and merge as usual.",
+    "Cosa va cambiato": "What needs to change",
+    "dopo la tua prova": "after your test",
+    "Per esempio: il pulsante deve stare sopra la tabella, non sotto; il messaggio di errore dice «Codice non valido» invece di «Errore».": "For example: the button must sit above the table, not below; the error message says «Invalid code» instead of «Error».",
+    "Invia la modifica": "Send the change",
+    "Scorciatoia: Ctrl+Invio nel campo.": "Shortcut: Ctrl+Enter in the field.",
+    "Crea la task della modifica": "Create the change task",
+    "Nasce una task nuova da «{0}».": "A new task starts from «{0}».",
+    "Claude la fa in questa task, poi test e unione come sempre.": "Claude does it in this task, then tests and merge as usual.",
+    "Un attimo: sto salvando l'allegato. Poi riprova.": "One moment: saving the attachment. Then try again.",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

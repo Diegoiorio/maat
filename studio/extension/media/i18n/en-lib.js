@@ -858,6 +858,10 @@
     "la copia {0} non si rilegge": "the copy {0} can't be read back",
     "Punto di ripristino: registro non scritto per «{0}»: {1}. Avviso lo stesso e riprovo a segnarlo.": "Restore point: log not written for «{0}»: {1}. Warning anyway; I'll retry marking it.",
     "Punto di ripristino tardivo non salvato per «{0}» dopo {1} tentativi.": "Late restore point not saved for «{0}» after {1} attempts.",
+    // allegati (0.20.0)
+    "«{0}» è troppo grande: un allegato può essere al massimo di {1} MB.": "«{0}» is too large: an attachment can be at most {1} MB.",
+    "Al massimo {0} allegati: togline uno per aggiungerne altri.": "At most {0} attachments: remove one to add more.",
+    "Il file {0} non si trova o non è un file.": "The file {0} cannot be found or is not a file.",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -49,6 +49,11 @@ prossima mossa utile (test da rifare, ordine di unione, due task sullo stesso fi
   - la qualità della bozza, da 0 a 100;
   - i suggerimenti: cosa manca, le parole vaghe, le aree delicate;
   - i file che toccheresti insieme ad altre task.
+- **Allegati.** Una specifica può portare screenshot e file per Claude: incolla uno screenshot (Ctrl+V), «Scegli file…»
+  o trascinali tenendo premuto Maiusc. Lasciato cadere su un campo o su un criterio, nel testo compare anche
+  «(allegato: nome)». Claude li riceve con la richiesta e li apre; restano fuori da git.
+- **Chiedi una modifica.** Dopo aver provato una task fatta, scrivi cosa cambiare (anche con screenshot): Claude lo fa
+  nella stessa task, poi test e unione come sempre. Se è già unita, nasce una task nuova «Modifica: …».
 - **Tre modi di partire:**
   - **Fammi le domande:** Claude legge il codice, chiede e poi scrive la specifica completa;
   - **Brainstorming:** Claude propone 3–5 strade, con pro e contro;

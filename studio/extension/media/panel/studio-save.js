@@ -9,7 +9,7 @@
     if (!p || !studio) return;
     // Si salva la specifica di adesso, anche se nel frattempo l'editor si chiude; una nuova ancora vuota non diventa bozza.
     const st = studio;
-    const go = () => { if (!st.id && !Q.fullText(st).trim()) return; send('saveDraft', { project: p.repo, tmp: st.tmp, draft: { id: st.id || undefined, kind: st.kind, fields: st.fields, free: st.free, depth: st.depth }, refresh: !st.id }); }; // al primo salvataggio la bozza entra nella barra laterale
+    const go = () => { if (!st.id && st.attaching && Date.now() - st.attaching < 10000) { saveTimer = setTimeout(go, 500); return; } if (!st.id && !Q.fullText(st).trim()) return; send('saveDraft', { project: p.repo, tmp: st.tmp, draft: { id: st.id || undefined, kind: st.kind, fields: st.fields, free: st.free, depth: st.depth }, refresh: !st.id }); }; // al primo salvataggio la bozza entra nella barra laterale
     if (immediate) go(); else saveTimer = setTimeout(go, 700);
     clearTimeout(predictTimer);
     predictTimer = setTimeout(() => send('predict', { project: p.repo, request: Q.fullText(studio) }), 400);
@@ -28,11 +28,12 @@
     const s = studio, p = proj();
     if (!s || !p) return;
     if (!Q.fullText(s).trim()) { toast(L('Scrivi almeno l\'idea, anche in una riga')); return; }
+    if (s.attaching && Date.now() - s.attaching < 10000) { toast(L('Un attimo: sto salvando l\'allegato. Poi riprova.')); return; } // partirebbe senza
     const q = Q.analyze(s);
     const how = s.how || q.advice.how;
     const other = hits[0] ? hits[0].task : null;
     clearTimeout(saveTimer);
-    act('specStart', null, { draft: { id: s.id || undefined, kind: s.kind, fields: s.fields, free: s.free, depth: s.depth }, how, depth: s.depth, mode: s.mode, stopAt: s.stop || 'dev', start: other ? s.start : 'go', other, ...(how === 'task' ? attemptsArg(s) : {}) });
+    act('specStart', null, { draft: { id: s.id || undefined, kind: s.kind, fields: s.fields, free: s.free, depth: s.depth }, tmp: s.tmp || undefined, how, depth: s.depth, mode: s.mode, stopAt: s.stop || 'dev', start: other ? s.start : 'go', other, ...(how === 'task' ? attemptsArg(s) : {}) });
     studio = null; view = how === 'task' ? 'flow' : 'specs'; render();
   }
   function applyTemplate(k) {

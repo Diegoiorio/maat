@@ -87,6 +87,7 @@
     touch();
     if (T.closest('[data-away-ok]')) { awayFrom = awayTo = null; persist(); return render(); }
     if (attnClick(T)) return;
+    if (attachClick(T)) return; // allegati e «Chiedi una modifica» (attach.js)
     if (modeClick(T)) return; // modalità, menu «Altro», pannello stretto, correzioni degli errori (mode.js)
     { const ff = T.closest('[data-focus]'); if (ff && !ff.dataset.focus) return openFocus(); } // con un valore è il campo della specifica (più sotto)
     const fs = T.closest('[data-focus-step]'); if (fs) { focusI += Number(fs.dataset.focusStep); return rerenderDetailOrMain(); }
@@ -164,7 +165,7 @@
     const dd = T.closest('[data-ddepth]'); if (dd) { if (selDraft) { ddepth[selDraft] = dd.dataset.ddepth; rerenderMain(); } return; }
     if (selDraft && view === 'draft' && (T.closest('[data-attempts]') || T.closest('[data-aeng]'))) { attemptsClick(T, dattempts[selDraft] = dattempts[selDraft] || {}); return rerenderMain(); }
     const sy = T.closest('[data-say-send]'); if (sy) return saySend(sy.dataset.saySend);
-    if (T.closest('[data-voice-spec]') && studio) { const st = studio; clearTimeout(saveTimer); act('specStart', null, { draft: { id: st.id || undefined, kind: st.kind, fields: st.fields, free: st.free, depth: st.depth }, how: 'questions', depth: st.depth, mode: st.mode, voice: true }); studio = null; view = 'specs'; return render(); }
+    if (T.closest('[data-voice-spec]') && studio) { const st = studio; if (st.attaching && Date.now() - st.attaching < 10000) { toast(L('Un attimo: sto salvando l\'allegato. Poi riprova.')); return; } clearTimeout(saveTimer); act('specStart', null, { draft: { id: st.id || undefined, kind: st.kind, fields: st.fields, free: st.free, depth: st.depth }, tmp: st.tmp || undefined, how: 'questions', depth: st.depth, mode: st.mode, voice: true }); studio = null; view = 'specs'; return render(); }
     const vo = T.closest('[data-voice]');
     if (vo) { const [kind, id] = vo.dataset.voice.split(':'); const p = kind === 'draft' ? projOfDraft(id) : projOfTask(id); if (p) send('action', { action: 'voice', project: p.repo, arg: { kind, id } }); return; }
     const ir = T.closest('.irow, .nrow, .nextmove');

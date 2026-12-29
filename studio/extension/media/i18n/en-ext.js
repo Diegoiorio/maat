@@ -985,6 +985,16 @@
     "con la task passano meno test che su {0}": "fewer tests pass with the task than on {0}",
     "«{0}»: gli stessi test rossi ci sono anche su {1}, ma con la task ne passano meno ({2}): forse ne ha tolti o saltati. Non la unisco da sola e non chiedo correzioni a Claude: guarda tu.": "“{0}”: the same red tests are also on {1}, but fewer tests pass with the task ({2}): it may have removed or skipped some. I won't merge it by myself or ask Claude for fixes: please check.",
     "«{0}»: Claude non ha cambiato il codice, e con la task la suite va peggio che su {1}: {2}. Non la unisco da sola: guarda tu.": "“{0}”: Claude did not change the code, and with the task the suite does worse than on {1}: {2}. I won't merge it by myself: please check.",
+    // allegati e «Chiedi una modifica» (0.20.0)
+    "Allegato non riconosciuto.": "Unknown attachment.",
+    "Allegato non salvato: {0}": "Attachment not saved: {0}",
+    "Allega": "Attach",
+    "Scrivi che cosa va cambiato.": "Write what needs to change.",
+    "La modifica non è partita: la sessione non è ripartita. Testo e allegati restano nel modulo.": "The change was not sent: the session did not restart. Text and attachments stay in the form.",
+    "Modifica chiesta dopo la prova: {0}": "Change requested after testing: {0}",
+    "Modifica inviata a Claude: la task torna al lavoro, poi test e unione come sempre.": "Change sent to Claude: the task goes back to work, then tests and merge as usual.",
+    "Modifica: {0}": "Change: {0}",
+    "Modifica chiesta dopo la prova di «{0}», già unita: task nuova": "Change requested after testing «{0}», already merged: new task",
 };
   if (typeof module === 'object' && module.exports) module.exports = d; else root.MaatI18nEN = Object.assign(root.MaatI18nEN || {}, d);
 })(typeof window !== 'undefined' ? window : globalThis);

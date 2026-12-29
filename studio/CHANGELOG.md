@@ -3,6 +3,22 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.20.0
+
+### Added
+- **Attachments in specs.** A spec can carry screenshots and files for the agent: paste a screenshot (Ctrl+V), use
+  "Choose files…", or drag files onto the spec (VS Code asks you to hold Shift while dropping onto a panel). Dropping a
+  file on a field or an acceptance criterion also writes "(attachment: name)" there, so the screenshot stays tied to
+  the right point. The agent gets the list with the request and opens the files itself (it can see images): in the
+  questions, in the brainstorming and in the task, also when it waits for another task or gets a second proposal.
+  Attachments live under `.maat/`, which is excluded from git: they never go into commits. Up to 20 files of 20 MB each.
+- **Ask for a change after you try it.** A done task now has "Ask for a change": write what to change, with
+  screenshots if useful, and the agent does it in the same task (reopening its session if it was closed). The task goes
+  back to work and then to tests and merge as usual; the request and its attachments are kept in the task under
+  `.maat/studio/changes/`. If the task is already merged (for example by automatic merge), a new task "Change: …"
+  starts from the branch it went into, with the original request as context. If the request cannot be sent, text and
+  attachments stay in the form.
+
 ## 0.19.6
 
 ### Fixed

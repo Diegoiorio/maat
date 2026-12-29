@@ -78,7 +78,7 @@
           <button class="btn small ${s.preview ? 'on' : ''}" data-spreview${tipAttr(L('Anteprima'), byEngine(CUR(), L('Il testo esatto che riceverà Claude, composto dai campi.')))}>${s.preview ? '✎ ' + L('Torna a scrivere') : '◉ ' + L('Anteprima')}</button>
           <div class="seg"><button class="${s.kind === 'free' ? 'on' : ''}" data-kind="free"${tipAttr(L('Un unico testo'), byEngine(CUR(), L('Scrivi o detta tutto di seguito, come un solo prompt: Claude lo riceve così com\'è. Il controllo di qualità resta attivo. Maat Studio ricorda la scelta per le prossime specifiche.')))}>${L('Un unico testo')}</button><button class="${s.kind === 'guided' ? 'on' : ''}" data-kind="guided"${tipAttr(L('Per sezioni'), L('Un campo per ogni parte di una buona specifica: obiettivo, comportamento, criteri, fuori ambito. Passando a «Un unico testo» le sezioni scritte diventano un testo solo.'))}>${L('Per sezioni')}</button></div></div>
         ${s.kind === 'guided' ? `<div class="chips tpl"><span class="faint small">${L('Parti da un modello:')}</span>${tpl}<span class="grow"></span>${dict}</div>` : ''}
-        ${s.preview ? `<div class="info small" style="margin-bottom:10px">${byEngine(CUR(), L('Questo è il testo che riceve Claude. Le domande e la specifica completa partono da qui.'))}</div><div class="panel md specprev">${MD.render(Q.compose(s, { depth: s.depth, mode: how === 'brainstorm' ? 'brainstorm' : 'questions', rules: p.rules }))}</div>` : `<div class="fields">${editor}</div>`}${s.id ? `<div class="sdel"><button class="btn small danger" data-act="draftDelete" data-id="${esc(s.id)}">${ICON.trash} ${L('Elimina questa bozza')}</button><span class="faint small">${L('Testo, domande e risposte vanno persi. Chiede conferma.')}</span></div>` : ''}
+        ${s.preview ? `<div class="info small" style="margin-bottom:10px">${byEngine(CUR(), L('Questo è il testo che riceve Claude. Le domande e la specifica completa partono da qui.'))}</div><div class="panel md specprev">${MD.render(Q.compose(s, { depth: s.depth, mode: how === 'brainstorm' ? 'brainstorm' : 'questions', rules: p.rules }) + attPreview(s))}</div>` : `<div class="fields">${editor}${attachZone(studioScope())}</div>`}${s.id ? `<div class="sdel"><button class="btn small danger" data-act="draftDelete" data-id="${esc(s.id)}">${ICON.trash} ${L('Elimina questa bozza')}</button><span class="faint small">${L('Testo, domande e risposte vanno persi. Chiede conferma.')}</span></div>` : ''}
       </div>
       <div class="sside">
         <div class="panel qpanel"><div class="qhead">${ring(q.score, 64, 6, qcol)}<div><b>${L('Qualità {0}', esc(q.level))}</b><div class="muted small">${byEngine(CUR(), L('{0} parole · calcolata qui, senza Claude', q.words))}</div></div></div>
@@ -96,6 +96,11 @@
         </div>
         <div class="sfoot"><button class="btn primary sgo" data-act="studioGo"${tipAttr(L('Avvia'), L('Scorciatoia: Ctrl+Invio. La bozza si salva da sola mentre scrivi.'))}>${{ questions: L('Fammi le domande'), brainstorm: L('Avvia il brainstorming'), task: byTask.length && s.start === 'wait' ? L('Metti in attesa') : s.attempts === 2 ? L('Crea i due tentativi e avvia') : L('Crea worktree e avvia') }[how]} →</button><div class="end"><button class="btn" data-act="closeStudio">${s.id ? L('Chiudi') : L('Annulla')}</button><span class="grow faint small" style="text-align:center">${s.id ? L('Salvata') : L('Salvataggio automatico')} · <kbd>Ctrl+Invio</kbd></span>${s.id ? `<button class="btn" style="color:var(--red)" data-act="draftDelete" data-id="${esc(s.id)}"${tipAttr(L('Elimina la bozza'), L('Testo, domande e risposte vanno persi. Chiede conferma.'))}>${ICON.trash} ${L('Elimina')}</button>` : ''}</div></div>
       </div></div>`;
+  }
+  // Nell'anteprima: gli allegati come li riceverà Claude (l'elenco lo aggiunge l'estensione, con i percorsi della task).
+  function attPreview(s) {
+    const list = attLists[attKey(studioScope() || {})] || [];
+    return list.length && s ? `\n\n## ${L('Allegati')}\n\n${list.map(x => `- ${x.name}`).join('\n')}\n` : '';
   }
   function whereSuggestions(p, where) {
     const list = files[p.repo] || [];

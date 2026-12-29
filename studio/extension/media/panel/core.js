@@ -44,6 +44,9 @@
     gear: '<svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/></svg>',
     trash: '<svg class="i" viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4"/></svg>',
     folder: '<svg class="i" viewBox="0 0 16 16"><path d="M2 4.5V12.5h12V6H8L6.5 4.5z"/></svg>',
+    clip: '<svg class="i" viewBox="0 0 16 16"><path d="M10.5 4.5v6a2.5 2.5 0 0 1-5 0V4a1.5 1.5 0 0 1 3 0v6a.5.5 0 0 1-1 0V5"/></svg>',
+    file: '<svg class="i" viewBox="0 0 16 16"><path d="M4 1.5h5L12.5 5v9.5H4zM9 1.5V5h3.5"/></svg>',
+    image: '<svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2.5 11.5l3.5-3.5 3 3 1.5-1.5 3 3"/><circle cx="10.5" cy="6" r="1"/></svg>',
     copy: '<svg class="i" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-1H2.5v8h1"/></svg>',
     mic: '<svg class="i" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2M5.8 14h4.4"/></svg>',
     chat: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>',
@@ -277,7 +280,7 @@
   // Quando finiscono torna com'era. Vale anche se il resto della zona non cambia (il ridisegno sopra salta).
   // Le altre operazioni lunghe (extension.js LONG_ACTIONS, data.inflight): spento il pulsante che l'ha lanciata (stessa
   // azione e stessa task o bozza), già al clic (clickedNow) senza aspettare la risposta; torna quando l'operazione finisce.
-  const LONG_ACTS = new Set(['createTask', 'draftToTask', 'alt', 'merge', 'mergeAll', 'revert', 'remove', 'keepAlt', 'review', 'secondReview', 'openPr', 'gitPush', 'gitPull', 'askAnswer', 'draftAskAnswer', 'taskEnter', 'draftEnter', 'resume', 'resumeAll', 'compare', 'answer', 'draftReply', 'draftSay', 'answers', 'askResolve', 'fixTests', 'runSuite', 'combineTest', 'updateBase', 'reviewAskAnswer', 'compareAskAnswer', 'deploy', 'deploySetup', 'lostRestore', 'lostForget']);
+  const LONG_ACTS = new Set(['askChange', 'createTask', 'draftToTask', 'alt', 'merge', 'mergeAll', 'revert', 'remove', 'keepAlt', 'review', 'secondReview', 'openPr', 'gitPush', 'gitPull', 'askAnswer', 'draftAskAnswer', 'taskEnter', 'draftEnter', 'resume', 'resumeAll', 'compare', 'answer', 'draftReply', 'draftSay', 'answers', 'askResolve', 'fixTests', 'runSuite', 'combineTest', 'updateBase', 'reviewAskAnswer', 'compareAskAnswer', 'deploy', 'deploySetup', 'lostRestore', 'lostForget']);
   // al clic, finché l'estensione non risponde (al massimo 10 s: se il messaggio si perde il pulsante non resta spento)
   const clickedNow = new Map();
   const inflightKeys = () => [...((data && data.inflight) || []), ...[...clickedNow].filter(([, at]) => Date.now() - at < 10000).map(([k]) => k)];
