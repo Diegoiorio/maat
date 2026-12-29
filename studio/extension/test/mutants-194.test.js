@@ -27,6 +27,8 @@ const M = require('../lib/model');
 
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// la cartella temporanea come la scrive git (macOS: /var/folders → /private/var/folders)
+const TMP = fs.realpathSync(os.tmpdir());
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-studio-mu-')));
 const put = (dir, rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
 function gitRepo(root = tmp()) {
@@ -88,10 +90,10 @@ function dropWt(repo, dir) { try { sh(repo, 'worktree', 'remove', '--force', dir
 test('C2b, C5, C7: la cartella di questo processo, una senza pid recente e una che non è di Maat Studio restano; una senza pid vecchia di un giorno no', { timeout: 60000 }, async () => {
   const { repo } = gitRepo();
   const dead = deadPid(), tag = Math.random().toString(36).slice(2, 8);
-  const own = addWt(repo, path.join(os.tmpdir(), `maat-studio-insieme-${process.pid}-own${tag}`)); // in uso da questo processo
-  const recent = addWt(repo, path.join(os.tmpdir(), `maat-unione-recente${tag}`)); // senza pid (prima della 0.19.4), di adesso
-  const old = addWt(repo, path.join(os.tmpdir(), `maat-unione-vecchia${tag}`)); // senza pid, di due giorni fa
-  const foreign = addWt(repo, path.join(os.tmpdir(), `lavoro-${dead}-${tag}`)); // un worktree di qualcun altro, con un numero nel nome
+  const own = addWt(repo, path.join(TMP, `maat-studio-insieme-${process.pid}-own${tag}`)); // in uso da questo processo
+  const recent = addWt(repo, path.join(TMP, `maat-unione-recente${tag}`)); // senza pid (prima della 0.19.4), di adesso
+  const old = addWt(repo, path.join(TMP, `maat-unione-vecchia${tag}`)); // senza pid, di due giorni fa
+  const foreign = addWt(repo, path.join(TMP, `lavoro-${dead}-${tag}`)); // un worktree di qualcun altro, con un numero nel nome
   const twoDays = (Date.now() - 48 * 3600 * 1000) / 1000;
   fs.utimesSync(old, twoDays, twoDays);
   try {
@@ -109,7 +111,7 @@ test('C4: una cartella col nome di quelle di Maat Studio ma fuori dalla cartella
   const { root, repo } = gitRepo();
   const dead = deadPid();
   const outside = addWt(repo, path.join(root, 'cartelle', `maat-studio-insieme-${dead}-fuori1`));
-  const inside = addWt(repo, path.join(os.tmpdir(), `maat-studio-insieme-${dead}-dentro${Math.random().toString(36).slice(2, 8)}`));
+  const inside = addWt(repo, path.join(TMP, `maat-studio-insieme-${dead}-dentro${Math.random().toString(36).slice(2, 8)}`));
   try {
     const gone = (await C.cleanStale(repo)).map(p => path.normalize(p));
     assert.ok(fs.existsSync(outside), 'tolta una cartella fuori dalla cartella temporanea del sistema');

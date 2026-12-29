@@ -272,7 +272,7 @@ test('WIRING-6: all\'avvio la cartella temporanea di una finestra chiusa a metà
   E1.close();
   // un pid che non esiste: la finestra che aveva creato la cartella temporanea non c'è più
   let dead = 999999; while ((() => { try { process.kill(dead, 0); return true; } catch (e) { return e.code === 'EPERM'; } })()) dead--;
-  const orphan = path.join(os.tmpdir(), `maat-studio-insieme-${dead}-a1b2c3`);
+  const orphan = path.join(fs.realpathSync(os.tmpdir()), `maat-studio-insieme-${dead}-a1b2c3`);
   fs.rmSync(orphan, { recursive: true, force: true });
   sh(E1.repo, 'worktree', 'add', '-q', '--detach', orphan, 'main');
   // la cartella della task per ora non si vede (disco non montato): la sua voce git non va potata

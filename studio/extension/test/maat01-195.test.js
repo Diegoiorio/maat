@@ -426,7 +426,7 @@ test('195-12 rossi identici e davvero già presenti (node --test vero) ⇒ union
 // node --test vero su due cartelle (ramo, task) con gli stessi test: l'esito di classify
 async function realPair(t, tests, base, task, reporter) {
   const mk = files => { const d = tmp(t, 'maat-195-a-r1-'); for (const [f, c] of Object.entries({ ...tests, ...files })) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), c); } return d; };
-  const run = async d => { const r = await S.runCommand(d, `"${process.execPath}" --test --test-reporter=${reporter} test/`); return { name: 'Test', ...r, ...S.countsOf(r) }; };
+  const run = async d => { const r = await S.runCommand(d, `"${process.execPath}" --test --test-reporter=${reporter} test/*.test.js`); return { name: 'Test', ...r, ...S.countsOf(r) }; };
   const b = await run(mk(base)), k = await run(mk(task));
   return AT.classify([k], [b]);
 }
@@ -1350,7 +1350,7 @@ test('195-R16-1 valori oltre la profondità di util.inspect nelle proprietà del
       : "test('deep', () => { assert.deepStrictEqual({ a: { b: { c: D } } }, { a: { b: { c: 1 } } }, 'config mismatch'); });\n") });
   const nodes = [process.execPath, ...['/usr/bin/node'].filter(n => n !== process.execPath && fs.existsSync(n))];
   for (const n of nodes) for (const arr of [false, true]) {
-    const spec = `"${n}" --test --test-reporter=spec test/`, tap = `"${n}" --test --test-reporter=tap test/`;
+    const spec = `"${n}" --test --test-reporter=spec test/*.test.js`, tap = `"${n}" --test --test-reporter=tap test/*.test.js`;
     assert.notStrictEqual((await realPairIn(t, '', F(2, arr), F(3, arr), null, spec)).kind, 'preexisting', `${n} spec ${arr} 2/3`);
     assert.strictEqual((await realPairIn(t, '', F(2, arr), F(2, arr), null, spec)).kind, 'uncertain', `${n} spec ${arr} identici`);
     // TAP stampa i valori per intero
@@ -1372,7 +1372,7 @@ test('195-R17-1 messaggio generato ma accorciato da assert (deepEqual, equal olt
   const F = (v, call) => ({ 'test/data.json': JSON.stringify(v), 'test/d.test.js': "const test = require('node:test'); const assert = require('assert'); const D = require('./data.json');\n" + BIG + `test('big', () => { ${call}; });\n` });
   const nodes = [process.execPath, ...['/usr/bin/node'].filter(n => n !== process.execPath && fs.existsSync(n))];
   for (const n of nodes) {
-    const spec = `"${n}" --test --test-reporter=spec test/`;
+    const spec = `"${n}" --test --test-reporter=spec test/*.test.js`;
     for (const call of ['assert.deepEqual(big(D), big(1))', 'assert.equal(big(D), big(1))']) {
       assert.notStrictEqual((await realPairIn(t, '', F(2, call), F(3, call), null, spec)).kind, 'preexisting', `${n} ${call} 2/3`);
       assert.strictEqual((await realPairIn(t, '', F(2, call), F(2, call), null, spec)).kind, 'uncertain', `${n} ${call} identici`);
@@ -1402,7 +1402,7 @@ test('195-R18-1 segni di profondità fuori da actual ed expected (una proprietà
   const sdeep = "test('sd', () => { assert.deepStrictEqual({ a: { b: { c: D } } }, { a: { b: { c: 1 } } }); });\n";
   const nodes = [process.execPath, ...['/usr/bin/node'].filter(n => n !== process.execPath && fs.existsSync(n))];
   for (const n of nodes) {
-    const spec = `"${n}" --test --test-reporter=spec test/`;
+    const spec = `"${n}" --test --test-reporter=spec test/*.test.js`;
     for (const b of [add, cause]) {
       assert.notStrictEqual((await realPairIn(t, '', F(2, b), F(3, b), null, spec)).kind, 'preexisting', `${n} ${b.slice(6, 8)} 2/3`);
       assert.strictEqual((await realPairIn(t, '', F(2, b), F(2, b), null, spec)).kind, 'uncertain', `${n} ${b.slice(6, 8)} identici`);
@@ -1422,7 +1422,7 @@ test('195-R19-1 actual o expected riassegnati in un AssertionError generato (il 
   const F = (v, body) => ({ 'test/data.json': JSON.stringify(v), 'test/d.test.js': "const test = require('node:test'); const assert = require('assert'); const D = require('./data.json');\n" + body });
   const nodes = [process.execPath, ...['/usr/bin/node'].filter(n => n !== process.execPath && fs.existsSync(n))];
   for (const n of nodes) {
-    const spec = `"${n}" --test --test-reporter=spec test/`;
+    const spec = `"${n}" --test --test-reporter=spec test/*.test.js`;
     for (const k of ['actual', 'expected']) {
       const b = `test('ra', () => { try { assert.strictEqual(500, 200); } catch (e) { e.${k} = { error: { detail: { code: D } } }; throw e; } });\n`;
       assert.notStrictEqual((await realPairIn(t, '', F(2, b), F(3, b), null, spec)).kind, 'preexisting', `${n} ${k} 2/3`);
