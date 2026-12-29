@@ -43,6 +43,14 @@ const snapshot = reg => new Map(reg.tasks.map(t => [t.id, JSON.stringify(t)]));
 function remember(reg) { Object.defineProperty(reg, '_base', { value: snapshot(reg), enumerable: false, writable: true, configurable: true }); return reg; }
 
 async function loadRegistry(repo) { return remember(readRegistryFile(await registryPath(repo))); }
+// MAAT-02 (0.19.5): lettura sincrona (il percorso da registryPath, letto prima) per l'ultima verifica prima di unire da
+// sola. A differenza di readRegistryFile, un file che c'è ma non si legge dà null (non «vuoto»), e non si salva una copia.
+// Il file si scrive sempre per intero e poi si rinomina (saveRegistry): non si legge mai a metà.
+function readRegistryNow(p) {
+  let text;
+  try { text = fs.readFileSync(p, 'utf8'); } catch (e) { return e && e.code === 'ENOENT' ? { tasks: [] } : null; }
+  try { const j = JSON.parse(text); return j && Array.isArray(j.tasks) ? j : null; } catch { return null; }
+}
 
 function mergeRegistry(reg, disk) {
   const base = reg._base || new Map();
@@ -714,6 +722,28 @@ function doneAt(t) {
   return d ? d.at : t.mergedAt || null;
 }
 
+// ---------- il ramo in cui si unisce una task ----------
+// Le stesse regole per il pannello (collectProject) e per la verifica dell'unione automatica (destinationNowSync,
+// MAAT-02): il ramo da cui la task è partita (r.base) se è fra i rami locali come li scrive git (i nomi brevi di
+// for-each-ref), o quello della task d'origine, o il ramo principale.
+const LOCALS_ARGS = ['for-each-ref', '--format=%(refname:short)', 'refs/heads'];
+const localBranches = stdout => new Set(String(stdout || '').split(/\r?\n/).filter(Boolean));
+function destinationOf(reg, r, locals, base, seen = new Set()) {
+  if (r.base && locals.has(r.base)) return r.base;
+  if (r.startedFrom && !seen.has(r.id)) { seen.add(r.id); const f = reg.tasks.find(x => x.id === r.startedFrom); if (f) return destinationOf(reg, f, locals, base, seen); }
+  return base;
+}
+// In modo sincrono (git con execFileSync, risposta breve), con il registro e le impostazioni già letti: null se git non
+// risponde (allora la verifica non vede un cambio di ramo).
+function destinationNowSync(repo, reg, r, settings) {
+  try {
+    const base = G.mainBranchSync(repo, settings);
+    const l = G.gitSync(repo, LOCALS_ARGS);
+    if (l.code !== 0) return null;
+    return destinationOf(reg, r, localBranches(l.stdout), base);
+  } catch { return null; }
+}
+
 // ---------- raccolta completa di un progetto ----------
 // deep: ricalcola anche righe cambiate e commit (più lenti); altrimenti li riprende da prev.
 async function collectProject(repo, { alive = new Set(), simulateMerges = true, deep = simulateMerges, prev = null } = {}) {
@@ -728,12 +758,8 @@ async function collectProject(repo, { alive = new Set(), simulateMerges = true, 
   const prevTask = id => prev && prev.tasks ? prev.tasks.find(x => x.id === id) : null;
   const tasks = [], lost = [];
   // il ramo di ogni task: quello da cui è partita (r.base), o quello della task d'origine, o il ramo principale
-  const locals = new Set((await G.out(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).catch(() => '')).split(/\r?\n/).filter(Boolean));
-  const baseOf = (r, seen = new Set()) => {
-    if (r.base && locals.has(r.base)) return r.base;
-    if (r.startedFrom && !seen.has(r.id)) { seen.add(r.id); const f = reg.tasks.find(x => x.id === r.startedFrom); if (f) return baseOf(f, seen); }
-    return base;
-  };
+  const locals = localBranches(await G.out(repo, LOCALS_ARGS).catch(() => ''));
+  const baseOf = r => destinationOf(reg, r, locals, base);
   for (const r of reg.tasks) {
     const tbase = r.merged && r.mergedInto ? r.mergedInto : baseOf(r);
     const wt = r.worktree && byPath.get(path.normalize(r.worktree).toLowerCase());
@@ -954,6 +980,9 @@ function verdictRunsMatch(v, req, last) {
   if (!Array.isArray(v.runs)) return false;
   // MAAT-01: verdetto di prima della v9 (stesso nome = stesso rosso, senza confrontare l'errore): non vale più, si rifà
   if (v.v !== 'v9') return false;
+  // (0.19.5) verdetto calcolato con firme di un'altra versione (prima: date, orari ed esadecimali confusi anche dentro
+  // i valori delle asserzioni): non vale più, si rifà (extension.js redoLegacyVerdict)
+  if (v.sig !== FX.SIG_VERSION) return false;
   if (!v.runs.length) return false;
   return req.every((s, i) => last[i] && v.runs.some(x => x && x.name === s.name && x.at === last[i].at));
 }
@@ -961,6 +990,12 @@ function verdictRunsMatch(v, req, last) {
 async function suitesNow(repo) {
   const wts = await G.worktrees(repo).catch(() => []);
   return S.testSuites(await S.loadSettings(repo), S.detectTestCommand(wts[0] ? wts[0].path : repo));
+}
+// MAAT-02 (0.19.5): le stesse suite di suitesNow, rilette in modo sincrono (i percorsi, che chiedono a git, prima)
+async function suitesReader(repo) {
+  const wts = await G.worktrees(repo).catch(() => []);
+  const f = path.join(await S.home(repo), 'settings.json'), dir = wts[0] ? wts[0].path : repo;
+  return () => S.testSuites(S.readJson(f, {}), S.detectTestCommand(dir));
 }
 
 // La prova insieme delle task pronte: vale finché il ramo principale (nome e commit), il contenuto di ognuna, l'ordine
@@ -1012,6 +1047,6 @@ function predictOverlap(request, tasks) {
 
 module.exports = {
   viewOf, _liveExtras: liveExtras, _draftExtras: draftExtras, _hookInfo: hookInfo,
-  STEPS, loadRegistry, saveRegistry, takeDamaged, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder, skipWaiting,
+  STEPS, destinationOf, destinationNowSync, loadRegistry, registryPath, readRegistryNow, suitesReader, saveRegistry, takeDamaged, mergeRegistry, withFileLock, claimBusy, busyElsewhere, ensureExcluded, readStatus, findRecord, recordNames, derivePhases, stateText, overlaps, mergeOrder, skipWaiting,
   simulate, snapshotCommit, collectProject, taskTestState, suitesNow, verdictRunsMatch, slug, titleFrom, predictOverlap, percent, progressOf, projectPercent, phaseTimes, doneAt, outOfPlan,
 };

@@ -3,6 +3,153 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.19.5
+
+### Fixed
+- **A different failure in the same test is no longer taken as pre-existing.** The failure signature that tells whether
+  a red test also fails on the target branch "for the same error" erased hex numbers, dates, times, `file.ext:N`
+  positions and spaces everywhere, including in the values of the assertion: `'0x1234' !== '0xFFFF'` on the branch and
+  `'0x5678' !== '0xFFFF'` with the task were the same error, and the task was merged by itself and deployed to DEV. Now
+  only what the output's structure shows to be variable is ignored: the working and temporary folders, stack lines in
+  their full form (`at f (file:N:N)`, also with spaces, parentheses or non-Latin letters in the path, or followed by the
+  ` {` that opens the error's own properties in the `node --test` spec reporter; `File "…", line N, in f`), the code frames Jest and Vitest print under the error, the runner's position headers (the `file_test.go:N:` in
+  front of a Go report), and Python object addresses and Mock ids in the exact form the language prints them. Everything
+  else in the message is kept, including lines that merely look like a stack line or a code frame (`at index 3`, `3 |
+  x`, a parser's code frame inside an error message), lines made only of a position, and positions written inside the
+  message. So are each line's indentation (measured from the first line of the error), blank lines inside the error
+  and trailing spaces: `items:` followed by `  - a` and by `    - a` are different values ("uncertain", as below). Errors that differ
+  only in something that may change from run to run (a timestamp, a duration, an address or
+  a position inside the message) are "uncertain", never "pre-existing": a pre-existing red whose expected or received
+  value holds the current date and time therefore stops the automatic merge and starts a fix round. When the runner
+  shortens the error by itself, the hidden part may differ, so the same visible error is "uncertain", never
+  "pre-existing": the `node --test` spec reporter (a line `...`, `... Lines skipped`, `... N more items`, `... N more
+  characters`, and values past `util.inspect`'s depth such as `[Object]`, `[Array]` or `[Getter]` anywhere in the
+  error, `actual` and `expected` included: a red that is truly identical but holds values that deep, even from
+  `deepStrictEqual`, is therefore "uncertain" and costs one more fix round) and pytest
+  (`...Full output truncated`); TAP prints the values in full, but not the properties a test adds to the error it throws
+  (`Object.assign(new Error('bad response'), { body })`): two such errors that differ only there look the same (known
+  limit); TAP prints neither an error's `cause` nor the errors inside an `AggregateError` either, so two such errors
+  that differ only there look the same too (known limit). The spec reporter likewise omits properties keyed by a Symbol and those of errors inside an
+  `AggregateError`: two such errors that differ only there look the same (known limit). The first stack
+  line outside Node and the dependencies counts by its function and its path inside the working folder: the same error
+  in another package of a monorepo (`packages/a` and `packages/b`, even when one command runs `node --test` in each) is a
+  different error, and the same message thrown by another function is "uncertain" (the line number is not counted, so
+  two functions with the same visible name, such as the `validate` method of two object literals or two anonymous
+  callbacks in the same file, still look alike: known limit). When one command runs `node --test` with the spec reporter
+  in several folders of a monorepo, a red whose stack does not name its test file (a timeout, an error thrown in a timer)
+  cannot be tied to its folder, and the same red on both sides is "uncertain" (known limit; TAP names the file). Paths
+  written as `file://` URLs (ES modules, Node 18) are
+  decoded before being compared. Same-named tests with different
+  errors or in different files (the file comes from the runner: `node --test` TAP and spec, Jest, Vitest, pytest, the Go
+  package; `a.test.js` and `lib/a.test.js` are different files), a red name without a file that also appears among the
+  passing or skipped tests, red tests that print no details (even with a file-like name such as `✖ x.js`), and runs where
+  only a file or package is red (a Go package that does not build) no longer count as pre-existing; a Vitest file that
+  fails to load is compared by its error. Same-named tests in the same file swapped between the branch and the task are
+  told apart with `node --test` (TAP and spec, by the test's position, read only when the test file may hold a
+  same-named test) and with verbose Jest; non-verbose Jest and Vitest do not print which of the two passed, and there
+  such a swap is still taken as pre-existing (known limit). The `dot` reporter of `node --test` prints neither the
+  test's file nor the tests that passed: there same-named tests swapped between two files are taken as pre-existing
+  as well (known limit). Whether the test file may hold a same-named test is read
+  from its string literals in two ways that must agree: as JavaScript reads them (escapes such as `'caf\u00e9'`,
+  `'\x6b'`, legacy octals or a line continuation decoded, then compared in the forms the runner prints: spaces trimmed
+  for spec, `\`, `#` and control characters escaped for TAP) and as quoted spans found without reading the syntax
+  around them (from every quote, double quote or backtick not preceded by an odd number of `\`, where no real literal
+  starts). A `#` inside a name is part of the name (only the directive such as `# SKIP` that TAP writes after the
+  name, where the name's own `#` is escaped, and spec writes after the duration is cut). When the two readings
+  disagree (unusual syntax such as a regex containing `/*` or `//`, the name quoted in a comment), or the file cannot
+  be read, holds malformed escapes or goes over the reading's work limit (eight times its size plus about a million
+  characters; in all at most 64 million characters of files read this way per run), the test is taken to
+  have a namesake and the swap is uncertain. Same-named tests whose name is not written as a plain literal (built at
+  run time by a loop, a helper, a table of cases, a constant or variable used as the name, a concatenation such as
+  `'wor' + 'ks'`, or a tagged template such as ``String.raw`…` ``) escape both readings and cannot be told apart from
+  the runner output alone: when one of them is red on the branch and another with the task, with the same error, the
+  red may still count as pre-existing (as in 0.19.4). Name tests
+  distinctly (include the case in the name) to avoid it. A test the task only moves, or a same-named test the task adds
+  in another file, keeps an identical pre-existing red pre-existing. Identical reds that really are pre-existing are
+  still recognised as such. Signatures now carry
+  a version: signatures and verdicts saved by earlier versions are not reused as evidence, and the tests run again by
+  themselves once.
+- **Automatic merge: a revocation now holds until the merge actually starts.** Turning automatic merge off, setting the
+  task's stop point to "done", re-enabling tests that were skipped, the task going back to work or its agent
+  restarting, removing the task, making it wait for another task or an alternative proposal, and a change of the test
+  suites are now re-checked synchronously right before `git merge` is launched. Before, they were re-checked only at
+  the beginning of the final verification, and a change made during the remaining checks (tests, suites, target branch,
+  task tree, foreign commits, merge simulation) was ignored. Changes written by another window or an external program
+  in the instant between that last read and the start of git apply from the next round. Test suites added or changed
+  meanwhile (also from outside, also in a project that had no tests) stop the merge without a lasting block: the tests
+  run first (by themselves, with automatic tests on), then the merge continues as after any run; tests removed meanwhile
+  make the task be evaluated again from scratch. A task without a branch of its own (for example one started after
+  waiting for another) follows the project's main branch: if that changes during the verification (main → develop),
+  nothing is merged into the old branch and the task is evaluated again from scratch with the new one. The branch is
+  worked out with the same rules and the same git queries as the panel, so the two always agree (a task's own branch
+  that git lists under another name, for example because of a tag of the same name, is followed as the panel shows it);
+  if git does not answer at that moment, such a change during the verification is not seen (known limit). Two requests
+  arriving at the same moment (tests finished, stop point chosen) no longer run two evaluations side by side: the
+  second is redone once the first ends, keeping the retry count of the foreign-commit check, and never as a second
+  chain of retries while one is already scheduled. If automatic merge is turned off after the merge has started, the
+  task stays merged and this is reported as usual. The automatic DEV deployment now re-reads automatic merge (when DEV
+  follows an automatic merge) at every attempt, including the retries while the branch is busy, and, right before the
+  command is launched, both that setting and the stop point of the merged tasks, synchronously: turned off, or no task
+  going to DEV any more ("merge" or "done" chosen here or in another window), DEV does not start and a warning offers
+  "Publish to DEV…"; once the command has started it runs to the end. DEV started by hand is unchanged. An unreadable
+  task registry now pauses automatic merge and retries later, instead of counting as "task removed".
+- **A saved test result no longer authorises an automatic merge or DEV after the installed dependencies change.** The
+  reference run on the target branch was reused for up to 7 days and the integration run without any time limit, keyed
+  only by the Git tree, the suites and the system: a package changed in `node_modules` (or `.venv`), with no tracked
+  file and not even the lockfile changing, left a green result green. Every saved result (reference, integration,
+  "Test together" and a task's own test runs) now also records a lightweight fingerprint of the environment it ran in:
+  the dependency folders the runs use (`node_modules`, `.venv`, `venv`, `vendor`, `.tox`: package-manager state files,
+  each top-level package and the files at its top level, Python `site-packages` entries; each tox environment like a
+  virtual environment, without the `tmp` and `log` folders tox recreates on every run), also in subfolders up to five
+  levels down (`app/node_modules`, `packages/x/.venv`, monorepos; at most 400 folders visited, not inside source, build
+  or dependency folders), and the interpreters and tools the suites use found on the PATH (`npm test` looks at npm and
+  node; an unknown command such as `make` at all the usual ones). It is taken before and after the run and
+  checked again only where a decision is made, never on a panel refresh (the panel keeps showing the last result, which
+  no longer authorises anything once the environment changed): for an automatic merge it is read once, right before
+  taking the locks, and read again after the merge: if it changed in between, the merge stays but DEV does not start on
+  its own. When it no longer matches, or cannot be verified, the result is not reused there: the tests run again (at
+  most twice in a row for the same task, then a warning with the reason; "Run the tests" starts over). What a suite
+  changes by itself on every run belongs to the run, not to the environment (tox reinstalling the project package,
+  `pip install -e .`, `npm ci` or a code generator in the test command). The first time an entry changes during a run,
+  the run does not count (someone else may have changed it meanwhile, which is now caught) and the tests run once more;
+  if the same entries change again during the next run of that suite, started after the first one was recorded (two
+  overlapping runs that see the same change from outside, for example the runs of two tasks or two results of the same
+  repository, do not confirm each other: the second does not count either, and the next run started after the first one
+  confirms), they are confirmed as volatile, remembered for the
+  repository and the suite (hashes only) and ignored by later checks of the task runs of every suite and of
+  reference, integration and "Test together" results (entries confirmed by one of those results apply only to those
+  results); if they do
+  not, the new run counts with the new environment. A confirmed entry expires 7 days after a run last changed it (not
+  after the last run), then it is checked again; a saved run or result that ignored it stops counting 7 days after the
+  last change it knew of (the tests run again: the entry's value at the time was not saved). An entry that is not confirmed yet is never ignored: the run that sees
+  it does not count. Within one round of task tests, entries confirmed during a valid run of one suite are also ignored
+  by the other suites
+  of that round, whatever their order; an invalid run never makes the other suites more permissive. So such
+  suites still merge and deploy on their own, at the cost of one extra round the first time: for a task, the whole
+  round of its tests (all suites) runs again; reference and integration results repeat their run right away; a "Test
+  together" result whose entries are not confirmed yet does not count, and the next one confirms them. Any other
+  change between the run and the decision still invalidates the result. Two consecutive runs that both see the same
+  entry change are taken as the suite changing it. Integration and
+  "Test together" results now expire after 7 days
+  like reference results. Results saved by earlier versions, by another failure-signature algorithm, or interrupted
+  (timeout, missing suite) are not reused. Saved results hold only hashes and, to say which one changed, the names of
+  the dependency folders inside the project (such as `app/node_modules`): no absolute paths, no environment variable
+  values. Maat cannot
+  see remote services, databases, containers, environment variables or virtual environments outside the repository,
+  dependency folders deeper than five levels, inside skipped folders or beyond the folder limit are not checked, nor
+  Yarn Plug'n'Play installs (`.pnp.cjs`, `.yarn/unplugged`); an entry confirmed as volatile is not checked, even if
+  someone else changes it; past 80,000 file-system entries the environment counts as "cannot be verified" and the automatic merge stops
+  with the warning; a file changed deeper inside a package folder may go unnoticed, which is why saved results still
+  expire. Cost: a reading only touches file metadata, about 13,000 entries for a project with a thousand packages: about
+  1–2 s on a local disk, but tens of seconds (20–60 s measured under load) on a slow file system such as a Windows folder
+  seen from WSL. A merged task needs one reading per suite plus one (the reading after a suite also serves as the
+  reading before the next one), one before the merge and one after it (the task and the repository read together, so
+  dependencies they share are read once), none under the main branch lock, none on a panel refresh and none while
+  waiting for task tests already running here or in another window (only their signal is checked).
+- **Tests: BA-E11/BA-E11b no longer fail under load.** They read the panel model right after the fix request reached
+  the agent, and that model could come from a refresh started before the fix round was saved. The test now waits for a
+  refresh started after the request.
+
 ## 0.19.4
 
 ### Changed

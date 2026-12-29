@@ -90,7 +90,9 @@ const sentAll = E => E.f.terminals.flatMap(x => x.sent);
 // the fix round request sent to Claude (Italian UI): any line mentioning red tests
 const fixRounds = E => sentAll(E).filter(x => /test/i.test(x) && /ross|fail|fallis/i.test(x));
 // a test runner: every file in checks/ is a named check; a throwing check prints «✖ <name>» and the run exits 1
-const RUNNER = "const fs=require('fs');let bad=0;for(const f of fs.readdirSync('checks').sort()){try{require('./checks/'+f);console.log('ok '+f)}catch(e){bad++;console.log('\\u2716 '+f)}}if(bad)process.exit(1);console.log(fs.readdirSync('checks').length+' passed');\n";
+// (0.19.5) with the error message indented below, as real runners print it: a red check with no details at all has
+// nothing to compare with the base, and since 0.19.5 it is never taken as pre-existing (MAAT-01, maat01-195.test.js)
+const RUNNER = "const fs=require('fs');let bad=0;for(const f of fs.readdirSync('checks').sort()){try{require('./checks/'+f);console.log('ok '+f)}catch(e){bad++;console.log('\\u2716 '+f+'\\n  '+e.message)}}if(bad)process.exit(1);console.log(fs.readdirSync('checks').length+' passed');\n";
 function baseChecks(E, extra = {}) {
   fs.writeFileSync(path.join(E.repo, 't.js'), RUNNER);
   fs.writeFileSync(path.join(E.repo, 'v.js'), 'module.exports = () => 1;\n');

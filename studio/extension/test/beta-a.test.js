@@ -261,7 +261,7 @@ test('BA-9: prova di riferimento in cache: riusata sullo stesso albero; scaduta,
   // la prova d'integrazione salvata con counts v8 (senza firme) non si riusa
   let iruns = 0;
   const task = { id: 'tsk', worktree: repo };
-  const irun = async (r, into, tasks, s, { file: f }) => { iruns++; const res = { ok: false, key: S.combinedKey(head, [{ id: 'tsk', tree: await require('../lib/git').contentTree(repo) }], 'main'), config: S.suitesKey(s), suites: [], counts: 'v9' }; S.writeJson(f, res); return res; };
+  const irun = async (r, into, tasks, s, { file: f }) => { iruns++; const res = { ok: false, key: S.combinedKey(head, [{ id: 'tsk', tree: await require('../lib/git').contentTree(repo) }], 'main'), config: S.suitesKey(s), suites: [{ name: 'Test', ok: false, code: 1, tail: '' }], counts: 'v9' }; S.writeJson(f, res); return res; }; // 0.19.5 (MAAT-03): una prova senza la suite richiesta è incompleta e non si salva
   await ATR.integrate(repo, 'main', task, suites, { run: irun });
   await ATR.integrate(repo, 'main', task, suites, { run: irun });
   assert.strictEqual(iruns, 1, 'integrazione v9 riusata');
@@ -450,6 +450,7 @@ test('BA-E11 giro di correzione chiuso da Claude (al lavoro → fatta): i test p
   await start(E);
   const T = await taskWith(E, 'Rotta', { format: 'tap', fails: { checkout: 'B' }, pass: ['adds', 'removes'] });
   await E.wait(() => E.said().length >= 1, 'giro di correzione aperto (messaggio all\'agente)');
+  await E.refresh(); // MAAT-04 (0.19.5): il modello letto dopo il messaggio, non quello di un aggiornamento partito prima
   const tf = E.task(T.id).testFix;
   assert.ok(tf && !tf.ok && tf.at, 'giro aperto: ' + JSON.stringify(tf));
   const toasts = () => E.f.posted.filter(m => m.type === 'toast' && /già in corso/.test(m.text)).map(m => m.text);
@@ -477,6 +478,10 @@ test('BA-E11b giro di correzione: nessuna corsa prima che Claude riscriva lo sta
   await start(E);
   const T = await taskWith(E, 'Rotta2', { format: 'tap', fails: { checkout: 'B' }, pass: ['adds', 'removes'] });
   await E.wait(() => E.said().length >= 1, 'giro di correzione aperto (messaggio all\'agente)');
+  // MAAT-04 (0.19.5): il giro si salva (test-fix.json) prima del messaggio all'agente, ma il modello visto qui può venire
+  // da un aggiornamento partito prima del salvataggio e finito dopo il messaggio (sotto carico: «giro aperto: null»).
+  // refresh() aspetta sempre un aggiornamento cominciato dopo la chiamata (extension.js, refresh): quello vede il giro.
+  await E.refresh();
   const rf = path.join(await S.home(E.repo), 'tests', `${T.id}.json`);
   const tf = E.task(T.id).testFix;
   assert.ok(tf && !tf.ok && tf.at, 'giro aperto: ' + JSON.stringify(tf));

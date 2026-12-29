@@ -1,6 +1,6 @@
 'use strict';
 // Accesso a git: solo execFile con argomenti separati, mai una shell.
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const path = require('path');
 
 // timeout (ms, facoltativo): oltre, git si ferma e l'esito ha timedOut (per i comandi di rete, che possono aspettare
@@ -58,27 +58,49 @@ async function currentBranch(repo) {
   return r.code === 0 ? r.stdout.trim() : null;
 }
 
-// Il ramo principale: main, master, o quello corrente della cartella principale.
-async function mainBranch(repo) {
+// Il ramo principale: main, master, o quello corrente della cartella principale. Le regole stanno in mainSteps, una
+// volta sola: mainBranch le esegue con git asincrono (pannello), mainBranchSync con git sincrono (la verifica
+// dell'unione automatica, MAAT-02): le due risposte non possono divergere.
+const chosenName = settings => { const b = String((settings || {}).baseBranch || '').trim(); return b && /^[\w./-]+$/.test(b) && !b.startsWith('-') ? b : null; };
+function* mainSteps(chosen) {
   // scelto per il progetto (scheda Git della Panoramica): per chi lavora su un ramo diverso da main, per esempio develop
-  const chosen = await chosenBase(repo);
-  if (chosen) return chosen;
-  for (const b of ['main', 'master']) {
-    const r = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true });
-    if (r.code === 0) return b;
-  }
+  if (chosen && (yield ['rev-parse', '--verify', '--quiet', `refs/heads/${chosen}`]).code === 0) return chosen;
+  for (const b of ['main', 'master']) if ((yield ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]).code === 0) return b;
   // senza main né master: il ramo predefinito del remoto (origin/HEAD, per esempio develop o trunk), se c'è anche in locale
-  const o = await git(repo, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true });
+  const o = yield ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'];
   const def = o.code === 0 ? o.stdout.trim().replace(/^origin\//, '') : '';
-  if (def && def !== 'HEAD' && (await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${def}`], { allowFail: true })).code === 0) return def;
-  return (await currentBranch(repo)) || 'HEAD';
+  if (def && def !== 'HEAD' && (yield ['rev-parse', '--verify', '--quiet', `refs/heads/${def}`]).code === 0) return def;
+  const c = yield ['symbolic-ref', '--quiet', '--short', 'HEAD'];
+  return (c.code === 0 && c.stdout.trim()) || 'HEAD';
+}
+async function mainBranch(repo) {
+  let settings = null;
+  try { settings = await require('./studio').loadSettings(repo); } catch { /* come senza scelta */ }
+  const steps = mainSteps(chosenName(settings));
+  for (let r = steps.next(); ; ) { if (r.done) return r.value; r = steps.next(await git(repo, r.value, { allowFail: true })); }
+}
+// git sincrono, per le letture che devono descrivere un solo istante (MAAT-02): risposta breve o niente. Un errore di git
+// (codice d'uscita) torna come risultato; git che non parte o non risponde in tempo lancia un'eccezione.
+function gitSync(cwd, args, { timeout = 3000 } = {}) {
+  try {
+    const stdout = execFileSync('git', args, { cwd, encoding: 'utf8', timeout, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    return { code: 0, stdout };
+  } catch (e) {
+    if (typeof e.status === 'number' && !e.signal) return { code: e.status, stdout: String(e.stdout || '') };
+    throw e;
+  }
+}
+// Come mainBranch, in modo sincrono, con le impostazioni già lette.
+function mainBranchSync(repo, settings) {
+  const steps = mainSteps(chosenName(settings));
+  for (let r = steps.next(); ; ) { if (r.done) return r.value; r = steps.next(gitSync(repo, r.value)); }
 }
 
 // Il ramo principale scelto per il progetto (settings.json di Maat Studio, baseBranch), se esiste ancora in locale.
 async function chosenBase(repo) {
   let b = '';
-  try { b = String((await require('./studio').loadSettings(repo)).baseBranch || '').trim(); } catch { return null; }
-  if (!b || !/^[\w./-]+$/.test(b) || b.startsWith('-')) return null;
+  try { b = chosenName(await require('./studio').loadSettings(repo)); } catch { return null; }
+  if (!b) return null;
   return (await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true })).code === 0 ? b : null;
 }
 // Quanti commit ha il ramo della cartella principale che il ramo principale non ha (0 se è lo stesso ramo o è indietro).
@@ -334,4 +356,4 @@ function relativeGitFile(wt, { always = false } = {}) {
     return true;
   } catch { return false; }
 }
-module.exports = { relativeGitFile, cleanRemoteUrl, remoteWebUrl, chosenBase, aheadOfBase, foreignCommits, git, out, isRepo, commonDir, currentBranch, mainBranch, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, addAll, treeChanges, revParse, lineStats, commits, trackedFiles, syncState, behindCount, contentOf };
+module.exports = { relativeGitFile, cleanRemoteUrl, remoteWebUrl, chosenBase, aheadOfBase, foreignCommits, git, out, isRepo, commonDir, currentBranch, mainBranch, mainBranchSync, gitSync, worktrees, parseWorktrees, parseStatus, changedFiles, simulateMerge, tempCommit, contentTree, addAll, treeChanges, revParse, lineStats, commits, trackedFiles, syncState, behindCount, contentOf };

@@ -10,7 +10,7 @@ const os = require('os');
 const path = require('path');
 const Module = require('module');
 const { execFileSync } = require('child_process');
-const { fakeVscode } = require('./helpers');
+const { fakeVscode, waitWatch, panelState } = require('./helpers');
 const S = require('../lib/studio');
 
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -44,7 +44,11 @@ function setup(t, config = {}) {
   const cmd = `node -e "require('fs').appendFileSync(process.argv[1], process.env.MAAT_DEPLOY_ENV + '\\n')" "${log.replace(/\\/g, '/')}"`;
   const pubs = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []);
   const task = id => last(f).projects[0].tasks.find(x => x.id === id);
-  const wait = async (ok, what) => { for (let i = 0; i < 600 && !ok(); i++) { await sleep(50); await refresh(); } assert.ok(ok(), what); };
+  const wait = async (ok, what) => {
+    const stop = waitWatch(what, () => ({ ...panelState(f), pubs: pubs().length }));
+    try { for (let i = 0; i < 600 && !ok(); i++) { await sleep(50); await refresh(); } } finally { stop(); }
+    assert.ok(ok(), what);
+  };
   return { root, repo, f, answers, modals, refresh, status, cmd, pubs, task, wait };
 }
 async function start(E) {

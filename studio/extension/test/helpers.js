@@ -127,4 +127,27 @@ function panelVm() {
   vm.runInContext("if (window.MaatI18n) window.MaatI18n.setLang('it')", ctx); // i testi del pannello in italiano, come nel codice
   return { run: expr => vm.runInContext(expr, ctx), ctx, listeners, posted };
 }
-module.exports = { taskArgs, fakeVscode, panelVm };
+// Diagnostica delle attese dei test (solo test): un'attesa che dura più di 30 s stampa ogni 30 s, su stderr, cosa
+// aspetta e lo stato rilevante (state: funzione, chiamata solo allora). Non cambia tempi, asserzioni né esiti.
+function waitWatch(what, state) {
+  const t0 = Date.now();
+  const iv = setInterval(() => {
+    let s; try { s = state(); } catch (e) { s = { errore: e.message }; }
+    console.error(`# attesa da ${Math.round((Date.now() - t0) / 1000)} s: ${String(what).slice(0, 200)} · ${JSON.stringify(s)}`);
+  }, 30000);
+  if (iv.unref) iv.unref();
+  return () => clearInterval(iv);
+}
+// Lo stato del pannello finto per waitWatch: le task, l'unione automatica (in coda, in unione, ritentativi), gli ultimi
+// messaggi e avvisi.
+function panelState(f) {
+  const m = f.posted.filter(x => x.type === 'model').pop();
+  const p = m && m.data && m.data.projects && m.data.projects[0];
+  return {
+    tasks: p ? (p.tasks || []).map(x => ({ title: x.title, st: x.st, tests: x.testState, ok: x.lastTest ? x.lastTest.ok : null, skip: !!x.testSkip })) : null,
+    auto: p ? p.autoMerge : null,
+    toasts: f.posted.filter(x => x.type === 'toast').slice(-4).map(x => String(x.text).slice(0, 140)),
+    shown: (f.shown || []).slice(-4).map(x => String(x).slice(0, 160)),
+  };
+}
+module.exports = { taskArgs, fakeVscode, panelVm, waitWatch, panelState };

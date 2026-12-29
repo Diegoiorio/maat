@@ -171,8 +171,10 @@ async function applyTree(wt, from, to) {
 const IDLE_MS = 6 * 60 * 1000;
 async function agentDir(wt) { return path.join(await G.commonDir(wt), 'maat-studio', 'agents'); }
 // I segni dei terminali aperti in finestre vive.
-async function agentMarks(wt, taskId) {
-  let names = []; const dir = await agentDir(wt).catch(() => null);
+async function agentMarks(wt, taskId) { return agentMarksIn(await agentDir(wt).catch(() => null), taskId); }
+// MAAT-02 (0.19.5): la stessa lettura, sincrona, dalla cartella dei segni già trovata (agentDir chiede a git)
+function agentMarksIn(dir, taskId) {
+  let names = [];
   try { names = fs.readdirSync(dir); } catch { return []; }
   const out = [];
   for (const n of names) {
@@ -199,9 +201,12 @@ function preAfter(wt, at) {
   } catch { /* nessuno strumento in corso */ }
   return false;
 }
-async function sessionWorking(wt, taskId) {
+async function sessionWorking(wt, taskId) { return sessionWorkingIn(wt, taskId, await agentDir(wt).catch(() => null)); }
+// MAAT-02 (0.19.5): sessionWorking tutta sincrona, con la cartella dei segni già trovata (l'ultima verifica prima di
+// unire da sola non deve avere attese fra la lettura e l'unione)
+function sessionWorkingIn(wt, taskId, dir) {
   const st = M.readStatus(wt);
-  const marks = await agentMarks(wt, taskId);
+  const marks = agentMarksIn(dir, taskId);
   if (!marks.length) return false;
   // un turno appena avviato da Maat Studio (avvio, o ripresa con un messaggio: segno con turn): finché lo stato non
   // viene riscritto dopo, è ancora quello di prima («tocca a te»), ma l'agente sta per lavorare
@@ -299,4 +304,4 @@ function agentWorking(t, termAlive) {
 
 // L'agente della task è aperto in un'altra finestra di VS Code (un segno di un altro processo, ancora vivo).
 async function agentElsewhere(wt, taskId) { return (await agentMarks(wt, taskId).catch(() => [])).some(j => j.pid !== process.pid); }
-module.exports = { MAX, NS, list, create, listWithChanges, restore, removeAll, agentWorking, sessionWorking, markAgent, parseBody, midway, agentElsewhere };
+module.exports = { MAX, NS, list, create, listWithChanges, restore, removeAll, agentWorking, sessionWorking, sessionWorkingIn, agentDir, markAgent, parseBody, midway, agentElsewhere };

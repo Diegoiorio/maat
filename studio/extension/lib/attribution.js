@@ -38,17 +38,79 @@ function sigsOf(x) {
   if (x.truncated || x.partialCounts) return null;
   return FX.failureSignatures(x.tail || '', Array.isArray(x.names) ? x.names : null);
 }
-// I test dell'elenco rossi da entrambe le parti: per errori diversi (diff, messaggi per fresh) o senza firma da una parte
-// (unk: nome, il confronto non regge). I nomi di soli file (jest) non sono test.
-function compareSigs(x, b, list) {
-  const ts = sigsOf(x), bs = sigsOf(b), diff = [], unk = [];
-  for (const n of list) {
-    if (fileOnly(n)) continue;
-    const a = ts && ts[n], c = bs && bs[n];
-    if (!a || !c) unk.push(n);
-    else if (a.h !== c.h) diff.push(L('{0}: errore diverso da quello sul ramo di riferimento (con la task: {1} · sul ramo: {2})', n, a.s || '?', c.s || '?'));
+// I test dell'elenco rossi da entrambe le parti: per errori diversi (diff, messaggi per fresh), forse diversi (amb: le
+// impronte strette differiscono, le larghe no: date, orari, esadecimali, posizioni fuori dai valori; equivalenza non
+// dimostrabile) o senza firma confrontabile da una parte (unk: nome). Confrontabile vuol dire della versione di adesso
+// (FX.SIG_VERSION) con le due impronte: firme di prima della 0.19.5 (normalizzazione che confondeva valori diversi) o
+// scritte da altri non provano niente. Solo i nomi di una riga «FAIL file» (jest, go) non sono test.
+// (ciclo 2) f, i file del test quando il runner li dice: lo stesso nome in un altro file è un altro test (omonimi).
+const sigOk = o => !!o && typeof o === 'object' && o.v === FX.SIG_VERSION && typeof o.h === 'string' && !!o.h && typeof o.l === 'string' && !!o.l
+  && [o.f, o.p, o.w].every(v => v === undefined || (Array.isArray(v) && v.length > 0 && v.every(x => typeof x === 'string' && !!x)))
+  && [o.hs, o.hc, o.t].every(v => v === undefined || v === true);
+const isFile = o => !!o && typeof o === 'object' && o.v === FX.SIG_VERSION && o.file === true;
+// (ciclo 3) Un file della task contro uno del riferimento, secondo la radice di ciascuno. Relativo: alla cartella in cui
+// gira il runner (la stessa per costruzione, task e riferimento: spec «test at», jest, i pacchetti di go). «<dir>/…»:
+// assoluto, nella cartella di lavoro riconosciuta (TAP «location»). Assoluto altrove: radice ignota (cartella non
+// riconosciuta). Due relativi, o due «<dir>/», diversi ⇒ file diversi («a.test.js» e «lib/a.test.js»); un relativo e un
+// «<dir>/…» si confrontano togliendo «<dir>/»; solo con una radice ignota vale il suffisso (task e riferimento girano in
+// cartelle diverse); stesso nome di file senza poterlo dire ⇒ amb.
+const baseName = p => p.split('/').pop();
+// (ciclo 4) «?/…»: un file relativo di spec che non si sa a quale cartella si riferisca (più esecuzioni di node --test)
+const rootOf = FX.rootOf;
+function fileRel(f, g) {
+  if (f === g && !f.startsWith('?/')) return 'same';
+  const rf = rootOf(f), rg = rootOf(g);
+  const strip = p => p.replace(/^<dir>\//, '');
+  if (rf !== 'abs' && rg !== 'abs') return strip(f) === strip(g) ? 'same' : 'diff';
+  if (rf === 'abs' && rg === 'abs') return baseName(f) === baseName(g) ? 'amb' : 'diff';
+  const [a, r] = rf === 'abs' ? [f, strip(g)] : [g, strip(f)];
+  if (a.endsWith('/' + r)) return 'same';
+  return baseName(f) === baseName(g) ? 'amb' : 'diff';
+}
+// same (ogni file della task c'è sul riferimento), amb (manca da una parte, o non si può dire), diff (un altro file)
+function filesCmp(tf, bf) {
+  if (!tf && !bf) return 'same';
+  if (!tf || !bf) return 'amb';
+  let r = 'same';
+  for (const f of tf) {
+    const rel = bf.map(g => fileRel(f, g));
+    if (rel.includes('same')) continue;
+    if (!rel.includes('amb')) return 'diff';
+    r = 'amb';
   }
-  return { diff, unk };
+  return r;
+}
+// (ciclo 3) le posizioni dei test («file:N:N»): ognuna della task deve essere sul riferimento (stessa riga e colonna,
+// stesso file), altrimenti amb. (ciclo 4) Si confrontano solo se ci sono da entrambe le parti e almeno una corsa ha un
+// omonimo possibile nello stesso file (hs): altrove il file distingue già, e la task può spostare il test
+function posCmp(tp, bp) {
+  if (!tp && !bp) return 'same';
+  if (!tp || !bp) return 'amb';
+  const sp = p => { const m = /^(.*):(\d+:\d+)$/.exec(p); return m ? [m[1], m[2]] : [p, '']; };
+  return tp.every(t => { const [tf, tl] = sp(t); return bp.some(b => { const [bf, bl] = sp(b); return tl === bl && fileRel(tf, bf) === 'same'; }); }) ? 'same' : 'amb';
+}
+const shownSig = o => (o.s || '?') + (o.f ? ` [${o.f.join(', ')}]` : '');
+function compareSigs(x, b, list) {
+  const ts = sigsOf(x), bs = sigsOf(b), diff = [], unk = [], amb = [];
+  let tests = 0; // i nomi confrontati davvero (non righe di file)
+  for (const n of list) {
+    const a = ts && ts[n], c = bs && bs[n];
+    if (fileOnly(n) && (isFile(a) || isFile(c)) && !sigOk(a) && !sigOk(c)) continue;
+    tests++;
+    if (!sigOk(a) || !sigOk(c)) { unk.push(n); continue; }
+    let fc = filesCmp(a.f, c.f);
+    if (fc === 'same' && a.p && c.p && (a.hs || c.hs)) fc = posCmp(a.p, c.p);
+    // (ciclo 5) un omonimo certo nella stessa posizione (test generati da un ciclo): le posizioni non dicono quale dei due
+    if (fc === 'same' && (a.hc || c.hc)) fc = 'amb';
+    // (ciclo 4) il percorso del primo punto dello stack (w), secondo la radice come i file del test: un altro pacchetto
+    // del monorepo è un altro errore; la stessa cartella di lavoro in un altro posto è lo stesso
+    if (fc === 'same' && a.w && c.w) fc = filesCmp(a.w, c.w);
+    // (ciclo 15) una firma troncata dal runner (t): la parte nascosta può essere diversa, uguale non prova niente
+    if (fc === 'same' && a.h === c.h && !a.t && !c.t) continue;
+    if (fc !== 'diff' && a.l === c.l) amb.push(L('{0}: errore forse diverso da quello sul ramo di riferimento (con la task: {1} · sul ramo: {2})', n, shownSig(a), shownSig(c)));
+    else diff.push(L('{0}: errore diverso da quello sul ramo di riferimento (con la task: {1} · sul ramo: {2})', n, shownSig(a), shownSig(c)));
+  }
+  return { diff, unk, amb, none: list.length > 0 && !tests };
 }
 
 function namesOf(x) {
@@ -167,7 +229,12 @@ function classify(task, base, opts = {}) {
     // MAAT-01: stessi nomi, ma l'errore non si confronta (il runner non lo stampa, uscita incompleta, firma assente da
     // una parte): mai «già presenti», incerto
     if (!miss.length) {
-      const { unk } = compareSigs(x, b, tn);
+      const { unk, amb, none } = compareSigs(x, b, tn);
+      // (ciclo 1) rosse solo righe di file o di pacchetto, nessun test da confrontare: mai «già presenti»
+      if (none) why.push(L('{0}: errore di {1} non confrontabile con il riferimento (dettagli del fallimento assenti o incompleti)', x.name, tn.slice(0, 5).join(', ') + (tn.length > 5 ? ' …' : '')));
+      // (0.19.5) stessi nomi, errori che differiscono solo in ciò che può cambiare da una corsa all'altra (un'ora, un
+      // indirizzo fuori dai valori): né «già presenti» né «della task», incerto col motivo
+      if (amb.length) why.push(...amb.slice(0, 5));
       if (unk.length) why.push(L('{0}: errore di {1} non confrontabile con il riferimento (dettagli del fallimento assenti o incompleti)', x.name, unk.slice(0, 5).join(', ') + (unk.length > 5 ? ' …' : '')));
     }
   }
@@ -193,10 +260,52 @@ function suitesOf(res) {
 // cartella temporanea. Vale per il contenuto del ramo (l'albero, non il commit) e per la configurazione delle suite:
 // la cache è un file per coppia, deterministico. Due task che chiedono la stessa prova insieme la fanno una volta sola.
 // MAAT-01: la prova vale anche solo per il sistema e la versione maggiore di node con cui è stata fatta (nella chiave), e
-// al più BASELINE_MAX_MS: le dipendenze installate (node_modules, .venv) non sono nell'albero e possono cambiare.
-// → { sha, tree, config, at, suites: [{ name, ok, tail, failed }], cached }
+// al più BASELINE_MAX_MS.
+// MAAT-03: le prove salvate (questa, l'integrazione, la prova insieme in lib/combine.js e le corse dei test delle task in
+// extension.js) valgono solo per lo stesso ambiente: dipendenze installate e strumenti (lib/proofenv.js, impronta
+// presa prima e dopo la corsa e ricalcolata al momento dell'uso), lo stesso algoritmo delle firme (lib/fix.js
+// SIG_VERSION) e il formato di adesso; una prova incompleta (suite mancante, interrotta, tempo scaduto, ambiente
+// cambiato durante la corsa) non si salva. Chi la usa per decidere (unione, DEV) riceve una prova rifatta se quella
+// salvata non vale più. → { sha, tree, config, at, env, suites: [{ name, ok, tail, failed }], cached, stale?, envMoved? }
 const BASELINE_MAX_MS = 7 * 24 * 3600 * 1000;
+const INTEGRATE_MAX_MS = BASELINE_MAX_MS;
 const runtimeKey = () => `${process.platform}\nnode${String(process.versions.node).split('.')[0]}`;
+const sigVersion = () => FX.SIG_VERSION || 1;
+const PE = require('./proofenv');
+// Una prova completa: ogni suite richiesta c'è, ed è arrivata in fondo (né tempo scaduto né processo fermato o non
+// partito). Un esito così è una prova valida dei test; uno incompleto si usa per la decisione di adesso, non si salva.
+function complete(list, suites) {
+  if (!Array.isArray(list)) return false;
+  return (suites || []).every(s => { const x = list.find(y => y && y.name === s.name); return !!x && !x.timedOut && !('code' in x && (x.code === null || (typeof x.code === 'number' && x.code < 0))); });
+}
+// Perché una prova salvata non vale più (null = vale). env = l'impronta di adesso.
+function staleWhy(hit, env, maxMs) {
+  const age = Date.now() - Number(hit.at);
+  if (!(age >= 0 && age <= maxMs)) return 'expired';
+  const c = PE.compare(hit.env, env);
+  return c.ok ? null : c.reason === 'changed' ? 'env' : c.reason;
+}
+// MAAT-03 (revisione 3, ciclo 3): la corsa di una prova, con le voci volatili confermate (lib/proofenv.js settle). Voci
+// cambiate durante la corsa e non ancora confermate (la prova stessa che le rigenera, o qualcuno da fuori): la prova non
+// vale e si rifà subito, una volta, dall'impronta di fine corsa. Se cambiano ancora le stesse, è la prova a cambiarle
+// (confermate, volatili); se no, il cambiamento era esterno e la seconda corsa è già nell'ambiente nuovo. La prima
+// volta costa una corsa in più. → { res, env } (env null = la prova non vale: impronta non verificabile, o voci che
+// cambiano ancora in modo diverso)
+async function runSettled(repo, config, suites, env0, go) {
+  const cmds = { commands: (suites || []).map(s => s.command) };
+  const vf = path.join(await S.home(repo), 'tests', 'volatili.json');
+  let res, env = null, e0 = env0;
+  for (let i = 0; i < 2; i++) {
+    res = await go();
+    const e1 = await PE.fingerprint(repo, cmds);
+    const st = PE.settle(vf, `prova\n${config}`, (suites || []).map(S.suiteKey), e0, e1);
+    env = st.env;
+    if (env || !st.moved.length || res.stoppedAt) break;
+    // revisione 3 (ciclo 15): la corsa che conferma parte da un'impronta letta dopo l'attesa registrata (settle)
+    e0 = await PE.fingerprint(repo, cmds);
+  }
+  return { res, env };
+}
 const inflight = new Map();
 async function baseline(repo, into, suites, opts = {}) {
   return baselineAt(repo, await G.revParse(repo, `refs/heads/${into}`), suites, opts);
@@ -206,19 +315,30 @@ async function baselineAt(repo, sha, suites, { onData, run = C.combineAndTest } 
   const tree = await G.out(repo, ['rev-parse', `${sha}^{tree}`]);
   const config = S.suitesKey(suites);
   const runtime = runtimeKey();
-  // v5: numeri su tutta l'uscita (v3 dalla coda), errori di pytest fra i falliti (v4 no); v9: firme dei fallimenti
-  const key = sha1(`v9\n${tree}\n${config}\n${runtime}`).slice(0, 20);
+  const sig = sigVersion();
+  // v5: numeri su tutta l'uscita (v3 dalla coda), errori di pytest fra i falliti (v4 no); v9: firme dei fallimenti;
+  // MAAT-03: la versione dell'algoritmo delle firme nella chiave e nel file, l'impronta dell'ambiente nel file
+  const key = sha1(`v9\n${tree}\n${config}\n${runtime}\nsig${sig}`).slice(0, 20);
   const file = path.join(await S.home(repo), 'tests', 'riferimento', `${key}.json`);
-  const hit = S.readJson(file, null);
-  const age = hit ? Date.now() - Number(hit.at) : Infinity;
-  if (hit && hit.v === 'v9' && hit.runtime === runtime && hit.tree === tree && hit.config === config && Array.isArray(hit.suites) && age >= 0 && age <= BASELINE_MAX_MS) return { ...hit, sha, cached: true };
   const k = `${repo}\n${key}`;
   if (inflight.has(k)) return inflight.get(k);
   const p = (async () => {
-    const res = await run(repo, sha, [], suites, { onData, file: false });
-    const rec = { v: 'v9', runtime, sha: res.baseSha || sha, tree: res.mergedTree || tree, config, at: Date.now(), suites: suitesOf(res) };
-    if (rec.tree === tree) S.writeJson(file, rec);
-    return { ...rec, cached: false };
+    const hit = S.readJson(file, null);
+    const env0 = await PE.fingerprint(repo, { commands: (suites || []).map(s => s.command) });
+    let stale = 'none';
+    if (hit && typeof hit === 'object') {
+      if (hit.v !== 'v9' || hit.sig !== sig) stale = 'format';
+      else if (hit.runtime !== runtime || hit.tree !== tree || hit.config !== config) stale = 'context';
+      else if (!complete(hit.suites, suites)) stale = 'partial';
+      else stale = staleWhy(hit, env0, BASELINE_MAX_MS);
+      if (!stale) return { ...hit, sha, cached: true };
+    }
+    // MAAT-03 (revisione 3, cicli 2 e 3): volatili solo le voci confermate (runSettled); envMoved = la prova non vale
+    const { res, env } = await runSettled(repo, config, suites, env0, () => run(repo, sha, [], suites, { onData, file: false }));
+    const envMoved = !env;
+    const rec = { v: 'v9', sig, runtime, sha: res.baseSha || sha, tree: res.mergedTree || tree, config, at: Date.now(), env, suites: suitesOf(res) };
+    if (rec.tree === tree && env && complete(rec.suites, suites)) S.writeJson(file, rec);
+    return { ...rec, cached: false, stale, ...(envMoved ? { envMoved: true } : {}) };
   })();
   inflight.set(k, p);
   try { return await p; } finally { inflight.delete(k); }
@@ -226,31 +346,56 @@ async function baselineAt(repo, sha, suites, { onData, run = C.combineAndTest } 
 
 // La prova d'integrazione di una task: il ramo di destinazione di adesso + l'istantanea della task, unite come farà
 // l'unione vera, e le suite lì. Salvata per task: vale finché ramo (nome e commit), contenuto della task e suite sono
-// quelli (key e config). → l'esito di combineAndTest (key, config, baseSha, mergedTree, suites…), con cached.
+// quelli (key e config), e (MAAT-03) per lo stesso ambiente, lo stesso algoritmo delle firme e al più INTEGRATE_MAX_MS.
+// Un conflitto (stoppedAt) dipende solo da git: vale finché vale la chiave.
+// → l'esito di combineAndTest (key, config, baseSha, mergedTree, suites…), con cached (e stale, envMoved).
 async function integrate(repo, into, task, suites, { onData, run = C.combineAndTest } = {}) {
   const file = path.join(await S.home(repo), 'tests', `integra-${task.id}.json`);
   const config = S.suitesKey(suites);
+  const sig = sigVersion();
   const baseSha = await G.revParse(repo, `refs/heads/${into}`);
   const tree = await G.contentTree(task.worktree);
   const key = S.combinedKey(baseSha, [{ id: task.id, tree }], into);
   const hit = S.readJson(file, null);
-  if (hit && hit.key === key && hit.config === config && hit.counts === 'v9' && (hit.stoppedAt || Array.isArray(hit.suites))) return { ...hit, cached: true };
-  const res = await run(repo, into, [task], suites, { onData, file });
-  return { ...res, cached: false };
+  if (hit && hit.key === key && hit.config === config && hit.stoppedAt) return { ...hit, cached: true };
+  const env0 = await PE.fingerprint(repo, { commands: (suites || []).map(s => s.command) });
+  let stale = 'none';
+  if (hit && typeof hit === 'object') {
+    if (hit.counts !== 'v9' || hit.sig !== sig) stale = 'format';
+    else if (hit.key !== key || hit.config !== config) stale = 'context';
+    else if (!complete(hit.suites, suites)) stale = 'partial';
+    else stale = staleWhy(hit, env0, INTEGRATE_MAX_MS);
+    if (!stale) return { ...hit, cached: true };
+  }
+  // MAAT-03 (revisione 3, cicli 2 e 3): come in baselineAt, volatili solo le voci confermate
+  const { res, env } = await runSettled(repo, config, suites, env0, () => run(repo, into, [task], suites, { onData, file }));
+  const envMoved = !env;
+  const out = { ...res, sig, env, at: Number(res.at) || Date.now() };
+  // combineAndTest l'ha già scritta senza impronta (non riusabile): si riscrive con l'impronta solo se completa
+  if (file && !res.stoppedAt && env && complete(res.suites, suites)) S.writeJson(file, out);
+  return { ...out, cached: false, stale, ...(envMoved ? { envMoved: true } : {}) };
 }
 
 // MAAT-02: un commit unito da te (o da «Unisci tutte») va su DEV da solo solo se è provato. Le suite sul commit unito, in
 // una cartella temporanea; rosse ⇒ il confronto con il ramo com'era prima dell'unione (before): verdi, o rosse solo dei
 // rossi già presenti e non aggravati ⇒ ok. Il ramo e le cartelle delle task non si toccano.
+// MAAT-03: le prove salvate valgono solo se valgono ancora per l'ambiente (baselineAt); una prova durante la quale
+// l'ambiente è cambiato non autorizza DEV (incerto).
 // → { ok, kind: green | preexisting | new | uncertain, fresh, why? }
 async function verifyCommit(repo, commit, before, suites, opts = {}) {
   const m = await baselineAt(repo, commit, suites, opts);
+  const moved = { ok: false, kind: 'uncertain', fresh: [], why: [L('dipendenze installate o strumenti non verificabili per la prova')] };
+  if (m.envMoved) return moved;
   const list = Array.isArray(m.suites) ? m.suites : [];
   if (list.length && list.every(x => x.ok)) return { ok: true, kind: 'green', fresh: [] };
   if (!before || !list.length) return { ok: false, kind: 'uncertain', fresh: [] };
   const b = await baselineAt(repo, before, suites, opts);
+  if (b.envMoved) return moved;
   const cl = classify(list, b.suites);
   return { ok: cl.kind === 'preexisting', ...cl };
 }
 
-module.exports = { classify, namesOf, baseline, baselineAt, integrate, suitesOf, verifyCommit, BASELINE_MAX_MS };
+// MAAT-03: l'impronta dell'ambiente di adesso di una cartella (repository o task), per i controlli nei punti che decidono.
+async function envNow(dir, suites) { return PE.fingerprint(dir, { commands: (suites || []).map(s => s.command) }); }
+
+module.exports = { classify, namesOf, baseline, baselineAt, integrate, suitesOf, verifyCommit, envNow, complete, BASELINE_MAX_MS, INTEGRATE_MAX_MS };

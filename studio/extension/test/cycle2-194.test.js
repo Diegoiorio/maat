@@ -20,7 +20,8 @@ const AT = require('../lib/attribution');
 const DD = require('../lib/deploy-detect');
 // (MAAT-01) un test rosso è «lo stesso» solo con lo stesso errore: le uscite d'esempio portano anche l'errore. SIG: le
 // firme raccolte su tutta l'uscita (runCommand), uguali da entrambe le parti; PYSEC: la sezione di pytest di un test
-const SIG = (...names) => Object.fromEntries(names.map(n => [n, { h: 'f1a2b3c4d5e6f708', s: 'AssertionError' }]));
+// (0.19.5) con la versione delle firme e le due impronte: senza, non si confrontano (incerto)
+const SIG = (...names) => Object.fromEntries(names.map(n => [n, { v: require('../lib/fix').SIG_VERSION, h: 'f1a2b3c4d5e6f708', l: 'f1a2b3c4d5e6f708', s: 'AssertionError' }]));
 const PYSEC = (head, e) => `________________ ${head} ________________\n\n>       assert x\nE       ${e}\n\n`;
 const M = require('../lib/model');
 
@@ -158,7 +159,9 @@ test('C2-5 (D8-1): verdetto senza runs (scritto da una versione di prima, solo c
   const req = [{ name: 'unit' }, { name: 'e2e' }];
   assert.strictEqual(M.verdictRunsMatch(v, req, [{ tree: 'T1', at: 900 }, { tree: 'T2', at: 1000 }]), false, 'verdetto della 0.19.3 ancora valido');
   // (MAAT-01) un verdetto di adesso porta v: 'v9' (confronto anche dell'errore); quello della 0.19.4 (v8, solo coi nomi) no
-  assert.strictEqual(M.verdictRunsMatch({ ...v, v: 'v9', runs: [{ name: 'unit', at: 900 }, { name: 'e2e', at: 1000 }] }, req, [{ tree: 'T1', at: 900 }, { tree: 'T2', at: 1000 }]), true, 'verdetto di adesso');
+  // (0.19.5) e la versione delle firme con cui è stato calcolato: senza (0.19.4) non vale più
+  assert.strictEqual(M.verdictRunsMatch({ ...v, v: 'v9', sig: require('../lib/fix').SIG_VERSION, runs: [{ name: 'unit', at: 900 }, { name: 'e2e', at: 1000 }] }, req, [{ tree: 'T1', at: 900 }, { tree: 'T2', at: 1000 }]), true, 'verdetto di adesso');
+  assert.strictEqual(M.verdictRunsMatch({ ...v, v: 'v9', runs: [{ name: 'unit', at: 900 }, { name: 'e2e', at: 1000 }] }, req, [{ tree: 'T1', at: 900 }, { tree: 'T2', at: 1000 }]), false, 'verdetto della 0.19.4 (firme senza versione) ancora valido');
   assert.strictEqual(M.verdictRunsMatch({ ...v, runs: [{ name: 'unit', at: 900 }, { name: 'e2e', at: 1000 }] }, req, [{ tree: 'T1', at: 900 }, { tree: 'T2', at: 1000 }]), false, 'verdetto della 0.19.4 (prima della v9) ancora valido');
   assert.strictEqual(M.verdictRunsMatch(v, req, [{ tree: 'T1', at: 900 }, { tree: 'T2', at: 1001 }]), false, 'una corsa dopo il verdetto');
   assert.strictEqual(M.verdictRunsMatch(v, req, [{ tree: 'T1', at: 1001 }, { tree: 'T1', at: 900 }]), false, 'anche quella con l\'impronta giusta');
@@ -698,7 +701,7 @@ test('C8-2 (D8-3): prova d\'integrazione salvata da una versione di prima (numer
     fs.writeFileSync(path.join(d, 'a.txt'), 'a'); sh(d, 'add', '-A'); sh(d, 'commit', '-q', '-m', 'a');
     const suites = [{ name: 'Test', command: 'node t.js' }];
     let runs = 0;
-    const run = async (repo, into, tasks, s, { file }) => { runs++; const res = { ok: true, key: S.combinedKey(await require('../lib/git').revParse(repo, 'refs/heads/main'), [{ id: 'x', tree: await require('../lib/git').contentTree(d) }], 'main'), config: S.suitesKey(s), suites: [], counts: 'v9' }; S.writeJson(file, res); return res; };
+    const run = async (repo, into, tasks, s, { file }) => { runs++; const res = { ok: true, key: S.combinedKey(await require('../lib/git').revParse(repo, 'refs/heads/main'), [{ id: 'x', tree: await require('../lib/git').contentTree(d) }], 'main'), config: S.suitesKey(s), suites: [{ name: 'Test', ok: true, code: 0, tail: '' }], counts: 'v9' }; S.writeJson(file, res); return res; }; // 0.19.5 (MAAT-03): una prova senza la suite richiesta è incompleta e non si salva
     const task = { id: 'x', worktree: d };
     await AT.integrate(d, 'main', task, suites, { run });
     assert.strictEqual(runs, 1);

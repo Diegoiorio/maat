@@ -295,7 +295,7 @@ async function taskBase(repo, reg, t, seen = new Set()) {
 
 // Unisce la task nel ramo principale. Salva prima in un commit le modifiche della task, se ce ne sono.
 // check (facoltativo): riverifica finale chiamata sotto i lucchetti, subito prima di unire; se restituisce un testo non si
-// unisce niente e si lancia un UserError con stale = true.
+// unisce niente e si lancia un UserError con stale = true. opts.gate (facoltativo, MAAT-02 0.19.5): vedi mergeIn.
 async function mergeTask(repoIn, id, check = null, opts = {}) {
   return withMainLock(repoIn, id, ({ merge }) => merge(id, check, opts));
 }
@@ -344,7 +344,7 @@ async function mergeIdentity(repo, commit) {
 // commit delle modifiche della task, il contenuto della sua cima (senza .maat/) deve essere expectTree e il ramo di
 // destinazione essere ancora a expectBase; altrimenti non si unisce niente (UserError con stale, e moving se è cambiata la
 // task). Si unisce la cima letta e controllata (il suo sha), non il nome del ramo, che potrebbe spostarsi nel frattempo.
-async function mergeTaskNow(repoIn, id, { into = null, expectTree = null, expectBase = null } = {}) {
+async function mergeTaskNow(repoIn, id, { into = null, expectTree = null, expectBase = null, gate = null } = {}) {
   const c = await mergeCheck(repoIn, id, { into });
   if (c.problems.length) throw new UserError(c.problems.join(' '));
   const { task: t, repo: mainRepo, base } = c;
@@ -359,12 +359,17 @@ async function mergeTaskNow(repoIn, id, { into = null, expectTree = null, expect
     repo = tmp;
   }
   try {
-    return await mergeIn(c, repo, mainRepo, base, t, id, tmp, { expectTree, expectBase });
+    return await mergeIn(c, repo, mainRepo, base, t, id, tmp, { expectTree, expectBase, gate });
   } finally {
     if (tmp) { await G.git(mainRepo, ['worktree', 'remove', '--force', tmp], { allowFail: true }); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* resta in .git, non disturba */ } await G.git(mainRepo, ['worktree', 'prune'], { allowFail: true }); }
   }
 }
-async function mergeIn(c, repo, mainRepo, base, t, id, tmp, { expectTree = null, expectBase = null } = {}) {
+// gate (facoltativo, MAAT-02 0.19.5): funzione SINCRONA che dice se l'operazione è ancora autorizzata (null) o perché non
+// lo è più (un testo). Si chiama prima del commit delle modifiche della task e subito prima di «git merge», senza nessuna
+// attesa fra la sua risposta e l'avvio di git (G.git avvia il processo nella stessa chiamata): è il punto di non ritorno.
+// Un rifiuto: UserError con stale e revoked, niente è stato unito.
+async function mergeIn(c, repo, mainRepo, base, t, id, tmp, { expectTree = null, expectBase = null, gate = null } = {}) {
+  const pass = () => { const why = gate ? gate() : null; if (why) { const e = new UserError(why); e.stale = true; e.revoked = true; throw e; } };
   const refs = t.issue ? ['-m', `Refs #${t.issue.number}`] : []; // collega l'Issue di GitHub senza chiuderla
   // il motivo detto da git o dall'aggancio (stderr prima), senza le righe di servizio di git
   const lastLine = r => {
@@ -373,6 +378,7 @@ async function mergeIn(c, repo, mainRepo, base, t, id, tmp, { expectTree = null,
     return l.slice(-2).join(' — ').replace(/[.\s]+$/, '');
   };
   if (c.dirty) {
+    pass();
     await G.addAll(t.worktree);
     // un aggancio del repository (pre-commit, commit-msg) può rifiutare il commit: lo si dice, i file restano com'erano
     const cr = await G.git(t.worktree, ['commit', '-m', t.title, '-m', `Richiesta: ${t.request}`, ...refs], { allowFail: true });
@@ -388,6 +394,7 @@ async function mergeIn(c, repo, mainRepo, base, t, id, tmp, { expectTree = null,
   // Un'unione rifiutata (aggancio commit-msg del repository, conflitto non previsto) lascerebbe il ramo principale a metà
   // unione, con MERGE_HEAD e i file della task nell'indice: ogni operazione dopo verrebbe rifiutata. Se HEAD non si è
   // mosso, si torna a com'era con «merge --abort» (solo l'unione appena iniziata da qui) e lo si dice.
+  pass(); // PUNTO DI NON RITORNO: da qui in poi niente attese prima che git parta
   const mr = await G.git(repo, ['merge', '--no-ff', '-m', `Maat: ${t.title}`, ...refs, '-m', `${TASK_TRAILER}: ${id}`, tip], { allowFail: true });
   if (mr.code !== 0) {
     const now = await G.revParse(repo, 'HEAD').catch(() => null);

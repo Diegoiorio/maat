@@ -11,7 +11,11 @@ const M = require('./model');
 const S = require('./studio');
 
 // Cartelle di dipendenze che i test si aspettano e che git non porta: si collegano da quella principale.
-const DEP_DIRS = ['node_modules', '.venv', 'venv', 'vendor', '.tox'];
+// MAAT-03: le stesse dell'impronta dell'ambiente delle prove (lib/proofenv.js).
+const PE = require('./proofenv');
+const DEP_DIRS = PE.DEP_DIRS;
+// La prova insieme vale al più quanto le altre prove salvate (lib/attribution.js).
+const COMBINED_MAX_MS = 7 * 24 * 3600 * 1000;
 
 const combinedKey = S.combinedKey;
 
@@ -57,6 +61,10 @@ async function combineAndTest(repo, base, tasks, command, { onData, keep = false
     return res;
   }
   const cur = m.commit;
+  // MAAT-03: la prova insieme (tests/insieme.json) porta l'impronta dell'ambiente (dipendenze collegate dal repository,
+  // strumenti), presa prima e dopo le suite; le prove di riferimento e d'integrazione la prendono in lib/attribution.js
+  const ownEnv = !!dest && file == null;
+  const env0 = ownEnv ? await PE.fingerprint(repo, { commands: suites.map(s => s.command) }) : null;
   // il pid nel nome: se la finestra si chiude a metà, la pulizia (cleanStale) sa che nessuno la usa più
   const dir = path.join(os.tmpdir(), `maat-studio-insieme-${process.pid}-${crypto.randomBytes(5).toString('hex')}`);
   active.add(path.normalize(dir));
@@ -92,7 +100,10 @@ async function combineAndTest(repo, base, tasks, command, { onData, keep = false
   const mergedTree = await G.out(repo, ['rev-parse', `${cur}^{tree}`]).catch(() => null);
   // counts: v5 = numeri contati su tutta l'uscita, errori di pytest fra i falliti; v9 = con le firme dei fallimenti
   // (MAAT-01). Le prove salvate prima non si riusano (attribution.js integrate)
-  const res = { ...r, ...(suites.length === 1 ? S.countsOf(r) : {}), counts: 'v9', tail: r.tail.slice(-6000), key, config, baseSha, merged: cur, mergedTree, tasks: tasks.map((x, i) => ({ id: x.id, title: x.title, tree: parts[i].tree })), dir: keep ? dir : undefined };
+  let env;
+  // MAAT-03 (revisione 3, cicli 2 e 3): volatili solo le voci confermate (lib/proofenv.js settle)
+  if (ownEnv) env = PE.settle(path.join(await S.home(repo), 'tests', 'volatili.json'), `prova\n${config}`, suites.map(S.suiteKey), env0, await PE.fingerprint(repo, { commands: suites.map(s => s.command) })).env;
+  const res = { ...r, ...(suites.length === 1 ? S.countsOf(r) : {}), counts: 'v9', tail: r.tail.slice(-6000), key, config, baseSha, merged: cur, mergedTree, tasks: tasks.map((x, i) => ({ id: x.id, title: x.title, tree: parts[i].tree })), dir: keep ? dir : undefined, ...(ownEnv ? { env, at: Date.now() } : {}) };
   if (dest) S.writeJson(dest, res);
   return res;
 }
@@ -100,13 +111,28 @@ async function combineAndTest(repo, base, tasks, command, { onData, keep = false
 // Vale ancora la prova insieme per queste task? Solo se ramo principale (nome e commit), contenuto di ognuna e ordine
 // sono gli stessi e, se si danno le suite (un comando o [{ name, command }], come per combineAndTest), anche quelle.
 // Le prove salvate prima che si registrasse la configurazione non valgono più.
-async function combinedState(repo, base, tasks, suites = null) {
+// MAAT-03: una prova riuscita (ok) vale anche solo per lo stesso ambiente (why 'env': dipendenze o strumenti cambiati,
+// o non verificabili; le prove di prima della 0.19.5 non hanno l'impronta) e al più COMBINED_MAX_MS (why 'expired').
+// L'impronta si calcola qui, solo per chi decide (Unisci tutte), mai per il pannello (model.js combinedOf).
+// envNow: l'impronta del repository già letta da chi chiama (Unisci tutte la legge prima di prendere il ramo principale).
+async function combinedState(repo, base, tasks, suites = null, { envNow } = {}) {
   const last = await lastCombined(repo);
   if (!last) return { state: 'none', last: null };
   if (tasks.length < 2) return { state: 'none', last };
-  const cfgOk = suites == null || last.config === S.suitesKey(Array.isArray(suites) ? suites : [{ name: S.DEFAULT_SUITE, command: suites }]);
-  try { const { key } = await currentKey(repo, base, tasks); return { state: key === last.key && cfgOk ? 'fresh' : 'stale', why: key !== last.key ? 'code' : cfgOk ? null : 'config', last }; }
-  catch { return { state: 'stale', why: 'code', last }; }
+  const list = suites == null ? null : Array.isArray(suites) ? suites : [{ name: S.DEFAULT_SUITE, command: suites }];
+  const cfgOk = list == null || last.config === S.suitesKey(list);
+  let key;
+  try { ({ key } = await currentKey(repo, base, tasks)); } catch { return { state: 'stale', why: 'code', last }; }
+  if (key !== last.key) return { state: 'stale', why: 'code', last };
+  if (!cfgOk) return { state: 'stale', why: 'config', last };
+  if (last.ok && !last.stoppedAt) {
+    const age = Date.now() - Number(last.at);
+    if (!(age >= 0 && age <= COMBINED_MAX_MS)) return { state: 'stale', why: 'expired', last };
+    // senza suite date: i comandi della prova (gli strumenti guardati dipendono dai comandi, lib/proofenv.js toolsFor)
+    const now = envNow || await PE.fingerprint(repo, { commands: list ? list.map(s => s.command) : [last.command].filter(Boolean) });
+    if (!PE.compare(last.env, now).ok) return { state: 'stale', why: 'env', last };
+  }
+  return { state: 'fresh', why: null, last };
 }
 
 // ---------- cartelle temporanee rimaste (MAAT-02) ----------

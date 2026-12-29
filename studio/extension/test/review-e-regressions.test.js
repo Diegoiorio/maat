@@ -170,7 +170,7 @@ test('R2b (e2e, D8-1): verdetto «preexisting» della 0.19.3 su una suite peggio
 // Decisione rivista nel secondo ciclo (E2-F1): un calo piccolo può essere la task che toglie o salta test, quindi né
 // «già presente» né «colpa della task»; un crollo (metà o meno) è la suite che si ferma prima.
 test('R3 (unità, decisione): meno test passati su una base già rossa: calo piccolo incerto col motivo, crollo nuovo', () => {
-  const row = passed => ({ name: 'Test', ok: false, tail: '', names: ['ambiente'], sigs: { ambiente: { h: 'a1b2c3d4e5f60718', s: 'ambiente' } }, sigsFull: true, failed: 1, passed, code: 1, timedOut: false, truncated: false });
+  const row = passed => ({ name: 'Test', ok: false, tail: '', names: ['ambiente'], sigs: { ambiente: { v: FX.SIG_VERSION, h: 'a1b2c3d4e5f60718', l: 'a1b2c3d4e5f60718', s: 'ambiente' } }, sigsFull: true, failed: 1, passed, code: 1, timedOut: false, truncated: false });
   const base = [row(40)];
   let cl = ATR.classify([row(38)], base);
   assert.strictEqual(cl.kind, 'uncertain', `esito ${JSON.stringify(cl)}`);
