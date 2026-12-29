@@ -734,7 +734,7 @@ function destinationOf(reg, r, locals, base, seen = new Set()) {
   return base;
 }
 // In modo sincrono (git con execFileSync, risposta breve), con il registro e le impostazioni già letti: null se git non
-// risponde (allora la verifica non vede un cambio di ramo).
+// risponde (0.19.6: allora l'unione automatica non si fa e si riprova più tardi, extension.js gitMute).
 function destinationNowSync(repo, reg, r, settings) {
   try {
     const base = G.mainBranchSync(repo, settings);

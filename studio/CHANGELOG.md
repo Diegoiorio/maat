@@ -3,6 +3,18 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.19.6
+
+### Fixed
+- **No automatic merge while git does not answer.** Before an automatic merge Maat Studio reads the target branch from
+  git, at the start of the evaluation and again during the verification. In 0.19.5, when git did not answer one of
+  those questions (for example it took longer than 3 seconds), the check went on without it, so a change of the main
+  branch during the verification could go unseen and the task was merged into the old one. Now, if git does not
+  answer, the task is not merged by itself: the panel shows "git is not answering: the target branch cannot be
+  checked" with "retries by itself in a few minutes", and the reason is written once in the event log. It is retried
+  like the other temporary stops (every 5 minutes, for half an hour at most, then it is up to you) and merged into the
+  right branch once git answers again. This removes the known limit of 0.19.5.
+
 ## 0.19.5
 
 ### Fixed

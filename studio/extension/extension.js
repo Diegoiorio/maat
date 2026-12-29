@@ -3643,7 +3643,7 @@ function isValidated(repo, commit) { return !!(validatedHeads.get(repo) || new S
 // arrivo, test saltati, test rifatti): la rivalutazione periodica (sweepAuto) guarda solo le task che ce l'hanno.
 const pendFile = t => path.join(t.worktree, '.maat', 'studio', 'auto-pending.json');
 // una richiesta nuova (fatta, test, salto, punto di arrivo) chiude anche l'attesa di Claude: la task si rivaluta da capo
-function markPending(t) { if (t && t.worktree) { try { S.writeMeta(pendFile(t), JSON.stringify({ at: Date.now() })); } catch (e) { out.appendLine(e.message); } autoSeen.delete(t.id); resolvePending.delete(t.id); envRetry.delete(t.id); envNoted.delete(t.id); } }
+function markPending(t) { if (t && t.worktree) { try { S.writeMeta(pendFile(t), JSON.stringify({ at: Date.now() })); } catch (e) { out.appendLine(e.message); } autoSeen.delete(t.id); gitMuted.delete(t.id); resolvePending.delete(t.id); envRetry.delete(t.id); envNoted.delete(t.id); } }
 function flushAutoMerge() {
   const q = [...autoQueue]; autoQueue.clear();
   for (const k of q) { const i = k.indexOf('\n'); autoMerge(k.slice(0, i), k.slice(i + 1)).catch(showError); }
@@ -3652,7 +3652,7 @@ function flushAutoMerge() {
 // che conta (test, punto di arrivo, test saltati, codice, ramo di unione). Mai mentre l'agente lavora (solo «fatte»),
 // mai due volte per lo stesso stato; dopo un ostacolo passeggero (ramo occupato, git che non risponde) al più ogni
 // 5 minuti.
-const SWEEP_TRANSIENT_MS = 5 * 60000, SWEEP_TRANSIENT_MAX = 6; // ogni 5 minuti, per mezz'ora al massimo
+const SWEEP_TRANSIENT_MS = Number(process.env.MAAT_STUDIO_SWEEP_TRANSIENT_MS) || 5 * 60000, SWEEP_TRANSIENT_MAX = 6; // ogni 5 minuti, per mezz'ora al massimo
 async function sweepAuto() {
   if (!vscode.workspace.getConfiguration('maatStudio').get('autoMerge', true)) return;
   for (const p of model.projects || []) {
@@ -3737,8 +3737,28 @@ async function autoMergeSources(p, t) {
 }
 // MAAT-02 (0.19.5, revisione 2; ciclo 20): il ramo in cui la task si unirebbe adesso, calcolato in modo SINCRONO con le
 // stesse regole e le stesse domande a git del pannello (lib/model.js destinationOf, lib/git.js mainSteps), sul registro
-// già riletto e le impostazioni lette adesso. null se git non risponde: allora decide il modello in memoria, come prima.
+// già riletto e le impostazioni lette adesso. null se git non risponde: (0.19.6) allora niente unione da sola (gitMute).
 const DEST_CHANGED = 'il ramo di destinazione è cambiato: adesso è «{0}»';
+// (0.19.6) git non risponde alla lettura del ramo di destinazione (all'inizio della valutazione o durante la verifica):
+// nel dubbio la verifica si ferma. Il motivo nel pannello e nel registro degli eventi una volta sola («riprova da sola fra
+// qualche minuto»); si riprova come dopo gli altri stop temporanei (sweepAuto: ogni SWEEP_TRANSIENT_MS, al più
+// SWEEP_TRANSIENT_MAX volte, poi tocca a te), mai a ogni aggiornamento (letture git sincrone).
+const GIT_MUTE = 'git non risponde: il ramo di destinazione non si può verificare';
+// le task per cui il motivo è già nell'output e nel registro degli eventi, in questa serie di tentativi (revisione 2: git
+// che risponde all'inizio e non durante la verifica lo ripeteva a ogni tentativo). Si dimentica all'unione e a ogni
+// altro esito della valutazione (quiet, stop)
+const gitMuted = new Set();
+async function gitMute(p, t) {
+  const msg = L('git non risponde: il ramo di destinazione non si può verificare');
+  let seen = autoSeen.get(t.id); if (!seen) { seen = { key: null, n: 0 }; autoSeen.set(t.id, seen); }
+  seen.transient = true; seen.at = Date.now();
+  autoWarned.set(t.id, msg);
+  if (gitMuted.has(t.id)) return false;
+  gitMuted.add(t.id);
+  out.appendLine(L('─── «{0}» non unita da sola: {1}', t.title, msg));
+  await S.logEvent(p.repo, { type: 'autostop', task: t.id, title: t.title, ...LE('Unione automatica non fatta: {0}', LK('git non risponde: il ramo di destinazione non si può verificare')) }).catch(() => {});
+  return false;
+}
 function destinationNow(repo, reg, r, src) {
   if (!src || !src.regPath) return null;
   return M.destinationNowSync(repo, reg, r, S.readJson(path.join(path.dirname(src.regPath), 'settings.json'), {}));
@@ -3779,6 +3799,8 @@ function autoMergeRevokedNow(p, t, withTests, src) {
   if (cur && cur.base && t.base && cur.base !== t.base) return LK('il ramo di destinazione è cambiato: adesso è «{0}»', cur.base); // la chiave è DEST_CHANGED
   const d0 = evalDest.get(t.id), dn = d0 ? destinationNow(p.repo, reg, r, src) : null;
   if (d0 && dn && dn !== d0) return LK('il ramo di destinazione è cambiato: adesso è «{0}»', dn);
+  // (0.19.6) letto all'inizio, adesso git non risponde: il ramo non si può ricontrollare, niente unione (la chiave è GIT_MUTE: gitMute)
+  if (d0 && !dn) return LK('git non risponde: il ramo di destinazione non si può verificare');
   return null;
 }
 // MAAT-02 (0.19.5, revisione 2): una sola valutazione alla volta per task, presa prima di ogni attesa (prima autoMerging
@@ -3834,8 +3856,17 @@ async function autoMergeNow(repo, id, { verifyTry = 0 } = {}) {
       const t2 = findTask(repo, id).t;
       if (t2 && t2.base && t2.base !== t.base) { autoSeen.delete(t.id); setTimeout(() => autoMerge(repo, id).catch(showError), 0); return false; }
     }
+    // (0.19.6) nessun ramo letto: senza il ramo di adesso non si valuta (la verifica non potrebbe vedere un cambio). Registro
+    // che non si legge: temporaneo, come prima; task tolta: niente; altrimenti git non risponde (anche alle domande per
+    // trovare il registro)
+    if (!d0) {
+      if (src0 && !reg0) { autoSeen.delete(t.id); return false; }
+      if (reg0 && !r0) return false;
+      return gitMute(p, t);
+    }
+    if (autoWarned.get(t.id) === L('git non risponde: il ramo di destinazione non si può verificare')) autoWarned.delete(t.id);
     if (d0) evalDest.set(t.id, d0); }
-  { const w = await autoMergeRevoked(p, t, withTests); if (w) { if (AUTO_TRANSIENT.has(w.k)) autoSeen.delete(t.id); return false; } }
+  { const w = await autoMergeRevoked(p, t, withTests); if (w) { if (w.k === GIT_MUTE) return gitMute(p, t); if (AUTO_TRANSIENT.has(w.k)) autoSeen.delete(t.id); return false; } }
   if (withTests && !testsNotTask(t)) {
     const rec = await redoLegacyVerdict(p, t).catch(() => null);
     if (rec) t.testVerdict = rec;
@@ -3857,7 +3888,8 @@ async function autoMergeNow(repo, id, { verifyTry = 0 } = {}) {
   // registro degli eventi; nessun blocco: i conti dei ritentativi si azzerano e la prossima richiesta (setStop, «Fai i
   // test», l'unione automatica riaccesa, la task di nuovo fatta) rivaluta tutto da capo
   const quiet = async why => {
-    autoRetry.delete(t.id); treeRetry.delete(t.id); resolvePending.delete(t.id); autoSeen.delete(t.id); autoWarned.delete(t.id);
+    if (why && why.k === GIT_MUTE) return gitMute(p, t); // (0.19.6) uno stop temporaneo con il suo motivo, non una revoca
+    autoRetry.delete(t.id); treeRetry.delete(t.id); resolvePending.delete(t.id); autoSeen.delete(t.id); autoWarned.delete(t.id); gitMuted.delete(t.id);
     out.appendLine(L('─── «{0}» non unita da sola: {1}', t.title, I.renderMsg(why)));
     await S.logEvent(p.repo, { type: 'autostop', task: t.id, title: t.title, ...LE('Unione automatica non fatta: {0}', why) }).catch(() => {});
     // ramo di destinazione cambiato (MAAT-02, revisione 2): una valutazione da capo con il ramo nuovo, appena il pannello
@@ -3866,7 +3898,7 @@ async function autoMergeNow(repo, id, { verifyTry = 0 } = {}) {
     return false;
   };
   const stop = async (msg, { transient = false } = {}) => {
-    resolvePending.delete(t.id); autoRetry.delete(t.id);
+    resolvePending.delete(t.id); autoRetry.delete(t.id); gitMuted.delete(t.id);
     const seen = autoSeen.get(t.id); if (seen) { seen.transient = transient; seen.at = Date.now(); }
     // unita nel frattempo (un'altra finestra): niente da dire
     const reg = await M.loadRegistry(p.repo).catch(() => null);
@@ -4129,7 +4161,7 @@ async function autoMergeNow(repo, id, { verifyTry = 0 } = {}) {
         return false;
       }
       return revoked ? quiet(revoked) : e.moving ? moving() : e.busy || moved || e.baseMoved ? later() : stop(e.message); }
-    resolveTries.delete(t.id); resolvePending.delete(t.id); autoRetry.delete(t.id); integTries.delete(t.id); autoWarned.delete(t.id); treeRetry.delete(t.id); envRetry.delete(t.id);
+    resolveTries.delete(t.id); resolvePending.delete(t.id); autoRetry.delete(t.id); integTries.delete(t.id); autoWarned.delete(t.id); gitMuted.delete(t.id); treeRetry.delete(t.id); envRetry.delete(t.id);
     // DEV pubblica solo il codice provato: il commit unito deve avere il contenuto della prova
     let devOk = !withTests;
     if (withTests && r.commit) {
@@ -5256,7 +5288,7 @@ function activate(context) {
       }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => refresh({ simulate: true })),
-    ...(vscode.workspace.onDidChangeConfiguration ? [vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('maatStudio.language')) { I.setLang(uiLang()); refresh(); } else if (e.affectsConfiguration('maatStudio.panelMode')) refresh(); else if (e.affectsConfiguration('maatStudio.autoMerge') && vscode.workspace.getConfiguration('maatStudio').get('autoMerge', true)) { autoSeen.clear(); autoWarned.clear(); refresh(); } else if (e.affectsConfiguration('maatStudio.autoFixTests') && !vscode.workspace.getConfiguration('maatStudio').get('autoFixTests', true)) { for (const pp of model.projects || []) for (const tt of pp.tasks || []) if (tt.testFix && tt.worktree) { try { S.removeMeta(path.join(tt.worktree, '.maat', 'studio', 'test-fix.json')); } catch (err) { out.appendLine(err.message); } } refresh(); } })] : []),
+    ...(vscode.workspace.onDidChangeConfiguration ? [vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('maatStudio.language')) { I.setLang(uiLang()); refresh(); } else if (e.affectsConfiguration('maatStudio.panelMode')) refresh(); else if (e.affectsConfiguration('maatStudio.autoMerge') && vscode.workspace.getConfiguration('maatStudio').get('autoMerge', true)) { autoSeen.clear(); autoWarned.clear(); gitMuted.clear(); refresh(); } else if (e.affectsConfiguration('maatStudio.autoFixTests') && !vscode.workspace.getConfiguration('maatStudio').get('autoFixTests', true)) { for (const pp of model.projects || []) for (const tt of pp.tasks || []) if (tt.testFix && tt.worktree) { try { S.removeMeta(path.join(tt.worktree, '.maat', 'studio', 'test-fix.json')); } catch (err) { out.appendLine(err.message); } } refresh(); } })] : []),
     { dispose: () => { if (pollTimer) pollTimer.dispose(); pollTimer = null; } },
   );
   const watcher = vscode.workspace.createFileSystemWatcher('**/.maat/**/status.json');

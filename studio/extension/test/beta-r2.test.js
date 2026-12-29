@@ -125,7 +125,8 @@ test('R2-5 rifiuti dell\'unione automatica: si riprova a ogni giro solo per quel
   assert.deepStrictEqual(keys.length, 5);
   for (const k of keys) assert.ok(ext.includes(`LK('${k}')`), `«${k}» è davvero un motivo di autoMergeRevoked`);
   for (const k of ['l\\\'unione automatica è stata spenta', 'la task è stata tolta', 'è una proposta alternativa: si sceglie a mano', 'i test non sono più saltati']) assert.ok(!keys.includes(k), `«${k}» non passa da solo`);
-  assert.match(ext, /if \(w\) \{ if \(AUTO_TRANSIENT\.has\(w\.k\)\) autoSeen\.delete\(t\.id\); return false; \}/);
+  // (0.19.6) prima il rifiuto «git non risponde» (gitMute: stop temporaneo con il suo motivo), poi gli altri temporanei
+  assert.match(ext, /if \(w\) \{ if \(w\.k === GIT_MUTE\) return gitMute\(p, t\); if \(AUTO_TRANSIENT\.has\(w\.k\)\) autoSeen\.delete\(t\.id\); return false; \}/);
   assert.match(ext, /r\.counts === 'v8' \|\| r\.counts === 'v9' \? \{ \.\.\.e, passed: r\.passed \?\? null, failed: r\.failed \?\? null, \.\.\.\(typeof r\.errors === 'number' \? \{ errors: r\.errors \} : \{\}\)/);
   // i test avviati dal passaggio «al lavoro → fatta» non si riavviano nel giro di correzione dello stesso aggiornamento
   assert.match(ext, /get\('autoTests', true\) && doneTestsQueued\.add\(`\$\{p\.repo\}\|\$\{t\.id\}`\)\) setTimeout\(/);

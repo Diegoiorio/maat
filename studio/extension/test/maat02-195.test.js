@@ -13,6 +13,8 @@ const Module = require('module');
 const { execFileSync } = require('child_process');
 
 process.env.MAAT_STUDIO_AUTO_RETRY_MS = process.env.MAAT_STUDIO_AUTO_RETRY_MS || '200';
+// (0.19.6) la pausa fra i ritentativi dopo uno stop temporaneo (5 minuti), accorciata per M02-48/49
+process.env.MAAT_STUDIO_SWEEP_TRANSIENT_MS = process.env.MAAT_STUDIO_SWEEP_TRANSIENT_MS || '4000';
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maat-m02-195-')));
 if (!process.env.MAAT_STUDIO_CLAUDE_PROJECTS) process.env.MAAT_STUDIO_CLAUDE_PROJECTS = path.join(ROOT, 'projects');
 fs.mkdirSync(process.env.MAAT_STUDIO_CLAUDE_PROJECTS, { recursive: true });
@@ -972,3 +974,154 @@ for (const kind of ['tagcase', 'config']) {
     if (kind === 'config') assert.ok(!(await autostops(E, T.id)).some(e => /ramo di destinazione/.test(e.text || '')), 'nessuna fermata con un motivo falso');
   });
 }
+
+// M02-48/49 (0.19.6, dalla prova C21R2-N della revisione del ciclo 21 e dalla revisione della 0.19.6): git che non
+// risponde alla lettura del ramo di destinazione. Nel dubbio la verifica si ferma: nessuna unione finché git non risponde,
+// il motivo nel pannello («riprova da sola») e nel registro degli eventi una volta sola; poi si riprova dopo la pausa
+// degli stop temporanei e si unisce nel ramo giusto (mai una fermata per sempre, mai una valutazione a ogni aggiornamento).
+const MUTE = () => { throw new Error('git non risponde (finto)'); };
+const MUTE_RE = /git non risponde/;
+const amView = (E, id) => { const am = lastModel(E.f).projects[0].autoMerge || {}; return { warned: (am.warned || {})[id] || '', later: (am.later || []).includes(id) }; };
+test('M02-48 dopo: git muto durante la verifica, ramo principale cambiato: nessuna unione in main, il motivo una volta; git di nuovo vivo ⇒ unita in develop', { timeout: 240000 }, async t => {
+  const E = setup(t);
+  await start(E);
+  sh(E.repo, 'branch', 'develop');
+  const main0 = sh(E.repo, 'rev-parse', 'main');
+  const T = await newTask(E, 'Feature');
+  E.regEdit(j => { delete j.tasks.find(y => y.id === T.id).base; });
+  await E.refresh();
+  const orig = G.mainBranchSync; restores.push(() => { G.mainBranchSync = orig; });
+  const h = hook(G, 'foreignCommits', { inside: IN_CHECK, act: async () => { const s = await S.loadSettings(E.repo); await S.saveSettings(E.repo, { ...s, baseBranch: 'develop' }); G.mainBranchSync = MUTE; } });
+  await done(E, T);
+  await E.wait(async () => (await autostops(E, T.id)).some(e => MUTE_RE.test(e.text || '')), 'fermata con il motivo «git non risponde»');
+  assert.ok(h.fired, 'git è diventato muto durante la verifica');
+  for (let i = 0; i < 6; i++) { await sleep(300); await E.refresh(); }
+  assert.ok(!(E.regTask(T.id) || {}).merged, 'non unita finché git non risponde');
+  assert.strictEqual(sh(E.repo, 'rev-parse', 'main'), main0, 'main fermo');
+  assert.strictEqual((await autostops(E, T.id)).filter(e => MUTE_RE.test(e.text || '')).length, 1, 'il motivo nel registro degli eventi una volta sola');
+  const v = amView(E, T.id);
+  assert.ok(MUTE_RE.test(v.warned) && v.later, 'nel pannello: riprova da sola, con il motivo ' + JSON.stringify(v));
+  G.mainBranchSync = orig;
+  await sleep(4200); await E.refresh();
+  await E.wait(() => !!(E.regTask(T.id) || {}).merged, 'unita quando git risponde di nuovo');
+  assert.strictEqual(E.regTask(T.id).mergedInto, 'develop');
+  assert.strictEqual(sh(E.repo, 'rev-parse', 'main'), main0, 'main fermo');
+});
+
+test('M02-48 sempre: git muto fin dall\'inizio: nessuna unione, il motivo nel pannello una volta; git di nuovo vivo ⇒ unita', { timeout: 240000 }, async t => {
+  const E = setup(t);
+  await start(E);
+  const main0 = sh(E.repo, 'rev-parse', 'main');
+  const T = await newTask(E, 'Feature');
+  const orig = G.mainBranchSync; restores.push(() => { G.mainBranchSync = orig; });
+  let calls = 0; G.mainBranchSync = (...a) => { calls++; return MUTE(...a); };
+  await done(E, T);
+  await E.wait(async () => (await autostops(E, T.id)).some(e => MUTE_RE.test(e.text || '')), 'fermata con il motivo «git non risponde»');
+  await E.refresh();
+  { const v = amView(E, T.id); assert.ok(MUTE_RE.test(v.warned) && v.later, 'nel pannello: riprova da sola, con il motivo ' + JSON.stringify(v)); }
+  const c0 = calls, t0 = Date.now();
+  for (let i = 0; i < 8; i++) { await sleep(50); await E.refresh(); }
+  // al più una valutazione per pausa degli stop temporanei (4 s nei test), non una per aggiornamento (20)
+  const most = 2 + Math.floor((Date.now() - t0) / 4000);
+  assert.ok(calls - c0 <= most, `nessuna lettura sincrona a ogni aggiornamento: ${calls - c0} > ${most}`);
+  assert.ok(!(E.regTask(T.id) || {}).merged, 'non unita finché git non risponde');
+  assert.strictEqual(sh(E.repo, 'rev-parse', 'main'), main0, 'main fermo');
+  assert.strictEqual((await autostops(E, T.id)).length, 1, 'il motivo nel registro degli eventi una volta sola');
+  G.mainBranchSync = orig;
+  await sleep(4200); await E.refresh();
+  await E.wait(() => !!(E.regTask(T.id) || {}).merged, 'unita quando git risponde di nuovo');
+  assert.strictEqual(E.regTask(T.id).mergedInto, 'main');
+});
+
+// M02-49 (revisione della 0.19.6, REV196-A): git non risponde alla prima domanda della valutazione (le cartelle del
+// registro e degli agenti), poi risponde di nuovo. Prima la valutazione proseguiva senza il ramo letto all'inizio e il
+// cambio del ramo principale durante la verifica (modello non ancora aggiornato) passava inosservato.
+for (const fail of [true, false]) test(`M02-49${fail ? '' : ' controllo (git sempre vivo)'}: git muto alla prima domanda della valutazione, ramo principale cambiato durante la verifica: nessuna unione in main`, { timeout: 240000 }, async t => {
+  const E = setup(t);
+  await start(E);
+  sh(E.repo, 'branch', 'develop');
+  const main0 = sh(E.repo, 'rev-parse', 'main');
+  const T = await newTask(E, 'Feature');
+  E.regEdit(j => { delete j.tasks.find(y => y.id === T.id).base; });
+  await E.refresh();
+  const h0 = { fired: !fail };
+  if (fail) {
+    const origAD = CP.agentDir; restores.push(() => { CP.agentDir = origAD; });
+    CP.agentDir = function (...a) {
+      const lim = Error.stackTraceLimit; Error.stackTraceLimit = 80; const st = String(new Error().stack); Error.stackTraceLimit = lim;
+      // la prima chiamata da autoMergeNow (quella all'inizio della valutazione: viene prima del gate), una volta sola
+      if (!h0.fired && /at (?:async )?autoMergeNow \(/.test(st) && !/autoMergeRevoked/.test(st)) { h0.fired = true; return Promise.reject(new Error('git non risponde (finto)')); }
+      return origAD.apply(this, a);
+    };
+  }
+  const origMB = G.mainBranch; restores.push(() => { G.mainBranch = origMB; });
+  // il modello non sa ancora del cambio: decide la lettura sincrona dal disco. Si aggiorna appena la verifica si ferma per
+  // il cambio (alla scrittura dell'evento, prima della rivalutazione: ordine deterministico)
+  const origLE = S.logEvent; restores.push(() => { S.logEvent = origLE; });
+  S.logEvent = (repo, ev, ...a) => { if (ev && ev.type === 'autostop' && /ramo di destinazione/.test(JSON.stringify(ev))) G.mainBranch = origMB; return origLE(repo, ev, ...a); };
+  const h = hook(G, 'foreignCommits', { inside: IN_CHECK, act: async () => { const s = await S.loadSettings(E.repo); await S.saveSettings(E.repo, { ...s, baseBranch: 'develop' }); G.mainBranch = async () => 'main'; } });
+  await done(E, T);
+  if (fail) {
+    await E.wait(async () => (await autostops(E, T.id)).some(e => MUTE_RE.test(e.text || '')), 'fermata con il motivo «git non risponde»');
+    assert.ok(h0.fired, 'la prima domanda a git è fallita');
+    assert.ok(!h.fired, 'nessuna verifica senza il ramo letto all\'inizio');
+    await sleep(4200); await E.refresh();
+  }
+  // la verifica vede il cambio (lettura sincrona dal disco) e si ferma: niente unione nel ramo di prima
+  await E.wait(async () => h.fired && (await autostops(E, T.id)).some(e => /ramo di destinazione è cambiato/.test(e.text || '')), 'fermata: ramo di destinazione cambiato');
+  assert.strictEqual(sh(E.repo, 'rev-parse', 'main'), main0, 'main fermo: la task non va unita nel ramo vecchio');
+  // poi il modello si aggiorna e la task si unisce nel ramo nuovo
+  await E.refresh();
+  await E.wait(() => !!(E.regTask(T.id) || {}).merged, 'unita nel ramo nuovo');
+  assert.strictEqual(E.regTask(T.id).mergedInto, 'develop');
+  assert.strictEqual(sh(E.repo, 'rev-parse', 'main'), main0, 'main fermo');
+});
+
+// M02-50 (revisione 2 della 0.19.6, REV2-A): git che risponde alla lettura all'inizio di ogni valutazione e non a quella
+// durante la verifica (lento al limite dei 3 s). Il motivo nell'output e nel registro degli eventi una volta sola per la
+// serie di tentativi, mai una unione.
+test('M02-50 git che risponde all\'inizio e non durante la verifica: nessuna unione, il motivo nel registro una volta sola', { timeout: 240000 }, async t => {
+  const E = setup(t);
+  await start(E);
+  const main0 = sh(E.repo, 'rev-parse', 'main');
+  const T = await newTask(E, 'Feature');
+  const orig = G.mainBranchSync; restores.push(() => { G.mainBranchSync = orig; });
+  let mute = 0;
+  G.mainBranchSync = function (...a) {
+    const lim = Error.stackTraceLimit; Error.stackTraceLimit = 80; const st = String(new Error().stack); Error.stackTraceLimit = lim;
+    if (/autoMergeRevokedNow/.test(st)) { mute++; throw new Error('git non risponde (finto)'); }
+    return orig.apply(this, a);
+  };
+  await done(E, T);
+  await E.wait(async () => (await autostops(E, T.id)).some(e => MUTE_RE.test(e.text || '')), 'prima fermata «git non risponde»');
+  const m0 = mute;
+  for (let i = 0; i < 3; i++) { await sleep(4300); await E.refresh(); await sleep(800); await E.refresh(); }
+  assert.ok(mute > m0, 'altri tentativi fatti dopo la prima fermata: ' + (mute - m0));
+  assert.ok(!(E.regTask(T.id) || {}).merged, 'non unita');
+  assert.strictEqual(sh(E.repo, 'rev-parse', 'main'), main0, 'main fermo');
+  assert.strictEqual((await autostops(E, T.id)).filter(e => MUTE_RE.test(e.text || '')).length, 1, 'il motivo nel registro degli eventi una volta sola');
+  G.mainBranchSync = orig;
+  await sleep(4200); await E.refresh();
+  await E.wait(() => !!(E.regTask(T.id) || {}).merged, 'unita quando git risponde di nuovo');
+});
+
+// M02-51 (revisione 3 della 0.19.6): una serie nuova di tentativi dopo una nuova richiesta (unione automatica spenta e
+// riaccesa, punto di arrivo fatta → DEV) riscrive il motivo «git non risponde» nell'output e nel registro degli eventi.
+for (const how of ['cfg', 'stop']) test(`M02-51 ${how} git sempre muto: serie nuova dopo ${how === 'cfg' ? 'l\'unione automatica spenta e riaccesa' : 'fatta → DEV dal pannello'}, il motivo nel registro di nuovo`, { timeout: 240000 }, async t => {
+  const E = setup(t);
+  await start(E);
+  const T = await newTask(E, 'Feature', how === 'stop' ? 'done' : undefined);
+  const orig = G.mainBranchSync; restores.push(() => { G.mainBranchSync = orig; });
+  let calls = 0; G.mainBranchSync = (...a) => { calls++; return MUTE(...a); };
+  await done(E, T);
+  if (how === 'stop') await setStop(E, T, 'dev');
+  await E.wait(async () => (await autostops(E, T.id)).some(e => MUTE_RE.test(e.text || '')), 'prima fermata «git non risponde»');
+  await sleep(300); await E.refresh();
+  const n1 = (await autostops(E, T.id)).filter(e => MUTE_RE.test(e.text || '')).length;
+  const c0 = calls;
+  if (how === 'cfg') { off(E); await E.refresh(); await sleep(200); E.setCfg('autoMerge', true); }
+  else { await setStop(E, T, 'done'); await sleep(200); await E.refresh(); await setStop(E, T, 'dev'); }
+  await E.wait(async () => calls > c0 && (await autostops(E, T.id)).filter(e => MUTE_RE.test(e.text || '')).length > n1, 'il motivo nel registro anche per la serie nuova');
+  assert.ok(!(E.regTask(T.id) || {}).merged, 'non unita');
+  assert.ok(MUTE_RE.test(amView(E, T.id).warned), 'il motivo nel pannello');
+});

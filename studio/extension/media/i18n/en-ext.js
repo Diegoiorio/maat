@@ -875,6 +875,7 @@
     "l'agente della task è al lavoro": "the task's agent is working",
     "la task non è più fatta": "the task is no longer done",
     "il ramo di destinazione è cambiato: adesso è «{0}»": "the target branch changed: it is now “{0}”",
+    "git non risponde: il ramo di destinazione non si può verificare": "git is not answering: the target branch cannot be checked",
   // 0.19.4 (MAAT-06): comando per DEV con indicazioni di produzione
   "Salva per DEV": "Save for DEV",
   "«{0}» sembra pubblicare in PRODUZIONE, non su DEV.": "“{0}” looks like it publishes to PRODUCTION, not to DEV.",
