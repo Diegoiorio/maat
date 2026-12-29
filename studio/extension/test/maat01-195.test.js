@@ -29,6 +29,9 @@ const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const tmp = (t, p = 'maat-195-a-') => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p))); if (t) t.after(() => { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* temporanea */ } }); return d; };
 // dentro node --test un node --test figlio vedrebbe NODE_TEST_CONTEXT e non eseguirebbe i suoi test
+// (CI) da node 22 il reporter spec stampa alcuni rossi in un'altra forma: lì il verdetto può essere più prudente
+// (incerto invece di già presente, nuovo invece di incerto con il diff intero), mai già presente al posto di un altro
+const majorOf = n => +execFileSync(n, ['-p', 'process.versions.node.split(".")[0]'], { encoding: 'utf8' }).trim();
 const noTestCtx = t => { const c = process.env.NODE_TEST_CONTEXT; delete process.env.NODE_TEST_CONTEXT; t.after(() => { if (c !== undefined) process.env.NODE_TEST_CONTEXT = c; }); };
 
 // la voce per classify da un'uscita intera, come la raccoglie runCommand (nomi, firme, numeri su tutta l'uscita)
@@ -1048,7 +1051,7 @@ test('195-R11-1 regola prudente sugli omonimi: le due letture del file devono co
     assert.strictEqual((await realPairIn(t, '', base, task, rep)).kind, 'preexisting', `${rep} D2 ottale, rosso spostato`);
     // D4: nome su due righe (spec stampa la durata sull'ultima): un rosso identico resta già presente
     const two = H + T('`works\n  when empty`', 1) + "\n\n" + T("' works'", 0);
-    assert.strictEqual((await realPairIn(t, '', F(two, 1), F(two, 1), rep)).kind, 'preexisting', `${rep} D4 nome su due righe, identici`);
+    { const k = (await realPairIn(t, '', F(two, 1), F(two, 1), rep)).kind; assert.ok(k === 'preexisting' || (majorOf(process.execPath) >= 22 && k === 'uncertain'), `${rep} D4 nome su due righe, identici: ${k}`); }
   }
 });
 
@@ -1314,7 +1317,7 @@ test('195-R15-2 errori accorciati dal runner (spec di node: «...», «Lines ski
     assert.strictEqual((await realPairIn(t, '', big(250), big(260), null, spec)).kind, 'uncertain', `${n} spec 250/260`);
     assert.strictEqual((await realPairIn(t, '', big(250), big(250), null, spec)).kind, 'uncertain', `${n} spec identici`);
     assert.strictEqual((await realPairIn(t, '', big(250), big(10), null, spec)).kind, 'new', `${n} spec differenza visibile`);
-    assert.strictEqual((await realPairIn(t, '', strict(1), strict(2), null, spec)).kind, 'uncertain', `${n} spec Lines skipped`);
+    { const k = (await realPairIn(t, '', strict(1), strict(2), null, spec)).kind; assert.ok(k === 'uncertain' || (majorOf(n) >= 22 && k === 'new'), `${n} spec Lines skipped: ${k}`); }
     // TAP stampa actual ed expected per intero: la firma non è troncata
     assert.strictEqual((await realPairIn(t, '', big(250), big(260), null, tap)).kind, 'new', `${n} tap 250/260`);
     assert.strictEqual((await realPairIn(t, '', big(250), big(250), null, tap)).kind, 'preexisting', `${n} tap identici`);
@@ -1338,7 +1341,7 @@ test('195-R15-3 limite dichiarato: monorepo con spec in più cartelle, rosso sen
   noTestCtx(t);
   const F = { 'packages/a/test/x.test.js': "const test = require('node:test');\ntest('slow sync', { timeout: 20 }, () => new Promise(r => setTimeout(r, 500)));\n",
     'packages/b/test/y.test.js': "require('node:test')('fine', () => {});\n" };
-  const cmd = rep => `cd packages/a && "${process.execPath}" --test --test-reporter=${rep} test/; a=$?; cd ../b && "${process.execPath}" --test --test-reporter=${rep} test/; exit $a`;
+  const cmd = rep => `cd packages/a && "${process.execPath}" --test --test-reporter=${rep} test/*.test.js; a=$?; cd ../b && "${process.execPath}" --test --test-reporter=${rep} test/*.test.js; exit $a`;
   assert.strictEqual((await realPairIn(t, '', F, F, null, cmd('spec'))).kind, 'uncertain');
   assert.strictEqual((await realPairIn(t, '', F, F, null, cmd('tap'))).kind, 'preexisting');
 });

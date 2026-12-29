@@ -49,7 +49,9 @@ Maat Studio is versioned separately from Maat; its releases are tagged `studio-v
   same-named test) and with verbose Jest; non-verbose Jest and Vitest do not print which of the two passed, and there
   such a swap is still taken as pre-existing (known limit). The `dot` reporter of `node --test` prints neither the
   test's file nor the tests that passed: there same-named tests swapped between two files are taken as pre-existing
-  as well (known limit). Whether the test file may hold a same-named test is read
+  as well (known limit). From Node 22 on, spec prints some reds in another form (a test name on two lines, a long
+  strict diff): there two identical reds can be "uncertain", which costs one more fix round, never pre-existing in
+  place of another verdict (known limit). Whether the test file may hold a same-named test is read
   from its string literals in two ways that must agree: as JavaScript reads them (escapes such as `'caf\u00e9'`,
   `'\x6b'`, legacy octals or a line continuation decoded, then compared in the forms the runner prints: spaces trimmed
   for spec, `\`, `#` and control characters escaped for TAP) and as quoted spans found without reading the syntax
