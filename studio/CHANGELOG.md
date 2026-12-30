@@ -3,6 +3,23 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.21.0
+
+### Changed
+- **Merged tasks stay in the Flow until they reach production.** Before, a merged task left the Flow when no DEV or
+  production command was set, so the tasks seemed lost and there was no way to publish them. Now merged tasks of the
+  last 14 days stay in the Flow until they are in production; without a DEV command their row says so and offers
+  "Set up DEV…".
+
+### Added
+- **Filters in the Flow:** "To finish" (default: tasks in progress and merged tasks not yet in production),
+  "In progress", "To publish on DEV", "On DEV, for production" and "In production", each with its count. The choice
+  is remembered.
+- **Publish box above the rows:** how many merged tasks wait for DEV and for production, a reminder that the whole
+  branch is published (DEV and production receive all merged tasks together), and the buttons "Publish on DEV… (N)"
+  and "Publish in production… (N)", or "Set up DEV…" / "Set up production…" when the command is missing. When production
+  is blocked, the box says why.
+
 ## 0.20.2
 
 ### Fixed

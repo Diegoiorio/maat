@@ -99,6 +99,7 @@
     const dt = T.closest('[data-dtab]'); if (dt && !dt.disabled) { dtab = dt.dataset.dtab; document.getElementById('detail').__force = true; return render(); }
     const tf = T.closest('[data-tasks]'); if (tf) { selProject = '*'; view = 'tasks'; tasksFilter = tf.dataset.tasks; persist(); return render(); }
     const fl = T.closest('[data-filter]'); if (fl) { actFilter = fl.dataset.filter; return render(); }
+    const ffl = T.closest('[data-flowf]'); if (ffl) { flowFilter = ffl.dataset.flowf; persist(); return render(); }
     // studio
     if (studio && view === 'studio') {
       const k = T.closest('[data-kind]'); if (k) { if (k.dataset.kind === 'free' && studio.kind !== 'free' && !studio.free.trim()) studio.free = Q.compose({ kind: 'guided', fields: { ...studio.fields, title: '' } }).replace(/^# .*\n\n?/, '').replace(/^# Senza titolo\n\n?/, ''); studio.kind = prefKind = k.dataset.kind; studioChanged(); return rerenderMain(); }

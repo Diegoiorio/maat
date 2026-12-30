@@ -59,6 +59,7 @@
   let studio = saved.studio || null;           // editor della specifica aperto
   let actFilter = 'all';
   let tasksFilter = saved.tasksFilter || 'active';
+  let flowFilter = saved.flowFilter || 'todo'; // il filtro del Flusso (flow.js FLOWF)
   let prefKind = saved.prefKind === 'free' ? 'free' : 'guided'; // come scrivere le nuove specifiche: l'ultima scelta // lista delle task di tutti i progetti
   const forms = saved.forms || {};             // risposte in corso, per «task:<id>» o «draft:<id>»
   const files = {};                            // file tracciati per progetto, per il campo «Dove»
@@ -236,7 +237,7 @@
   let awayFrom = saved.awayFrom || (saved.lastActive && Date.now() - saved.lastActive > AWAY_MIN ? saved.lastActive : null);
   let awayTo = saved.awayTo || (awayFrom ? Date.now() : null); // il riassunto si ferma al ritorno
   let hiddenAt = null;
-  const persist = () => vscode.setState({ view, taskFrom, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo, tasksFilter, prefKind, advHidden: saved.advHidden || [] }); // advHidden: i consigli nascosti (advice.js)
+  const persist = () => vscode.setState({ view, taskFrom, selProject, selTask, selDraft, dtab, studio, forms, lastActive, awayFrom, awayTo, tasksFilter, flowFilter, prefKind, advHidden: saved.advHidden || [] }); // advHidden: i consigli nascosti (advice.js)
   const touch = () => { const n = Date.now(); if (n - lastActive > 30000) { lastActive = n; persist(); } else lastActive = n; };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }

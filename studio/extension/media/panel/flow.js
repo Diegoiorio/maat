@@ -2,9 +2,17 @@
 'use strict';
   // ---------- Flusso ----------
   function flowView(p) {
-    const act = active(p), merged = p.tasks.filter(t => t.st === 'merged');
-    const after = afterMerge(p, merged);
-    if (!act.length && !after.length) return emptyProject(p) + mergedList(merged);
+    const all = active(p), merged = p.tasks.filter(t => t.st === 'merged');
+    const g = flowGroups(p, all, merged);
+    if (!all.length && !g.dev.length && !g.prod.length) return emptyProject(p) + mergedList(merged); // nulla da completare: la pagina vuota (le già in produzione restano fra le unite)
+    // il filtro scelto (flowFilter, core.js): quali corsie si vedono
+    const ff = FLOWF.some(x => x[0] === flowFilter) ? flowFilter : 'todo';
+    const act = ff === 'todo' || ff === 'work' ? all : [];
+    const after = ff === 'todo' ? [...g.dev, ...g.prod] : ff === 'dev' ? g.dev : ff === 'prod' ? g.prod : ff === 'live' ? g.live : [];
+    const shown = new Set([...g.dev, ...g.prod, ...g.live].map(t => t.id));
+    const rest = mergedList(merged.filter(t => !shown.has(t.id)));
+    const chips = flowChips(g, ff);
+    if (!act.length && !after.length) return chips + `<div class="panel muted" style="margin-top:12px">${L('Nessuna task in «{0}».', L(FLOWF.find(x => x[0] === ff)[1]))}</div>` + deployBar(p) + rest;
     const hd = (name, short, help) => `<div${tipAttr(name, help)}><span class="phl">${name}</span><span class="phs">${short}</span> <span class="qi">?</span></div>`;
     const head = `<div class="phases-head"><div></div><div style="text-align:left;padding-left:4px">${L('Task')}</div><div class="ghead">${PHASES.map((ph, i) => hd(L(ph), [L('Piano'), L('Codice'), L('Revis.'), L('Prova'), L('Fatta')][i], L(PHASE_HELP[i]))).join('')}${hd(L('Test'), L('Test'), L('I test finali, da soli quando la task è fatta. Si possono saltare: allora la task va diretta all\'unione (l\'arco «senza test»). Se sono rossi, la correzione torna al codice della stessa task (l\'arco ↺, con il numero di giri).'))}${hd(L('Unione'), L('Unione'), L('Le modifiche della task entrano nel ramo indicato sotto il pallino: quello da cui la task è partita, salvo che all\'unione tu ne scelga un altro. Una task nata dal ramo di un\'altra si unisce dopo di lei.'))}${hd('DEV', 'DEV', L('Pubblicazione nell\'ambiente di prova, con il comando che scegli tu per il progetto (clic sul pallino per impostarlo). Parte solo quando premi il pulsante.'))}${hd(L('Produzione'), 'PROD', L('Pubblicazione in produzione: solo dopo un DEV riuscito sullo stesso commit, e solo con il tuo comando esplicito e una conferma.'))}</div><div></div></div>`;
     const lanes = act.map(t => {
@@ -46,7 +54,8 @@
     }).join('');
     const legend = `<div class="legend"><span><span class="dot s-run"></span> ${byEngine(CUR(), L('Claude sta lavorando'))}</span><span><span class="dot s-you"></span> ${L('Aspetta te')}</span><span><span class="dot s-block"></span> ${L('In attesa di un\'altra task')}</span><span><span class="dot s-done"></span> ${L('Fatta')}</span><span><span class="dot s-stop"></span> ${L('Ferma')}</span><span><i></i> ${L('File in comune')}</span><span><i class="dep"></i> ${L('Deve aspettare')}</span></div>`;
     const afterLanes = after.map(t => mergedLane(p, t)).join('');
-    return head + deployBar(p) + `<div class="lanes" id="lanes"><svg class="links" id="links"></svg>${lanes}${afterLanes}</div>` + legend + mergedList(merged.filter(t => !after.includes(t)));
+    const pub = after.some(t => !t.inProd) ? publishBox(p, g) : '';
+    return chips + deployBar(p) + pub + head + `<div class="lanes" id="lanes"><svg class="links" id="links"></svg>${lanes}${afterLanes}</div>` + legend + rest;
   }
   // Il pallino «Unione», dopo «Fatta»: dove finisce la task (il suo ramo base, di solito il ramo principale del progetto) e
   // dopo quali altre (una task nata dal ramo di un'altra, o che deve aspettarla). Verde quando è pronta da unire.
@@ -133,12 +142,35 @@
   // Produzione. Due archi sopra la fila: «senza test» (da Fatta direttamente all'Unione, quando i test si saltano) e il
   // giro di correzione (da Test di nuovo a Codice, con il numero di giri). I pallini dopo «Fatta» si premono.
   const G9 = 9, gx = i => ((i + 0.5) * 100 / G9).toFixed(2) + '%';
-  // le task unite restano nel Flusso finché non sono in produzione, se il progetto ha un comando per DEV (e non le hai
-  // nascoste); dopo 14 giorni si guardano solo fra le unite
+  // le task unite restano nel Flusso finché non sono in produzione (anche senza un comando di pubblicazione: allora la
+  // corsia dice di impostarlo), salvo che tu le abbia nascoste o annullate; dopo 14 giorni si guardano solo fra le unite
+  const RECENT_MS = 14 * 86400000;
   function afterMerge(p, merged) {
-    const d = p.deploy || {}, hid = (p.deployed && p.deployed.hidden) || [];
-    if (!d.dev && !d.prod) return [];
-    return merged.filter(t => t.mergedAt && Date.now() - t.mergedAt < 14 * 86400000 && !t.inProd && !t.reverted && !hid.includes(t.id));
+    const hid = (p.deployed && p.deployed.hidden) || [];
+    return merged.filter(t => t.mergedAt && Date.now() - t.mergedAt < RECENT_MS && !t.inProd && !t.reverted && !hid.includes(t.id));
+  }
+  // I gruppi del Flusso: in lavorazione, unite da pubblicare su DEV, su DEV da mettere in produzione, in produzione
+  const FLOWF = [['todo', 'Da completare'], ['work', 'In lavorazione'], ['dev', 'Da pubblicare su DEV'], ['prod', 'Su DEV, per la produzione'], ['live', 'In produzione']];
+  function flowGroups(p, act, merged) {
+    const after = afterMerge(p, merged);
+    return { work: act, dev: after.filter(t => !t.inDev), prod: after.filter(t => t.inDev), live: merged.filter(t => t.inProd && t.mergedAt && Date.now() - t.mergedAt < RECENT_MS && !t.reverted) };
+  }
+  function flowChips(g, ff) {
+    const n = { todo: g.work.length + g.dev.length + g.prod.length, work: g.work.length, dev: g.dev.length, prod: g.prod.length, live: g.live.length };
+    const tip = { todo: L('Tutto quello che non è ancora in produzione: le task in lavorazione e quelle unite da pubblicare.'), work: L('Le task non ancora unite.'), dev: L('Unite nel ramo, non ancora pubblicate su DEV.'), prod: L('Pubblicate su DEV: da controllare e poi mettere in produzione.'), live: L('Pubblicate in produzione negli ultimi 14 giorni.') };
+    return `<div class="chips flowf">${FLOWF.map(([k, l]) => `<button class="chip btnchip ${ff === k ? 'on' : ''}" data-flowf="${k}"${tipAttr(L(l), tip[k])}>${L(l)} <span class="faint">${n[k]}</span></button>`).join('')}</div>`;
+  }
+  // Sopra le unite: che cosa manca per pubblicarle, e i pulsanti. Si pubblica il ramo intero, non la singola task.
+  function publishBox(p, g) {
+    const d = p.deploy || {}, dd = p.deployed || {}, busyD = !!p.deploying || ['dev', 'prod'].some(e => (dd[e] || {}).state === 'running');
+    const base = esc(p.base || 'main'), nd = g.dev.length, np = g.prod.length;
+    const what = [nd ? L('{0} da pubblicare su DEV', nd) : '', np ? L('{0} su DEV, da mettere in produzione', np) : ''].filter(Boolean).join(' · ');
+    const devPart = !d.dev ? `<span class="c-amber">${L('DEV non è impostato: senza il suo comando Maat Studio non può pubblicare.')}</span> <button class="btn small primary" data-act="deploySetup" data-arg="dev"${tipAttr(L('Imposta DEV'), L('Il comando che pubblica il ramo su DEV: riconosciuto dai file del progetto, preparato da Claude o scritto a mano. Parte solo quando lo chiedi tu (o da solo dopo l\'unione, se la task lo prevede).'))}>${L('Imposta DEV…')}</button>`
+      : nd ? `<button class="btn small primary" data-act="deploy" data-arg="dev" ${busyD ? 'disabled' : ''}${tipAttr(L('Pubblica su DEV'), L('Esegue il comando di DEV nella cartella principale, sul ramo «{0}»: vanno su DEV tutte le task unite qui ({1}). Ti chiedo conferma prima di partire.', p.base || 'main', nd))}>${L('Pubblica su DEV… ({0})', nd)}</button>` : '';
+    const prodPart = !d.prod ? (np || !d.dev ? `<button class="btn small" data-act="deploySetup" data-arg="prod"${tipAttr(L('Imposta la produzione'), L('Il comando per pubblicare in produzione: parte solo dopo un DEV riuscito sullo stesso commit, con la tua conferma.'))}>${L('Imposta produzione…')}</button>` : '')
+      : np && !dd.prodBlock ? `<button class="btn small warn" data-act="deploy" data-arg="prod" ${busyD ? 'disabled' : ''}${tipAttr(L('Pubblica in produzione'), L('Solo dopo un DEV riuscito sullo stesso commit; ti chiedo conferma.'))}>${L('Pubblica in produzione… ({0})', np)}</button>`
+      : np && dd.prodBlock ? `<span class="c-amber small">${esc(dd.prodBlock)}</span>` : '';
+    return `<div class="panel pubbox" style="margin:10px 0"><div class="small"><b>${L('Unite in «{0}»', base)}</b>${what ? ` · ${what}` : ''}</div><div class="faint small" style="margin-top:2px">${L('Si pubblica il ramo intero: DEV e produzione ricevono insieme tutte le task unite.')}</div><div class="btnrow" style="margin-top:8px">${devPart}${prodPart}</div></div>`;
   }
   function gnode(cls, icon, name, sl, tip, act) {
     const a = act ? ` data-act="${act.act}"${act.id ? ` data-id="${esc(act.id)}"` : ''}${act.arg ? ` data-arg="${esc(act.arg)}"` : ''} role="button" tabindex="0"` : '';
@@ -245,11 +277,12 @@
     const devBtn = again => `<button class="btn small primary" data-act="deploy" data-arg="dev" ${busyD ? 'disabled' : ''}${tipAttr(again ? L('Ripubblica su DEV') : L('Pubblica su DEV'), L('Esegue il comando di DEV nella cartella principale, dopo la tua conferma.'))}>${again ? L('Ripubblica su DEV…') : L('Pubblica su DEV…')}</button>`;
     // la produzione bloccata (le regole del comando, lib/deploy.js): niente pulsante che poi direbbe di no
     const blocked = t.inDev && d.prod && dd.prodBlock;
-    const btn = !t.inDev && d.dev ? devBtn(t.inDevOld)
+    const setDev = `<button class="btn small" data-act="deploySetup" data-arg="dev"${tipAttr(L('Imposta DEV'), L('Senza il comando di DEV Maat Studio non può pubblicare: impostalo una volta per il progetto.'))}>${L('Imposta DEV…')}</button>`;
+    const btn = t.inProd ? '' : !t.inDev && !d.dev ? setDev : !t.inDev && d.dev ? devBtn(t.inDevOld)
       : blocked ? (dd.prodFix === 'dev' && d.dev ? devBtn(true) : '')
       : t.inDev && d.prod ? `<button class="btn small warn" data-act="deploy" data-arg="prod" ${busyD ? 'disabled' : ''}${tipAttr(L('Pubblica in produzione'), L('Solo dopo un DEV riuscito sullo stesso commit; ti chiedo conferma.'))}>${L('Pubblica in produzione…')}</button>`
       : t.inDev && !d.prod ? `<button class="btn small" data-act="deploySetup" data-arg="prod"${tipAttr(L('Imposta la produzione'), L('Il comando per pubblicare in produzione.'))}>${L('Imposta produzione…')}</button>` : '';
-    const state = t.inDevOld ? ((dd.dev || {}).legacy ? L('Unita; su DEV con una versione precedente di Maat Studio: ripubblicala su DEV prima della produzione.') : L('Unita; la registrazione su DEV è incompleta: ripubblicala su DEV prima della produzione.'))
+    const state = t.inProd ? L('In produzione.') : !t.inDev && !d.dev ? L('Unita in «{0}»: da pubblicare su DEV (comando di DEV non impostato).', t.mergedInto || t.base || p.base) : t.inDevOld ? ((dd.dev || {}).legacy ? L('Unita; su DEV con una versione precedente di Maat Studio: ripubblicala su DEV prima della produzione.') : L('Unita; la registrazione su DEV è incompleta: ripubblicala su DEV prima della produzione.'))
       : blocked ? L('Unita e su DEV, ma la produzione adesso non parte: {0}', dd.prodBlock)
       : t.inDev ? L('Unita e su DEV: controllala, poi pubblicala in produzione.') : L('Unita in «{0}»: pronta per DEV.', t.mergedInto || t.base || p.base);
     return `<div class="lane after" data-task="${esc(t.id)}">
@@ -260,7 +293,7 @@
           <div class="state" style="color:var(--green)">${esc(state)}</div>
         </div>
         ${flowTrack(p, t, 5)}
-        <div class="acts">${btn}<button class="btn small ghost" data-act="deployHide" data-id="${esc(t.id)}"${tipAttr(L('Togli dal Flusso'), L('Non la mostro più qui (resta fra le unite). Non cambia niente in git né nelle pubblicazioni.'))}>${L('Nascondi')}</button></div>
+        <div class="acts">${btn}${t.inProd ? '' : `<button class="btn small ghost" data-act="deployHide" data-id="${esc(t.id)}"${tipAttr(L('Togli dal Flusso'), L('Non la mostro più qui (resta fra le unite). Non cambia niente in git né nelle pubblicazioni.'))}>${L('Nascondi')}</button>`}</div>
       </div>`;
   }
   // la barra delle pubblicazioni: l'ultima su DEV e in produzione, e l'uscita dal vivo mentre una gira

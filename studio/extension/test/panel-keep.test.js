@@ -450,7 +450,7 @@ test('Flusso a grafo: test finali, salto, giro di correzione, unione, DEV e prod
   t.inProd = true; assert.strictEqual(P.run('afterMerge(__p, __p.tasks).length'), 0);
   t.inProd = false; p.deployed = { hidden: ['t'] }; assert.strictEqual(P.run('afterMerge(__p, __p.tasks).length'), 0);
   p.deployed = {}; t.reverted = true; assert.strictEqual(P.run('afterMerge(__p, __p.tasks).length'), 0);
-  t.reverted = false; p.deploy = { dev: '', prod: '' }; assert.strictEqual(P.run('afterMerge(__p, __p.tasks).length'), 0, 'senza comandi di pubblicazione le unite non restano');
+  t.reverted = false; p.deploy = { dev: '', prod: '' }; assert.strictEqual(P.run('afterMerge(__p, __p.tasks).length'), 1, '0.21.0: anche senza comandi di pubblicazione le unite restano (con «Imposta DEV…»)');
   // la barra: ultimo DEV e uscita dal vivo
   p.deploy = { dev: 'x', prod: '' }; p.deployed = { dev: { commit: '0123456789ab', ok: true, at: Date.now(), branch: 'develop' } }; p.deploying = { env: 'dev', at: Date.now(), tail: 'riga 1\nriga 2' };
   const bar = P.run('deployBar(__p)');
