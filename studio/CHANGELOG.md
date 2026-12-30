@@ -3,6 +3,15 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.20.2
+
+### Fixed
+- **Auto-merge stopped on Windows when the tests create a Python environment from WSL.** A `.venv` made inside WSL holds
+  Linux links (`bin/python3`, `lib64`) that Windows cannot follow. Maat Studio then could not read the environment of
+  the test result, ran the tests again twice and stopped with "not merged by itself: your turn", although the tests
+  were green. Such links now count as links (their target and details), so the result is valid and the task merges by
+  itself; a real file that cannot be read still makes the result unverifiable.
+
 ## 0.20.1
 
 ### Changed

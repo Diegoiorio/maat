@@ -33,7 +33,9 @@
 // tetto delle cartelle visitate, non sono controllate; oltre MAX_ENTRIES letture l'ambiente è «non verificabile» (nei
 // punti che decidono la prova non vale e l'unione automatica si ferma dopo le ripetizioni, con l'avviso); una voce che
 // una suite cambia a ogni corsa (confermata volatile) non è controllata (cambiata anche da fuori, non si vede); Yarn Plug'n'Play
-// (.pnp.cjs, .yarn/cache, .yarn/unplugged) non è visto. Un file modificato più in profondità (node_modules/x/lib/a.js
+// (.pnp.cjs, .yarn/cache, .yarn/unplugged) non è visto. Di un collegamento che il sistema non sa seguire (su Windows, quelli
+// di Linux di una .venv creata in WSL) si vede solo il collegamento (bersaglio scritto e metadati), non ciò a cui punta: un
+// aggiornamento di /usr/bin/python3 dentro WSL non cambia l'impronta letta da Windows. Un file modificato più in profondità (node_modules/x/lib/a.js
 // riscritto lasciando com'era la cartella lib/) non si vede; le cartelle con il punto (node_modules/.cache, .vite, .bin) sono escluse apposta, perché
 // i test stessi ci scrivono; gli ambienti fuori dal repository (virtualenv di poetry o di uv in una cache, pacchetti
 // globali), le variabili d'ambiente, i servizi remoti, i database e i container non sono visti da Maat. Per questo le
@@ -67,12 +69,34 @@ async function meta(p, tick) {
   try {
     const s = await fsp.stat(p);
     return `${s.isDirectory() ? 'd' : 'f'}:${Math.round(s.mtimeMs)}:${Math.round(s.ctimeMs)}:${s.isDirectory() ? 0 : s.size}:${s.ino}`;
-  } catch (e) { if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return '-'; throw e; }
+  } catch (e) {
+    if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return '-';
+    const l = await unfollowable(p); if (l) return l;
+    throw e;
+  }
+}
+// Un collegamento che questo sistema non sa seguire: su Windows, i collegamenti di Linux di un ambiente creato in WSL
+// (.venv/bin/python3 -> /usr/bin/python3, lib64 -> lib) danno EACCES a stat e realpath. Conta il collegamento stesso: il suo
+// bersaglio e i suoi metadati (cambia se lo si rifà). -> null se non è un collegamento, o se stat lo segue (un collegamento a
+// una cartella vera che non si legge, pnpm o npm link), o per un errore passeggero (EMFILE, EIO…): lì resta l'errore
+// (ambiente non verificabile).
+const NOFOLLOW = new Set(['EACCES', 'EPERM', 'ELOOP', 'EINVAL', 'UNKNOWN']);
+async function unfollowable(p) {
+  try { await fsp.stat(p); return null; } catch (e) { if (!e || !NOFOLLOW.has(e.code)) return null; }
+  let s, to;
+  try { s = await fsp.lstat(p); if (!s.isSymbolicLink()) return null; to = await fsp.readlink(p); } catch { return null; }
+  return `l:${to}:${Math.round(s.mtimeMs)}:${Math.round(s.ctimeMs)}:${s.ino}`;
 }
 async function list(dir, tick) {
   tick();
   try { return (await fsp.readdir(dir, { withFileTypes: true })).map(e => e.name).sort(); }
-  catch (e) { if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return null; throw e; }
+  catch (e) {
+    if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return null;
+    // un collegamento a una cartella che non si sa seguire: il suo contenuto non si vede (il collegamento lo contano meta e,
+    // per una cartella di dipendenze, fingerprintAll)
+    if (await unfollowable(dir)) return null;
+    throw e;
+  }
 }
 // a gruppi: tante letture insieme, ma non migliaia di file aperti
 async function each(items, fn, width = 64) {
@@ -117,6 +141,9 @@ async function pyEnv(dir, tick) {
   for (const f of ['pyvenv.cfg', 'bin/python', 'bin/python3', 'Scripts/python.exe']) items[f] = item(await meta(path.join(dir, ...f.split('/')), tick));
   const sites = [];
   for (const lib of ['lib', 'lib64', 'Lib']) {
+    // lib64 -> lib di una .venv di WSL letta da Windows: non si segue, ma il collegamento conta (solo lì: le impronte
+    // già salvate degli altri ambienti restano uguali)
+    const l = await unfollowable(path.join(dir, lib)); if (l) items[lib] = item(l);
     const inner = await list(path.join(dir, lib), tick);
     if (!inner) continue;
     if (inner.includes('site-packages')) sites.push(path.join(dir, lib, 'site-packages'));
@@ -290,7 +317,13 @@ async function fingerprintAll(dirs, { commands = [] } = {}) {
         const abs = path.join(dir, ...d.split('/'));
         let real = abs; try { real = await fsp.realpath(abs); } catch { /* assente */ }
         const k = `${depFn(d).name}\n${real}`;
-        if (!seen.has(k)) seen.set(k, await depFn(d)(abs, tick));
+        if (!seen.has(k)) {
+          let x = await depFn(d)(abs, tick);
+          // la cartella di dipendenze è essa stessa un collegamento che non si sa seguire: conta il collegamento, non
+          // «assente» (rifatto verso un'altra cartella, o tolto, l'impronta cambia)
+          if (!x) { const l = await unfollowable(abs); if (l) x = { '@link': item(l) }; }
+          seen.set(k, x);
+        }
         const x = seen.get(k);
         // le cartelle delle sottocartelle compaiono solo se ci sono (una nuova cambia l'impronta, una tolta anche)
         if (x || DEP_DIRS.includes(d)) items[d] = x;
