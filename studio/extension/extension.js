@@ -880,6 +880,9 @@ function voiceHint(v) {
 async function voice(project, a) {
   const p = findProject(project);
   if (!p) return;
+  // una dettatura nei campi ancora in ascolto si chiude: si passa al microfono del terminale. Quella che sta già
+  // trascrivendo finisce da sola e porta il testo nel suo campo (annullarla lo perderebbe).
+  if (voiceSess && voiceSess.state !== 'working') await dictateCancel(true);
   let term, cwd, eng = currentEngine();
   if (a.kind === 'draft') {
     const d = p.drafts.find(x => x.id === a.id);

@@ -19,9 +19,18 @@
     return { sel, label: label.length > 48 ? label.slice(0, 46) + '…' : label };
   }
   // Ogni campo dove si può dettare mostra sempre un 🎙 tenue nell'angolo (si vede senza cercarlo); un clic lì detta subito.
+  // Nella task con Claude Code aperto nel terminale, il 🎙 di «Scrivi a Claude» porta in quel terminale, dove si detta
+  // con il microfono di Claude Code (/voice), come «Parla». Con Codex resta la dettatura nel campo.
+  function termVoice(el) {
+    const id = el && el.dataset && el.dataset.say; if (id === undefined) return null;
+    const t = task(id); if (!t || !t.alive || t.engine === 'codex') return null;
+    const p = projOfTask(t.id); return p ? { project: p.repo, id: t.id } : null;
+  }
   function markDictable() { document.querySelectorAll('textarea, input').forEach(el => el.classList.toggle('dictable', !!dictTarget(el))); }
   const onDictIcon = (el, e) => { const r = el.getBoundingClientRect(); return e.clientX > r.right - 32 && e.clientY < r.top + 28; };
   function startDictate(el) {
+    const tv = termVoice(el);
+    if (tv) return send('action', { action: 'voice', project: tv.project, arg: { kind: 'task', id: tv.id } });
     const t = dictTarget(el); if (!t) return;
     send('action', { action: 'dictate', project: '', arg: { sel: t.sel, label: t.label, text: el.value, project: selProject !== '*' ? selProject : (proj() ? proj().repo : '') } });
   }
@@ -59,7 +68,10 @@
     const t = dictTarget(el); if (!t) { fab.classList.remove('on'); fabFor = null; return; }
     const r = el.getBoundingClientRect();
     fab.style.left = (r.right - 28) + 'px'; fab.style.top = (r.top + 4) + 'px';
-    fab.classList.add('on'); fabFor = el; fab.title = L('Detta in questo campo: clic, parla, clic di nuovo (o Invio)'); fab.setAttribute('aria-label', L('Detta in questo campo')); // la lingua può essere cambiata dopo il caricamento
+    fab.classList.add('on'); fabFor = el; // la lingua può essere cambiata dopo il caricamento
+    const tv = termVoice(el);
+    fab.title = tv ? L('Parla con Claude nel terminale della task, con il microfono di Claude Code (/voice)') : L('Detta in questo campo: clic, parla, clic di nuovo (o Invio)');
+    fab.setAttribute('aria-label', tv ? L('Parla con Claude nel terminale') : L('Detta in questo campo'));
   }
   document.addEventListener('focusin', e => placeFab(e.target));
   document.addEventListener('focusout', () => setTimeout(() => { if (document.activeElement !== fabFor) { fab.classList.remove('on'); fabFor = null; } }, 0));

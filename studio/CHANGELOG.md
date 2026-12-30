@@ -3,6 +3,14 @@
 Maat Studio is versioned separately from Maat; its releases are tagged `studio-vX.Y.Z`. All versions so far are
 **beta** (preview).
 
+## 0.20.1
+
+### Changed
+- **Dictating to Claude in a task goes to its terminal.** In a task with Claude Code open in the terminal, the 🎙 in
+  "Write to Claude" now works like "Speak": it brings you to the task's terminal, where you dictate straight to Claude
+  with Claude Code's own microphone (`/voice`, hold Space). If Maat Studio's microphone is still listening in another field, that dictation stops first; one that is already transcribing finishes and fills its field.
+  With Codex, or when the session is closed, the field dictation works as before; spec fields don't change.
+
 ## 0.20.0
 
 ### Added

@@ -954,6 +954,8 @@
     'Più tardi': 'Later',
     'Testo': 'Text',
     'Detta in questo campo': 'Dictate in this field',
+    'Parla con Claude nel terminale della task, con il microfono di Claude Code (/voice)': 'Talk to Claude in the task terminal, with Claude Code\'s microphone (/voice)',
+    'Parla con Claude nel terminale': 'Talk to Claude in the terminal',
     'Detta in questo campo: clic, parla, clic di nuovo (o Invio)': 'Dictate in this field: click, speak, click again (or Enter)',
     'Il campo non c\'è più: il testo dettato è negli appunti': 'The field is gone: the dictated text is on the clipboard',
     'Testo dettato inserito': 'Dictated text inserted',
